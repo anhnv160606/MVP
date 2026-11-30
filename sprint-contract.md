@@ -30,7 +30,18 @@ Có một lõi chạy được: state của project và mọi revision nằm tr�
 
 - Playbook (F006, F007), đổi tên tool Phase 1 (F010), layer IFC (F011).
 - Mọi tool Phase 2/3, SLD, export, frontend.
-- Gọi LLM thật hoặc ghi lên Supabase cloud (chỉ dùng Supabase local hoặc fake client).
+- Gọi LLM thật hoặc ghi lên Supabase **project chính** (chỉ dùng Supabase **project test riêng** theo `AGENTS.md` §4.1, hoặc fake client).
+
+## 3a. Quyết định của người dùng (2026-12-01)
+
+| # | Quyết định |
+|---|---|
+| D1 | Không dùng Supabase local (thiếu RAM). Test DB chạy trên một project Supabase cloud riêng cho test; Agent tự reset/push migration và ghi/xóa dữ liệu trên project đó không cần hỏi (`AGENTS.md` §4.1). Người dùng tự tạo project và điền `.env.test`. |
+| D2 | Thứ tự giữ nguyên: F003 → F001 → F002 → F004 → F005. Trước F001 làm việc harness T0 (guard test cloud) trong `sprint-1-plan.md`. |
+| D3 | IFC mẫu: `tests/fixtures/Ifc4_SampleHouse.ifc` (IFC4, 2 tầng "Ground Floor"/"Roof", 4 `IfcSpace`, 3 `IfcCovering`). |
+| D4 | `Stage` chỉ định nghĩa trong `contracts/common.py`; `agent/pipeline.py` import lại. |
+| D5 | F002 AC1 hiểu là: `git grep -n "import sqlite3"` không còn kết quả, trừ `scripts/check_architecture.py`. |
+| D6 | `config/logging.py` tối thiểu (`configure_logging`, `log_context`, `RedactSecretsFilter`) làm trong F004. |
 
 ## 4. Tiêu chí chấp nhận
 
@@ -46,8 +57,8 @@ Có một lõi chạy được: state của project và mọi revision nằm tr�
 3. Mọi model từ chối trường lạ (`extra="forbid"`).
 
 ### F001 — Schema runtime
-1. `supabase db reset` (local) áp dụng toàn bộ migration không lỗi.
-2. Test integration: `design_save_revision` cùng `request_id` + cùng hash trả lại bản cũ; khác hash → conflict; sai `expected_version` → conflict.
+1. `bash scripts/test-db.sh reset` (project test cloud) áp dụng toàn bộ migration không lỗi.
+2. Test integration (marker `cloud`, chạy với `--run-cloud`): `design_save_revision` cùng `request_id` + cùng hash trả lại bản cũ; khác hash → conflict; sai `expected_version` → conflict.
 3. `design_approve_revision` từ chối khi `validation.valid=false` hoặc `validated_payload_hash ≠ payload_hash`.
 
 ### F002 — Store trên Supabase

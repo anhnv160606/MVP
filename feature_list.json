@@ -42,7 +42,7 @@
       ],
       "description": "Migration mới tạo project_state, stage_states, design_revisions, design_contexts, artifacts, change_proposals, pipeline_events, agent_turns; mở rộng project_files.file_kind; đổi tên bảng questionnaire; RPC project_state_save, design_save_revision, design_approve_revision, stage_mark_applied, stage_reopen, context_register, artifact_set; bucket artifacts, playbook-snapshots.",
       "acceptance_criteria": [
-        "Migration áp dụng được trên Supabase local từ trạng thái hiện tại",
+        "Migration áp dụng được trên Supabase project test cloud từ trạng thái trống (bash scripts/test-db.sh reset), theo AGENTS.md §4.1",
         "design_save_revision idempotent theo request_id, từ chối sai expected_version",
         "design_approve_revision từ chối khi validation.valid=false hoặc hash không khớp",
         "RLS bật, chỉ service_role có quyền"
@@ -58,7 +58,7 @@
       },
       "status": "not_started",
       "evidence": "",
-      "notes": ""
+      "notes": "2026-12-01: người dùng đổi môi trường test từ Supabase local sang project Supabase cloud riêng cho test (thiếu RAM chạy local)."
     },
     {
       "id": "F002",

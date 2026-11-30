@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.test.example
 
 # Python environments, downloads and generated files
 .venv/
@@ -24,3 +25,7 @@ data/
 # Harness
 .mypy_cache/
 data/logs/
+
+# Cache công cụ đặt trong repo vì ổ C: đầy (npx supabase, thư mục tạm)
+.npm-cache/
+.tmp/

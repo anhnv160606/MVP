@@ -37,7 +37,8 @@ Dùng để đánh giá **một feature** trước khi đặt `status: "pass"`, 
 - Ngưỡng kiểm tra bị nới (ví dụ đổi giới hạn trong test cho khớp kết quả sai).
 - Evidence dạng "đã implement", "chạy tốt", "đã test".
 - Feature `pass` nhưng một feature trong `depends_on` chưa `pass`.
-- Gọi LLM thật hoặc ghi Supabase cloud trong test không có marker `live`.
+- Gọi LLM thật hoặc ghi Supabase project chính trong test không có marker `live`.
+- Test chạm Supabase cloud mà không có marker `cloud`, không qua guard `tests/support/cloud_guard.py`, hoặc nhắm vào project khác project test (`AGENTS.md` §4.1).
 
 ## 4. Mẫu phiếu đánh giá
 

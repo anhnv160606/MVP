@@ -74,7 +74,7 @@ Feature hoàn thành = **kiểm chứng end-to-end đã đạt**, không phải 
 Các mức kiểm chứng bắt buộc, chạy theo thứ tự:
 
 1. **Unit test đạt:** `uv run pytest tests/unit`
-2. **Integration test đạt:** `uv run pytest tests/integration` (dùng IFC mẫu trong `tests/fixtures/`, Supabase local hoặc fake store, LLM giả lập)
+2. **Integration test đạt:** `uv run pytest tests/integration --run-cloud` (dùng IFC mẫu trong `tests/fixtures/`, **Supabase cloud project test riêng** hoặc fake store, LLM giả lập). Xem mục 4.1.
 3. **Kiểm chứng luồng end-to-end đạt:** `uv run pytest tests/e2e` (chạy pipeline qua API trên IFC mẫu, LLM giả lập theo kịch bản)
 
 Quy tắc:
@@ -83,7 +83,24 @@ Quy tắc:
 - Repository vẫn khởi động lại được theo đường chuẩn (`bash init.sh`) sau khi thay đổi.
 - Feature xuất hiện trong `feature_list.json` với `status: "pass"` và `evidence` đạt chuẩn ở mục 6.
 
-Test có marker `live` (gọi Supabase thật hoặc LLM thật) **không** thuộc Definition of Done và chỉ chạy khi người dùng cho phép rõ ràng.
+Test có marker `live` (gọi Supabase **project chính** hoặc LLM thật) **không** thuộc Definition of Done và chỉ chạy khi người dùng cho phép rõ ràng.
+
+### 4.1 Test trên Supabase cloud (project test riêng)
+
+Quyết định của người dùng ngày 2026-12-01: máy dev không chạy được Supabase local (thiếu RAM), nên test DB chạy trên **một project Supabase cloud riêng cho test**. Agent được phép tự làm, **không cần hỏi lại**, các việc sau, **chỉ trên project test**:
+
+- Chạy `bash scripts/test-db.sh reset|push|dry-run` (áp/đặt lại migration lên project test).
+- Ghi, sửa, xóa dữ liệu và object Storage trên project test trong lúc chạy test.
+
+Ràng buộc bắt buộc:
+
+- Cấu hình nằm trong `.env.test` (gitignored, mẫu `.env.test.example`). Test cloud **KHÔNG ĐƯỢC** đọc `SUPABASE_URL`/`SUPABASE_KEY` của `.env`.
+- Test chạm cloud mang marker `cloud`; chỉ chạy với cờ `--run-cloud`. Có cờ mà thiếu `.env.test` → test **lỗi** (không được skip ngầm).
+- Guard `tests/support/cloud_guard.py` và `scripts/test-db.sh` **PHẢI** từ chối chạy khi ref của project test trùng ref trong `supabase/.temp/project-ref` hoặc trong `SUPABASE_URL` của `.env`.
+- **KHÔNG ĐƯỢC** dùng `supabase db reset --remote` / `db push --remote` không kèm URL (sẽ nhắm vào project chính đang link). Chỉ gọi qua `scripts/test-db.sh`.
+- **KHÔNG ĐƯỢC** chạy `supabase link` (ghi đè liên kết của project chính).
+- Mỗi test tạo dữ liệu dưới project có tên tiền tố `pytest-<run_id>` và tự dọn trong fixture; `scripts/cleanup_test_cloud.py` dọn phần sót.
+- Mọi thao tác lên **project chính** vẫn theo mục 9.
 
 ---
 
@@ -154,7 +171,8 @@ uv run ruff check .                   # lint
 uv run ruff format --check .          # kiểm tra format
 uv run mypy contracts engines sld exports   # type check (chỉ package theo kiến trúc đích)
 uv run pytest tests/unit              # mức 1
-uv run pytest tests/integration       # mức 2
+uv run pytest tests/integration --run-cloud   # mức 2 (Supabase project test, mục 4.1)
+bash scripts/test-db.sh reset         # đặt lại project test và áp mọi migration
 uv run pytest tests/e2e               # mức 3
 bash scripts/check.sh                 # gộp: lint + format + type check + feature_list + unit test
 uv run python scripts/validate_feature_list.py   # kiểm tra cấu trúc và evidence của feature_list.json
@@ -169,6 +187,6 @@ Trên Windows, chạy các lệnh `bash` bằng Git Bash.
 
 - **Không** in, log, commit hoặc gửi ra ngoài giá trị trong `.env` (`SUPABASE_KEY`, API key LLM).
 - Backend dùng key `service_role` / `sb_secret_*`. **Không** nới quyền `anon`/`public` trên Supabase để chữa lỗi.
-- **Không** chạy lệnh ghi lên Supabase thật, gọi LLM thật, hay xóa dữ liệu/bucket khi chưa được người dùng cho phép rõ ràng trong phiên.
+- **Không** chạy lệnh ghi lên Supabase **project chính**, gọi LLM thật, hay xóa dữ liệu/bucket của project chính khi chưa được người dùng cho phép rõ ràng trong phiên. Project test riêng theo mục 4.1 là ngoại lệ đã được cho phép thường trực.
 - **Không** dùng `--no-verify`, không force push, không viết lại lịch sử git.
 - Migration Supabase chỉ được **thêm mới** trong `supabase/migrations/`; không sửa migration đã áp dụng.

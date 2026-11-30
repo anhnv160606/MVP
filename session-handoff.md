@@ -1,5 +1,24 @@
 # Session handoff
 
+## Planning Sprint 1 + chuyển test sang Supabase cloud — 2026-12-01
+- Đã làm (planning agent, không viết code tính năng): lập `sprint-1-plan.md` cho F003 → T0 → F001 → F002 → F004 → F005,
+  mỗi feature có file cần sửa, thiết kế, bảng tiêu chí → tên test.
+- Quyết định người dùng (ghi ở `sprint-contract.md` §3a D1–D6, `AGENTS.md` §4.1): không dùng Supabase local (thiếu RAM);
+  test DB chạy trên **project Supabase cloud riêng cho test**, Agent tự reset/push migration và ghi/xóa dữ liệu ở đó không cần hỏi.
+  `Stage` chỉ trong `contracts/common.py`; F002 AC1 = `git grep "import sqlite3"` rỗng (trừ `scripts/check_architecture.py`);
+  logging tối thiểu làm trong F004.
+- Đổi quy tắc kiểm chứng (theo yêu cầu người dùng, có lý do ở trên): AGENTS.md §4 mức 2 thành `pytest tests/integration --run-cloud`;
+  thêm §4.1; §9 ngoại lệ cho project test; rubric §3 thêm tín hiệu 0 cho test cloud sai project; clean-state-checklist thêm mục dọn `pytest-*`;
+  RELIABILITY §6.4; F001 AC1 trong `feature_list.json` đổi "Supabase local" → project test cloud.
+- Thêm `.env.test.example`; `.gitignore` cho phép file đó và bỏ qua `.npm-cache/`, `.tmp/`.
+- Người dùng thêm `tests/fixtures/Ifc4_SampleHouse.ifc` (IFC4, 2,2 MB, 2 tầng, 4 IfcSpace) — chưa commit.
+- Còn lại: T0 (guard, conftest `--run-cloud`, `scripts/test-db.sh`, `scripts/cleanup_test_cloud.py`) chưa code — xem plan.
+- Blocker: (1) người dùng cần tạo project test và điền `.env.test`; (2) **ổ C: còn 0 GB** → npx/temp lỗi `ENOSPC`
+  (đã thử `npx supabase@latest` = 3.4.0 khi đặt cache vào `.npm-cache`/`.tmp` trong repo). Thư mục tạm của Claude Code nằm trên C:.
+- Cảnh báo: `supabase db reset/push --remote` không kèm URL nhắm vào project chính đang link — chỉ dùng qua `scripts/test-db.sh`.
+- File sửa: `AGENTS.md`, `sprint-contract.md`, `evaluator-rubric.md`, `clean-state-checklist.md`, `docs/RELIABILITY.md`,
+  `feature_list.json`, `.gitignore`, `session-handoff.md`; mới: `sprint-1-plan.md`, `.env.test.example`.
+
 ## Harness cho coding Agent — 2026-11-30
 - Đã làm: viết `docs/architecture.md` (kiến trúc đích toàn MVP) và bộ harness: `AGENTS.md`,
   `init.sh`, `scripts/check.sh`, `scripts/check-architecture.sh` (+ `check_architecture.py`,

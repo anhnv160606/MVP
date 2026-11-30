@@ -30,5 +30,7 @@ Chạy hết danh sách này trước khi kết thúc phiên. Mục nào không 
 
 - [ ] Không còn process nền do phiên khởi động (uvicorn, dev server, worker).
 - [ ] Dữ liệu tạm chỉ nằm trong `data/` (cache, xóa được) hoặc thư mục tạm của hệ điều hành.
-- [ ] Không để lại dữ liệu thử trên Supabase cloud (chỉ Supabase local hoặc fake được dùng cho test).
+- [ ] Không có dữ liệu thử trên Supabase project chính.
+- [ ] Project test không còn project `pytest-*` sót lại (`uv run python scripts/cleanup_test_cloud.py --check` thoát 0).
+- [ ] Không có lệnh `supabase link` nào đã chạy (`supabase/.temp/project-ref` không đổi).
 - [ ] Repository khởi động lại được theo đường chuẩn: clone → `bash init.sh` → đọc `AGENTS.md`.
