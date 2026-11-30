@@ -610,9 +610,15 @@ Dev A/B/C import trực tiếp từ nguồn chung:
 
 ```python
 from tools.panel_contracts import (
-    PanelSchedule, PanelDesignContext, CalculationResult,
-    ScheduleOperation, SaveRequest, ModifyRequest, SLDArtifact,
-    schedule_data, digest,
+    PanelSchedule,
+    PanelDesignContext,
+    CalculationResult,
+    ScheduleOperation,
+    SaveRequest,
+    ModifyRequest,
+    SLDArtifact,
+    schedule_data,
+    digest,
 )
 ```
 

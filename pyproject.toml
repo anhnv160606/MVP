@@ -39,7 +39,7 @@ packages = ["electrical_design", "config", "database", "agent", "api", "tools", 
 allow-direct-references = true
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "ruff>=0.11,<1", "httpx>=0.28,<1"]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "httpx>=0.28,<1", "mypy>=1.13,<2"]
 
 [tool.ruff]
 target-version = "py312"
@@ -51,7 +51,17 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["live: requires Supabase credentials and performs network reads", "ifc: real ctr.ifc integration"]
+markers = [
+    "live: requires Supabase credentials or a real LLM; run only with explicit permission",
+    "ifc: real ctr.ifc integration",
+]
 
 [tool.ruff.lint.per-file-ignores]
-"test/test_ifc_write.py" = ["E402"]
+"tests/**" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true
+exclude = ['^\.venv/', '^\.python/', '^\.uv-cache/']

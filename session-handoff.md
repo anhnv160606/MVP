@@ -1,5 +1,25 @@
 # Session handoff
 
+## Harness cho coding Agent — 2026-11-30
+- Đã làm: viết `docs/architecture.md` (kiến trúc đích toàn MVP) và bộ harness: `AGENTS.md`,
+  `init.sh`, `scripts/check.sh`, `scripts/check-architecture.sh` (+ `check_architecture.py`,
+  `architecture-baseline.txt`), `scripts/validate_feature_list.py`, `feature_list.json`
+  (F000–F032), `sprint-contract.md` (Sprint 1: F000–F005), `evaluator-rubric.md`,
+  `clean-state-checklist.md`, `docs/PRODUCT.md`, `docs/RELIABILITY.md`, `tests/{unit,integration,e2e,fixtures}`.
+- Kiểm chứng: `bash init.sh` thoát 0; `tests/unit/test_harness_smoke.py` 3 passed;
+  `validate_feature_list.py` hợp lệ (33 feature, 0 pass); check-architecture đạt với baseline 5 dòng,
+  thoát 1 khi thử thêm `engines/_probe.py` import `supabase`, và `--write-baseline` từ chối vi phạm mới.
+- Theo yêu cầu người dùng đã chạy `ruff check --fix` + `ruff format` cho code cũ: `agent/orchestrator.py`,
+  `agent/runtime.py`, `tools/phase1/questionnaire_get_load_context.py`, `tools/sld_generator.py`;
+  so AST với HEAD: giống hệt (chỉ đổi thứ tự import). `bash scripts/check.sh` nay đạt toàn bộ. F000 = pass.
+- Quyết định: type check dùng mypy (strict) chỉ cho package đích `contracts/engines/sld/exports`
+  thay vì pyright (pyright cần tải Node). Baseline kiến trúc chỉ được thu nhỏ.
+- `uv lock` bị kẹt khóa git cache ở AppData do process git khác; đã lock bằng
+  `UV_CACHE_DIR=.uv-cache`.
+- File sửa: `.gitignore` (cho phép `tests/fixtures/**/*.ifc`, bỏ qua `.mypy_cache/`),
+  `pyproject.toml` (mypy vào nhóm dev, `[tool.mypy]`, marker, per-file-ignores `tests/**`), `uv.lock`.
+- Docs cũ trong `docs/` chưa xóa (architecture.md §17.1 đánh dấu cần xóa).
+
 ## Frontend demo — 2026-11-17
 - Added buildless Vietnamese UI under `electrical_design/web/`: project upload/
   reopen, per-room questionnaire, WebSocket activity/cancel, bbox SVG preview,

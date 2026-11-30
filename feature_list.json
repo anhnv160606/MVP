@@ -1,0 +1,979 @@
+{
+  "$schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py",
+  "project": "MVP thiết kế hệ thống điện từ IFC kiến trúc",
+  "architecture": "docs/architecture.md",
+  "updated_at": "2026-11-30",
+  "features": [
+    {
+      "id": "F000",
+      "title": "Harness cho coding Agent",
+      "phase": "infra",
+      "arch_refs": [
+        "AGENTS.md"
+      ],
+      "depends_on": [],
+      "description": "Bộ file harness: AGENTS.md, init.sh, scripts/check.sh, scripts/check-architecture.sh, feature_list.json, sprint-contract.md, evaluator-rubric.md, clean-state-checklist.md, docs/PRODUCT.md, docs/RELIABILITY.md, cấu trúc tests/.",
+      "acceptance_criteria": [
+        "bash init.sh thoát 0 trên máy dev sạch (không cần .env)",
+        "bash scripts/check.sh chạy ruff, mypy (package đích), validate feature_list, unit test",
+        "bash scripts/check-architecture.sh phát hiện vi phạm mới và chấp nhận baseline đã biết",
+        "tests/unit, tests/integration, tests/e2e tồn tại; test live bị bỏ qua mặc định"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/test_harness_smoke.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "init.sh (bash init.sh) thoát 0: uv sync, Settings() đọc .env chỉ báo có/thiếu, smoke import config/tools.registry/agent.agent/llm.base, pytest --collect-only tests. scripts/check.sh đạt toàn bộ: ruff check, ruff format --check (89 file), mypy bỏ qua vì chưa có package đích, scripts/validate_feature_list.py main() báo hợp lệ 33 feature, tests/unit/test_harness_smoke.py 3 passed (test_registry_rejects_unknown_arguments dùng ToolRegistry.execute() với trường lạ → ValidationError). scripts/check_architecture.py check_file() + read_baseline(): đạt với baseline 5 dòng trong scripts/architecture-baseline.txt. Edge case: thêm engines/_probe.py import supabase → thoát 1 với 'external:engines->supabase'; main() --write-baseline từ chối ghi vì có vi phạm mới (thoát 1).",
+      "notes": "Code cũ đã được ruff format/fix (AST không đổi, trừ thứ tự import) để check.sh xanh. Integration/e2e không áp dụng cho harness."
+    },
+    {
+      "id": "F001",
+      "title": "Schema runtime Supabase",
+      "phase": "infra",
+      "arch_refs": [
+        "§4"
+      ],
+      "depends_on": [
+        "F000"
+      ],
+      "description": "Migration mới tạo project_state, stage_states, design_revisions, design_contexts, artifacts, change_proposals, pipeline_events, agent_turns; mở rộng project_files.file_kind; đổi tên bảng questionnaire; RPC project_state_save, design_save_revision, design_approve_revision, stage_mark_applied, stage_reopen, context_register, artifact_set; bucket artifacts, playbook-snapshots.",
+      "acceptance_criteria": [
+        "Migration áp dụng được trên Supabase local từ trạng thái hiện tại",
+        "design_save_revision idempotent theo request_id, từ chối sai expected_version",
+        "design_approve_revision từ chối khi validation.valid=false hoặc hash không khớp",
+        "RLS bật, chỉ service_role có quyền"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_revision_rows.py"
+        ],
+        "integration": [
+          "tests/integration/database/test_revision_rpc.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F002",
+      "title": "Bỏ SQLite, store trên Supabase",
+      "phase": "infra",
+      "arch_refs": [
+        "§4",
+        "§17.1"
+      ],
+      "depends_on": [
+        "F001"
+      ],
+      "description": "ProjectStore, RevisionStore, ContextStore, EventStore, ArtifactStore trong database/; xóa memory/; bỏ STATE_DB.",
+      "acceptance_criteria": [
+        "Không còn import sqlite3 (baseline check-architecture giảm tương ứng)",
+        "Optimistic concurrency trên project_state trả VERSION_CONFLICT",
+        "Lịch sử hội thoại đọc/ghi agent_turns theo (project_id, stage)"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_stores_fake_client.py"
+        ],
+        "integration": [
+          "tests/integration/database/test_project_state.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F003",
+      "title": "Contract dùng chung",
+      "phase": "infra",
+      "arch_refs": [
+        "§8.2",
+        "§8.3",
+        "§8.4"
+      ],
+      "depends_on": [
+        "F000"
+      ],
+      "description": "contracts/common.py: Point3, Issue, MissingData, ToolResult, SourceRefs, EntityMeta, ValidationReport, RevisionDiff, DesignRevision, DraftOperation; hàm canonical hash.",
+      "acceptance_criteria": [
+        "mypy strict đạt cho contracts/",
+        "canonical_hash ổn định với thứ tự khóa và làm tròn số thực 6 chữ số",
+        "extra field bị từ chối"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/contracts/test_common.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F004",
+      "title": "ToolRegistry chuẩn hóa và toolset theo stage",
+      "phase": "infra",
+      "arch_refs": [
+        "§7.2",
+        "§8.1"
+      ],
+      "depends_on": [
+        "F003"
+      ],
+      "description": "Registry trả ToolResult; agent/pipeline.py định nghĩa TOOLSETS; tool system và agent tách biệt.",
+      "acceptance_criteria": [
+        "Toolset của Agent không chứa *_approve/*_apply/export_*/stage_reopen",
+        "Lỗi tool được chuyển thành ToolResult(status='error') với mã chuẩn"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/tools/test_registry.py",
+          "tests/unit/agent/test_toolsets.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F005",
+      "title": "Orchestrator state machine toàn pipeline",
+      "phase": "infra",
+      "arch_refs": [
+        "§3"
+      ],
+      "depends_on": [
+        "F002",
+        "F004"
+      ],
+      "description": "Stage, StageStatus, Phase, derive_phase, bảng transition, lock theo project, APPLYING idempotent, cancel giữ draft.",
+      "acceptance_criteria": [
+        "Mọi transition trong §3.4 có test; transition không hợp lệ trả lỗi 409",
+        "Duyệt routing tự kích hoạt sizing",
+        "Crash ở APPLYING chạy lại cho cùng kết quả"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/agent/test_pipeline_transitions.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_orchestrator_fake_llm.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F006",
+      "title": "Migration playbook đích",
+      "phase": "playbook",
+      "arch_refs": [
+        "§14.3–14.6"
+      ],
+      "depends_on": [
+        "F001"
+      ],
+      "description": "Mở rộng domain trang_thai_kiem_chung; tạo bảng mới; cấu trúc lại thiet_bi_dong_cat, tu_phan_phoi, danh_muc_day_cap; xóa mo_dun_thiet_bi.",
+      "acceptance_criteria": [
+        "Mọi cột số có kiểu numeric/int",
+        "Dữ liệu cũ chuyển được, dòng thiếu số có trạng thái 'Cần xác minh'"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [
+          "tests/integration/playbook/test_playbook_migration.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F007",
+      "title": "PlaybookRepository, snapshot và import",
+      "phase": "playbook",
+      "arch_refs": [
+        "§14.2",
+        "§14.7"
+      ],
+      "depends_on": [
+        "F006",
+        "F003"
+      ],
+      "description": "PlaybookRepository.snapshot()/load(), lưu playbook-snapshots, trộn thiết bị tùy chỉnh; scripts/import_playbook.py; bỏ PLAYBOOK_PATH và đọc Excel ở runtime.",
+      "acceptance_criteria": [
+        "Cùng dữ liệu → cùng playbook_revision",
+        "Giá trị chưa 'Đã phê duyệt' sinh PLAYBOOK_UNVERIFIED",
+        "Không còn import openpyxl ngoài scripts/"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_playbook_snapshot.py"
+        ],
+        "integration": [
+          "tests/integration/playbook/test_repository.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F008",
+      "title": "Phase 0: upload IFC4 và tool đọc IFC",
+      "phase": "phase0",
+      "arch_refs": [
+        "§9.2",
+        "§9.3"
+      ],
+      "depends_on": [
+        "F005",
+        "F003"
+      ],
+      "description": "ifc_upload_architecture (chỉ IFC4), model_revision; IfcInspection trả contract §9.3 (có ceiling_z_m, shaft_space_ids).",
+      "acceptance_criteria": [
+        "IFC2X3 bị từ chối với IFC_SCHEMA_UNSUPPORTED",
+        "Thiếu trần sinh GEOMETRY_MISSING (warning)"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase0/test_ifc_inspect_contracts.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_upload.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F009",
+      "title": "Phase 0: bảng hỏi trên playbook Supabase",
+      "phase": "phase0",
+      "arch_refs": [
+        "§9.4"
+      ],
+      "depends_on": [
+        "F007",
+        "F008"
+      ],
+      "description": "questionnaire_* chuyển sang tools/phase0, đọc playbook qua repository, có câu hỏi nguồn cấp → supply_profile_id.",
+      "acceptance_criteria": [
+        "Submit sai expected_revision trả conflict",
+        "requirement_id ổn định qua revision"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase0/test_questionnaire.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_questionnaire_store.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F010",
+      "title": "Phase 1: chuyển tool đặt thiết bị sang mô hình mới",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10"
+      ],
+      "depends_on": [
+        "F009",
+        "F004"
+      ],
+      "description": "Đổi tên tool (placement_*), PlacementPayload v2, design_revisions, DraftOperation, khóa trường khi kỹ sư sửa.",
+      "acceptance_criteria": [
+        "Agent sửa trường khóa nhận LOCK_CONFLICT",
+        "Lưu draft thiếu thiết bị cũ = xóa thiết bị đó, có diff"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase1/test_placement_validate.py"
+        ],
+        "integration": [
+          "tests/integration/phase1/test_placement_drafts.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F011",
+      "title": "IFC: GlobalId tất định, layer devices, merger, validator",
+      "phase": "ifc",
+      "arch_refs": [
+        "§6"
+      ],
+      "depends_on": [
+        "F010"
+      ],
+      "description": "ifc_engine/ids.py, writers/devices.py, layers.py, merger.py, validator.py; placement_apply sinh layer_devices và working model.",
+      "acceptance_criteria": [
+        "Gộp hai lần cho cùng SHA-256",
+        "Mọi GlobalId của base còn nguyên sau gộp",
+        "ifcopenshell.validate không lỗi"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_ids.py"
+        ],
+        "integration": [
+          "tests/integration/ifc_engine/test_layers_merge.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_phase1_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F012",
+      "title": "Phase 2: tổng hợp tải và cây cấp điện",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.4"
+      ],
+      "depends_on": [
+        "F011"
+      ],
+      "description": "panel_get_load_summary, panel_suggest_topology (3 mode).",
+      "acceptance_criteria": [
+        "Thiếu demand_factor → partial + missing_data, không gán 1,0",
+        "per_storey tạo đúng một tủ main"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_load_summary.py",
+          "tests/unit/engines/test_topology.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F013",
+      "title": "Phase 2: phân mạch, dòng thiết kế, cân pha, nhóm RCD",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.4",
+        "§13.1"
+      ],
+      "depends_on": [
+        "F012"
+      ],
+      "description": "panel_propose_circuits, panel_calc_currents, panel_balance_phases, panel_group_rcd.",
+      "acceptance_criteria": [
+        "Mỗi device cần cấp điện thuộc đúng một mạch",
+        "Nguồn 1 pha: mọi mạch L1",
+        "Mạch có phases bị khóa không bị cân lại"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_circuits.py",
+          "tests/unit/engines/test_phase_balance.py",
+          "tests/unit/engines/test_rcd_groups.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F014",
+      "title": "Phase 2: vị trí tủ",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.4"
+      ],
+      "depends_on": [
+        "F011"
+      ],
+      "description": "panel_suggest_location với envelope dự kiến, phòng cấm, va chạm cửa, độ dày tường.",
+      "acceptance_criteria": [
+        "Không trả ứng viên trong phòng cấm",
+        "Tủ âm tường bị loại khi tường mỏng hơn chiều sâu"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_panel_location.py"
+        ],
+        "integration": [
+          "tests/integration/phase2/test_location_on_fixture.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F015",
+      "title": "Phase 2: validate, draft, sửa",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.3",
+        "§11.4"
+      ],
+      "depends_on": [
+        "F013",
+        "F014"
+      ],
+      "description": "panel_validate, panel_save_draft, panel_get_draft, panel_modify_draft.",
+      "acceptance_criteria": [
+        "Mọi nhóm kiểm tra trong bảng panel_validate có test",
+        "modify tính lại phần bị ảnh hưởng, giữ trường khóa"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_panel_validation.py"
+        ],
+        "integration": [
+          "tests/integration/phase2/test_panel_drafts.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F016",
+      "title": "SLD sơ bộ",
+      "phase": "phase2",
+      "arch_refs": [
+        "§15.2"
+      ],
+      "depends_on": [
+        "F015"
+      ],
+      "description": "sld/renderer.py sinh SVG tất định mỗi tủ + cây tủ; artifact lỗi không mất revision.",
+      "acceptance_criteria": [
+        "Cùng payload → cùng byte SVG",
+        "Nhiều mạch hơn một trang thì chia trang"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/sld/test_renderer.py"
+        ],
+        "integration": [
+          "tests/integration/phase2/test_sld_artifact.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F017",
+      "title": "Phase 2 end-to-end: Agent, duyệt, layer_panels",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.1"
+      ],
+      "depends_on": [
+        "F016",
+        "F005"
+      ],
+      "description": "Prompt panels, context, chạy Agent (LLM giả lập), duyệt, panel_apply.",
+      "acceptance_criteria": [
+        "Không có draft thì không chuyển REVIEW_PANELS",
+        "layer_panels có IfcElectricDistributionBoard đúng tầng"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [
+          "tests/integration/phase2/test_panel_apply.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_phase2_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F018",
+      "title": "Rollback và chạy lại một phần",
+      "phase": "infra",
+      "arch_refs": [
+        "§5"
+      ],
+      "depends_on": [
+        "F017"
+      ],
+      "description": "stage_reopen, fingerprint, ChangeSet, reconcile cho panels (và khung chung cho routing/sizing), khôi phục version cũ.",
+      "acceptance_criteria": [
+        "Reopen devices → panels/routing/sizing STALE",
+        "Thực thể không đổi đầu vào được giữ nguyên",
+        "Khóa mâu thuẫn sinh LOCK_CONFLICT",
+        "Restore version N tạo version mới, không xóa"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_fingerprint.py",
+          "tests/unit/engines/test_reconcile.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_reopen_reconcile.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_rollback_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F019",
+      "title": "Agent đề xuất thay đổi",
+      "phase": "infra",
+      "arch_refs": [
+        "§5.5",
+        "§8.6"
+      ],
+      "depends_on": [
+        "F018"
+      ],
+      "description": "pipeline_propose_change, change_proposals, accept/reject qua API.",
+      "acceptance_criteria": [
+        "Proposal đã quyết định không đổi lại được",
+        "Accept gọi reopen stage đích kèm feedback"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/tools/test_propose_change.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_proposals.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F020",
+      "title": "Đồ thị đi tuyến",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.3"
+      ],
+      "depends_on": [
+        "F017"
+      ],
+      "description": "engines/routing/graph.py dựng đồ thị trực giao từ working model.",
+      "acceptance_criteria": [
+        "Mọi cạnh song song một trục",
+        "Không cạnh xuyên dầm/cột",
+        "Thiếu trần → dự phòng + GEOMETRY_MISSING",
+        "routing_graph_revision tất định"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_routing_graph.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_graph_on_fixture.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F021",
+      "title": "Trục đứng và tuyến feeder",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.4"
+      ],
+      "depends_on": [
+        "F020"
+      ],
+      "description": "routing_list_riser_candidates, routing_route_feeders.",
+      "acceptance_criteria": [
+        "Feeder cùng trục chung một containment",
+        "Không có đường → NO_ROUTE"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_risers.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_route_feeders.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F022",
+      "title": "Tuyến mạch nhánh và đường ống/máng",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.4"
+      ],
+      "depends_on": [
+        "F020"
+      ],
+      "description": "routing_route_circuits: thứ tự stops (NN + 2-opt), ghép đường, chiều dài + dự phòng, gán conduit/tray.",
+      "acceptance_criteria": [
+        "Công tắc đứng trước đèn nó điều khiển",
+        "Đoạn ≥ SO_MACH_TOI_THIEU_DUNG_MANG mạch được gom máng"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_route_circuits.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_route_circuits.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F023",
+      "title": "Stage routing: validate, draft, duyệt",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.4"
+      ],
+      "depends_on": [
+        "F021",
+        "F022",
+        "F018"
+      ],
+      "description": "routing_validate, routing_*_draft, prompt routing, duyệt chỉ DB và tự chạy sizing.",
+      "acceptance_criteria": [
+        "Route không liên tục bị bắt lỗi",
+        "Sửa via_points tính lại đường"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_routing_validation.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_routing_stage.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_routing_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F024",
+      "title": "Sizing: lắp đặt, chọn In và tiết diện",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§13.2"
+      ],
+      "depends_on": [
+        "F023",
+        "F007"
+      ],
+      "description": "sizing_assign_installation, sizing_select_cable_protection.",
+      "acceptance_criteria": [
+        "Đoạn có k_total nhỏ nhất là governing",
+        "Ib ≤ In ≤ Iz trên dữ liệu mẫu",
+        "Thiếu bảng Iz → PLAYBOOK_MISSING_DATA"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_installation.py",
+          "tests/unit/engines/test_cable_selection.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F025",
+      "title": "Sizing: sụt áp, ngắn mạch, vòng lặp",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§13.3",
+        "§13.4"
+      ],
+      "depends_on": [
+        "F024"
+      ],
+      "description": "sizing_check_voltage_drop, sizing_check_short_circuit, run_sizing.",
+      "acceptance_criteria": [
+        "Sụt áp cộng dồn từ nguồn",
+        "Vượt tiết diện tối đa → VOLTAGE_DROP_UNRESOLVABLE",
+        "TT kiểm tra RA·IΔn ≤ 50 V",
+        "Trường khóa không bị tự tăng"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_voltage_drop.py",
+          "tests/unit/engines/test_short_circuit.py",
+          "tests/unit/engines/test_sizing_runner.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F026",
+      "title": "Sizing: RCD, tủ, ống/máng",
+      "phase": "phase3",
+      "arch_refs": [
+        "§13.5",
+        "§13.6"
+      ],
+      "depends_on": [
+        "F025"
+      ],
+      "description": "sizing_select_rcd_and_cabinets, sizing_size_containment.",
+      "acceptance_criteria": [
+        "Tủ có dự phòng module",
+        "Không có tủ đủ → CABINET_NOT_FOUND",
+        "Vượt lấp đầy → CONTAINMENT_OVERFILL"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_rcd_cabinet.py",
+          "tests/unit/engines/test_containment_sizing.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F027",
+      "title": "Stage sizing: validate, draft, giải thích, SLD hoàn chỉnh",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§15.2"
+      ],
+      "depends_on": [
+        "F026",
+        "F016"
+      ],
+      "description": "sizing_validate, sizing_explain_entity, sizing_*_draft, sizing_rerun, SLD stage sizing.",
+      "acceptance_criteria": [
+        "SLD hoàn chỉnh có CB, cáp, ΔU%, Ik",
+        "Sửa catalog tay tự khóa trường và kiểm tra lại"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_sizing_validation.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_sizing_stage.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_sizing_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F028",
+      "title": "design_apply: layer_routing và layer_panels cuối",
+      "phase": "phase3",
+      "arch_refs": [
+        "§6.2",
+        "§6.3",
+        "§12.6"
+      ],
+      "depends_on": [
+        "F027",
+        "F011"
+      ],
+      "description": "Ghi IfcCableSegment, IfcCableCarrierSegment, fitting, IfcProtectiveDevice, IfcDistributionCircuit, port.",
+      "acceptance_criteria": [
+        "Chỉ dùng IfcExtrudedAreaSolid/IfcTriangulatedFaceSet",
+        "ifcopenshell.validate không lỗi",
+        "Apply lại idempotent"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_routing_writer.py"
+        ],
+        "integration": [
+          "tests/integration/ifc_engine/test_design_apply.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": "Tiêu chí mở trong Revit là kiểm tra thủ công (tests/acceptance/revit.md)."
+    },
+    {
+      "id": "F029",
+      "title": "Export: IFC gộp, cable_schedule.csv, boq.csv",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§15"
+      ],
+      "depends_on": [
+        "F028"
+      ],
+      "description": "export_build, ExportManifest, CSV UTF-8 BOM.",
+      "acceptance_criteria": [
+        "CSV đúng cột §15.3–15.4",
+        "IFC gộp hợp lệ",
+        "Xuất lại cho cùng nội dung"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/exports/test_cable_schedule.py",
+          "tests/unit/exports/test_boq.py"
+        ],
+        "integration": [
+          "tests/integration/exports/test_export_build.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F030",
+      "title": "API local và sự kiện WebSocket",
+      "phase": "app",
+      "arch_refs": [
+        "§16.1"
+      ],
+      "depends_on": [
+        "F005"
+      ],
+      "description": "Routes projects, questionnaire, stages, proposals, artifacts; WS events + pipeline_events.",
+      "acceptance_criteria": [
+        "Mã lỗi HTTP theo §16.1",
+        "Sự kiện có seq tăng dần, đọc lại được sau reload"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/api/test_error_mapping.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_stage_routes.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F031",
+      "title": "Frontend tối giản",
+      "phase": "app",
+      "arch_refs": [
+        "§16.2"
+      ],
+      "depends_on": [
+        "F030"
+      ],
+      "description": "api/static: danh sách project, tiến trình 6 stage, nhật ký, review (bảng, issue, SLD, sửa, duyệt, proposal, tải file).",
+      "acceptance_criteria": [
+        "Nút Duyệt bị khóa khi validation.valid=false",
+        "Hiển thị stale và lock_conflict"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F032",
+      "title": "Dọn code cũ",
+      "phase": "infra",
+      "arch_refs": [
+        "§17.1",
+        "§17.2"
+      ],
+      "depends_on": [
+        "F029",
+        "F031"
+      ],
+      "description": "Xóa file theo §17.1, hoàn tất đổi tên §17.2, baseline check-architecture rỗng.",
+      "acceptance_criteria": [
+        "scripts/architecture-baseline.txt không còn dòng vi phạm",
+        "ruff format --check đạt toàn repo"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    }
+  ]
+}

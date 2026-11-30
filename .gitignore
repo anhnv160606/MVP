@@ -17,5 +17,10 @@ build/
 
 # Local IFC working files
 *.ifc
+!tests/fixtures/**/*.ifc
 ifc_file/
 data/
+
+# Harness
+.mypy_cache/
+data/logs/

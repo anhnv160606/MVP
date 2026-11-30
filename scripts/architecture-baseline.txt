@@ -1,0 +1,8 @@
+# Vi phạm ranh giới tầng ĐÃ BIẾT của code cũ (trước khi chuyển sang kiến trúc đích).
+# Chỉ được XÓA dòng khi đã sửa. Không thêm dòng mới để né kiểm tra.
+# Định dạng: <file> | <quy tắc> | <module>
+database/panel_store.py | layer:database->tools | tools.panel_contracts
+database/project_store.py | layer:database->ifc_engine | ifc_engine.reader
+memory/project.py | forbidden-lib:sqlite3 | sqlite3
+tools/calc_preliminary_load.py | forbidden-lib:openpyxl | openpyxl
+tools/phase1/questionnaire_get_template.py | forbidden-lib:openpyxl | openpyxl
