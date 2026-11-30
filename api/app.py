@@ -133,6 +133,8 @@ def create_app(
     app.include_router(create_project_router())
     app.include_router(create_agent_router())
     app.include_router(create_review_router())
+    panel_service_factory = panel_service_factory or getattr(backend, "panel_service_factory", None)
+    app.state.panel_service_factory = panel_service_factory
     if panel_service_factory is not None:
         from api.routes.panels import create_panel_router
 

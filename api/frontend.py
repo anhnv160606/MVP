@@ -34,6 +34,8 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
             "backend_available": True,
             "llm_configured": bool(settings.llm_model),
             "provider": settings.llm_provider,
+            "panel_review_available": getattr(request.app.state, "panel_service_factory", None)
+            is not None,
         }
         if check_dependencies:
             result["dependencies"] = check_backend(

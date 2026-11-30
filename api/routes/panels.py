@@ -22,7 +22,18 @@ def create_panel_router(service_factory):
 
     @router.get("")
     def read(project_id: str, plan_id: str | None = None, version: int | None = None):
-        return execute(project_id, "get_schedule_snapshot", plan_id=plan_id, version=version)
+        service = service_factory(project_id)
+        try:
+            result = service.get_schedule_snapshot(plan_id=plan_id, version=version)
+        except PanelConflict as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        if result.get("status") == "no_draft":
+            return result
+        # Keep the large SVG artifact out of the agent-facing summaries while
+        # making the persisted review artifact available to the human UI.
+        row = service.store.get(result["plan_id"], result["version"])
+        result["sld_artifact"] = row.get("sld_artifact") if row else None
+        return result
 
     @router.post("/drafts")
     def save(project_id: str, payload: SaveRequest):

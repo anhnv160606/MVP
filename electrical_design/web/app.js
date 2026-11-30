@@ -40,6 +40,8 @@ const state = {
   dirty: new Set(),
   revision: 0,
   review: null,
+  panelReview: null,
+  panelReviewAvailable: false,
   geometry: null,
   roomId: null,
   sample: false,
@@ -452,12 +454,13 @@ function renderReview() {
     ? JSON.stringify(state.review, null, 2)
     : "Chưa có phương án.";
   renderSld();
+  renderPanelReview();
   renderDrawing();
   renderProject();
 }
 
 function renderSld() {
-  const review = state.review;
+  const review = state.panelReview?.sld_artifact ? state.panelReview : state.review;
   const artifact =
     review?.sld_artifact ||
     review?.sld ||
@@ -538,6 +541,23 @@ function renderSld() {
     $("sld-canvas").textContent = error.message;
     $("sld-details").replaceChildren();
   }
+}
+
+function renderPanelReview() {
+  const section = $("panel-review");
+  if (!section) return;
+  const panel = state.panelReview;
+  section.hidden = !state.project || !state.backend;
+  $("panel-review-status").textContent = !state.panelReviewAvailable
+    ? "Backend chưa cấu hình context và adapters Phase 2."
+    : panel?.status === "no_draft"
+      ? "Chưa có bản nháp tủ điện."
+      : panel
+        ? `Bản ${panel.version} · ${panel.review_status || "đang xem"} · SLD ${panel.sld_status || "chưa có"}`
+        : "Đang chờ tải dữ liệu tủ điện.";
+  $("panel-review-data").textContent = panel?.schedule
+    ? JSON.stringify(panel.schedule, null, 2)
+    : "Chưa có schedule để hiển thị.";
 }
 
 async function selectRoom(roomId) {
@@ -630,6 +650,16 @@ async function refreshReview() {
   );
   state.project = data.state;
   state.review = data.plan;
+  state.panelReview = null;
+  if (state.panelReviewAvailable) {
+    try {
+      state.panelReview = await api(
+        `/projects/${encodeURIComponent(state.project.project_id)}/panels`,
+      );
+    } catch (error) {
+      notify(`Không tải được phương án tủ điện: ${error.message}`, "error");
+    }
+  }
   $("review-confirm").checked = false;
   renderReview();
 }
@@ -752,6 +782,7 @@ async function connect(checkDependencies = false) {
       `/demo/status${checkDependencies ? "?check_dependencies=true" : ""}`,
     );
     state.backend = result.backend_available;
+    state.panelReviewAvailable = !!result.panel_review_available;
     $("connection-status").textContent = state.backend
       ? "Backend đã kết nối"
       : "Chế độ xem giao diện";
