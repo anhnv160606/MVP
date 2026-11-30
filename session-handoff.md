@@ -1,5 +1,75 @@
 # Session handoff
 
+## Sprint 1 implement: F003 → T0 → F001 → F002 → F004 → F005 — 2026-12-01
+
+### Đã hoàn thành (6 feature sprint đều `pass` trong `feature_list.json`)
+- **F003** `contracts/common.py`: contract §8.2–§8.4, `ErrorCode` (mọi mã §8.5 + `INVALID_TRANSITION`), `canonical_hash()`. mypy strict sạch.
+- **T0** (thuộc F000, không đổi status): `tests/support/cloud_guard.py`, `tests/support/cloud_cleanup.py`, `tests/conftest.py` (`--run-cloud`,
+  marker `cloud`, fixture `cloud_project`), `scripts/test-db.sh`, `scripts/cleanup_test_cloud.py`, `init.sh` bước 3 kiểm `.env.test`.
+- **F001** migration `20261201000000_runtime_schema.sql`: 8 bảng runtime, đổi tên bảng questionnaire (uuid + FK), 7 RPC + `questionnaire_save`
+  (+ shim `phase1_save_questionnaire`), trigger bất biến lịch sử, bucket `artifacts`/`playbook-snapshots`. `test-db.sh reset` áp 8 migration từ DB trống.
+- **F002** store Supabase (`database/{project,revision,context,event,artifact,proposal}_store.py`, `errors.py`, `revision_rows.py`); xóa `memory/`,
+  `Settings.state_db`; baseline kiến trúc 5 → 4 dòng. Phase 1 chạy được qua API trên project test (upload → bảng hỏi → agent → duyệt → IFC điện).
+- **F004** `ToolRegistry` trả `ToolResult`, tool `agent`/`system`, `subset()`; `agent/pipeline.py::TOOLSETS`; `config/logging.py` (JSONL, context, redaction).
+- **F005** `agent/pipeline.py` (`StageStatus`, `Phase`, `derive_phase`, `TRANSITIONS`, `check_transition`) + `agent/orchestrator.py` viết mới
+  (run/modify/approve/reopen/reconcile/accept_proposal/export/cancel/recover), adapter `DevicesRunner`/`DevicesApplier`; transition sai → HTTP 409.
+
+### Kiểm chứng (đã chạy theo thứ tự)
+- Mức 1 `uv run pytest tests/unit`: **142 passed**.
+- Mức 2 `uv run pytest tests/integration --run-cloud` (project test, guard đạt): **29 passed** (~4 phút, mạng tới Supabase ap-northeast-1).
+- Mức 3 `uv run pytest tests/e2e`: **chưa có test e2e** (no tests ran) — API stage mới thuộc F030; luồng Phase 1 qua API đã có ở integration.
+- `bash scripts/check.sh` đạt (ruff, format, mypy contracts, feature_list 6 pass, unit). `bash scripts/check-architecture.sh` đạt: 4 vi phạm baseline, 0 mới.
+- `uv run python scripts/cleanup_test_cloud.py --check`: không sót `pytest-*`. `supabase/.temp/project-ref` không đổi; không chạy `supabase link`.
+
+### Đánh giá rubric (tự đánh giá; cần người dùng/Agent độc lập xác nhận)
+| # | F003 | F001 | F002 | F004 | F005 | Bằng chứng |
+|---|---|---|---|---|---|---|
+| R1 | 2 | 2 | 2 | 2 | 2 | unit 142, integration 29; e2e không áp dụng (lý do trong evidence) |
+| R2 | 2 | 2 | 2 | 2 | 2 | bảng AC → test trong `evidence` từng feature |
+| R3 | 2 | 2 | 2 | 2 | 2 | check-architecture đạt, baseline giảm |
+| R4 | 2 | 2 | 2 | 2 | 2 | `contracts/common.py`; lệch/chi tiết đã ghi `docs/architecture.md` §3.4, §4.3, §8.5 |
+| R5 | 2 | 2 | 2 | 2 | 2 | `validate_feature_list.py` hợp lệ |
+| R6 | 2 | 2 | 2 | 2 | 2 | VERSION_CONFLICT, STALE_SOURCE, INVALID_TRANSITION, INVALID_TOOL_CALL, TOOL_FAILED có test |
+| R7 | 2 | 2 | 2 | 2 | 2 | idempotent save/approve/apply/upload; log JSONL có run_id/tool; redaction test |
+| R8 | 2 | 2 | 2 | 2 | 2 | không có giá trị kỹ thuật điện trong code mới |
+| R9 | 2 | — | — | — | — | `canonical_hash` tất định; các feature khác không phải engine/IFC/SLD |
+| R10–R12 | 2 | 2 | 2 | 2 | 2 | check.sh đạt; clean-state đạt |
+
+### Quyết định (kèm lý do)
+- **Dọn dữ liệu test bằng psycopg + DB URL project test** (thêm `psycopg[binary]` nhóm dev): migration cũ/ mới không cấp DELETE cho `service_role`
+  (lịch sử bất biến); không nới quyền để chữa test (AGENTS §9).
+- **Đổi quy tắc kiểm chứng có lý do**: `tests/unit/test_harness_smoke.py::test_registry_rejects_unknown_arguments` trước kỳ vọng `execute()` raise
+  `ValidationError`; AC F004 yêu cầu `execute()` trả `ToolResult` → test sửa để kiểm `INVALID_TOOL_CALL`. `tests/integration/.../test_phase1_flow_fake_llm.py`
+  kỳ vọng 409 (không phải 422) cho transition sai theo §16.1.
+- **Mã mới `INVALID_TRANSITION`** (plan Sprint 1 cho phép "mã transition riêng"); đã thêm vào §8.5.
+- **Cầu nối Phase 1 → `design_revisions`** tới F010: writer cũ vẫn ghi `phien_ban_phuong_an_bo_tri`; mỗi draft ghi thêm revision `devices`
+  (`payload.legacy_plan_id/legacy_version`) để `stage_states.draft_*` là nguồn sự thật. `TOOLSETS[devices]` giữ tên tool cũ (TODO F010).
+- `playbook_revision` Phase 1 chưa ghim → hằng tất định `UNPINNED_PLAYBOOK` (TODO F007).
+- Questionnaire: `POST .../questionnaire/submit` gọi `Orchestrator.sync_questionnaire()` → `stage_states(questionnaire)=approved`, ghim revision;
+  nộp lại khi stage sau đã duyệt → stage đó `stale`.
+- `Orchestrator.recover()` suy trạng thái trước `RUNNING` (không lưu) — quy tắc ghi ở §3.4.
+
+### Việc còn lại / rủi ro
+- **Chưa áp migration lên project chính.** Migration đổi tên `phase1_*` → code nhánh khác còn dùng tên cũ sẽ vỡ; người dùng quyết định thời điểm.
+  Code nhánh này (QuestionnaireStore) cần migration mới khi chạy với project chính.
+- `Orchestrator.recover()` chưa được gọi tự động khi khởi động API (cần hook startup; nên làm ở F030).
+- `accept_proposal` chưa gắn `suggested_actions` làm feedback (F019); `reconcile` chưa có logic đối soát (F018); `export` chỉ chuyển trạng thái (F029).
+- Test cloud chậm (~4 phút) do độ trễ mạng; warning DeprecationWarning từ thư viện supabase (4 cảnh báo) chưa xử lý.
+- Ổ C: còn ~5 GB (đã hết ENOSPC); `test-db.sh` vẫn đặt cache npm/TEMP trong repo.
+
+### File đã sửa
+- Mới: `contracts/{__init__,common}.py`, `agent/pipeline.py`, `config/logging.py`, `database/{errors,revision_rows,revision_store,context_store,event_store,artifact_store,proposal_store}.py`,
+  `supabase/migrations/20261201000000_runtime_schema.sql`, `scripts/test-db.sh`, `scripts/cleanup_test_cloud.py`, `tests/support/*`, `tests/fakes/*`,
+  `tests/unit/{contracts,database,tools,agent,config}/*`, `tests/unit/test_cloud_guard.py`, `tests/integration/{test_cloud_smoke.py,database/*,agent/*}`.
+- Sửa: `agent/{agent,orchestrator,runtime}.py`, `api/{app,frontend,websocket}.py`, `api/routes/{agent,project,questionnaire,review}.py`,
+  `config/settings.py`, `database/{project_store,readiness}.py`, `tools/registry.py`, `tools/phase1/questionnaire_submit.py`,
+  `electrical_design/{cli,export_tools}.py`, `init.sh`, `pyproject.toml`, `uv.lock`, `scripts/architecture-baseline.txt`, `tests/conftest.py`,
+  `tests/unit/test_harness_smoke.py`, `docs/architecture.md`, `docs/RELIABILITY.md`, `feature_list.json`, `session-handoff.md`.
+- Xóa: `memory/project.py`, `memory/session.py`.
+
+### Benchmark
+- Integration cloud: 29 test ~257 s; `test-db.sh reset` (8 migration, có seed playbook) ~1 phút; unit 142 test ~5 s.
+
 ## Planning Sprint 1 + chuyển test sang Supabase cloud — 2026-12-01
 - Đã làm (planning agent, không viết code tính năng): lập `sprint-1-plan.md` cho F003 → T0 → F001 → F002 → F004 → F005,
   mỗi feature có file cần sửa, thiết kế, bảng tiêu chí → tên test.

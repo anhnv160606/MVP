@@ -7,7 +7,6 @@ from tempfile import TemporaryDirectory
 
 from agent.runtime import PlacementBackend
 from config.settings import Settings
-from memory.project import ProjectMemory
 
 
 def main(argv=None):
@@ -17,10 +16,8 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, default=Path("docs/tool-schemas.json"))
     args = parser.parse_args(argv)
     with TemporaryDirectory(prefix="tool-schemas-") as directory:
-        settings = Settings(
-            _env_file=None, state_db=str(Path(directory) / "state.db"), enable_ifcmcp=args.ifcmcp
-        )
-        backend = PlacementBackend(settings, None, None, ProjectMemory(settings.state_db))
+        settings = Settings(_env_file=None, workspace_dir=directory, enable_ifcmcp=args.ifcmcp)
+        backend = PlacementBackend(settings, None, None)
         registry = backend.registry(
             {
                 "project_id": "schema-export",

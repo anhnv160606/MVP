@@ -93,6 +93,7 @@ Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 2. Khởi động lại backend giữa lúc `RUNNING`: stage trở về trạng thái hợp lệ (`IN_REVIEW` nếu có draft, ngược lại trạng thái trước đó) với `last_error = "INTERRUPTED"`.
 3. Khởi động lại giữa lúc `APPLYING`: orchestrator phát hiện và cho phép chạy lại `approve` (idempotent).
 4. Test không để lại dữ liệu: dùng fake store hoặc Supabase project test riêng (`AGENTS.md` §4.1) và dọn bằng fixture; thư mục tạm dùng `tmp_path`.
+   Vì `service_role` không có quyền `DELETE` trên bảng lịch sử, fixture dọn dữ liệu bằng kết nối Postgres của **project test** (`SUPABASE_TEST_DB_URL`, qua guard) trong `tests/support/cloud_cleanup.py`; không nới quyền để chữa test.
 5. Không có process nền sau khi phiên kết thúc.
 
 ## 7. Kiểm thử độ tin cậy (bắt buộc cho feature có ghi dữ liệu)

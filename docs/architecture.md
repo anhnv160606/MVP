@@ -413,6 +413,9 @@ Quy tắc chung:
 - **Một lock bất đồng bộ cho mỗi project** (`asyncio.Lock`) trong process. Mọi ghi `project_state` dùng **optimistic concurrency** (`state_revision`), sai thì trả `409 VERSION_CONFLICT`.
 - **Ghi trạng thái `APPLYING` trước tác dụng phụ** (ghi IFC/Storage). Các bước apply phải **idempotent**: chạy lại sau khi crash cho cùng kết quả (GlobalId tất định, object path tất định).
 - Huỷ (cancel) giữa chừng: draft đã lưu vẫn giữ; state trở về `IN_REVIEW` nếu có draft, ngược lại về trạng thái trước `RUNNING`.
+- Bảng transition hiện thực dạng dữ liệu trong `agent/pipeline.py::TRANSITIONS` + `check_transition()`; vi phạm → `TransitionError` (mã `INVALID_TRANSITION`, hoặc `VERSION_CONFLICT` khi `plan_id`/`version` không phải draft hiện tại).
+- Khởi động lại giữa `RUNNING` (`Orchestrator.recover()`): trạng thái trước không được lưu nên suy ra: có draft mới hơn bản duyệt → `IN_REVIEW`; có `stale_reason` → `STALE`; có approved → `APPROVED`; còn lại → `NOT_STARTED`; `last_error = {code: INTERRUPTED}`.
+- Lượt chạy không lưu draft: stage về trạng thái cũ, `last_error = {code: NO_DRAFT_SAVED}`.
 
 ---
 
@@ -537,7 +540,19 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 | `stage_mark_applied(p_project_id, p_stage, p_plan_id, p_version, p_files)` | Ghi `applied_at`, gắn artifact/layer, status `approved`. |
 | `stage_reopen(p_project_id, p_stage, p_from_version, p_reason)` | Tạo draft copy từ version chọn, đánh dấu downstream `stale`. |
 | `context_register(p_project_id, p_stage, p_context)` | Ghim context mới, bỏ `is_current` của context cũ. |
-| `artifact_set(p_project_id, ...)` | Cập nhật trạng thái artifact. |
+| `artifact_set(p_project_id, p_artifact)` | Tạo (không có `id`) hoặc cập nhật trạng thái artifact. |
+| `questionnaire_save(p_project_id uuid, p_expected_revision, p_submission, p_context)` | Lưu questionnaire revision (thay `phase1_save_questionnaire`; hàm cũ còn là shim gọi sang, xóa ở F010). |
+
+Chi tiết hiện thực (migration `20261201000000_runtime_schema.sql`, F001):
+
+- Mọi RPC `security definer`, `set search_path = ''`, khóa `pg_advisory_xact_lock` theo project; chỉ `service_role` được `execute`. Kết quả: `{status, row, ...}` hoặc `{conflict: {code, reason, ...}}` với mã §8.5.
+- `project_state_save` với `p_expected_revision = 0` và chưa có dòng → **tạo** `project_state` (revision 1) cùng 6 dòng `stage_states` (`not_started`).
+- `design_save_revision`: `p_expected_version` = version mới nhất mà caller biết (`null`/0 khi chưa có). Một plan cho mỗi stage: unique `(project_id, stage, version)`.
+- `design_approve_revision`: gọi lại khi revision đã `approved` và `stage_states.approved_*` khớp → `already_approved` (idempotent sau crash ở `APPLYING`). Lỗi: `VERSION_CONFLICT` (không phải draft mới nhất), `INVALID_TRANSITION` (stage không `in_review`, `validation.valid=false`), `STALE_SOURCE` (hash validation lệch, `model_revision`/`questionnaire_revision`/upstream không khớp).
+- Quyền `service_role`: chỉ `select` trên bảng ghi qua RPC; `update(status, stale_reason)` trên `stage_states` (đổi trạng thái có điều kiện `status in (...)`); `insert` trên `pipeline_events`, `agent_turns`; `insert/update` trên `change_proposals`. **Không** có `DELETE`.
+- Trigger `design_revisions_guard`: nội dung revision bất biến; `approved`/`rejected`/`superseded` không đổi `review_status`. Trigger `change_proposals_guard`: proposal đã quyết định không đổi trạng thái.
+- `artifacts`: unique `(project_id, stage, plan_id, version, kind, file_id)` khi có `file_id` (để `stage_mark_applied` idempotent).
+- `project_files`: thêm cột `content_type`; `ifc_schema` cho phép null; `file_kind` giữ thêm `'electrical'` cho IFC Phase 1 cũ (TODO F011).
 
 ### 4.4 Storage
 
@@ -1028,6 +1043,7 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `INVALID_TOOL_CALL` | error | Tham số sai schema |
 | `TOOL_FAILED` | error | Lỗi backend không mong đợi |
 | `VERSION_CONFLICT` | error | Version mong đợi không khớp |
+| `INVALID_TRANSITION` | error | Hành động không hợp lệ ở trạng thái stage hiện tại (bảng §3.4); API trả `409` |
 | `STALE_SOURCE` | error | Nguồn ghim (model/questionnaire/playbook/upstream) đã thay đổi |
 | `LOCK_CONFLICT` | error | Sửa trường bị khóa hoặc khóa mâu thuẫn upstream |
 | `IFC_SCHEMA_UNSUPPORTED` | error | File không phải IFC4 |

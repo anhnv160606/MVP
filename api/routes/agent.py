@@ -3,6 +3,8 @@
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from contracts.common import Stage
+
 
 class AgentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -15,8 +17,8 @@ def create_agent_router():
 
     @router.post("/run")
     async def run(project_id: str, payload: AgentRequest, request: Request):
-        return await request.app.state.orchestrator.run(
-            project_id, payload.message, feedback=payload.feedback
+        return await request.app.state.orchestrator.run_stage(
+            project_id, Stage.DEVICES, payload.message, feedback=payload.feedback
         )
 
     return router

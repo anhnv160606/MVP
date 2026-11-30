@@ -42,27 +42,17 @@ class Agent:
                 raise ValueError("LLM returned duplicate tool-call IDs")
             for call in response.tool_calls:
                 await emit(on_event, {"type": "tool_start", "name": call.name})
+                # ToolRegistry.execute() luôn trả ToolResult (INVALID_TOOL_CALL/TOOL_FAILED).
+                operation = asyncio.create_task(
+                    asyncio.to_thread(self.registry.execute, call.name, call.arguments)
+                )
                 try:
-                    operation = asyncio.create_task(
-                        asyncio.to_thread(self.registry.execute, call.name, call.arguments)
-                    )
-                    try:
-                        result = await asyncio.shield(operation)
-                    except asyncio.CancelledError:
-                        # A DB write already running in a worker cannot be cancelled.
-                        # Wait for its draft pointer before handing control back.
-                        await asyncio.gather(operation, return_exceptions=True)
-                        raise
-                except (ValueError, TypeError, KeyError) as error:
-                    result = {"error": {"code": "INVALID_TOOL_CALL", "message": str(error)}}
-                except Exception:
-                    log.exception("Tool failed: %s", call.name)
-                    result = {
-                        "error": {
-                            "code": "TOOL_FAILED",
-                            "message": "Backend operation failed; inspect server logs.",
-                        }
-                    }
+                    result = await asyncio.shield(operation)
+                except asyncio.CancelledError:
+                    # A DB write already running in a worker cannot be cancelled.
+                    # Wait for its draft pointer before handing control back.
+                    await asyncio.gather(operation, return_exceptions=True)
+                    raise
                 results.append((call.id, result))
                 await emit(on_event, {"type": "tool_result", "name": call.name, "result": result})
             self.llm.add_tool_results(results)

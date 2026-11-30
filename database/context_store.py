@@ -1,0 +1,56 @@
+"""``design_contexts``: ngữ cảnh thiết kế đã ghim theo stage (§4.2, RPC ``context_register``)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from pydantic import JsonValue
+
+from contracts.common import SourceRefs, Stage
+from database.errors import raise_for_conflict
+
+
+class ContextStore:
+    def __init__(self, client: Any):
+        self.client = client
+
+    def register(
+        self,
+        project_id: str,
+        stage: Stage,
+        context_id: str,
+        snapshot: Mapping[str, JsonValue],
+        source_refs: SourceRefs,
+    ) -> dict[str, Any]:
+        """Ghim context mới làm ``is_current`` (idempotent theo ``context_id`` + nội dung)."""
+        return raise_for_conflict(
+            self.client.rpc(
+                "context_register",
+                {
+                    "p_project_id": project_id,
+                    "p_stage": str(stage),
+                    "p_context": {
+                        "context_id": context_id,
+                        "snapshot": dict(snapshot),
+                        "source_refs": source_refs.model_dump(mode="json"),
+                    },
+                },
+            )
+            .execute()
+            .data,
+            "Ghim context",
+        )
+
+    def current(self, project_id: str, stage: Stage) -> dict[str, Any] | None:
+        rows = (
+            self.client.table("design_contexts")
+            .select("*")
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .eq("is_current", True)
+            .limit(1)
+            .execute()
+            .data
+        )
+        return rows[0] if rows else None

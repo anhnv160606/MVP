@@ -27,7 +27,6 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
-    state_db: str = "data/runtime.sqlite3"
     workspace_dir: str = "data/projects"
     playbook_path: str | None = None
     max_agent_rounds: int = Field(default=24, ge=1, le=100)

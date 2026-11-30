@@ -66,7 +66,7 @@ class QuestionnaireStore:
 
     def read(self, project_id: str, revision: int | None = None) -> dict | None:
         query = (
-            self.client.table("phase1_questionnaire_revisions")
+            self.client.table("questionnaire_revisions")
             .select("snapshot")
             .eq("project_id", project_id)
         )
@@ -86,7 +86,7 @@ class QuestionnaireStore:
         previous_ids = latest["context"]["requirement_ids"] if latest else {}
         result = (
             self.client.rpc(
-                "phase1_save_questionnaire",
+                "questionnaire_save",
                 {
                     "p_project_id": project_id,
                     "p_expected_revision": expected_revision,
@@ -109,7 +109,7 @@ class PlaybookStore:
     def catalog(self, project_id: str, base: ChecklistCatalog) -> ChecklistCatalog:
         items = dict(base.items)
         query = (
-            self.client.table("phase1_custom_devices").select("item").eq("project_id", project_id)
+            self.client.table("project_custom_devices").select("item").eq("project_id", project_id)
         )
         offset = 0
         page_size = 100
@@ -128,7 +128,7 @@ class PlaybookStore:
 
     def _find_custom_device(self, project_id: str, request_id: str) -> dict | None:
         rows = (
-            self.client.table("phase1_custom_devices")
+            self.client.table("project_custom_devices")
             .select("payload,item")
             .eq("project_id", project_id)
             .eq("request_id", request_id)
@@ -232,7 +232,7 @@ class PlaybookStore:
             item["source"]["group_revision"] = group_revision
             item["source"]["range_origin"] = "playbook_load_group"
         rows = (
-            self.client.table("phase1_custom_devices")
+            self.client.table("project_custom_devices")
             .upsert(
                 {
                     "project_id": project_id,

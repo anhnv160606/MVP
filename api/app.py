@@ -10,7 +10,7 @@ from postgrest.exceptions import APIError
 from storage3.exceptions import StorageException
 
 from agent.orchestrator import Orchestrator
-from agent.runtime import PlacementBackend
+from agent.runtime import DevicesApplier, DevicesRunner, PlacementBackend
 from api.frontend import attach_frontend
 from api.routes.agent import create_agent_router
 from api.routes.project import create_project_router
@@ -18,9 +18,14 @@ from api.routes.questionnaire import create_questionnaire_router
 from api.routes.review import create_review_router
 from api.websocket import create_websocket_router
 from config.settings import Settings
+from contracts.common import Stage
+from database.errors import StoreConflict
+from database.event_store import EventStore
+from database.project_store import ProjectStore
+from database.proposal_store import ProposalStore
+from database.revision_store import RevisionStore
 from database.supabase_client import get_supabase_client
 from ifc_engine.reader import read_spaces
-from memory.project import ProjectMemory, StateConflict
 from tools.ifc_write import PlacementConflict, PlacementDatabaseError
 from tools.phase1.questionnaire_submit import QuestionnaireStore
 
@@ -28,22 +33,38 @@ log = logging.getLogger(__name__)
 
 
 def create_app(
-    settings: Settings | None = None, *, backend=None, memory=None, panel_service_factory=None
+    settings: Settings | None = None, *, backend=None, panel_service_factory=None
 ) -> FastAPI:
     settings = settings or Settings()
     if settings.app_env == "prod" and settings.api_token is None:
         raise ValueError("API_TOKEN is required in production")
-    memory = memory or ProjectMemory(settings.state_db)
     if backend is None:
         if not settings.supabase_server_key_configured:
             raise ValueError(
                 "SUPABASE_KEY must be a backend sb_secret_ key or legacy service_role key; publishable/anon keys cannot run this backend."
             )
         client = get_supabase_client(settings)
-        backend = PlacementBackend(settings, client, QuestionnaireStore(client), memory)
-    app = FastAPI(title="Electrical device placement backend", version="0.2.0")
-    app.state.settings, app.state.memory, app.state.backend = settings, memory, backend
-    app.state.orchestrator = Orchestrator(memory, backend)
+        backend = PlacementBackend(
+            settings,
+            client,
+            QuestionnaireStore(client),
+            projects=ProjectStore(client),
+            revisions=RevisionStore(client),
+            events=EventStore(client),
+        )
+    app = FastAPI(title="Electrical device placement backend", version="0.3.0")
+    app.state.settings, app.state.backend = settings, backend
+    app.state.projects = backend.projects
+    devices_applier = DevicesApplier(backend)
+    app.state.orchestrator = Orchestrator(
+        backend.projects,
+        backend.revisions,
+        events=backend.events,
+        proposals=ProposalStore(backend.client),
+        runners={Stage.DEVICES: DevicesRunner(backend)},
+        appliers={Stage.DEVICES: devices_applier},
+        questionnaire_source=devices_applier.questionnaire_revision,
+    )
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -61,9 +82,16 @@ def create_app(
     async def not_found(request, error):
         return JSONResponse({"detail": "Project or resource not found"}, status_code=404)
 
+    @app.exception_handler(StoreConflict)
+    async def store_conflict(request, error):
+        return JSONResponse(
+            {"error": {"code": error.code, "message": str(error), "details": error.details}},
+            status_code=409,
+        )
+
     @app.exception_handler(ValueError)
     async def invalid(request, error):
-        status = 409 if isinstance(error, (StateConflict, PlacementConflict)) else 422
+        status = 409 if isinstance(error, PlacementConflict) else 422
         return JSONResponse({"detail": str(error)}, status_code=status)
 
     @app.exception_handler(PlacementDatabaseError)
@@ -124,7 +152,7 @@ def create_app(
 
     def resolve_model(project_id):
         try:
-            state = memory.get(project_id)
+            state = backend.runtime_state(project_id)
         except KeyError:
             return None
         # Phase 1 stays attached to architecture, not generated electrical snapshots.
@@ -148,6 +176,7 @@ def create_app(
                 backend.questionnaires,
                 resolve_model,
                 Path(settings.playbook_path) if settings.playbook_path else None,
+                on_submitted=app.state.orchestrator.sync_questionnaire,
             )
         )
     attach_frontend(app)

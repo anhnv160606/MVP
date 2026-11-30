@@ -8,6 +8,7 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from api.routes.agent import AgentRequest
+from contracts.common import Stage
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def create_websocket_router():
             await websocket.close(code=1008)
             return
         try:
-            websocket.app.state.memory.get(project_id)
+            websocket.app.state.projects.get_state(project_id)
         except KeyError:
             await websocket.close(code=1008)
             return
@@ -47,8 +48,9 @@ def create_websocket_router():
         async def run(payload):
             try:
                 request = AgentRequest.model_validate(payload)
-                result = await websocket.app.state.orchestrator.run(
+                result = await websocket.app.state.orchestrator.run_stage(
                     project_id,
+                    Stage.DEVICES,
                     request.message,
                     feedback=request.feedback,
                     on_event=websocket.send_json,

@@ -6,8 +6,8 @@ from database.supabase_client import get_supabase_client
 REQUIRED_TABLES = {
     "projects": "id,name,phase",
     "project_files": "id,project_id,file_kind,original_name,bucket,object_path,size_bytes,sha256,ifc_schema,status",
-    "phase1_questionnaire_revisions": "project_id,revision,snapshot",
-    "phase1_custom_devices": "project_id,request_id,load_class_id,payload,item",
+    "questionnaire_revisions": "project_id,revision,snapshot",
+    "project_custom_devices": "project_id,request_id,load_class_id,payload,item",
     "phien_ban_phuong_an_bo_tri": "id,project_id,plan_id,version,source_file_id,output_file_id,proposals,validation_result,review_status,reviewed_by,reviewed_at,applied_at,diff_summary,removal_details,created_at",
 }
 

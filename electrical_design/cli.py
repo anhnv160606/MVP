@@ -67,7 +67,9 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
 
         from api.app import create_app
+        from config.logging import configure_logging
 
+        configure_logging(settings)
         uvicorn.run(
             create_app(settings), host=args.host, port=args.port, log_level=settings.log_level
         )

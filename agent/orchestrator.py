@@ -1,121 +1,494 @@
-"""Pipeline state machine. The LLM cannot approve or apply its own proposals."""
+"""State machine toàn pipeline (docs/architecture.md §3). LLM không bao giờ tự duyệt/áp dụng.
+
+- Một ``asyncio.Lock`` mỗi project; mọi chuyển trạng thái kiểm tra ``agent.pipeline.check_transition``.
+- Nguồn sự thật là ``stage_states`` (Supabase); ``project_state.phase`` = ``derive_phase(...)``
+  được ghi lại sau mỗi chuyển trạng thái (optimistic ``state_revision``).
+- Chỉ sang ``IN_REVIEW`` khi ``stage_states.draft_version`` tăng (đọc từ DB, không tin text LLM).
+- Duyệt: RPC ghi ``APPLYING`` trước tác dụng phụ; applier idempotent; gọi lại ``approve`` sau
+  crash cho cùng kết quả.
+
+Runner/applier/editor/exporter là giao diện để Phase 2/3 cắm vào sau.
+"""
+
+from __future__ import annotations
 
 import asyncio
-from enum import StrEnum
+import logging
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Protocol
 
 from agent.agent import emit
-from memory.project import ProjectMemory
+from agent.pipeline import (
+    STAGE_ORDER,
+    Action,
+    StageStatus,
+    TransitionError,
+    check_transition,
+    derive_phase,
+)
+from config.logging import log_context
+from contracts.common import ErrorCode, Stage
+from database.errors import VersionConflict
+from database.event_store import EventStore
+from database.project_store import ProjectStore
+from database.proposal_store import ProposalStore
+from database.revision_store import RevisionStore, StageStateRecord
+
+log = logging.getLogger(__name__)
+
+EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None] | None
 
 
-class Phase(StrEnum):
-    IFC_LOADED = "IFC_LOADED"
-    QUESTIONNAIRE = "QUESTIONNAIRE"
-    PLACING_DEVICES = "PLACING_DEVICES"
-    REVIEW_DEVICES = "REVIEW_DEVICES"
-    APPLYING_DEVICES = "APPLYING_DEVICES"
-    DEVICES_APPROVED = "DEVICES_APPROVED"
+@dataclass
+class RunContext:
+    project_id: str
+    stage: Stage
+    run_id: str
+    message: str = ""
+    feedback: str = ""
+    reconcile: bool = False
+    on_event: EventCallback = None
+
+
+@dataclass
+class RunOutcome:
+    text: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+class StageRunner(Protocol):
+    async def run(self, context: RunContext) -> RunOutcome: ...
+
+
+class StageApplier(Protocol):
+    def apply(
+        self, project_id: str, stage: Stage, revision: dict[str, Any], reviewer: str
+    ) -> Sequence[Mapping[str, Any]]:
+        """Tác dụng phụ sau duyệt (layer IFC, artifact). Phải idempotent; trả file cho
+        ``stage_mark_applied`` dạng ``{kind, file_id, content_hash?}``."""
+        ...
+
+
+class DraftEditor(Protocol):
+    def modify(
+        self,
+        project_id: str,
+        stage: Stage,
+        plan_id: str,
+        version: int,
+        operations: Sequence[Mapping[str, Any]],
+        actor: str,
+    ) -> dict[str, Any]: ...
+
+
+Exporter = Callable[[str], Sequence[Mapping[str, Any]]]
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 class Orchestrator:
-    def __init__(self, memory: ProjectMemory, backend):
-        self.memory, self.backend = memory, backend
+    def __init__(
+        self,
+        projects: ProjectStore,
+        revisions: RevisionStore,
+        *,
+        events: EventStore | None = None,
+        proposals: ProposalStore | None = None,
+        runners: Mapping[Stage, StageRunner] | None = None,
+        appliers: Mapping[Stage, StageApplier] | None = None,
+        editors: Mapping[Stage, DraftEditor] | None = None,
+        exporter: Exporter | None = None,
+        questionnaire_source: Callable[[str], int | None] | None = None,
+    ):
+        self.projects, self.revisions = projects, revisions
+        self.events, self.proposals = events, proposals
+        self.runners = dict(runners or {})
+        self.appliers = dict(appliers or {})
+        self.editors = dict(editors or {})
+        self.exporter = exporter
+        self.questionnaire_source = questionnaire_source
         self.locks: dict[str, asyncio.Lock] = {}
+        self.running: dict[str, asyncio.Task[RunOutcome]] = {}
+        self._cancel_requested: set[str] = set()
 
-    def _lock(self, project_id):
+    # --- trạng thái -------------------------------------------------------------
+
+    def _lock(self, project_id: str) -> asyncio.Lock:
         return self.locks.setdefault(project_id, asyncio.Lock())
 
-    def _save(self, state, **changes):
-        return self.memory.save({**state, **changes}, state["revision"])
+    def _states(self, project_id: str) -> dict[Stage, StageStateRecord]:
+        return self.revisions.stage_states(project_id)
 
-    async def run(self, project_id: str, message: str, *, feedback: str = "", on_event=None):
-        async with self._lock(project_id):
-            state = self.memory.get(project_id)
-            if hasattr(self.backend, "latest_plan"):
-                checkpoint = self.backend.latest_plan(project_id)
-                if checkpoint:
-                    state = {**state, "plan": checkpoint}
-            if state["phase"] not in {
-                Phase.IFC_LOADED,
-                Phase.QUESTIONNAIRE,
-                Phase.PLACING_DEVICES,
-                Phase.REVIEW_DEVICES,
-                Phase.DEVICES_APPROVED,
-            }:
-                raise ValueError("Cannot start placement in the current phase")
-            context = await asyncio.to_thread(
-                self.backend.load_context, {**state, "questionnaire_revision": None}
-            )
-            if context.get("status") != "ok":
-                self._save(state, phase=Phase.QUESTIONNAIRE)
-                raise ValueError("Submit questionnaire before starting device placement")
-            # The questionnaire is pinned to the original architecture, even after electrical edits.
-            if context["model_revision"] != state["architecture_revision"]:
-                raise ValueError("Questionnaire references a different architecture revision")
-            state = self._save(
-                state,
-                phase=Phase.PLACING_DEVICES,
-                questionnaire_revision=context["questionnaire_revision"],
-                last_error=None,
-            )
-            await emit(on_event, {"type": "phase", "phase": state["phase"]})
+    def _sync_phase(self, project_id: str, **patch: Any) -> None:
+        """Ghi ``phase`` suy ra (và patch khác) với optimistic concurrency; thử lại khi xung đột."""
+        for _ in range(3):
+            record = self.projects.get_state(project_id)
+            phase = derive_phase(self._states(project_id))
             try:
-                result = await self.backend.run_agent(
-                    state, context, message, feedback=feedback, on_event=on_event
+                self.projects.save_state(
+                    project_id, record.state_revision, {"phase": phase, **patch}
                 )
-                # Only a persisted draft can advance the pipeline, never an LLM assertion.
-                if result.get("plan"):
-                    state = self._save(state, phase=Phase.REVIEW_DEVICES, plan=result["plan"])
-                else:
-                    state = self._save(state, phase=Phase.PLACING_DEVICES)
-                return {"state": state, "text": result["text"]}
-            except BaseException as error:
-                # Includes cancellation: preserve a persisted plan for the next session.
-                latest_plan = (
-                    self.backend.latest_plan(project_id)
-                    if hasattr(self.backend, "latest_plan")
-                    else getattr(self.backend, "saved_plans", {}).get(project_id)
-                )
-                self._save(
-                    state,
-                    phase=Phase.REVIEW_DEVICES if latest_plan else Phase.PLACING_DEVICES,
-                    plan=latest_plan or state.get("plan"),
-                    last_error=type(error).__name__,
-                )
-                raise
+                return
+            except VersionConflict:
+                continue
+        raise VersionConflict("project_state thay đổi liên tục; thử lại sau")
 
-    async def approve(self, project_id: str, plan_id: str, version: int, reviewer_id: str):
-        async with self._lock(project_id):
-            state = self.memory.get(project_id)
-            if state["phase"] not in {
-                Phase.REVIEW_DEVICES,
-                Phase.APPLYING_DEVICES,
-                Phase.DEVICES_APPROVED,
-            }:
-                raise ValueError("There is no device proposal awaiting review")
-            if (
-                state.get("plan", {}).get("plan_id") != plan_id
-                or state["plan"]["version"] != version
-            ):
-                raise ValueError("Approve the exact current plan/version")
-            latest = await asyncio.to_thread(
-                self.backend.load_context, {**state, "questionnaire_revision": None}
-            )
-            if latest.get("questionnaire_revision") != state["questionnaire_revision"]:
-                raise ValueError(
-                    "Questionnaire changed; regenerate the placement draft before approval"
-                )
-            # Persist before the external side effect. Retrying after a crash is idempotent.
-            state = self._save(state, phase=Phase.APPLYING_DEVICES)
+    def state_view(self, project_id: str) -> dict[str, Any]:
+        project = self.projects.get_project(project_id)
+        record = self.projects.get_state(project_id)
+        stages = self._states(project_id)
+        latest = self.revisions.latest(project_id, Stage.DEVICES)
+        return {
+            "project_id": project_id,
+            "name": project["name"],
+            "phase": record.phase,
+            "state_revision": record.state_revision,
+            "model_revision": record.model_revision,
+            "architecture_file_id": record.architecture_file_id,
+            "questionnaire_revision": record.questionnaire_revision,
+            "last_error": record.last_error,
+            # Bản nháp devices hiện tại (tương thích frontend Phase 1).
+            "plan": None
+            if latest is None
+            else {
+                "plan_id": latest["plan_id"],
+                "version": latest["version"],
+                "review_status": latest["review_status"],
+            },
+            "stages": [
+                {
+                    "stage": str(stage),
+                    "status": stages[stage].status,
+                    "draft_version": stages[stage].draft_version,
+                    "approved_version": stages[stage].approved_version,
+                    "stale_reason": stages[stage].stale_reason,
+                }
+                for stage in STAGE_ORDER
+            ],
+        }
+
+    async def _event(self, context: RunContext, seq: list[int], event: dict[str, Any]) -> None:
+        await emit(context.on_event, event)
+        if self.events is not None:
+            payload = {k: v for k, v in event.items() if k != "type"}
             try:
-                result = await asyncio.to_thread(self.backend.approve_and_apply, state, reviewer_id)
-                if result["status"] not in {"applied", "already_applied"}:
-                    raise ValueError(
-                        "; ".join(result.get("errors", [])) or "IFC application failed"
+                self.events.append(
+                    context.project_id, context.run_id, seq[0], event["type"], _summary(payload)
+                )
+            except Exception:
+                log.warning("pipeline event not persisted", exc_info=True)
+            seq[0] += 1
+
+    # --- questionnaire (stage của kỹ sư) ----------------------------------------
+
+    def sync_questionnaire(self, project_id: str) -> None:
+        """Sau khi nộp bảng hỏi: ``questionnaire`` → ``approved``, ghim revision vào
+        ``project_state``; stage sau đã duyệt chuyển ``stale`` khi revision đổi (§9.1)."""
+        if self.questionnaire_source is None:
+            return
+        revision = self.questionnaire_source(project_id)
+        if revision is None:
+            return
+        record = self.projects.get_state(project_id)
+        states = self._states(project_id)
+        questionnaire = states[Stage.QUESTIONNAIRE]
+        if questionnaire.status != StageStatus.APPROVED:
+            self.revisions.set_stage_status(
+                project_id, Stage.QUESTIONNAIRE, StageStatus.APPROVED, expected=questionnaire.status
+            )
+        elif record.questionnaire_revision not in (None, revision):
+            for stage in STAGE_ORDER[1:]:
+                if states[stage].status == StageStatus.APPROVED:
+                    self.revisions.set_stage_status(
+                        project_id,
+                        stage,
+                        StageStatus.STALE,
+                        expected=StageStatus.APPROVED,
+                        stale_reason={"changed_stage": "questionnaire", "revision": revision},
                     )
-                updates = await asyncio.to_thread(
-                    self.backend.refresh_model, state, result["model_version"]
+        self._sync_phase(project_id, questionnaire_revision=revision)
+
+    # --- run / reconcile / cancel ----------------------------------------------
+
+    async def run_stage(
+        self,
+        project_id: str,
+        stage: Stage,
+        message: str = "",
+        *,
+        feedback: str = "",
+        on_event: EventCallback = None,
+        reconcile: bool = False,
+    ) -> dict[str, Any]:
+        run_id = str(uuid.uuid4())
+        context = RunContext(project_id, stage, run_id, message, feedback, reconcile, on_event)
+        with log_context(project_id=project_id, run_id=run_id, stage=str(stage)):
+            async with self._lock(project_id):
+                states = self._states(project_id)
+                action = Action.RECONCILE if reconcile else Action.RUN_STAGE
+                check_transition(action, stage, states)
+                runner = self.runners.get(stage)
+                if runner is None:
+                    raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+                previous = states[stage]
+                self.revisions.set_stage_status(
+                    project_id, stage, StageStatus.RUNNING, expected=previous.status
                 )
-                return self._save(state, phase=Phase.DEVICES_APPROVED, last_error=None, **updates)
+                self._sync_phase(project_id, last_error=None)
+                seq = [0]
+                await self._event(context, seq, {"type": "stage_status", "status": "running"})
+                started = time.perf_counter()
+                task = asyncio.create_task(runner.run(context))
+                self.running[project_id] = task
+                try:
+                    outcome = await task
+                except BaseException as error:
+                    cancelled = project_id in self._cancel_requested
+                    self._finish_run(project_id, stage, previous, error)
+                    await self._event(context, seq, {"type": "error", "code": _error_code(error)})
+                    if cancelled and isinstance(error, asyncio.CancelledError):
+                        return {
+                            "state": self.state_view(project_id),
+                            "text": "",
+                            "run_id": run_id,
+                            "cancelled": True,
+                        }
+                    raise
+                finally:
+                    self.running.pop(project_id, None)
+                    self._cancel_requested.discard(project_id)
+                status = self._finish_run(project_id, stage, previous, None)
+                log.info(
+                    "stage run finished",
+                    extra={"duration_ms": round((time.perf_counter() - started) * 1000)},
+                )
+                await self._event(context, seq, {"type": "done", "status": str(status)})
+                view = self.state_view(project_id)
+        return {"state": view, "text": outcome.text, "run_id": run_id}
+
+    def _finish_run(
+        self,
+        project_id: str,
+        stage: Stage,
+        previous: StageStateRecord,
+        error: BaseException | None,
+    ) -> StageStatus:
+        current = self.revisions.stage_state(project_id, stage)
+        saved = (current.draft_version or 0) > (previous.draft_version or 0)
+        status = StageStatus.IN_REVIEW if saved else StageStatus(previous.status)
+        self.revisions.set_stage_status(project_id, stage, status, expected=StageStatus.RUNNING)
+        last_error: dict[str, Any] | None = None
+        if error is not None:
+            last_error = {"code": _error_code(error), "stage": str(stage)}
+            if not isinstance(error, asyncio.CancelledError):
+                log.error(
+                    "stage run failed", exc_info=error, extra={"error_code": last_error["code"]}
+                )
+        elif not saved:
+            last_error = {"code": "NO_DRAFT_SAVED", "stage": str(stage)}
+        self._sync_phase(project_id, last_error=last_error)
+        return status
+
+    async def cancel(self, project_id: str, stage: Stage) -> dict[str, Any]:
+        """Huỷ lượt chạy: draft đã lưu vẫn giữ; stage về ``IN_REVIEW`` nếu có draft mới."""
+        check_transition(Action.CANCEL, stage, self._states(project_id))
+        task = self.running.get(project_id)
+        if task is not None and not task.done():
+            self._cancel_requested.add(project_id)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return self.state_view(project_id)
+
+    def recover(self, project_id: str) -> list[Stage]:
+        """Sau khi khởi động lại: stage kẹt ``RUNNING`` về trạng thái hợp lệ với
+        ``last_error = INTERRUPTED`` (RELIABILITY §6.2). ``APPLYING`` giữ nguyên để gọi lại
+        ``approve`` (idempotent, §6.3)."""
+        if project_id in self.running:
+            return []
+        recovered: list[Stage] = []
+        for stage, state in self._states(project_id).items():
+            if state.status != StageStatus.RUNNING:
+                continue
+            if state.has_pending_draft:
+                status = StageStatus.IN_REVIEW
+            elif state.stale_reason is not None:
+                status = StageStatus.STALE
+            elif state.approved_version is not None:
+                status = StageStatus.APPROVED
+            else:
+                status = StageStatus.NOT_STARTED
+            self.revisions.set_stage_status(project_id, stage, status, expected=StageStatus.RUNNING)
+            recovered.append(stage)
+        if recovered:
+            self._sync_phase(
+                project_id, last_error={"code": "INTERRUPTED", "stage": str(recovered[0])}
+            )
+        return recovered
+
+    # --- draft / approve / reopen ---------------------------------------------
+
+    async def modify_draft(
+        self,
+        project_id: str,
+        stage: Stage,
+        plan_id: str,
+        version: int,
+        operations: Sequence[Mapping[str, Any]],
+        *,
+        actor: str = "engineer",
+    ) -> dict[str, Any]:
+        async with self._lock(project_id):
+            check_transition(
+                Action.MODIFY_DRAFT,
+                stage,
+                self._states(project_id),
+                plan_id=plan_id,
+                version=version,
+            )
+            editor = self.editors.get(stage)
+            if editor is None:
+                raise TransitionError(f"Chưa có editor cho stage {stage}", reason="no_editor")
+            result = await asyncio.to_thread(
+                editor.modify, project_id, stage, plan_id, version, operations, actor
+            )
+            self._sync_phase(project_id)
+            return result
+
+    async def approve(
+        self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str
+    ) -> dict[str, Any]:
+        run_id = str(uuid.uuid4())
+        with log_context(project_id=project_id, run_id=run_id, stage=str(stage)):
+            async with self._lock(project_id):
+                check_transition(
+                    Action.APPROVE,
+                    stage,
+                    self._states(project_id),
+                    plan_id=plan_id,
+                    version=version,
+                )
+                # RPC kiểm tra draft mới nhất + validation + hash + SourceRefs, ghi APPLYING.
+                approved = self.revisions.approve(project_id, stage, plan_id, version, reviewer)
+                self._sync_phase(project_id)
+                applier = self.appliers.get(stage)
+                started = time.perf_counter()
+                try:
+                    files = (
+                        await asyncio.to_thread(
+                            applier.apply, project_id, stage, approved["row"], reviewer
+                        )
+                        if applier is not None
+                        else []
+                    )
+                    self.revisions.mark_applied(project_id, stage, plan_id, version, files)
+                except Exception as error:
+                    log.error(
+                        "apply failed",
+                        exc_info=True,
+                        extra={"error_code": ErrorCode.IFC_WRITE_FAILED.value},
+                    )
+                    self._sync_phase(
+                        project_id, last_error={"code": _error_code(error), "stage": str(stage)}
+                    )
+                    raise
+                log.info(
+                    "stage approved",
+                    extra={"duration_ms": round((time.perf_counter() - started) * 1000)},
+                )
+                self._sync_phase(project_id, last_error=None)
+                view = self.state_view(project_id)
+        if stage == Stage.ROUTING:
+            # §3.4: duyệt routing tự kích hoạt sizing (engine tự chạy).
+            result = await self.run_stage(
+                project_id, Stage.SIZING, "auto: sizing sau khi duyệt routing"
+            )
+            view = result["state"]
+        return view
+
+    async def reopen(
+        self, project_id: str, stage: Stage, from_version: int | None = None, reason: str = ""
+    ) -> dict[str, Any]:
+        async with self._lock(project_id):
+            return self._reopen_locked(project_id, stage, from_version, reason)
+
+    def _reopen_locked(
+        self, project_id: str, stage: Stage, from_version: int | None, reason: str
+    ) -> dict[str, Any]:
+        check_transition(Action.REOPEN, stage, self._states(project_id))
+        self.revisions.reopen(project_id, stage, from_version, reason)
+        self._sync_phase(project_id, last_error=None)
+        return self.state_view(project_id)
+
+    async def reconcile(self, project_id: str, stage: Stage, **kwargs: Any) -> dict[str, Any]:
+        """Chỉ kiểm tra transition + gọi runner ở chế độ đối soát. TODO(F018): logic đối soát."""
+        return await self.run_stage(project_id, stage, reconcile=True, **kwargs)
+
+    async def accept_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:
+        """Kiểm transition + reopen stage đích. TODO(F019): gắn suggested_actions làm feedback."""
+        if self.proposals is None:
+            raise TransitionError("Chưa cấu hình ProposalStore", reason="no_proposal_store")
+        async with self._lock(project_id):
+            proposal = self.proposals.get(project_id, proposal_id)
+            target = Stage(proposal["target_stage"])
+            check_transition(
+                Action.ACCEPT_PROPOSAL,
+                target,
+                self._states(project_id),
+                proposal_status=proposal["status"],
+            )
+            view = self._reopen_locked(project_id, target, None, f"proposal:{proposal_id}")
+            self.proposals.decide(project_id, proposal_id, "accepted", _now())
+            return view
+
+    async def export(self, project_id: str) -> dict[str, Any]:
+        """``export`` → RUNNING → APPROVED khi ``sizing`` đã duyệt. TODO(F029): nội dung export."""
+        async with self._lock(project_id):
+            states = self._states(project_id)
+            check_transition(Action.EXPORT, Stage.EXPORT, states)
+            if self.exporter is None:
+                raise TransitionError("Chưa cấu hình exporter", reason="no_exporter")
+            self.revisions.set_stage_status(
+                project_id, Stage.EXPORT, StageStatus.RUNNING, expected=states[Stage.EXPORT].status
+            )
+            self._sync_phase(project_id, last_error=None)
+            try:
+                await asyncio.to_thread(self.exporter, project_id)
             except Exception as error:
-                self._save(state, phase=Phase.APPLYING_DEVICES, last_error=type(error).__name__)
+                self.revisions.set_stage_status(
+                    project_id, Stage.EXPORT, StageStatus.FAILED, expected=StageStatus.RUNNING
+                )
+                self._sync_phase(
+                    project_id, last_error={"code": _error_code(error), "stage": "export"}
+                )
                 raise
+            self.revisions.set_stage_status(
+                project_id, Stage.EXPORT, StageStatus.APPROVED, expected=StageStatus.RUNNING
+            )
+            self._sync_phase(project_id)
+            return self.state_view(project_id)
+
+
+def _error_code(error: BaseException) -> str:
+    if isinstance(error, asyncio.CancelledError):
+        return "INTERRUPTED"
+    code = getattr(error, "code", None)
+    if isinstance(code, str) and code:
+        return code
+    return ErrorCode.TOOL_FAILED.value if isinstance(error, Exception) else type(error).__name__
+
+
+def _summary(payload: dict[str, Any]) -> dict[str, Any]:
+    """Không lưu toàn bộ dữ liệu tool vào pipeline_events (§16.1): chỉ tóm tắt."""
+    result = payload.get("result")
+    if isinstance(result, dict):
+        payload = {
+            **payload,
+            "result": {"status": result.get("status"), "issues": len(result.get("issues", []))},
+        }
+    return payload

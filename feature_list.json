@@ -2,7 +2,7 @@
   "$schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py",
   "project": "MVP thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/architecture.md",
-  "updated_at": "2026-11-30",
+  "updated_at": "2026-12-01",
   "features": [
     {
       "id": "F000",
@@ -28,7 +28,7 @@
       },
       "status": "pass",
       "evidence": "init.sh (bash init.sh) thoát 0: uv sync, Settings() đọc .env chỉ báo có/thiếu, smoke import config/tools.registry/agent.agent/llm.base, pytest --collect-only tests. scripts/check.sh đạt toàn bộ: ruff check, ruff format --check (89 file), mypy bỏ qua vì chưa có package đích, scripts/validate_feature_list.py main() báo hợp lệ 33 feature, tests/unit/test_harness_smoke.py 3 passed (test_registry_rejects_unknown_arguments dùng ToolRegistry.execute() với trường lạ → ValidationError). scripts/check_architecture.py check_file() + read_baseline(): đạt với baseline 5 dòng trong scripts/architecture-baseline.txt. Edge case: thêm engines/_probe.py import supabase → thoát 1 với 'external:engines->supabase'; main() --write-baseline từ chối ghi vì có vi phạm mới (thoát 1).",
-      "notes": "Code cũ đã được ruff format/fix (AST không đổi, trừ thứ tự import) để check.sh xanh. Integration/e2e không áp dụng cho harness."
+      "notes": "Code cũ đã được ruff format/fix (AST không đổi, trừ thứ tự import) để check.sh xanh. Integration/e2e không áp dụng cho harness. 2026-12-01 (T0, không đổi status): thêm harness test Supabase cloud — tests/support/cloud_guard.py::load_test_cloud_config(), tests/conftest.py (--run-cloud, marker cloud, fixture cloud_project), scripts/test-db.sh (reset|push|dry-run qua --remote=<url> của project test), scripts/cleanup_test_cloud.py (--check), init.sh bước 3 kiểm .env.test; tests/unit/test_cloud_guard.py 11 passed, tests/integration/test_cloud_smoke.py 2 passed. Dọn dữ liệu test dùng psycopg (nhóm dev) vì service_role không có DELETE."
     },
     {
       "id": "F001",
@@ -56,9 +56,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": "2026-12-01: người dùng đổi môi trường test từ Supabase local sang project Supabase cloud riêng cho test (thiếu RAM chạy local)."
+      "status": "pass",
+      "evidence": "Migration mới supabase/migrations/20261201000000_runtime_schema.sql (không sửa migration cũ): bảng project_state, stage_states, design_contexts, design_revisions, artifacts, change_proposals, pipeline_events, agent_turns; mở rộng project_files.file_kind; đổi tên phase1_questionnaire_revisions→questionnaire_revisions, phase1_custom_devices→project_custom_devices (project_id uuid + FK, dòng không phải uuid → raise rõ); RPC project_state_save, design_save_revision, design_approve_revision, stage_mark_applied, stage_reopen, context_register, artifact_set, questionnaire_save (+ shim phase1_save_questionnaire); bucket artifacts, playbook-snapshots private; trigger design_revisions_guard (lịch sử bất biến). Quan sát: bash scripts/test-db.sh reset trên project test cloud áp 8 migration từ DB trống không lỗi ('Reset remote database.'). Unit: tests/unit/database/test_revision_rows.py 9 passed (revision_to_row() trong database/revision_rows.py khớp cột SQL, test_contract_fields_match_table_columns). Integration (--run-cloud): tests/integration/database/test_revision_rpc.py 16 passed — test_save_revision_same_request_same_hash_returns_existing, test_save_revision_same_request_other_hash_conflicts, test_save_revision_wrong_expected_version_conflicts (VERSION_CONFLICT), test_save_revision_supersedes_previous_pending, test_approve_rejects_invalid_validation, test_approve_rejects_hash_mismatch (STALE_SOURCE), test_approve_rejects_non_latest_version, test_approve_rejects_stale_upstream, test_approve_apply_and_retry_is_idempotent (already_approved), test_reopen_creates_copy_and_marks_downstream_stale, test_anon_cannot_read_runtime_tables (anon/authenticated → InsufficientPrivilege, RLS bật mọi bảng), test_service_role_cannot_delete_or_rewrite_history. E2E: không áp dụng (chưa có API stage, F030).",
+      "notes": "2026-12-01: người dùng đổi môi trường test từ Supabase local sang project Supabase cloud riêng cho test (thiếu RAM chạy local). Sửa hẹp ngoài phạm vi (blocker do đổi tên bảng): tools/phase1/questionnaire_submit.py::QuestionnaireStore và database/readiness.py dùng tên bảng/RPC mới. CHƯA áp lên project chính: áp migration này sẽ làm vỡ code nhánh khác còn dùng phase1_*."
     },
     {
       "id": "F002",
@@ -86,9 +86,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "Store mới: ProjectStore.save_state()/create_state()/get_state() (database/project_store.py, RPC project_state_save), RevisionStore.save()/approve()/mark_applied()/reopen()/set_stage_status() (database/revision_store.py, bảng design_revisions/stage_states), ContextStore.register() (database/context_store.py, RPC context_register), EventStore.append()/turns() (database/event_store.py, bảng pipeline_events/agent_turns), ArtifactStore.upload()/set() (database/artifact_store.py, upsert=false + so SHA-256, RPC artifact_set). Đã xóa memory/ và Settings.state_db; agent/runtime.py::PlacementBackend.runtime_state() suy state từ Supabase + cache IFC tải lại theo SHA-256, PlacementBackend.record_draft() ghi draft Phase 1 thành design_revisions(devices). git grep 'import sqlite3' rỗng; scripts/architecture-baseline.txt còn 4 dòng (bỏ memory/project.py), bash scripts/check-architecture.sh đạt. Unit: tests/unit/database/test_stores_fake_client.py 13 passed (fake client tests/fakes/fake_supabase.py) gồm test_save_state_conflict, test_agent_turns_filtered_by_stage_and_limited_to_20, test_artifact_upload_same_sha_is_success, test_artifact_upload_other_sha_conflicts. Integration (--run-cloud): tests/integration/database/test_project_state.py 4 passed (test_save_state_conflict_cloud → VERSION_CONFLICT, test_agent_turns_filtered_by_stage_cloud); tests/integration/agent/test_phase1_flow_fake_llm.py 2 passed: POST /projects với tests/fixtures/Ifc4_SampleHouse.ifc → POST questionnaire/submit → POST /projects/{id}/agent/run (ScriptedLLM gọi draft_save_placements) → stage_states(devices)=in_review → POST /projects/{id}/review/approve → design_revisions.applied_at, artifacts(kind=ifc_layer, ready), project_files(file_kind=electrical, ready), phase DEVICES_APPROVED; edge: approve version 2 không tồn tại → 409 VERSION_CONFLICT. E2E: không áp dụng (API stage mới thuộc F030).",
+      "notes": "Cầu nối tạm tới F010: bảng phien_ban_phuong_an_bo_tri vẫn do writer cũ ghi; mỗi draft được ghi thêm vào design_revisions (payload.legacy_plan_id/legacy_version). playbook_revision của Phase 1 chưa ghim: dùng UNPINNED_PLAYBOOK tất định (TODO F007). test_restart_running_resets_with_interrupted (plan F002) hiện thực ở F005 vì thuộc Orchestrator.recover()."
     },
     {
       "id": "F003",
@@ -115,8 +115,8 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
+      "status": "pass",
+      "evidence": "contracts/common.py định nghĩa đủ §8.2–§8.4 (Contract extra=forbid, Point3, Issue, MissingData, ToolResult[T], SourceRefs, EntityMeta, ValidationReport, RevisionDiff, DesignRevision[P], DraftOperation, ModifyDraftInput, SaveDraftOutput, GetDraftOutput, ArtifactRef) + ErrorCode (mọi mã §8.5 và INVALID_TRANSITION) + canonical_hash()/canonical_json(). Kiểm chứng: uv run mypy contracts (strict, plugin pydantic) 'Success: no issues found in 2 source files' (bash scripts/check.sh bước mypy OK); tests/unit/contracts/test_common.py 36 passed: test_canonical_hash_ignores_key_order, test_canonical_hash_rounds_floats_to_6_decimals (-0.0 → 0.0), test_canonical_hash_detects_difference_at_6th_decimal, test_models_forbid_extra_fields (tham số hóa qua mọi lớp Contract → lỗi extra_forbidden), test_toolresult_generic_roundtrip, test_globalid_pattern, test_sha256_pattern. Edge case: test_canonical_hash_rejects_nan (NaN/±Inf → ValueError), khóa không phải chuỗi/kiểu set → TypeError. canonical_hash() được dùng thật ở database/revision_rows.py::revision_to_row() (payload_hash). Integration/e2e: không áp dụng (module thuần, không I/O).",
       "notes": ""
     },
     {
@@ -143,9 +143,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "tools/registry.py: ToolRegistry.execute() luôn trả ToolResult dạng dict — ValidationError/ValueError/TypeError/KeyError → INVALID_TOOL_CALL, lỗi có code chuẩn (VersionConflict) giữ mã, exception khác → TOOL_FAILED + log ERROR có exc_info, tool, run_id (qua config/logging.py::log_context() + ContextFilter), không đưa stack vào kết quả; ToolRegistry.add(kind='agent'|'system') từ chối tool agent tên đặc quyền (is_forbidden_agent_tool()), ToolRegistry.subset()/schemas(toolset=) chỉ lộ tool agent. agent/pipeline.py: TOOLSETS, RECONCILE_TOOLSETS theo §7.2, assert_toolset_safe() chạy khi import, toolset_for() dùng ở agent/runtime.py::PlacementBackend.run_agent(). config/logging.py: configure_logging() (stderr + data/logs/app.jsonl RotatingFileHandler 10MB×5, gọi trong electrical_design/cli.py serve), RedactSecretsFilter. Unit: tests/unit/tools/test_registry.py 20 passed (test_execute_wraps_exception_as_tool_failed, test_tool_failed_log_has_run_id_and_tool, test_tool_failed_result_has_no_traceback, test_execute_invalid_arguments, test_registry_refuses_privileged_agent_tools); tests/unit/agent/test_toolsets.py 11 passed (test_toolsets_exclude_privileged_tools mọi stage, test_assert_toolset_safe_rejects_approve, test_devices_toolset_keeps_phase1_tools_until_f010); tests/unit/config/test_logging.py 6 passed (test_redact_secrets_filter, test_jsonl_has_context_and_no_secret). Integration: tests/integration/agent/test_orchestrator_fake_llm.py::test_run_without_draft_does_not_enter_review — ScriptedLLM gọi devices_approve (đăng ký kind=system) nhận ToolResult error INVALID_TOOL_CALL. E2E: không áp dụng.",
+      "notes": "Đổi quy tắc kiểm chứng có lý do: tests/unit/test_harness_smoke.py::test_registry_rejects_unknown_arguments trước kỳ vọng execute() raise ValidationError/trả dict thô; theo AC F004 execute() trả ToolResult nên test được sửa để kiểm INVALID_TOOL_CALL (ghi trong session-handoff.md)."
     },
     {
       "id": "F005",
@@ -173,9 +173,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "agent/pipeline.py: StageStatus, Phase, derive_phase(), bảng TRANSITIONS dạng dữ liệu + check_transition() → TransitionError (INVALID_TRANSITION / VERSION_CONFLICT). agent/orchestrator.py viết mới: Orchestrator.run_stage(), modify_draft(), approve(), reopen(), reconcile(), accept_proposal(), export(), cancel(), recover(), sync_questionnaire(); asyncio.Lock mỗi project; project_state.phase = derive_phase() ghi qua ProjectStore.save_state() (optimistic); runner/applier Protocol, adapter Phase 1 DevicesRunner/DevicesApplier (agent/runtime.py). API: TransitionError → 409 {error:{code}} (api/app.py), POST /projects/{id}/agent/run và /review/approve dùng run_stage()/approve(); pipeline_events ghi stage_status/done. Unit: tests/unit/agent/test_pipeline_transitions.py 33 passed — mỗi dòng §3.4 có test dương + âm (run_stage, modify_draft, approve, reopen, reconcile, accept_proposal, export, cancel), test_run_without_draft_does_not_enter_review, test_approve_routing_triggers_sizing_run, test_approve_after_crash_in_applying_is_idempotent (1 revision, 1 artifact sau khi gọi lại), test_cancel_keeps_saved_draft_and_returns_to_review, test_restart_running_resets_with_interrupted, test_derive_phase_examples. Integration (--run-cloud, Agent thật + ScriptedLLM + RPC thật): tests/integration/agent/test_orchestrator_fake_llm.py 5 passed (test_routing_approval_triggers_sizing_and_reopen_marks_stale: routing approved → sizing in_review, reopen panels → routing stale; test_approve_after_crash_in_applying_is_idempotent); test_phase1_flow_fake_llm.py: run trước khi nộp bảng hỏi → 409 INVALID_TRANSITION. E2E: không áp dụng (API stage thuộc F030).",
+      "notes": "accept_proposal() chỉ kiểm transition + reopen (gắn suggested_actions làm feedback: F019); reconcile() chỉ kiểm transition + gọi runner (logic đối soát: F018); export() chỉ chuyển trạng thái qua exporter (F029). recover() suy trạng thái trước RUNNING (không lưu) theo quy tắc ghi trong docs/architecture.md §3.4."
     },
     {
       "id": "F006",

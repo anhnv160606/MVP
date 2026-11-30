@@ -33,13 +33,19 @@ ifcmcp = [
 electrical-design = "electrical_design.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["electrical_design", "config", "database", "agent", "api", "tools", "llm", "memory", "ifc_engine"]
+packages = ["electrical_design", "config", "contracts", "database", "agent", "api", "tools", "llm", "ifc_engine"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "ruff>=0.11,<1", "httpx>=0.28,<1", "mypy>=1.13,<2"]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+    "httpx>=0.28,<1",
+    "mypy>=1.13,<2",
+    "psycopg[binary]>=3.2,<4",
+]
 
 [tool.ruff]
 target-version = "py312"
@@ -54,6 +60,7 @@ pythonpath = ["."]
 markers = [
     "live: requires Supabase credentials or a real LLM; run only with explicit permission",
     "ifc: real ctr.ifc integration",
+    "cloud: chạm Supabase project test riêng; chạy với --run-cloud (AGENTS.md §4.1)",
 ]
 
 [tool.ruff.lint.per-file-ignores]

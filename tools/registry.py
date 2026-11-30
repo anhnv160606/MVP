@@ -1,11 +1,79 @@
-"""One validated JSON-schema contract shared by all LLM providers."""
+"""One validated JSON-schema contract shared by all LLM providers.
+
+``ToolRegistry.execute()`` luôn trả ``ToolResult`` dạng dict (docs/architecture.md §8.1, §8.5):
+tham số sai / ``ValueError``/``TypeError``/``KeyError`` → ``INVALID_TOOL_CALL``; lỗi có ``code``
+chuẩn (ví dụ ``VERSION_CONFLICT`` của store) giữ mã đó; exception khác → ``TOOL_FAILED`` (log
+``ERROR`` kèm ``exc_info``; không đưa stack trace vào kết quả trả LLM).
+"""
 
 import inspect
+import logging
+import time
+from collections.abc import Iterable
 from contextlib import nullcontext
-from dataclasses import dataclass
-from typing import Any, get_type_hints
+from dataclasses import dataclass, replace
+from typing import Any, Literal, get_type_hints
 
-from pydantic import ConfigDict, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
+
+from contracts.common import ErrorCode, Issue, Severity, ToolResult
+
+log = logging.getLogger(__name__)
+
+ToolKind = Literal["agent", "system"]
+TOOL_RESULT_FIELDS = frozenset(ToolResult.model_fields)
+TOOL_RESULT_STATUSES = frozenset({"ok", "partial", "blocked", "error"})
+KNOWN_CODES = frozenset(code.value for code in ErrorCode)
+
+
+def is_forbidden_agent_tool(name: str) -> bool:
+    """Tên khớp ``*_approve``, ``*_apply``, ``export_*``, ``stage_reopen`` (§7.2).
+
+    So khớp theo từ (tách bằng ``_``) để bắt cả biến thể như ``ifc_apply_placements_batch``.
+    """
+    words = name.lower().split("_")
+    return (
+        bool({"approve", "apply"} & set(words))
+        or words[0] == "export"
+        or name.lower() == "stage_reopen"
+    )
+
+
+def error_result(code: str, message: str) -> dict:
+    return ToolResult[Any](
+        status="error",
+        issues=[Issue(code=code, severity=Severity.ERROR, message=message)],
+    ).model_dump(mode="json")
+
+
+def to_tool_result(value: Any) -> dict:
+    """Chuẩn hóa giá trị trả về của tool thành ``ToolResult`` dạng dict.
+
+    Tool mới trả ``ToolResult``; tool cũ (Phase 1, trước F010) trả dict thô → bọc thành
+    ``ToolResult(status="ok", data=...)``.
+    """
+    if isinstance(value, ToolResult):
+        return value.model_dump(mode="json")
+    if (
+        isinstance(value, dict)
+        and value.get("status") in TOOL_RESULT_STATUSES
+        and set(value) <= TOOL_RESULT_FIELDS
+    ):
+        return ToolResult[Any].model_validate(value).model_dump(mode="json")
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="json")
+    return ToolResult[Any](status="ok", data=value).model_dump(mode="json")
+
+
+def _invalid_message(error: Exception) -> str:
+    if isinstance(error, ValidationError):
+        parts = [
+            f"{'.'.join(map(str, item['loc'])) or '<root>'}: {item['msg']}"
+            for item in error.errors()[:10]
+        ]
+        return "Tham số không hợp lệ: " + "; ".join(parts)
+    return str(error)[:1000] or type(error).__name__
+
 
 PARAMETER_DESCRIPTIONS = {
     "space_id": "IfcSpace.GlobalId in the current project snapshot; not a room name or STEP ID.",
@@ -26,12 +94,13 @@ PARAMETER_DESCRIPTIONS = {
 }
 
 
-@dataclass
+@dataclass(frozen=True)
 class RegisteredTool:
     function: Any
     arguments: Any
     bound: dict
     schema: dict
+    kind: ToolKind = "agent"
 
 
 class ToolRegistry:
@@ -41,10 +110,16 @@ class ToolRegistry:
         self.tools: dict[str, RegisteredTool] = {}
         self.context_factory = context_factory or nullcontext
 
-    def add(self, function, *, name=None, description=None, bound=None):
+    def add(self, function, *, name=None, description=None, bound=None, kind: ToolKind = "agent"):
+        """Đăng ký tool. ``kind="agent"``: có trong schema gửi LLM; ``"system"``: chỉ
+        orchestrator/API gọi qua ``execute_system()``. Tool agent không được mang tên đặc quyền."""
         name = name or function.__name__
         if name in self.tools:
             raise ValueError(f"Duplicate tool: {name}")
+        if kind not in ("agent", "system"):
+            raise ValueError(f"Unknown tool kind: {kind}")
+        if kind == "agent" and is_forbidden_agent_tool(name):
+            raise ValueError(f"Privileged tool cannot be exposed to the agent: {name}")
         bound = bound or {}
         hints = get_type_hints(function)
         fields = {}
@@ -114,15 +189,75 @@ class ToolRegistry:
                     "properties": {"type": "object", "additionalProperties": True},
                 },
             }
-        self.tools[name] = RegisteredTool(function, arguments, bound, schema)
+        self.tools[name] = RegisteredTool(function, arguments, bound, schema, kind)
 
-    def schemas(self) -> list[dict]:
-        return [tool.schema for tool in self.tools.values()]
+    def schemas(self, toolset: Iterable[str] | None = None) -> list[dict]:
+        """Schema các tool ``agent`` (lọc theo ``toolset`` nếu có). Tool ``system`` không lộ ra."""
+        allowed = None if toolset is None else set(toolset)
+        return [
+            tool.schema
+            for name, tool in self.tools.items()
+            if tool.kind == "agent" and (allowed is None or name in allowed)
+        ]
 
-    def execute(self, name: str, arguments: dict):
-        if name not in self.tools:
-            raise ValueError(f"Unknown or forbidden tool: {name}")
-        tool = self.tools[name]
-        validated = tool.arguments.model_validate(arguments)
-        with self.context_factory():
-            return tool.function(**tool.bound, **validated.model_dump())
+    def subset(self, names: Iterable[str]) -> "ToolRegistry":
+        """Registry mới chỉ gồm tool ``agent`` có tên trong ``names``.
+
+        Tên trong toolset chưa được đăng ký (tool của feature sau) bị bỏ qua.
+        """
+        allowed = set(names)
+        child = ToolRegistry(self.context_factory)
+        child.tools = {
+            name: replace(tool)
+            for name, tool in self.tools.items()
+            if tool.kind == "agent" and name in allowed
+        }
+        return child
+
+    def execute(self, name: str, arguments: dict) -> dict:
+        """Đường gọi của Agent: chỉ tool ``agent``. Luôn trả ``ToolResult`` dạng dict."""
+        tool = self.tools.get(name)
+        if tool is None or tool.kind != "agent":
+            return error_result(
+                ErrorCode.INVALID_TOOL_CALL, f"Tool không tồn tại hoặc không được phép: {name}"
+            )
+        return self._run(name, tool, arguments)
+
+    def execute_system(self, name: str, arguments: dict) -> dict:
+        """Đường gọi của orchestrator/API: mọi tool đã đăng ký."""
+        tool = self.tools.get(name)
+        if tool is None:
+            return error_result(ErrorCode.INVALID_TOOL_CALL, f"Tool không tồn tại: {name}")
+        return self._run(name, tool, arguments)
+
+    def _run(self, name: str, tool: RegisteredTool, arguments: dict) -> dict:
+        started = time.perf_counter()
+        if not isinstance(arguments, dict):
+            return error_result(ErrorCode.INVALID_TOOL_CALL, "Tham số tool phải là object JSON")
+        try:
+            validated = tool.arguments.model_validate(arguments)
+            with self.context_factory():
+                value = tool.function(**tool.bound, **validated.model_dump())
+            result = to_tool_result(value)
+        except (ValueError, TypeError, KeyError) as error:
+            code = getattr(error, "code", None)
+            code = code if code in KNOWN_CODES else ErrorCode.INVALID_TOOL_CALL
+            log.warning(
+                "tool rejected call",
+                extra={"tool": name, "error_code": str(code), "error_type": type(error).__name__},
+            )
+            return error_result(code, _invalid_message(error))
+        except Exception:
+            log.error(
+                "tool failed",
+                exc_info=True,
+                extra={"tool": name, "error_code": ErrorCode.TOOL_FAILED.value},
+            )
+            return error_result(
+                ErrorCode.TOOL_FAILED, "Lỗi backend khi chạy tool; xem log máy chủ."
+            )
+        log.debug(
+            "tool ok",
+            extra={"tool": name, "duration_ms": round((time.perf_counter() - started) * 1000)},
+        )
+        return result

@@ -26,7 +26,7 @@ def create_project_router() -> APIRouter:
 
     @router.post("/projects", status_code=201)
     def upload(request: Request, name: str = Form(...), file: UploadFile = File(...)):
-        backend, memory = request.app.state.backend, request.app.state.memory
+        backend = request.app.state.backend
         root = Path(request.app.state.settings.workspace_dir).resolve()
         if not name.strip():
             raise ValueError("Project name cannot be empty")
@@ -72,18 +72,11 @@ def create_project_router() -> APIRouter:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(source.read_bytes())
                 set_file_status(backend.client, row["id"], "ready")
-                state = memory.create(
-                    project_id,
-                    name=name.strip(),
-                    ifc_path=str(target),
-                    architecture_path=str(target),
-                    architecture_revision=spatial.revision,
-                    model_revision=spatial.revision,
-                    source_file_id=row["id"],
-                    plan=None,
+                backend.projects.create_state(
+                    project_id, architecture_file_id=row["id"], model_revision=spatial.revision
                 )
                 mark_ifc_loaded(backend.client, project_id)
-                return state
+                return request.app.state.orchestrator.state_view(project_id)
             except Exception:
                 try:
                     set_file_status(backend.client, row["id"], "failed")
@@ -93,11 +86,11 @@ def create_project_router() -> APIRouter:
 
     @router.get("/projects/{project_id}")
     def get_state(project_id: str, request: Request):
-        return request.app.state.memory.get(project_id)
+        return request.app.state.orchestrator.state_view(project_id)
 
     @router.get("/projects/{project_id}/ifc")
     def download(project_id: str, request: Request):
-        state = request.app.state.memory.get(project_id)
+        state = request.app.state.backend.runtime_state(project_id)
         return FileResponse(
             state["ifc_path"], media_type="application/x-step", filename=f"{project_id}.ifc"
         )

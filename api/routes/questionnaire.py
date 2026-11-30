@@ -543,8 +543,15 @@ def create_questionnaire_router(
     store: QuestionnaireStore,
     resolve_model: Callable[[str], SpatialIndex | None],
     playbook_path: Path | None = None,
+    on_submitted: Callable[[str], None] | None = None,
 ) -> APIRouter:
+    """``on_submitted(project_id)``: báo orchestrator sau khi nộp bảng hỏi thành công (§9.1)."""
     router = APIRouter(prefix="/projects/{project_id}/questionnaire", tags=["questionnaire"])
+
+    def _notify(project_id: str, result):
+        if on_submitted is not None:
+            on_submitted(project_id)
+        return result
 
     def require_project_model(project_id: str) -> SpatialIndex:
         model = resolve_model(project_id)
@@ -583,13 +590,16 @@ def create_questionnaire_router(
     @router.post("/checklist-submit")
     def submit_checklist(project_id: str, submission: FormSubmission):
         model = require_project_model(project_id)
-        return _call_tool(
-            questionnaire_submit,
+        return _notify(
             project_id,
-            submission=submission,
-            model=model,
-            catalog=catalog(project_id),
-            store=store,
+            _call_tool(
+                questionnaire_submit,
+                project_id,
+                submission=submission,
+                model=model,
+                catalog=catalog(project_id),
+                store=store,
+            ),
         )
 
     @router.get("/load-groups")
@@ -628,12 +638,15 @@ def create_questionnaire_router(
     @router.post("/submit")
     def submit(project_id: str, submission: QuestionnaireSubmission) -> dict:
         model = require_project_model(project_id)
-        return _call_tool(
-            questionnaire_submit,
+        return _notify(
             project_id,
-            **submission.model_dump(),
-            model=model,
-            store=store,
+            _call_tool(
+                questionnaire_submit,
+                project_id,
+                **submission.model_dump(),
+                model=model,
+                store=store,
+            ),
         )
 
     @router.get("/load-context")

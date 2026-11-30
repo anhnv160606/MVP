@@ -47,7 +47,7 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
 
         @router.get("/projects/{project_id}/spaces/{space_id}/geometry")
         def room_geometry(project_id: str, space_id: str, request: Request):
-            state = request.app.state.memory.get(project_id)
+            state = request.app.state.backend.runtime_state(project_id)
             reader = IfcReader(Path(state["ifc_path"]))
             return reader.get_space_geometry(space_id)
 

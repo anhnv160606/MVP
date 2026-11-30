@@ -44,6 +44,17 @@ report("LLM_PROVIDER/LLM_MODEL", bool(s.llm_provider and s.llm_model))
 PY
 fi
 
+if [ -f .env.test ]; then
+  # Guard project test cloud (AGENTS.md §4.1): chỉ báo hợp lệ/không, không in giá trị.
+  if uv run python -m tests.support.cloud_guard --check >/dev/null 2>&1; then
+    ok ".env.test: project Supabase test hợp lệ (khác project chính)"
+  else
+    warn ".env.test không hợp lệ. Chạy: uv run python -m tests.support.cloud_guard --check"
+  fi
+else
+  warn "Chưa có .env.test: test cloud (--run-cloud) sẽ lỗi. Mẫu: .env.test.example"
+fi
+
 echo "== 4. Thư mục làm việc cục bộ =="
 mkdir -p data/projects data/logs
 ok "data/projects, data/logs (cache, có thể xóa bất cứ lúc nào)"

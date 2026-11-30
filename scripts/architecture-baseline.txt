@@ -3,6 +3,5 @@
 # Định dạng: <file> | <quy tắc> | <module>
 database/panel_store.py | layer:database->tools | tools.panel_contracts
 database/project_store.py | layer:database->ifc_engine | ifc_engine.reader
-memory/project.py | forbidden-lib:sqlite3 | sqlite3
 tools/calc_preliminary_load.py | forbidden-lib:openpyxl | openpyxl
 tools/phase1/questionnaire_get_template.py | forbidden-lib:openpyxl | openpyxl

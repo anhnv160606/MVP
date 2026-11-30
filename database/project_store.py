@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from database.errors import raise_for_conflict
 from ifc_engine.reader import SpatialIndex
 from supabase import Client
 
@@ -36,7 +37,128 @@ def set_file_status(
 
 
 def mark_ifc_loaded(client: Client, project_id: str) -> None:
+    # TODO(F032): bỏ khi cột projects.phase bị xóa; nguồn sự thật là project_state.phase.
     (client.table("projects").update({"phase": "IFC_LOADED"}).eq("id", project_id).execute())
+
+
+PROJECT_STATE_PATCH_FIELDS = frozenset(
+    {
+        "phase",
+        "architecture_file_id",
+        "model_revision",
+        "questionnaire_revision",
+        "supply_profile_id",
+        "last_error",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ProjectStateRecord:
+    """Một dòng ``project_state`` (thay SQLite ``runtime_projects``)."""
+
+    project_id: str
+    state_revision: int
+    phase: str
+    architecture_file_id: str
+    model_revision: str
+    questionnaire_revision: int | None = None
+    supply_profile_id: str | None = None
+    last_error: dict[str, Any] | None = None
+
+    @classmethod
+    def from_row(cls, row: dict[str, Any]) -> "ProjectStateRecord":
+        return cls(
+            project_id=str(row["project_id"]),
+            state_revision=int(row["state_revision"]),
+            phase=row["phase"],
+            architecture_file_id=str(row["architecture_file_id"]),
+            model_revision=row["model_revision"],
+            questionnaire_revision=row.get("questionnaire_revision"),
+            supply_profile_id=row.get("supply_profile_id"),
+            last_error=row.get("last_error"),
+        )
+
+
+class ProjectStore:
+    """``projects`` + ``project_state`` với optimistic concurrency (RPC ``project_state_save``)."""
+
+    def __init__(self, client: Client):
+        self.client = client
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        rows = (
+            self.client.table("projects")
+            .select("id,name,created_at")
+            .eq("id", project_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not rows:
+            raise KeyError(project_id)
+        return rows[0]
+
+    def get_state(self, project_id: str) -> ProjectStateRecord:
+        rows = (
+            self.client.table("project_state")
+            .select("*")
+            .eq("project_id", project_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not rows:
+            raise KeyError(project_id)
+        return ProjectStateRecord.from_row(rows[0])
+
+    def create_state(
+        self,
+        project_id: str,
+        *,
+        architecture_file_id: str,
+        model_revision: str,
+        phase: str = "IFC_LOADED",
+    ) -> ProjectStateRecord:
+        """Tạo ``project_state`` (revision 1) và 6 dòng ``stage_states`` trong một transaction."""
+        return self._save(
+            project_id,
+            0,
+            {
+                "phase": phase,
+                "architecture_file_id": architecture_file_id,
+                "model_revision": model_revision,
+            },
+        )
+
+    def save_state(
+        self, project_id: str, expected_revision: int, patch: dict[str, Any]
+    ) -> ProjectStateRecord:
+        """Cập nhật nếu ``state_revision`` khớp; sai → ``VersionConflict`` (``VERSION_CONFLICT``)."""
+        unknown = set(patch) - PROJECT_STATE_PATCH_FIELDS
+        if unknown:
+            raise ValueError(f"Trường project_state không hợp lệ: {sorted(unknown)}")
+        if expected_revision < 1:
+            raise ValueError("expected_revision phải >= 1; dùng create_state() để tạo mới")
+        return self._save(project_id, expected_revision, patch)
+
+    def _save(
+        self, project_id: str, expected_revision: int, patch: dict[str, Any]
+    ) -> ProjectStateRecord:
+        result = raise_for_conflict(
+            self.client.rpc(
+                "project_state_save",
+                {
+                    "p_project_id": project_id,
+                    "p_expected_revision": expected_revision,
+                    "p_patch": patch,
+                },
+            )
+            .execute()
+            .data,
+            "Lưu project_state",
+        )
+        return ProjectStateRecord.from_row(result["row"])
 
 
 def get_file_record(
