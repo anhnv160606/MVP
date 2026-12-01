@@ -1,5 +1,34 @@
 # Session handoff
 
+## F021 — Trục đứng và tuyến feeder → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `contracts/routing.py`: thêm contract tool §12.4 `ListRiserInput`, `ListRiserOutput`, `RouteFeedersInput`, `RouteFeedersOutput`.
+- `engines/routing/risers.py`: `list_riser_candidates()` — ứng viên `shaft_space` / `stair_wall` / `wall_chase` (tường trong chồng thẳng hàng), qua ≥ 2 tầng liên tiếp; điểm = Manhattan XY tới các tủ + chiều cao trục × hệ số vùng (`quy_tac_tuyen_day`); id uuid5 tất định.
+- `engines/routing/router.py`: `route_feeders()` / `FeederRouter` — A* tủ trên → chân trục → dọc trục → tủ dưới; đoạn trong trục chung `riser_containment_id(riser_id)`; `NO_ROUTE` theo từng feeder; dự phòng chiều dài từ `DU_PHONG_DAU_TU_M`, `DU_PHONG_CHIEU_DAI_PCT`.
+- `tools/phase3/routing_tools.py`: `RoutingTools.routing_list_riser_candidates`, `routing_route_feeders` (ToolResult; `blocked` khi thiếu playbook).
+- Test: unit `tests/unit/engines/test_risers.py` 9 passed; integration `tests/integration/phase3/test_route_feeders.py --run-cloud` 3 passed (~45 s); `tests/e2e` 3 passed; `check.sh` (335 unit passed) và `check-architecture.sh` đạt.
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận)
+- **Feeder cùng tầng** đi thẳng, không qua trục (`riser_id=None`); §12.4 chỉ mô tả feeder khác tầng.
+- **Dự phòng feeder** = `2 × DU_PHONG_DAU_TU_M + L × DU_PHONG_CHIEU_DAI_PCT/100` (hai đầu đều là tủ); §12.4 chỉ cho công thức của mạch nhánh.
+- **ContainmentRun trong trục:** `RouteFeedersOutput` theo §12.4 chỉ có `routes`, `issues` nên tool **không** trả `ContainmentRun`; chỉ gán `containment_id` chung (trục) và `conduit` riêng mỗi route. Việc tạo đối tượng `ContainmentRun` (chọn `tray`/`trunking`) để cho F022 `containment_paths` — tài liệu chưa nói rõ bước nào tạo, cần xác nhận.
+- **Điểm trục cạnh tường** đặt lệch `thickness/2 + CACH_TUONG_M` khỏi tim tường vào phía có phòng trên nhiều tầng hơn (để nút trục nằm trong lưới §12.3). Phạt quy tắc = chiều cao trục × `he_so_chi_phi` của vùng `shaft`/`wall_chase`; ứng viên không đi qua mọi tầng có tủ xếp sau.
+- Nhãn loại phòng `hop_ky_thuat`/`cau_thang` định nghĩa lại trong engine (engines không được import `ifc_engine`).
+- `routing_route_feeders` tính lại danh sách ứng viên để tìm `riser_id` (tất định); `riser_id`/`feeder_id` lạ → `ValueError` → `INVALID_TOOL_CALL`.
+
+### Việc còn lại / rủi ro
+- Fixture IFC không có hộp kỹ thuật/cầu thang/tường đọc được qua nhiều tầng → trên `ctr.ifc` danh sách ứng viên rỗng; integration test đặt trục **trong ngữ cảnh test** (monkeypatch `RoutingTools._candidates`). Cần fixture nhà phố nhiều tầng có hộp kỹ thuật để kiểm chứng ứng viên trên IFC thật.
+- `ctr.ifc`: dầm/cột chặn phần lớn cạnh `panel_entry` dọc tường tầng 1 (chỉ một số vị trí tủ nối được) — ảnh hưởng tới gợi ý vị trí tủ thật; cần xem lại khi có dữ liệu.
+- Playbook vẫn chưa seed `quy_tac_tuyen_day` (xem mục F020). Chưa nối `RoutingTools` vào runtime Agent của stage routing (làm cùng các tool routing còn lại).
+
+### File đã sửa
+- Mới: `engines/routing/risers.py`, `engines/routing/router.py`, `tools/phase3/routing_tools.py`, `tests/unit/engines/test_risers.py`, `tests/integration/phase3/test_route_feeders.py`.
+- Sửa: `contracts/routing.py`, `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- Unit test_risers 9 test ~3,5 s. Integration: đọc `ctr.ifc` + dựng đồ thị chiếm phần lớn; đi tuyến 2 feeder không đáng kể; gọi lại cùng revision dùng `GraphCache` (1 đồ thị).
+
 ## F020 — Đồ thị đi tuyến → `pass` — 2026-12-01
 
 ### Đã hoàn thành

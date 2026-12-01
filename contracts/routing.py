@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from typing import Literal
 
-from contracts.common import Contract, EntityMeta, GlobalId, Point3, Sha256
+from pydantic import Field
+
+from contracts.common import Contract, EntityMeta, GlobalId, Issue, Point3, Sha256
 
 SegmentZone = Literal[
     "ceiling",  # đi ngang trong không gian trần / dưới sàn trên
@@ -81,3 +83,24 @@ class RoutingPayload(Contract):
     risers: list[RiserCandidate]  # trục đã chọn
     routes: list[Route]
     containments: list[ContainmentRun]
+
+
+# --- §12.4 Tool routing ----------------------------------------------------------------------
+
+
+class ListRiserInput(Contract):
+    max_candidates: int = Field(default=5, ge=1, le=20)
+
+
+class ListRiserOutput(Contract):
+    candidates: list[RiserCandidate]
+
+
+class RouteFeedersInput(Contract):
+    riser_id: str  # Agent chọn từ candidates
+    feeder_ids: list[str] | None = None  # None = tất cả
+
+
+class RouteFeedersOutput(Contract):
+    routes: list[Route]
+    issues: list[Issue]

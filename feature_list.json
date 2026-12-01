@@ -2,7 +2,7 @@
   "$schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py",
   "project": "MVP thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/architecture.md",
-  "updated_at": "2026-12-01",
+  "updated_at": "2026-12-02",
   "features": [
     {
       "id": "F000",
@@ -644,9 +644,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "list_riser_candidates() trong engines/routing/risers.py (_Finder) sinh RiserCandidate §12.2 qua ≥ 2 tầng: shaft_space (Space.space_type 'hop_ky_thuat' từ quy_tac_doi_tuong, một trục cho hộp kỹ thuật chồng nhiều tầng), stair_wall (tường trong kề phòng 'cau_thang'), wall_chase (tường trong chồng thẳng hàng qua các tầng liên tiếp, sai số GEOMETRY_TOL_M); điểm trục lệch thickness/2 + CACH_TUONG_M vào phía phủ nhiều tầng nhất để nằm trong lưới §12.3; score = tổng Manhattan XY tới các tủ + chiều cao trục × he_so_chi_phi vùng shaft/wall_chase (quy_tac_tuyen_day), riser_id uuid5 tất định. route_feeders()/FeederRouter trong engines/routing/router.py: A* (networkx.astar_path, heuristic Manhattan × hệ số nhỏ nhất) tủ trên → nút trục tầng trên → chuỗi cạnh kind='riser' → nút trục tầng dưới → tủ dưới; feeder cùng tầng đi thẳng (riser_id=None); mọi đoạn trong trục dùng chung containment_id riser_containment_id(riser_id), phần còn lại conduit_containment_id(route_id); length_allowance_m = 2 × DU_PHONG_DAU_TU_M + length_geometric_m × DU_PHONG_CHIEU_DAI_PCT/100 từ playbook. Contract ListRiserInput/ListRiserOutput/RouteFeedersInput/RouteFeedersOutput thêm vào contracts/routing.py. Tool agent routing_list_riser_candidates và routing_route_feeders trong tools/phase3/routing_tools.py (RoutingTools, dựng đồ thị qua build_graph với trục đã chọn, GraphCache). Unit tests/unit/engines/test_risers.py 9 passed: test_candidates_cover_shaft_stair_wall_and_stacked_walls, test_wall_candidate_axis_sits_inside_routable_room_beside_wall, test_score_is_panel_distance_plus_rule_penalty, test_feeders_through_same_riser_share_one_containment (hai feeder T1→T2 có đoạn shaft 3,0 m cùng containment_id, route liên tục, trực giao, chạy lại tất định), test_same_storey_feeder_goes_direct_without_riser. Integration (--run-cloud, playbook project test) tests/integration/phase3/test_route_feeders.py 3 passed trên ctr.ifc: routing_list_riser_candidates trả candidates=[] + NO_ROUTE warning (fixture không có hộp kỹ thuật/cầu thang/tường đọc được); test_route_feeders_share_riser_containment_and_report_no_route: với trục wall_chase đặt trong test giữa BẾP + ĂN (TẦNG 1) và P. NGỦ 01 (TẦNG 2), f-t2a và f-t2b có đoạn wall_chase cùng riser_containment_id, dự phòng theo DU_PHONG_* thật, gọi lại dùng cache (1 đồ thị). Edge case: tủ trong phòng BỂ không có đường → issue NO_ROUTE error, status partial, feeder khác vẫn đi (cả unit test_unreachable_panel_gives_no_route_and_others_still_routed); trục không qua tầng hoặc không chọn trục → NO_ROUTE (test_riser_not_reaching_storey_or_no_riser_gives_no_route); feeder từ điểm đấu nối nguồn → NO_ROUTE warning; riser_id/feeder_id lạ → ValueError (INVALID_TOOL_CALL qua ToolRegistry); thiếu DU_PHONG_DAU_TU_M → status blocked PLAYBOOK_MISSING_DATA (test_missing_allowance_parameter_blocks_routing); thiếu hệ số vùng shaft → PlaybookBlocked routing_rule (test_single_storey_has_no_candidate_and_missing_zone_cost_blocks). E2E: không có (verification.e2e rỗng); tests/e2e 3 passed không đổi.",
+      "notes": "Quyết định: feeder cùng tầng không qua trục; dự phòng feeder = 2 đầu tủ; ContainmentRun của trục (tray/trunking) chưa được materialize vì RouteFeedersOutput §12.4 chỉ có routes/issues — để F022 (containment_paths) gom theo containment_id."
     },
     {
       "id": "F022",

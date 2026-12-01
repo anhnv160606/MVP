@@ -1,0 +1,131 @@
+"""Tool Phase 3 ``routing_list_riser_candidates`` và ``routing_route_feeders`` (§12.4).
+
+Bind với ``BuildingReader`` của working model, snapshot playbook đã ghim, thiết bị/tủ/feeder đã
+duyệt và hash các layer đầu vào. Không ghi gì; Agent chọn trục từ danh sách ứng viên rồi gọi
+``routing_route_feeders(riser_id)``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from contracts.common import ErrorCode, Issue, Severity, ToolResult
+from contracts.panels import Feeder, Panel
+from contracts.placement import PlacedDevice
+from contracts.playbook import PlaybookSnapshot
+from contracts.routing import (
+    ListRiserInput,
+    ListRiserOutput,
+    RiserCandidate,
+    RouteFeedersInput,
+    RouteFeedersOutput,
+)
+from engines.circuits.common import PlaybookBlocked
+from engines.routing.graph import GraphCache
+from engines.routing.risers import list_riser_candidates
+from engines.routing.router import route_feeders
+from ifc_engine.reader import BuildingReader
+from tools.phase3.routing_graph import build_graph, routing_model
+
+
+def blocked(error: PlaybookBlocked) -> ToolResult[Any]:
+    return ToolResult[Any](
+        status="blocked",
+        issues=[
+            Issue(
+                code=ErrorCode.PLAYBOOK_MISSING_DATA,
+                severity=Severity.ERROR,
+                message=f"Playbook thiếu dữ liệu: {item.reason}",
+                entity_type=item.entity_type,
+                entity_id=item.entity_id,
+            )
+            for item in error.missing
+        ],
+        missing_data=error.missing,
+    )
+
+
+def _status(issues: Sequence[Issue]) -> str:
+    return "partial" if any(i.severity == Severity.ERROR for i in issues) else "ok"
+
+
+class RoutingTools:
+    def __init__(
+        self,
+        reader: BuildingReader,
+        snapshot: PlaybookSnapshot,
+        devices: Sequence[PlacedDevice] = (),
+        panels: Sequence[Panel] = (),
+        feeders: Sequence[Feeder] = (),
+        layer_hashes: Mapping[str, str] | None = None,
+        cache: GraphCache | None = None,
+    ):
+        self.reader = reader
+        self.snapshot = snapshot
+        self.devices = list(devices)
+        self.panels = list(panels)
+        self.feeders = list(feeders)
+        self.layer_hashes = dict(layer_hashes or {})
+        self.cache = cache if cache is not None else GraphCache()
+
+    @property
+    def _parameters(self) -> list[Any]:
+        return list(self.snapshot.parameters.values())
+
+    def _candidates(self, max_candidates: int | None) -> tuple[list[RiserCandidate], list[Issue]]:
+        model = routing_model(self.reader, self.devices, self.panels, (), self.layer_hashes)
+        return list_riser_candidates(
+            model, self._parameters, self.snapshot.routing_rules, max_candidates
+        )
+
+    def routing_list_riser_candidates(self, max_candidates: int = 5) -> ToolResult[Any]:
+        """List vertical riser candidates through >= 2 storeys: shaft spaces (space_type from playbook object rules), internal walls of stair spaces, and internal walls stacked in line across consecutive storeys. Score = sum of XY Manhattan distances from the riser axis to all placed panels + rule penalty (riser height x zone cost from quy_tac_tuyen_day); lower is better, candidates missing a panel storey rank last. Pick one riser_id for routing_route_feeders."""
+        request = ListRiserInput(max_candidates=max_candidates)
+        try:
+            candidates, issues = self._candidates(request.max_candidates)
+        except PlaybookBlocked as error:
+            return blocked(error)
+        return ToolResult[ListRiserOutput](
+            status="ok", data=ListRiserOutput(candidates=candidates), issues=issues
+        )
+
+    def routing_route_feeders(
+        self, riser_id: str, feeder_ids: list[str] | None = None
+    ) -> ToolResult[Any]:
+        """Route feeders (panel -> panel) on the orthogonal routing graph: shortest path (A*) from the upstream panel to the chosen riser foot, up/down the riser, then to the downstream panel; feeders on one storey go direct. All feeders share one containment inside the riser. A feeder with no path gets NO_ROUTE (no route returned). riser_id must come from routing_list_riser_candidates; feeder_ids=None routes all feeders."""
+        request = RouteFeedersInput(riser_id=riser_id, feeder_ids=feeder_ids)
+        known = {f.feeder_id: f for f in self.feeders}
+        selected = request.feeder_ids if request.feeder_ids is not None else sorted(known)
+        unknown = [fid for fid in selected if fid not in known]
+        if unknown:
+            raise ValueError(f"feeder_id không có trong phương án tủ đã duyệt: {unknown}")
+        try:
+            candidates, _issues = self._candidates(None)
+            riser = next((c for c in candidates if c.riser_id == request.riser_id), None)
+            if riser is None:
+                raise ValueError(
+                    f"riser_id '{request.riser_id}' không có trong routing_list_riser_candidates"
+                )
+            graph = build_graph(
+                self.reader,
+                self.snapshot,
+                self.devices,
+                self.panels,
+                [riser],
+                self.layer_hashes,
+                self.cache,
+            )
+            routes, issues = route_feeders(
+                graph, riser, [known[fid] for fid in selected], self._parameters
+            )
+        except PlaybookBlocked as error:
+            return blocked(error)
+        return ToolResult[RouteFeedersOutput](
+            status=_status(issues),
+            data=RouteFeedersOutput(routes=routes, issues=issues),
+            issues=issues,
+        )
+
+    def tools(self) -> list[Any]:
+        return [self.routing_list_riser_candidates, self.routing_route_feeders]
