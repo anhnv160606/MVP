@@ -191,7 +191,7 @@ class Orchestrator:
 
     # --- questionnaire (stage của kỹ sư) ----------------------------------------
 
-    def sync_questionnaire(self, project_id: str) -> None:
+    def sync_questionnaire(self, project_id: str, supply_profile_id: str | None = None) -> None:
         """Sau khi nộp bảng hỏi: ``questionnaire`` → ``approved``, ghim revision vào
         ``project_state``; stage sau đã duyệt chuyển ``stale`` khi revision đổi (§9.1)."""
         if self.questionnaire_source is None:
@@ -216,7 +216,9 @@ class Orchestrator:
                         expected=StageStatus.APPROVED,
                         stale_reason={"changed_stage": "questionnaire", "revision": revision},
                     )
-        self._sync_phase(project_id, questionnaire_revision=revision)
+        self._sync_phase(
+            project_id, questionnaire_revision=revision, supply_profile_id=supply_profile_id
+        )
 
     # --- run / reconcile / cancel ----------------------------------------------
 

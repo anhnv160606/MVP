@@ -1412,6 +1412,14 @@ class SupplyAnswer(Contract):
     supply_profile_id: str | None
 ```
 
+**Hiện thực (F009)** — `contracts/questionnaire.py`, `database/questionnaire_store.py`, `tools/phase0/questionnaire_{get_template,create_custom_device,submit,get_load_context}.py`, API `api/routes/questionnaire.py` (`GET /template`, `POST /submit`, `POST /custom-devices`, `GET /load-context`):
+
+- Câu hỏi: `supply.phases` (bắt buộc, `1`/`3`), `supply.earthing_system` (tùy chọn, có `unknown`), và `load.<load_class_id>` cho mỗi lớp phụ tải của snapshot (gồm `CUSTOM-*`). Câu trả lời `load.*`: số nguyên ≥ 0 hoặc `{count, p_w?, power_factor?, dedicated_circuit?, hint?}`; `scope_id` = `space_id`, `group_id` (áp cho mọi phòng trong nhóm) hoặc `None` (cấp công trình → `unallocated`).
+- `RoomGroup`: nhóm theo `space_type`, nếu không có thì theo tên phòng IFC chuẩn hóa (bỏ số thứ tự). `QuestionnaireTemplate.current_revision` (bổ sung) = revision mới nhất để client gửi `expected_revision`; `LoadContext.playbook_revision` (bổ sung) = snapshot dùng khi nộp.
+- `requirement_id = "REQ-" + sha256("<space_id|building>|<load_class_id>")[:16]` → ổn định qua revision. `p_w` không khai báo → `unknowns` (không lấy từ khoảng tham khảo). Lớp phụ tải thiếu `so_pha` → issue `PLAYBOOK_MISSING_DATA`, bỏ yêu cầu.
+- `supply_profile_id`: dòng `nguon_cap` duy nhất khớp số pha (+ hệ nối đất); không duy nhất → `None` + `MissingData(field="supply.earthing_system", source="engineer")`. Orchestrator ghi `project_state.supply_profile_id` khi nộp thành công.
+- Lỗi: thiếu nguồn cấp / câu trả lời sai → 422; sai `expected_revision` → 409 `VERSION_CONFLICT` (nộp lại đúng bài cũ là idempotent); sai `model_revision` → `STALE_SOURCE`. Thiết bị tùy chỉnh: `load_class_id = CUSTOM-<project>-<n>`, idempotent theo `request_id`.
+
 ---
 
 ## 10. Phase 1 — Đặt thiết bị

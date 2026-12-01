@@ -1,5 +1,27 @@
 # Session handoff
 
+## Sprint 2 — F009 Bảng hỏi trên playbook Supabase — 2026-12-01
+
+### Đã hoàn thành
+- **F009 `pass`**: `contracts/questionnaire.py`, `database/questionnaire_store.py`, 4 tool `tools/phase0/questionnaire_*.py`, router mới `api/routes/questionnaire.py`.
+  Câu hỏi nguồn cấp bắt buộc → `supply_profile_id` (ghi vào `project_state`); `requirement_id` tất định; thiết bị tùy chỉnh `CUSTOM-<project>-<n>`.
+- Xóa `tools/phase1/questionnaire_*.py`, `tools/phase1/checklist_*.py`. Thêm `tests/support/playbook_fixture.py` (playbook giả cho test F009–F011).
+
+### Kiểm chứng
+- Mức 1: 187 passed. Mức 2: **47 passed** (~362 s). Mức 3: chưa có. `check.sh`, `check-architecture.sh` đạt; cleanup sạch.
+
+### Quyết định (kèm lý do)
+- Bổ sung `QuestionnaireTemplate.current_revision`, `LoadContext.playbook_revision` (ghi §9.4).
+- Nhóm phòng theo `space_type` hoặc tên phòng IFC chuẩn hóa (không có bảng ánh xạ tên phòng trong code).
+- **Đổi test cũ có lý do:** `tests/integration/agent/test_phase1_flow_fake_llm.py::submit_questionnaire` gửi body mới (§9.4).
+- API bảng hỏi cũ (checklist, load-groups, demo HTML) bị bỏ → frontend demo `electrical_design/web` hỏng phần bảng hỏi tới F031.
+
+### File đã sửa
+- Mới: `contracts/questionnaire.py`, `database/questionnaire_store.py`, `tools/phase0/questionnaire_{get_template,create_custom_device,submit,get_load_context}.py`,
+  `tests/support/playbook_fixture.py`, `tests/unit/phase0/test_questionnaire.py`, `tests/integration/phase0/test_questionnaire_store.py`.
+- Sửa: `api/routes/questionnaire.py` (viết lại), `api/app.py`, `agent/{runtime,orchestrator}.py`, `database/playbook_store.py`, `tests/integration/agent/test_phase1_flow_fake_llm.py`,
+  `docs/architecture.md` (§9.4), `feature_list.json`. Xóa: `tools/phase1/{questionnaire_get_template,questionnaire_submit,questionnaire_get_load_context,checklist_client,checklist_terminal}.py`.
+
 ## Sprint 2 — F008 Upload IFC4 và tool đọc IFC — 2026-12-01
 
 ### Đã hoàn thành

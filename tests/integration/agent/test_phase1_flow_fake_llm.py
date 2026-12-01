@@ -12,9 +12,9 @@ from fastapi.testclient import TestClient
 from agent.runtime import PlacementBackend
 from api.app import create_app
 from config.settings import Settings
+from database.questionnaire_store import QuestionnaireStore
 from tests.fakes.scripted_llm import call, factory, say
 from tests.support.cloud_cleanup import delete_projects
-from tools.phase1.questionnaire_submit import QuestionnaireStore
 
 pytestmark = pytest.mark.cloud
 
@@ -71,15 +71,13 @@ def upload(client, created, run_id):
 def submit_questionnaire(client, project_id):
     template = client.get(f"/projects/{project_id}/questionnaire/template")
     assert template.status_code == 200, template.text
-    body = template.json()
+    body = template.json()["data"]
     response = client.post(
         f"/projects/{project_id}/questionnaire/submit",
         json={
-            "template_id": body["template_id"],
-            "template_version": body["template_version"],
             "model_revision": body["model_revision"],
-            "expected_revision": 0,
-            "answers": [],
+            "expected_revision": None,
+            "answers": [{"question_id": "supply.phases", "value": "1"}],
         },
     )
     assert response.status_code == 200, response.text

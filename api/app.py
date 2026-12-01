@@ -23,11 +23,11 @@ from database.errors import StoreConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
 from database.proposal_store import ProposalStore
+from database.questionnaire_store import QuestionnaireStore
 from database.revision_store import RevisionStore
 from database.supabase_client import get_supabase_client
-from ifc_engine.reader import read_spaces
+from ifc_engine.reader import BuildingReader
 from tools.ifc_write import PlacementConflict, PlacementDatabaseError
-from tools.phase1.questionnaire_submit import QuestionnaireStore
 
 log = logging.getLogger(__name__)
 
@@ -154,12 +154,15 @@ def create_app(
         return {"status": "ok", "scope": "device_placement"}
 
     def resolve_model(project_id):
+        """Phòng của IFC kiến trúc (bảng hỏi gắn với model gốc) + model_revision."""
         try:
             state = backend.runtime_state(project_id)
         except KeyError:
             return None
-        # Phase 1 stays attached to architecture, not generated electrical snapshots.
-        return read_spaces(state["architecture_path"])
+        playbook = getattr(backend, "playbook", None)
+        rules = playbook.snapshot(project_id).object_rules if playbook is not None else []
+        reader = BuildingReader(state["architecture_path"], state["model_revision"], rules)
+        return reader.spaces(), state["model_revision"]
 
     app.include_router(create_project_router())
     app.include_router(create_agent_router())
@@ -177,7 +180,9 @@ def create_app(
                 backend.questionnaires,
                 resolve_model,
                 getattr(backend, "playbook", None),
-                on_submitted=app.state.orchestrator.sync_questionnaire,
+                on_submitted=lambda project_id, out: app.state.orchestrator.sync_questionnaire(
+                    project_id, supply_profile_id=out.supply_profile_id
+                ),
             )
         )
     attach_frontend(app)

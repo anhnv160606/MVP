@@ -38,7 +38,7 @@ from tools.ifc_read import (
     playbook_client_context,
 )
 from tools.phase0.ifc_inspect import IfcInspection
-from tools.phase1.questionnaire_get_load_context import questionnaire_get_load_context
+from tools.phase0.questionnaire_get_load_context import questionnaire_get_load_context
 from tools.registry import ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -174,12 +174,13 @@ class PlacementBackend:
             return []
         return self.playbook.load(revision).object_rules
 
-    def load_context(self, state):
+    def load_context(self, state) -> dict:
+        """LoadContext (dict) của revision bảng hỏi ghim trong state (mới nhất nếu None)."""
         return questionnaire_get_load_context(
             state["project_id"],
             questionnaire_revision=state.get("questionnaire_revision"),
             store=self.questionnaires,
-        )
+        ).model_dump(mode="json")["data"]
 
     def registry(self, state: dict, context: dict) -> ToolRegistry:
         @contextmanager
@@ -206,7 +207,7 @@ class PlacementBackend:
             """Read questionnaire requirements pinned to this agent run's revision. Optional space_id is a room GlobalId; includes unknowns and unallocated loads."""
             return questionnaire_get_load_context(
                 project_id, space_id, context["questionnaire_revision"], store=self.questionnaires
-            )
+            ).model_dump(mode="json")
 
         def validate(proposals: list[dict], rules: dict | None = None) -> dict:
             """Check proposed world-metre positions against this project's current IFC. orientation is yaw degrees. Returns valid/errors/warnings; bbox checks require engineer review."""
@@ -383,7 +384,7 @@ class DevicesRunner:
         load = await asyncio.to_thread(
             backend.load_context, {**state, "questionnaire_revision": None}
         )
-        if load.get("status") != "ok":
+        if load.get("status") == "missing":
             raise TransitionError("Nộp bảng hỏi trước khi đặt thiết bị", reason="no_questionnaire")
         # Questionnaire được ghim vào IFC kiến trúc gốc.
         if load["model_revision"] != state["architecture_revision"]:
@@ -420,4 +421,4 @@ class DevicesApplier:
 
     def questionnaire_revision(self, project_id):
         load = self.backend.load_context({"project_id": project_id, "questionnaire_revision": None})
-        return load.get("questionnaire_revision") if load.get("status") == "ok" else None
+        return load.get("questionnaire_revision") if load.get("status") != "missing" else None

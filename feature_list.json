@@ -289,9 +289,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "contracts/questionnaire.py (QuestionnaireTemplate, Question, RoomGroup, Answer, QuestionnaireSubmitInput/Output, LoadRequirement, LoadContext, SupplyAnswer, CustomDeviceInput/Output). Tool questionnaire_get_template(), questionnaire_create_custom_device(), questionnaire_submit() + build_load_context(), questionnaire_get_load_context() trong tools/phase0/questionnaire_*.py, đọc playbook qua PlaybookRepository.snapshot(); QuestionnaireStore.save()/read() (database/questionnaire_store.py) gọi RPC questionnaire_save, bảng questionnaire_revisions, project_custom_devices. API GET/POST /projects/{id}/questionnaire/template|submit|custom-devices|load-context (api/routes/questionnaire.py); Orchestrator.sync_questionnaire() ghi project_state.supply_profile_id. Xóa tools/phase1/questionnaire_*.py, checklist_*.py. Kiểm chứng: unit tests/unit/phase0/test_questionnaire.py 14 passed — test_submit_wrong_expected_revision_conflicts (AC1, VERSION_CONFLICT), test_requirement_ids_stable_across_resubmit (AC2), test_submit_without_supply_answer_rejected (AC3, không lưu revision), test_submit_selects_supply_profile, test_custom_device_appears_in_load_context, test_resubmit_identical_is_idempotent; edge test_unknown_earthing_leaves_supply_profile_open, test_missing_phases_in_playbook_reports_issue (PLAYBOOK_MISSING_DATA), test_template_wrong_model_revision_is_stale (STALE_SOURCE), test_invalid_answers_rejected. Integration (--run-cloud) tests/integration/phase0/test_questionnaire_store.py 2 passed (supply_profile_id=LUOI-1P-TT ghi vào project_state, 409 VERSION_CONFLICT, 422 thiếu nguồn cấp). Mức 2 toàn bộ 47 passed; unit 187 passed. E2E: chưa có (F011).",
+      "notes": "2026-12-01: API bảng hỏi đổi body theo §9.4 (bỏ checklist-template/checklist-submit/load-groups/demo); frontend demo electrical_design/web dùng endpoint cũ sẽ hỏng tới F031. tests/integration/agent/test_phase1_flow_fake_llm.py sửa helper nộp bảng hỏi theo API mới (lý do: contract §9.4)."
     },
     {
       "id": "F010",

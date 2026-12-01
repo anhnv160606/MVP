@@ -157,7 +157,7 @@ def _custom_load_class(row: Row) -> LoadClass:
         p_max_w=power.get("max"),
         demand_factor=item.get("demand_factor"),
         power_factor=item.get("power_factor"),
-        phases=None,
+        phases=item.get("phases"),
         source="user_declared",
         verification_status=item["verification_status"],
         assumption_note=None,
