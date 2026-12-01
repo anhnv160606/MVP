@@ -1,5 +1,37 @@
 # Session handoff
 
+## F023 — Stage routing: validate, draft, duyệt → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `engines/validation/routing.py` (mới): `validate_routing()` + `lock_conflicts()` — phủ tuyến (`NO_ROUTE`), liên tục 1 mm / trực giao / độ dài, vật cản + zone cấm (`ROUTE_THROUGH_FORBIDDEN_ZONE`), stops, containment, via_points, khóa. Mã mới `ROUTE_INVALID` (`data.check`).
+- `engines/routing/router.py`: `CircuitRouter.path(stops, via)` + `route_circuits(fixed=...)` (stops cố định, via bắt vào nút gần nhất rồi chèn rẻ nhất); `route_feeders` trả `(routes, containments, issues)`.
+- `engines/routing/containment_paths.py`: `plan_feeder_containments()` — trunking chung trong trục + ống riêng từng đoạn cho feeder (đóng gap F022: feeder chưa có `ContainmentRun`).
+- `engines/routing/graph.py`: `RoutingGraph.obstacles`, `forbidden_zones` (không đổi revision).
+- `tools/phase3/routing_drafts.py` (mới): `RoutingDraftService` — `routing_validate/save_draft/get_draft/modify_draft`, `modify(..., actor)`; `RoutingTools.graph()`.
+- `agent/runtime_routing.py` (mới): `RoutingBackend/RoutingRunner/RoutingEditor`; prompt `agent/prompts/phase_routing.py`, `build_routing_prompt`; `api/app.py` cắm runner/editor routing; `review`/`agent/run` nhận `stage=routing`.
+- `Orchestrator.approve(routing)`: chỉ ghi DB (không applier); tự chạy sizing **chỉ khi có runner sizing**.
+- Test: unit `tests/unit/engines/test_routing_validation.py` 10 passed (toàn unit 355 passed); integration `tests/integration/phase3 tests/integration/agent --run-cloud` 19 passed; e2e 4 passed (mới `tests/e2e/test_routing_flow.py`).
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận)
+- **Contract mở rộng** (docs §8.5, §12.2, §12.4 đã cập nhật): `Route.via_points`, `RouteFeedersOutput.containments`, `ErrorCode.ROUTE_INVALID`.
+- **Thay đổi kiểm chứng của F021:** `tests/unit/engines/test_risers.py` và `tests/integration/phase3/test_route_feeders.py` không còn khẳng định ống riêng feeder có id `conduit_containment_id(route_id)` (hàm đã bỏ); nay khẳng định mỗi đoạn ngoài trục thuộc một `ContainmentRun` conduit chỉ chứa feeder đó, trunking trục chứa đủ feeder. Lý do: §12.4 `routing_validate` yêu cầu mọi containment_id có run và run polyline phải liên tục/một tầng.
+- `via_points`/`stops` chỉ hỗ trợ route mạch nhánh (MVP); feeder chỉ đổi `riser_id`. Via bắt vào nút gần nhất (ghi chú lệch vào `meta.notes`/`assumptions`).
+- Sửa một mạch → đi lại **mọi** mạch với stops/via hiện có (tất định) để gom máng lại; route không đổi giữ meta cũ.
+- `routing_graph_revision` do backend gán (đồ thị + trục đã chọn). Agent lưu lại payload làm mất trường khóa → `LOCK_CONFLICT` (phải dùng `routing_modify_draft`).
+- Không có runner sizing (F024+) → duyệt routing vẫn thành công, sizing giữ `not_started` (log warning).
+
+### Việc còn lại / rủi ro
+- Playbook project chính/test vẫn chưa seed `quy_tac_tuyen_day` (F020) → runtime thật sẽ `PLAYBOOK_MISSING_DATA`; e2e dùng playbook giả `tests/support/routing_playbook.py`.
+- Chưa có runner sizing; chưa có đối soát (reconcile) cho routing khi panels đổi.
+- Lỗi tính lại khi sửa (NO_ROUTE sau khi đặt via) trả lỗi cho người gọi, không lưu bản nháp.
+
+### File đã sửa
+- Mới: `engines/validation/routing.py`, `tools/phase3/routing_drafts.py`, `agent/runtime_routing.py`, `tests/unit/engines/test_routing_validation.py`, `tests/integration/phase3/test_routing_stage.py`, `tests/e2e/test_routing_flow.py`, `tests/support/routing_playbook.py`.
+- Sửa: `contracts/common.py`, `contracts/routing.py`, `engines/routing/{graph,router,containment_paths}.py`, `tools/phase3/routing_tools.py`, `agent/{orchestrator,context_builder}.py`, `agent/prompts/phase_routing.py`, `api/app.py`, `api/routes/{agent,review}.py`, `tests/unit/engines/test_risers.py`, `tests/integration/phase3/test_route_feeders.py`, `docs/architecture.md`, `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- e2e routing (SampleHouse, 2 mạch) ~24 s gồm Phase 0–2; integration `test_routing_stage` ~20 s (đọc `ctr.ifc` + dựng đồ thị chiếm phần lớn; tính lại khi sửa dùng `GraphCache`).
+
 ## F022 — Tuyến mạch nhánh và đường ống/máng → `pass` — 2026-12-02
 
 ### Đã hoàn thành

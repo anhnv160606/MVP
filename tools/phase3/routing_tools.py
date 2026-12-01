@@ -26,7 +26,7 @@ from contracts.routing import (
     RouteFeedersOutput,
 )
 from engines.circuits.common import PlaybookBlocked
-from engines.routing.graph import GraphCache
+from engines.routing.graph import GraphCache, RoutingGraph
 from engines.routing.risers import list_riser_candidates
 from engines.routing.router import route_circuits, route_feeders
 from ifc_engine.reader import BuildingReader
@@ -81,6 +81,18 @@ class RoutingTools:
     def _parameters(self) -> list[Any]:
         return list(self.snapshot.parameters.values())
 
+    def graph(self, risers: Sequence[RiserCandidate] = ()) -> RoutingGraph:
+        """Đồ thị đi tuyến của working model đã ghim (+ trục đã chọn), cache theo revision."""
+        return build_graph(
+            self.reader,
+            self.snapshot,
+            self.devices,
+            self.panels,
+            list(risers),
+            self.layer_hashes,
+            self.cache,
+        )
+
     def _candidates(self, max_candidates: int | None) -> tuple[list[RiserCandidate], list[Issue]]:
         model = routing_model(self.reader, self.devices, self.panels, (), self.layer_hashes)
         return list_riser_candidates(
@@ -115,23 +127,15 @@ class RoutingTools:
                 raise ValueError(
                     f"riser_id '{request.riser_id}' không có trong routing_list_riser_candidates"
                 )
-            graph = build_graph(
-                self.reader,
-                self.snapshot,
-                self.devices,
-                self.panels,
-                [riser],
-                self.layer_hashes,
-                self.cache,
-            )
-            routes, issues = route_feeders(
+            graph = self.graph([riser])
+            routes, containments, issues = route_feeders(
                 graph, riser, [known[fid] for fid in selected], self._parameters
             )
         except PlaybookBlocked as error:
             return blocked(error)
         return ToolResult[RouteFeedersOutput](
             status=_status(issues),
-            data=RouteFeedersOutput(routes=routes, issues=issues),
+            data=RouteFeedersOutput(routes=routes, containments=containments, issues=issues),
             issues=issues,
         )
 
@@ -157,15 +161,7 @@ class RoutingTools:
         if unknown:
             raise ValueError(f"circuit_id không có trong phương án tủ đã duyệt: {unknown}")
         try:
-            graph = build_graph(
-                self.reader,
-                self.snapshot,
-                self.devices,
-                self.panels,
-                (),
-                self.layer_hashes,
-                self.cache,
-            )
+            graph = self.graph(())
             routes, containments, issues = route_circuits(
                 graph, [known[cid] for cid in selected], self.devices, self._parameters
             )

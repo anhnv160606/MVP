@@ -704,9 +704,9 @@
           "tests/e2e/test_routing_flow.py"
         ]
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "RoutingDraftService (tools/phase3/routing_drafts.py) cung cấp tool Agent routing_validate, routing_save_draft, routing_get_draft, routing_modify_draft; lưu qua RPC design_save_revision (bảng design_revisions, stage routing, schema_version=1, source_refs.upstream = devices+panels đã duyệt, source_refs.routing_graph_revision do backend gán). validate_routing() trong engines/validation/routing.py kiểm phủ tuyến (NO_ROUTE), liên tục 1 mm/trực giao/độ dài (ROUTE_INVALID data.check), vật cản/zone cấm từ RoutingGraph.obstacles/forbidden_zones (ROUTE_THROUGH_FORBIDDEN_ZONE), stops, containment, via_points, khóa (LOCK_CONFLICT). Sửa via_points/stops: CircuitRouter.path(stops, via) + route_circuits(fixed=...) (engines/routing/router.py) tính lại đường và gom lại ống/máng; feeder có ContainmentRun qua plan_feeder_containments() (engines/routing/containment_paths.py). Runtime RoutingRunner/RoutingEditor (agent/runtime_routing.py), prompt agent/prompts/phase_routing.py; API POST /projects/{id}/agent/run (stage=routing), POST /projects/{id}/review/operations?stage=routing, POST /projects/{id}/review/approve?stage=routing; Orchestrator.approve(routing) chỉ ghi DB, tự chạy sizing khi có runner. Kết quả: tests/e2e/test_routing_flow.py::test_routing_flow — routing_validate trả ROUTE_INVALID discontinuous cho route hở 5 cm, draft v1 valid, kỹ sư đặt via_points → v2 có route đi qua điểm via với locked_fields=[via_points], duyệt v2 → stage_states(routing) approved, phase ROUTING_APPROVED, không thêm project_files; tests/integration/phase3/test_routing_stage.py::test_save_validate_and_modify_via_points (--run-cloud, ctr.ifc) đạt; unit tests/unit/engines/test_routing_validation.py 10 passed. Edge case: duyệt bản cũ v1 → 409 VERSION_CONFLICT; Agent sửa/lưu đè via_points đã khóa → LOCK_CONFLICT; modify với expected_version cũ → VERSION_CONFLICT; lưu lại cùng request_id idempotent (cùng version/payload_hash); feeder từ điểm đấu nối nguồn → NO_ROUTE warning.",
+      "notes": "Thay đổi contract: Route.via_points, RouteFeedersOutput.containments, ErrorCode.ROUTE_INVALID (docs §8.5, §12.2, §12.4 đã cập nhật). route_feeders trả 3 giá trị; test F021 (test_risers, test_route_feeders) cập nhật theo ống riêng dạng ContainmentRun."
     },
     {
       "id": "F024",

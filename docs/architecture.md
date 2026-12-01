@@ -1071,6 +1071,7 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `PANEL_PLAN_INVALID` | error | Phương án tủ/mạch sai cấu trúc: cây tủ, tham chiếu, pha, RCD, dòng chưa tính đủ, vượt công suất nguồn (F015; `data.check` nêu phép kiểm tra) |
 | `NO_ROUTE` | error | Không tìm được đường đi |
 | `ROUTE_THROUGH_FORBIDDEN_ZONE` | error | Tuyến đi qua vùng cấm |
+| `ROUTE_INVALID` | error | Phương án đi tuyến sai cấu trúc (F023; `data.check`: `discontinuous`, `not_orthogonal`, `length_mismatch`, `empty_route`, `duplicate_route`, `duplicate_id`, `unknown_owner`, `stop_not_in_circuit`, `stops_mismatch`, `panel_mismatch`, `segment_without_containment`, `unknown_containment`, `containment_routes_mismatch`, `via_point_not_on_route`) |
 | `VOLTAGE_DROP_EXCEEDED` | error | ΔU vượt giới hạn |
 | `VOLTAGE_DROP_UNRESOLVABLE` | error | Đã tới tiết diện tối đa vẫn vượt ΔU |
 | `OVERLOAD_COORDINATION_FAILED` | error | Không thỏa Ib ≤ In ≤ Iz |
@@ -2151,6 +2152,7 @@ class Route(Contract):
     length_allowance_m: float  # dự phòng đầu tủ + đầu thiết bị + % (từ playbook)
     length_total_m: float
     riser_id: str | None = None
+    via_points: list[Point3] = []  # F023: điểm bắt buộc đi qua (đã bắt vào nút đồ thị gần nhất)
     meta: EntityMeta
 
 
@@ -2232,6 +2234,7 @@ class RouteFeedersInput(Contract):
 
 class RouteFeedersOutput(Contract):
     routes: list[Route]
+    containments: list[ContainmentRun] = []  # F023: trunking chung trong trục + ống riêng từng đoạn
     issues: list[Issue]
 ```
 
@@ -2263,9 +2266,13 @@ Thuật toán cho mỗi mạch:
 
 Input: `payload: RoutingPayload`. Kiểm tra: mỗi mạch/feeder có đúng một route; route liên tục (đầu đoạn sau = cuối đoạn trước, sai số 1 mm); đoạn trực giao; không xuyên vật cản/vùng cấm (`ROUTE_THROUGH_FORBIDDEN_ZONE`); mọi stop là device của mạch; mỗi đoạn có `containment_id`; containment chứa đúng route đi qua nó. Output: `ValidationReport`.
 
+F023: lỗi cấu trúc dùng `ROUTE_INVALID` (`data.check`, §8.5); thiếu route của mạch (trừ `spare`/mạch rỗng) → `NO_ROUTE` error, feeder từ điểm đấu nối nguồn (ngoài đồ thị) → `NO_ROUTE` warning; `via_points` phải nằm trên tuyến; trường khóa → `LOCK_CONFLICT`. Vật cản = hộp dầm/cột/lỗ mở của đồ thị (`RoutingGraph.obstacles`), vùng cấm = zone `cho_phep=false` (`RoutingGraph.forbidden_zones`). `routing_graph_revision` của payload do backend gán.
+
 #### `routing_save_draft` / `routing_get_draft` / `routing_modify_draft` — agent + API
 
 Theo §8.3–8.4. `section` ∈ `routes`, `containments`, `risers`. Thao tác sửa tay MVP hỗ trợ: đổi `riser_id`, đổi thứ tự `stops`, đặt `via_points` (điểm bắt buộc đi qua) cho một route rồi tính lại đường; đổi `kind` của containment. Sửa trực tiếp tọa độ đoạn **không** hỗ trợ.
+
+F023 (`tools/phase3/routing_drafts.py`): `DraftOperation(op="set", entity_type="route", path="riser_id"|"stops"|"via_points")` (`entity_id` = `route_id` hoặc `owner_id`), `entity_type="containment", path="kind"`. `via_points` và `stops` chỉ cho route mạch nhánh (MVP); điểm via bắt vào nút đồ thị gần nhất rồi chèn rẻ nhất vào chuỗi tủ→stops (giữ thứ tự via). Tính lại: mọi mạch nhánh đi lại với stops/via hiện có (tất định) để gom máng lại; mọi feeder đi lại theo trục của chúng. Agent lưu lại payload làm mất trường kỹ sư đã khóa → `LOCK_CONFLICT`.
 
 #### Duyệt routing
 

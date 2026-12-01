@@ -45,6 +45,8 @@ class Route(Contract):
     length_allowance_m: float  # dự phòng đầu tủ + đầu thiết bị + % (từ playbook)
     length_total_m: float
     riser_id: str | None = None
+    # Điểm bắt buộc đi qua (§12.4 routing_modify_draft), đã bắt vào nút đồ thị gần nhất.
+    via_points: list[Point3] = Field(default_factory=list)
     meta: EntityMeta
 
 
@@ -77,6 +79,10 @@ class ContainmentRun(Contract):
     meta: EntityMeta
 
 
+# section của routing_get_draft / routing_modify_draft (§12.4)
+ROUTING_DRAFT_SECTIONS = ("routes", "containments", "risers")
+
+
 class RoutingPayload(Contract):
     schema_version: Literal[1] = 1
     routing_graph_revision: Sha256
@@ -103,6 +109,8 @@ class RouteFeedersInput(Contract):
 
 class RouteFeedersOutput(Contract):
     routes: list[Route]
+    # F023: máng/trunking chung trong trục + ống riêng từng đoạn (mỗi containment_id có một run).
+    containments: list[ContainmentRun] = Field(default_factory=list)
     issues: list[Issue]
 
 

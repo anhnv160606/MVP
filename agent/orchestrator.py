@@ -418,12 +418,15 @@ class Orchestrator:
                 )
                 self._sync_phase(project_id, last_error=None)
                 view = self.state_view(project_id)
-        if stage == Stage.ROUTING:
+        if stage == Stage.ROUTING and Stage.SIZING in self.runners:
             # §3.4: duyệt routing tự kích hoạt sizing (engine tự chạy).
             result = await self.run_stage(
                 project_id, Stage.SIZING, "auto: sizing sau khi duyệt routing"
             )
             view = result["state"]
+        elif stage == Stage.ROUTING:
+            # Chưa có runner sizing (F024+): duyệt vẫn thành công, sizing chờ được cắm vào.
+            log.warning("no sizing runner; auto sizing skipped", extra={"project_id": project_id})
         else:
             view = await self._auto_reconcile(project_id, stage, view)
         return view

@@ -17,7 +17,6 @@ from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import RoutingModel, axis_parallel, build_routing_graph
 from engines.routing.risers import list_riser_candidates, riser_zone
 from engines.routing.router import (
-    conduit_containment_id,
     riser_containment_id,
     route_feeders,
     shared_containments,
@@ -247,9 +246,10 @@ def test_feeders_through_same_riser_share_one_containment():
         feeder("f-t2a", MAIN.panel_id, T2A.panel_id),
         feeder("f-t2b", MAIN.panel_id, T2B.panel_id),
     ]
-    routes, issues = route_feeders(graph, s, feeders, all_params())
+    routes, runs, issues = route_feeders(graph, s, feeders, all_params())
     assert issues == []
     assert [r.owner_id for r in routes] == ["f-t2a", "f-t2b"]
+    by_id = {c.containment_id: c for c in runs}
     shared = riser_containment_id(s.riser_id)
     for route in routes:
         assert route.riser_id == s.riser_id
@@ -264,8 +264,11 @@ def test_feeders_through_same_riser_share_one_containment():
         shaft_segments = [x for x in route.segments if x.zone == "shaft"]
         assert shaft_segments and all(x.containment_id == shared for x in shaft_segments)
         assert shaft_segments[0].length_m == pytest.approx(3.0)  # z_route T1 2,8 → T2 5,8
+        # F023: phần ngoài trục là ống riêng (conduit) của đúng feeder này, có ContainmentRun
         others = {x.containment_id for x in route.segments if x.zone != "shaft"}
-        assert others == {conduit_containment_id(route.route_id)}
+        assert others and all(
+            by_id[c].kind == "conduit" and by_id[c].route_ids == [route.route_id] for c in others
+        )
         geo = sum(x.length_m for x in route.segments)
         assert route.length_geometric_m == pytest.approx(geo, abs=1e-3)
         assert route.length_allowance_m == pytest.approx(2 * 0.5 + geo * 0.05, abs=1e-3)
@@ -273,14 +276,18 @@ def test_feeders_through_same_riser_share_one_containment():
         assert route.segments[0].zone == "panel_entry"
         assert route.segments[-1].zone == "panel_entry"
     assert shared_containments(routes)[shared] == [r.route_id for r in routes]
+    assert by_id[shared].kind == "trunking" and by_id[shared].route_ids == sorted(
+        r.route_id for r in routes
+    )
+    assert set(by_id) == {x.containment_id for r in routes for x in r.segments}
     # chạy lại tất định
-    again, _ = route_feeders(graph, s, list(reversed(feeders)), all_params())
+    again, _, _ = route_feeders(graph, s, list(reversed(feeders)), all_params())
     assert [r.model_dump() for r in again] == [r.model_dump() for r in routes]
 
 
 def test_same_storey_feeder_goes_direct_without_riser():
     s = shaft()
-    routes, issues = route_feeders(
+    routes, _runs, issues = route_feeders(
         graph_with(s), s, [feeder("f-sub", MAIN.panel_id, SUB1.panel_id)], all_params()
     )
     assert issues == []
@@ -298,7 +305,7 @@ def test_unreachable_panel_gives_no_route_and_others_still_routed():
         feeder("f-t2a", MAIN.panel_id, T2A.panel_id),
         feeder("f-src", None, MAIN.panel_id),  # từ điểm đấu nối nguồn
     ]
-    routes, issues = route_feeders(graph, s, feeders, all_params())
+    routes, _runs, issues = route_feeders(graph, s, feeders, all_params())
     assert [r.owner_id for r in routes] == ["f-t2a"]
     by_id = {i.entity_id: i for i in issues}
     assert by_id["f-iso"].code == ErrorCode.NO_ROUTE.value
@@ -313,7 +320,7 @@ def test_riser_not_reaching_storey_or_no_riser_gives_no_route():
     short = s.model_copy(update={"riser_id": "other"})  # không có nút trục trong đồ thị
     f = feeder("f-t2a", MAIN.panel_id, T2A.panel_id)
     for riser in (short, None):
-        routes, issues = route_feeders(graph, riser, [f], all_params())
+        routes, _runs, issues = route_feeders(graph, riser, [f], all_params())
         assert routes == []
         assert [i.code for i in issues] == [ErrorCode.NO_ROUTE.value]
 

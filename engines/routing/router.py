@@ -6,8 +6,8 @@ cấp trên → chân trục (nút trục tại tầng tủ trên) → dọc tr�
 tầng tủ dưới → tủ cấp dưới. Feeder hai đầu cùng tầng đi thẳng, không qua trục.
 
 Mọi đoạn đứng trong trục (cạnh ``kind="riser"``) của mọi feeder dùng chung một
-``containment_id`` (``riser_containment_id(riser_id)``, máng/trunking trong trục); phần còn lại
-của mỗi feeder đi ống riêng ``conduit_containment_id(route_id)``.
+``ContainmentRun`` ``riser_containment_id(riser_id)`` (máng/trunking trong trục); phần còn lại của
+mỗi feeder đi ống riêng, cắt thành các run liên tục cùng ``install`` (``conduit_piece_id``, F023).
 
 Chiều dài dự phòng: ``2 × DU_PHONG_DAU_TU_M`` (hai đầu đều là tủ) +
 ``length_geometric_m × DU_PHONG_CHIEU_DAI_PCT / 100`` — tham số từ playbook.
@@ -36,7 +36,11 @@ from contracts.placement import PlacedDevice
 from contracts.playbook import DesignParameter
 from contracts.routing import ContainmentRun, RiserCandidate, Route, RouteSegment
 from engines.circuits.common import PlaybookBlocked, missing_parameter, num_parameter
-from engines.routing.containment_paths import plan_containments, tray_min_circuits
+from engines.routing.containment_paths import (
+    plan_containments,
+    plan_feeder_containments,
+    tray_min_circuits,
+)
 from engines.routing.graph import COORD_DECIMALS, Node, RoutingGraph
 
 ROUTE_NAMESPACE = uuid.UUID("8a4d2c6e-1f3b-5a7d-9c2e-4b6f8d0a1c37")
@@ -58,10 +62,6 @@ def route_id(owner_type: str, owner_id: str) -> str:
 
 def riser_containment_id(riser_id: str) -> str:
     return str(uuid.uuid5(ROUTE_NAMESPACE, f"containment:riser:{riser_id}"))
-
-
-def conduit_containment_id(owner_route_id: str) -> str:
-    return str(uuid.uuid5(ROUTE_NAMESPACE, f"containment:route:{owner_route_id}"))
 
 
 def allowance_parameters(
@@ -188,28 +188,20 @@ class FeederRouter:
 
     # --- route ------------------------------------------------------------------------
 
-    def segments(self, rid: str, path: list[Node]) -> list[RouteSegment]:
-        g = self.graph.graph
-        conduit = conduit_containment_id(rid)
-        shared = riser_containment_id(self.riser.riser_id) if self.riser is not None else None
-        containments = [
-            shared if g.edges[a, b]["kind"] == "riser" else conduit
-            for a, b in zip(path, path[1:], strict=False)
-        ]
-        return path_segments(g, rid, path, containments)
-
-    def route(self, feeder: Feeder) -> Route:
+    def plan(self, feeder: Feeder) -> tuple[list[Node], bool]:
         if feeder.upstream_panel_id is None:
             raise NoRoute("điểm đấu nối nguồn chưa có trong đồ thị đi tuyến")
         nodes = self.graph.panel_nodes
         for panel_id in (feeder.upstream_panel_id, feeder.downstream_panel_id):
             if panel_id not in nodes or self.graph.graph.degree(nodes[panel_id]) == 0:
                 raise NoRoute(f"tủ {panel_id} không nối được vào đồ thị đi tuyến")
-        path, via_riser = self.path(
-            nodes[feeder.upstream_panel_id], nodes[feeder.downstream_panel_id]
-        )
+        return self.path(nodes[feeder.upstream_panel_id], nodes[feeder.downstream_panel_id])
+
+    def route(
+        self, feeder: Feeder, path: list[Node], via_riser: bool, containments: list[str]
+    ) -> Route:
         rid = route_id("feeder", feeder.feeder_id)
-        segments = self.segments(rid, path)
+        segments = path_segments(self.graph.graph, rid, path, containments)
         geometric = round(sum(s.length_m for s in segments), COORD_DECIMALS)
         allowance = round(
             2 * self.allowance[PANEL_END_ALLOWANCE]
@@ -245,17 +237,19 @@ def route_feeders(
     riser: RiserCandidate | None,
     feeders: Sequence[Feeder],
     parameters: Sequence[DesignParameter],
-) -> tuple[list[Route], list[Issue]]:
+) -> tuple[list[Route], list[ContainmentRun], list[Issue]]:
     """Đi tuyến các feeder qua trục ``riser``. Thiếu tham số dự phòng → ``PlaybookBlocked``.
 
     Feeder không có đường → issue ``NO_ROUTE`` (error), không có route; feeder khác vẫn đi.
+    Trả kèm ``ContainmentRun``: trunking chung trong trục + ống riêng từng feeder.
     """
     router = FeederRouter(graph, riser, parameters)
-    routes: list[Route] = []
+    planned: dict[str, tuple[Feeder, list[Node], bool]] = {}
     issues: list[Issue] = []
     for feeder in sorted(feeders, key=lambda f: f.feeder_id):
         try:
-            routes.append(router.route(feeder))
+            path, via_riser = router.plan(feeder)
+            planned[route_id("feeder", feeder.feeder_id)] = (feeder, path, via_riser)
         except NoRoute as error:
             supply = feeder.upstream_panel_id is None
             issues.append(
@@ -268,7 +262,17 @@ def route_feeders(
                     data={"riser_id": riser.riser_id if riser is not None else None},
                 )
             )
-    return routes, issues
+    plan = plan_feeder_containments(
+        graph.graph,
+        graph.revision,
+        {rid: path for rid, (_f, path, _v) in planned.items()},
+        riser_containment_id(riser.riser_id) if riser is not None else None,
+    )
+    routes = [
+        router.route(feeder, path, via_riser, plan.edge_containments[rid])
+        for rid, (feeder, path, via_riser) in planned.items()
+    ]
+    return routes, plan.runs, issues
 
 
 def shared_containments(routes: Sequence[Route]) -> Mapping[str, list[str]]:
@@ -424,15 +428,70 @@ class CircuitRouter:
         tour = [n for unit in _order(panel, units, paths) for n in unit]
         return [owner[n] for n in tour], [panel, *tour], paths
 
-    def path(self, circuit: Circuit) -> tuple[list[str], list[Node]]:
-        stops, nodes, paths = self.stops(circuit)
+    def snap(self, point: Point3) -> Node:
+        """Nút đồ thị (có cạnh) gần ``point`` nhất theo Manhattan; hòa → nút nhỏ hơn."""
+        target = (point.x, point.y, point.z)
+        g = self.graph.graph
+        candidates: list[Node] = [n for n in g.nodes if g.degree(n) > 0]
+        if not candidates:
+            raise NoRoute("đồ thị đi tuyến rỗng")
+        return min(candidates, key=lambda n: (_manhattan(n, target), n))
+
+    def path(
+        self,
+        circuit: Circuit,
+        stops: Sequence[str] | None = None,
+        via: Sequence[Point3] = (),
+    ) -> tuple[list[str], list[Node], list[Node]]:
+        """(stops, đường nút, nút via). ``stops`` cho trước (kỹ sư đổi thứ tự) được giữ nguyên;
+        mỗi điểm via bắt vào nút gần nhất rồi chèn rẻ nhất vào chuỗi tủ→stops, giữ thứ tự via."""
+        if stops is None and not via:
+            order, nodes, paths = self.stops(circuit)
+            via_nodes: list[Node] = []
+        else:
+            if stops is None:
+                order = self.stops(circuit)[0]
+            else:
+                order = list(stops)
+                if len(set(order)) != len(order) or set(order) != set(circuit.device_ids):
+                    raise ValueError(
+                        f"stops của mạch {circuit.circuit_id} phải là hoán vị đúng các thiết bị "
+                        "của mạch"
+                    )
+            panel = self.graph.panel_nodes.get(circuit.panel_id)
+            if panel is None or self.graph.graph.degree(panel) == 0:
+                raise NoRoute(f"tủ {circuit.panel_id} không nối được vào đồ thị đi tuyến")
+            via_nodes = [self.snap(p) for p in via]
+            nodes = [panel, *(self._node(d) for d in order)]
+            paths = _Paths(self.graph.graph, [*nodes, *via_nodes])
+            lowest = 1
+            for v in via_nodes:
+
+                def added(i: int, v: Node = v) -> float:
+                    if i == len(nodes):
+                        return paths.d(nodes[-1], v)
+                    return (
+                        paths.d(nodes[i - 1], v)
+                        + paths.d(v, nodes[i])
+                        - paths.d(nodes[i - 1], nodes[i])
+                    )
+
+                best = min(range(lowest, len(nodes) + 1), key=lambda i: (added(i), i))
+                nodes.insert(best, v)
+                lowest = best + 1
         full: list[Node] = [nodes[0]]
         for a, b in zip(nodes, nodes[1:], strict=False):
             full.extend(paths.path(a, b)[1:])
-        return stops, full
+        return order, full, via_nodes
 
     def route(
-        self, circuit: Circuit, stops: list[str], path: list[Node], containments: list[str]
+        self,
+        circuit: Circuit,
+        stops: list[str],
+        path: list[Node],
+        containments: list[str],
+        via: Sequence[Node] = (),
+        notes: Sequence[str] = (),
     ) -> Route:
         rid = route_id("circuit", circuit.circuit_id)
         segments = path_segments(self.graph.graph, rid, path, containments)
@@ -451,6 +510,7 @@ class CircuitRouter:
                     self.devices[d].model_dump(mode="json", exclude={"meta"}) for d in stops
                 ],
                 "allowance": self.allowance,
+                "via": [list(v) for v in via],
             }
         )
         return Route(
@@ -464,8 +524,18 @@ class CircuitRouter:
             length_allowance_m=allowance,
             length_total_m=round(geometric + allowance, COORD_DECIMALS),
             riser_id=None,
-            meta=EntityMeta(origin="rule", inputs_fingerprint=fingerprint, updated_in_version=1),
+            via_points=[Point3(x=v[0], y=v[1], z=v[2]) for v in via],
+            meta=EntityMeta(
+                origin="rule",
+                inputs_fingerprint=fingerprint,
+                updated_in_version=1,
+                notes=list(notes),
+            ),
         )
+
+
+# circuit_id → (stops cố định hoặc None, via_points)
+FixedOrder = tuple[Sequence[str] | None, Sequence[Point3]]
 
 
 def route_circuits(
@@ -473,19 +543,22 @@ def route_circuits(
     circuits: Sequence[Circuit],
     devices: Sequence[PlacedDevice],
     parameters: Sequence[DesignParameter],
+    fixed: Mapping[str, FixedOrder] | None = None,
 ) -> tuple[list[Route], list[ContainmentRun], list[Issue]]:
     """Đi tuyến mạch nhánh và gán ống/máng (§12.4). Thiếu tham số → ``PlaybookBlocked``.
 
     Mạch không có đường → issue ``NO_ROUTE`` (error), không có route; mạch khác vẫn đi. Máng dùng
-    chung chỉ tính trên các mạch của lần gọi này.
+    chung chỉ tính trên các mạch của lần gọi này. ``fixed`` (sửa draft, F023): thứ tự stops và
+    điểm via cố định cho từng mạch; stops sai → ``ValueError``.
     """
     router = CircuitRouter(graph, devices, parameters)
     min_circuits = tray_min_circuits(parameters)
-    planned: dict[str, tuple[Circuit, list[str], list[Node]]] = {}
+    planned: dict[str, tuple[Circuit, list[str], list[Node], list[Node], list[str]]] = {}
     issues: list[Issue] = []
     for circuit in sorted(circuits, key=lambda c: c.circuit_id):
+        order, via = (fixed or {}).get(circuit.circuit_id, (None, ()))
         try:
-            stops, path = router.path(circuit)
+            stops, path, via_nodes = router.path(circuit, order, via)
         except NoRoute as error:
             issues.append(
                 Issue(
@@ -498,15 +571,21 @@ def route_circuits(
                 )
             )
             continue
-        planned[route_id("circuit", circuit.circuit_id)] = (circuit, stops, path)
+        notes = [
+            f"Điểm via ({p.x:.3f}, {p.y:.3f}, {p.z:.3f}) bắt vào nút đồ thị "
+            f"({n[0]:.3f}, {n[1]:.3f}, {n[2]:.3f}), lệch {_manhattan(n, (p.x, p.y, p.z)):.3f} m"
+            for p, n in zip(via, via_nodes, strict=True)
+            if _manhattan(n, (p.x, p.y, p.z)) > 10.0**-COORD_DECIMALS
+        ]
+        planned[route_id("circuit", circuit.circuit_id)] = (circuit, stops, path, via_nodes, notes)
     plan = plan_containments(
         graph.graph,
         graph.revision,
-        {rid: path for rid, (_c, _s, path) in planned.items()},
+        {rid: item[2] for rid, item in planned.items()},
         min_circuits,
     )
     routes = [
-        router.route(circuit, stops, path, plan.edge_containments[rid])
-        for rid, (circuit, stops, path) in planned.items()
+        router.route(circuit, stops, path, plan.edge_containments[rid], via_nodes, notes)
+        for rid, (circuit, stops, path, via_nodes, notes) in planned.items()
     ]
     return routes, plan.runs, issues

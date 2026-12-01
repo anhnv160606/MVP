@@ -112,6 +112,10 @@ class RoutingGraph:
     device_nodes: dict[str, Node]
     panel_nodes: dict[str, Node]
     riser_nodes: dict[str, dict[str, Node]]  # riser_id → storey_id → nút
+    # hộp vật cản (dầm/cột/lỗ mở, đã cộng KHOANG_CACH_VAT_CAN_M) và zone bị cấm (cho_phep=false);
+    # routing_validate dùng để bắt ROUTE_THROUGH_FORBIDDEN_ZONE.
+    obstacles: list[tuple[Node, Node, str]] = field(default_factory=list)
+    forbidden_zones: frozenset[str] = frozenset()
 
 
 class GraphCache:
@@ -772,6 +776,8 @@ class _Builder:
             device_nodes=dict(self.device_nodes),
             panel_nodes=dict(self.panel_nodes),
             riser_nodes={k: dict(v) for k, v in self.riser_nodes.items()},
+            obstacles=obstacles,
+            forbidden_zones=frozenset(z for z, rule in self.rules.items() if not rule.allowed),
         )
 
     def _space_cost(self, space_types: tuple[str | None, ...]) -> float:

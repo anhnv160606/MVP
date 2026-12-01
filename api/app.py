@@ -12,6 +12,7 @@ from storage3.exceptions import StorageException
 from agent.orchestrator import Orchestrator
 from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
 from agent.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
+from agent.runtime_routing import RoutingBackend, RoutingEditor, RoutingRunner
 from api.frontend import attach_frontend
 from api.routes.agent import create_agent_router
 from api.routes.project import create_project_router
@@ -58,14 +59,25 @@ def create_app(
     devices_applier = DevicesApplier(backend)
     panels = PanelBackend(backend)
     app.state.panels = panels
+    routing = RoutingBackend(backend)
+    app.state.routing = routing
     app.state.orchestrator = Orchestrator(
         backend.projects,
         backend.revisions,
         events=backend.events,
         proposals=ProposalStore(backend.client),
-        runners={Stage.DEVICES: DevicesRunner(backend), Stage.PANELS: PanelsRunner(panels)},
+        runners={
+            Stage.DEVICES: DevicesRunner(backend),
+            Stage.PANELS: PanelsRunner(panels),
+            Stage.ROUTING: RoutingRunner(routing),
+        },
+        # routing: duyệt chỉ ghi DB (§12.4) → không có applier
         appliers={Stage.DEVICES: devices_applier, Stage.PANELS: PanelsApplier(panels)},
-        editors={Stage.DEVICES: DevicesEditor(backend), Stage.PANELS: PanelsEditor(panels)},
+        editors={
+            Stage.DEVICES: DevicesEditor(backend),
+            Stage.PANELS: PanelsEditor(panels),
+            Stage.ROUTING: RoutingEditor(routing),
+        },
         questionnaire_source=devices_applier.questionnaire_revision,
         playbook_source=None
         if getattr(backend, "playbook", None) is None

@@ -193,6 +193,42 @@ class _Planner:
 
     def plan(self, paths: Mapping[str, Sequence[Node]]) -> ContainmentPlan:
         runs, edge_to_run = self._shared(paths)
+        return self._conduits(paths, runs, edge_to_run)
+
+    def riser(
+        self, paths: Mapping[str, Sequence[Node]], riser_cid: str
+    ) -> tuple[list[ContainmentRun], dict[EdgeKey, str]]:
+        """Một máng/trunking chung cho mọi cạnh trục đứng (``kind="riser"``) của các feeder."""
+        usage: dict[EdgeKey, set[str]] = {}
+        for rid, path in paths.items():
+            for a, b in zip(path, path[1:], strict=False):
+                if self.g.edges[a, b]["kind"] == "riser":
+                    usage.setdefault(edge_key(a, b), set()).add(rid)
+        if not usage:
+            return [], {}
+        nodes = sorted({n for e in usage for n in e}, key=lambda n: (n[2], n))
+        zone = self.g.edges[next(iter(sorted(usage)))]["zone"]
+        kind, install = SHARED_ZONES.get(zone, ("trunking", INSTALL_BY_ZONE[zone]))
+        route_ids = sorted({r for ids in usage.values() for r in ids})
+        lowest = min(usage, key=lambda e: (min(e[0][2], e[1][2]), e))
+        run = self._run(riser_cid, kind, install, [lowest[0], lowest[1]], route_ids)
+        path = compact(nodes)
+        run = run.model_copy(
+            update={
+                "path": [_point(n) for n in path],
+                "meta": self._meta(
+                    {"id": riser_cid, "path": [list(n) for n in path], "route_ids": route_ids}
+                ),
+            }
+        )
+        return [run], {e: riser_cid for e in usage}
+
+    def _conduits(
+        self,
+        paths: Mapping[str, Sequence[Node]],
+        runs: list[ContainmentRun],
+        edge_to_run: Mapping[EdgeKey, str],
+    ) -> ContainmentPlan:
         assigned: dict[str, list[str]] = {}
         for rid in sorted(paths):
             path = paths[rid]
@@ -225,6 +261,19 @@ class _Planner:
             assigned[rid] = ids
         runs.sort(key=lambda r: (r.kind == "conduit", r.containment_id))
         return ContainmentPlan(runs=runs, edge_containments=assigned)
+
+
+def plan_feeder_containments(
+    graph: nx.Graph,
+    revision: str,
+    paths: Mapping[str, Sequence[Node]],
+    riser_cid: str | None,
+) -> ContainmentPlan:
+    """Ống/máng cho feeder (§12.4 ``routing_route_feeders``): các feeder cùng trục đi chung một
+    run trong trục (``riser_cid``); phần còn lại mỗi feeder một ống riêng, cắt theo ``install``."""
+    planner = _Planner(graph, revision, 1)
+    runs, edge_to_run = planner.riser(paths, riser_cid) if riser_cid else ([], {})
+    return planner._conduits(paths, runs, edge_to_run)
 
 
 def plan_containments(

@@ -13,7 +13,7 @@ class AgentRequest(BaseModel):
     message: str = Field(min_length=1, max_length=20000)
     feedback: str = Field(default="", max_length=20000)
     # F017: stage Agent chạy (API stage đầy đủ thuộc F030).
-    stage: Literal["devices", "panels"] = "devices"
+    stage: Literal["devices", "panels", "routing"] = "devices"
     # F018: đối soát stage STALE (§5.4) thay vì chạy mới.
     reconcile: bool = False
 

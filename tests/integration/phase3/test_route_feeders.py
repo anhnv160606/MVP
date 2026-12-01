@@ -24,7 +24,6 @@ from engines.routing.graph import axis_parallel
 from engines.routing.router import (
     LENGTH_ALLOWANCE_PCT,
     PANEL_END_ALLOWANCE,
-    conduit_containment_id,
     riser_containment_id,
 )
 from ifc_engine.reader import BuildingReader
@@ -203,7 +202,13 @@ def test_route_feeders_share_riser_containment_and_report_no_route(
         )
         vertical = [s for s in segs if s.containment_id == shared]
         assert vertical and all(s.zone == "wall_chase" for s in vertical)
-        assert {s.containment_id for s in segs} == {shared, conduit_containment_id(route.route_id)}
+        runs = {c.containment_id: c for c in result.data.containments}
+        assert {s.containment_id for s in segs} <= set(runs)
+        assert all(
+            runs[s.containment_id].route_ids == [route.route_id]
+            for s in segs
+            if s.containment_id != shared
+        )
         assert route.length_allowance_m == pytest.approx(
             2 * end + route.length_geometric_m * pct / 100, abs=1e-3
         )
