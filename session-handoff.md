@@ -1,5 +1,33 @@
 # Session handoff
 
+## F022 — Tuyến mạch nhánh và đường ống/máng → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `contracts/routing.py`: thêm `RouteCircuitsInput`, `RouteCircuitsOutput` (§12.4).
+- `engines/routing/router.py`: `route_circuits()` / `CircuitRouter` — Dijkstra có trọng số giữa tủ và thiết bị, thứ tự stops NN + 2-opt, nhóm [công tắc, đèn nó điều khiển] cố định; ghép đường qua `path_segments()` (tách ra từ `FeederRouter.segments`, khóa gộp thêm chiều đi để đi xuống-lên rãnh tường thành hai đoạn); dự phòng `DU_PHONG_DAU_TU_M + n_stops × DU_PHONG_DAU_THIET_BI_M + L × DU_PHONG_CHIEU_DAI_PCT/100`.
+- `engines/routing/containment_paths.py` (mới): `plan_containments()` — conduit riêng mỗi mạch (cắt theo `install`), cạnh `ceiling`/`shaft` có ≥ `SO_MACH_TOI_THIEU_DUNG_MANG` mạch → máng chung, cắt polyline tại nút rẽ/đổi zone/đổi tập route.
+- `tools/phase3/routing_tools.py`: `RoutingTools.routing_route_circuits` (nhận thêm `circuits`, `routes` của draft).
+- Test: unit `tests/unit/engines/test_route_circuits.py` 10 passed; integration `tests/integration/phase3/test_route_circuits.py --run-cloud` 3 passed (~45 s), `test_route_feeders.py` chạy lại 3 passed; `tests/e2e` 3 passed; `check.sh` (345 unit) và `check-architecture.sh` đạt.
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận)
+- **Quy ước zone → máng/ống:** `ceiling` → `tray`/`above_ceiling`, `shaft` → `trunking`/`in_shaft`; ống riêng: `wall_chase`/`wall_horizontal`/`panel_entry` → `embedded_wall`, `device_entry` → `above_ceiling`, `floor_screed` → `embedded_floor`. §12.4 chỉ nói "tray/trunking" và "install theo zone".
+- **ContainmentRun là polyline** nên máng nhánh cây được cắt thành nhiều run; ống riêng của một mạch cũng là nhiều run (mỗi đoạn liên tục cùng `install`), id `uuid5(conduit:<route_id>:<k>)`. Feeder (F021) giữ `conduit_containment_id(route_id)` và vẫn chưa sinh `ContainmentRun`.
+- **Ngưỡng gom máng** chỉ đếm các mạch trong cùng một lần gọi (gọi với `circuit_ids` con sẽ không gom máng với mạch ngoài tập).
+- Đèn do nhiều công tắc điều khiển: gán vào công tắc có `device_id` nhỏ nhất. "Mạch chưa khóa" = route draft của mạch không có `meta.locked_fields`; mạch `spare` hoặc không có thiết bị bị bỏ qua khi `circuit_ids=None`.
+- Mạch có bất kỳ thiết bị không nối được → cả mạch `NO_ROUTE` (error), không trả route một phần.
+
+### Việc còn lại / rủi ro
+- `ctr.ifc`: dầm/cột chia lưới bếp thành nhiều thành phần liên thông; integration test chỉ đặt thiết bị ở điểm có đường tới tủ (dò trong test).
+- Chưa nối `RoutingTools` vào runtime Agent của stage routing; chưa có `routing_validate`/`routing_save_draft` (feature sau).
+- Playbook vẫn chưa seed `quy_tac_tuyen_day` (xem F020).
+
+### File đã sửa
+- Mới: `engines/routing/containment_paths.py`, `tests/unit/engines/test_route_circuits.py`, `tests/integration/phase3/test_route_circuits.py`.
+- Sửa: `contracts/routing.py`, `engines/routing/router.py`, `tools/phase3/routing_tools.py`, `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- Unit 10 test ~1,2 s. Integration: đọc `ctr.ifc` + dựng đồ thị chiếm phần lớn; Dijkstra dừng sớm theo đích nên đi tuyến 6 mạch không đáng kể; gọi lại dùng `GraphCache` (1 đồ thị).
+
 ## F021 — Trục đứng và tuyến feeder → `pass` — 2026-12-02
 
 ### Đã hoàn thành

@@ -1,4 +1,5 @@
-"""Tool Phase 3 ``routing_list_riser_candidates`` và ``routing_route_feeders`` (§12.4).
+"""Tool Phase 3 ``routing_list_riser_candidates``, ``routing_route_feeders`` và
+``routing_route_circuits`` (§12.4).
 
 Bind với ``BuildingReader`` của working model, snapshot playbook đã ghim, thiết bị/tủ/feeder đã
 duyệt và hash các layer đầu vào. Không ghi gì; Agent chọn trục từ danh sách ứng viên rồi gọi
@@ -11,20 +12,23 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contracts.common import ErrorCode, Issue, Severity, ToolResult
-from contracts.panels import Feeder, Panel
+from contracts.panels import Circuit, Feeder, Panel
 from contracts.placement import PlacedDevice
 from contracts.playbook import PlaybookSnapshot
 from contracts.routing import (
     ListRiserInput,
     ListRiserOutput,
     RiserCandidate,
+    Route,
+    RouteCircuitsInput,
+    RouteCircuitsOutput,
     RouteFeedersInput,
     RouteFeedersOutput,
 )
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import GraphCache
 from engines.routing.risers import list_riser_candidates
-from engines.routing.router import route_feeders
+from engines.routing.router import route_circuits, route_feeders
 from ifc_engine.reader import BuildingReader
 from tools.phase3.routing_graph import build_graph, routing_model
 
@@ -58,6 +62,8 @@ class RoutingTools:
         devices: Sequence[PlacedDevice] = (),
         panels: Sequence[Panel] = (),
         feeders: Sequence[Feeder] = (),
+        circuits: Sequence[Circuit] = (),
+        routes: Sequence[Route] = (),
         layer_hashes: Mapping[str, str] | None = None,
         cache: GraphCache | None = None,
     ):
@@ -66,6 +72,8 @@ class RoutingTools:
         self.devices = list(devices)
         self.panels = list(panels)
         self.feeders = list(feeders)
+        self.circuits = list(circuits)
+        self.routes = list(routes)
         self.layer_hashes = dict(layer_hashes or {})
         self.cache = cache if cache is not None else GraphCache()
 
@@ -127,5 +135,51 @@ class RoutingTools:
             issues=issues,
         )
 
+    def _locked_circuits(self) -> set[str]:
+        return {
+            r.owner_id for r in self.routes if r.owner_type == "circuit" and r.meta.locked_fields
+        }
+
+    def routing_route_circuits(self, circuit_ids: list[str] | None = None) -> ToolResult[Any]:
+        """Route branch circuits on the orthogonal routing graph: stop order by nearest neighbour from the panel improved with 2-opt over shortest-path distances, each switch placed right before the lights it controls; path = panel -> stop1 -> stop2 ... with down/up wall drops counted twice; length allowance = panel end + n_stops x device end + % (playbook). Each circuit gets its own conduit; ceiling/shaft stretches shared by >= SO_MACH_TOI_THIEU_DUNG_MANG circuits become a shared tray/trunking. A circuit with no path gets NO_ROUTE (no route). circuit_ids=None routes all non-spare circuits whose route is not locked."""
+        request = RouteCircuitsInput(circuit_ids=circuit_ids)
+        known = {c.circuit_id: c for c in self.circuits}
+        if request.circuit_ids is None:
+            locked = self._locked_circuits()
+            selected = sorted(
+                cid
+                for cid, c in known.items()
+                if c.kind != "spare" and c.device_ids and cid not in locked
+            )
+        else:
+            selected = list(dict.fromkeys(request.circuit_ids))
+        unknown = [cid for cid in selected if cid not in known]
+        if unknown:
+            raise ValueError(f"circuit_id không có trong phương án tủ đã duyệt: {unknown}")
+        try:
+            graph = build_graph(
+                self.reader,
+                self.snapshot,
+                self.devices,
+                self.panels,
+                (),
+                self.layer_hashes,
+                self.cache,
+            )
+            routes, containments, issues = route_circuits(
+                graph, [known[cid] for cid in selected], self.devices, self._parameters
+            )
+        except PlaybookBlocked as error:
+            return blocked(error)
+        return ToolResult[RouteCircuitsOutput](
+            status=_status(issues),
+            data=RouteCircuitsOutput(routes=routes, containments=containments, issues=issues),
+            issues=issues,
+        )
+
     def tools(self) -> list[Any]:
-        return [self.routing_list_riser_candidates, self.routing_route_feeders]
+        return [
+            self.routing_list_riser_candidates,
+            self.routing_route_feeders,
+            self.routing_route_circuits,
+        ]

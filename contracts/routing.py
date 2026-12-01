@@ -104,3 +104,13 @@ class RouteFeedersInput(Contract):
 class RouteFeedersOutput(Contract):
     routes: list[Route]
     issues: list[Issue]
+
+
+class RouteCircuitsInput(Contract):
+    circuit_ids: list[str] | None = None  # None = tất cả mạch chưa khóa
+
+
+class RouteCircuitsOutput(Contract):
+    routes: list[Route]
+    containments: list[ContainmentRun]
+    issues: list[Issue]
