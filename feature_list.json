@@ -434,9 +434,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "in_progress",
+      "evidence": "suggest_location() trong engines/location/panel_location.py (engine thuần, input StoreyGeometry: phòng, SpaceGeometry, Opening, PlacedDevice, điểm trục hop_ky_thuat) bọc bởi tool agent panel_suggest_location trong PanelLocationTools (tools/phase2/panel_location.py, dựng hình học bằng storey_geometry() từ BuildingReader); contract SuggestLocationInput/LocationCandidate/SuggestLocationOutput (contracts/panels.py). Tham số playbook CAO_DO_DAY_TU_M, BUOC_QUET_VI_TRI_TU_M, LOP_TRAT_TOI_THIEU_M (tham_so_thiet_ke), quy tắc quy_tac_vi_tri_tu → PanelLocationRule. Kết quả quan sát: unit tests/unit/engines/test_panel_location.py 12 passed — AC1 test_forbidden_space_never_returned (WC cấm không bao giờ xuất hiện dù gần tâm tải nhất; bỏ quy tắc thì WC đứng đầu), test_forbidden_rule_for_other_role_does_not_apply; AC2 test_recessed_rejected_when_wall_thinner_than_depth_plus_plaster (chỉ tường 0,25 m ≥ 0,12 + 0,03 làm host; tâm mặt sau lùi 0,12 m vào tường, z = 1,5 + h/2, yaw quay vào phòng), test_all_walls_too_thin_gives_no_candidate_and_error (PANEL_LOCATION_INVALID, data.rejected.wall_too_thin), test_surface_mounting_accepts_thin_walls; va chạm: test_door_on_host_wall_and_clearance_excluded (min_door_clearance_m), test_door_swing_on_adjacent_wall_excluded, test_placed_device_collision_excluded; test_ranking_deterministic_diverse_and_limited (tất định, ≤ max_candidates, cách nhau ≥ bề rộng tủ trên cùng tường, geometry_revision = model_revision); edge PLAYBOOK_MISSING_DATA: test_missing_parameter_blocks (PlaybookBlocked; tủ nổi không cần LOP_TRAT), test_tool_on_fixture_respects_wall_thickness (Ifc4_SampleHouse: tủ sâu 5 m → 0 ứng viên + PANEL_LOCATION_INVALID; reader lệch model_revision → status=error STALE_SOURCE; thiếu tham số → status=blocked). CHƯA chạy integration tests/integration/phase2/test_location_on_fixture.py (chưa viết, theo chỉ dẫn người dùng không chạy integration) nên giữ in_progress.",
+      "notes": "Bổ sung SuggestLocationInput.mounting (mặc định recessed), ghi tại §11.4 'Hiện thực F014'. Còn thiếu integration test khai báo trong verification."
     },
     {
       "id": "F015",

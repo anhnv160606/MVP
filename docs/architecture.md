@@ -2008,6 +2008,15 @@ Thuật toán:
 
 Agent chọn một ứng viên và gán vào `panel.location`.
 
+Hiện thực F014 (`engines/location/panel_location.py` `suggest_location()`, tool bind context `PanelLocationTools` trong `tools/phase2/panel_location.py`):
+
+- `SuggestLocationInput` **bổ sung** `mounting: Literal["recessed", "surface"] = "recessed"` (kiểu lắp quyết định kiểm tra độ dày tường; lấy từ `PanelEnvelope` đã chọn).
+- Hình học tầng (`StoreyGeometry`) dựng từ `BuildingReader`: `spaces(storey)`, `space_geometry()`, `openings()` mỗi phòng; điểm trục = trọng tâm footprint phòng `hop_ky_thuat`. Reader khác `model_revision` của context → `status="error"` `STALE_SOURCE`. Phòng không đọc được hình học → cảnh báo `GEOMETRY_MISSING`.
+- Quy tắc: `PanelLocationRule` khớp `space_type` và `panel_role` (hoặc `all`); có quy tắc `allowed=false` → loại cả phòng; phạt = max `penalty`, khoảng cách cửa = max `min_door_clearance_m` (không có → 0). Phòng không có quy tắc → được phép, phạt 0, ghi `assumptions`.
+- Mặt tường: phía pháp tuyến có nhiều điểm thăm dò trong footprint; tủ phải nằm trọn trong cạnh phòng (thay cho "quá gần góc", chưa có tham số khoảng cách góc). Tủ âm: `thickness_m ≥ depth_m + LOP_TRAT_TOI_THIEU_M`; tủ không được vượt chiều cao tường/trần.
+- Va chạm: cửa đi trên cùng tường (theo phương dọc tường, nới `min_door_clearance_m`), cửa sổ cùng tường (dọc + cao độ), vùng mở cánh cửa đi trên tường khác của phòng (đĩa bán kính = bề rộng cửa + khoảng cách cửa quanh tâm cửa), thiết bị đã đặt (cùng host hoặc nằm trên mặt tường, tủ nổi tính cả chiều sâu).
+- `position_m` = tâm mặt sau tủ (tủ âm lùi `depth_m` vào tường), z = sàn + `CAO_DO_DAY_TU_M` + h/2; `yaw_deg` = hướng pháp tuyến vào phòng. `score_breakdown`: khoảng cách mặt bằng tới tâm tải, tới điểm trục (0 nếu không có trục, ghi `assumptions`), `access` = khoảng cách tới cửa đi gần nhất của phòng, `rule_penalty`. Chọn tham lam theo score, bỏ ứng viên cùng tường cách < bề rộng tủ. `candidate_id` = `loc-` + 16 ký tự đầu `canonical_hash`. Không còn ứng viên → issue `PANEL_LOCATION_INVALID` (error, `data.rejected` đếm lý do). Thiếu `CAO_DO_DAY_TU_M`/`BUOC_QUET_VI_TRI_TU_M` (hoặc `LOP_TRAT_TOI_THIEU_M` với tủ âm) → `status="blocked"` + `PLAYBOOK_MISSING_DATA`.
+
 #### `panel_validate` — agent · Rule · `engines/validation/panels.py`
 
 Input: `payload: PanelPlanPayload`. Output: `ValidationReport`. Các nhóm kiểm tra:

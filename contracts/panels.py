@@ -15,6 +15,7 @@ from contracts.common import (
     Dimensions,
     EntityMeta,
     GlobalId,
+    Issue,
     MissingData,
     PhaseName,
     Point3,
@@ -264,3 +265,29 @@ class GroupRcdInput(Contract):
 class GroupRcdOutput(Contract):
     rcd_groups: list[RcdGroup]
     circuits: list[Circuit]  # đã điền rcd_group_id
+
+
+class SuggestLocationInput(Contract):
+    panel_id: str
+    panel_role: Literal["main", "storey", "sub"]
+    storey_id: GlobalId
+    load_center_m: Point3
+    envelope_m: Dimensions
+    # Bổ sung so với §11.4 (ghi tại đó): kiểu lắp quyết định kiểm tra độ dày tường.
+    mounting: Literal["recessed", "surface"] = "recessed"
+    max_candidates: int = Field(default=5, ge=1, le=20)
+    preferred_space_ids: list[GlobalId] = Field(default_factory=list)
+
+
+class LocationCandidate(Contract):
+    candidate_id: str
+    location: PanelLocation
+    score: float  # nhỏ hơn là tốt hơn
+    # distance_to_load_center, distance_to_riser, access, rule_penalty
+    score_breakdown: dict[str, float]
+    issues: list[Issue]
+
+
+class SuggestLocationOutput(Contract):
+    candidates: list[LocationCandidate]
+    geometry_revision: str

@@ -1,5 +1,36 @@
 # Session handoff
 
+## Sprint 3 — F014 Vị trí tủ (`panel_suggest_location`) — 2026-12-01
+
+### Đã hoàn thành
+- **F014 `in_progress`** (code + unit đạt, chưa có integration): contract `SuggestLocationInput` (bổ sung `mounting`), `LocationCandidate`,
+  `SuggestLocationOutput` (`contracts/panels.py`); engine thuần `engines/location/panel_location.py` (`suggest_location`, `StoreyGeometry`);
+  tool `PanelLocationTools.panel_suggest_location` + `storey_geometry()` (`tools/phase2/panel_location.py`).
+
+### Kiểm chứng
+- `uv run pytest tests/unit/engines/test_panel_location.py`: **12 passed** (AC1 phòng cấm, AC2 tường mỏng hơn chiều sâu + lớp trát, cửa/vùng mở cánh/thiết bị, tất định, thiếu tham số, tool trên `Ifc4_SampleHouse`).
+- `check.sh` đạt (**263 unit passed**); `check-architecture.sh` đạt (baseline 1 dòng); `validate_feature_list.py` đạt.
+- **Chưa viết/chạy** `tests/integration/phase2/test_location_on_fixture.py` (người dùng yêu cầu không chạy integration) → giữ `in_progress`.
+
+### Quyết định (kèm lý do)
+- `mounting` thêm vào input: §11.4 không có nhưng cần để biết có kiểm độ dày tường hay không.
+- Phòng không có `PanelLocationRule` → được phép (playbook chưa seed `quy_tac_vi_tri_tu`; kỹ sư nhập), ghi `assumptions`.
+- "Cạnh tường quá gần góc" → chỉ yêu cầu tủ nằm trọn trong cạnh phòng, vì playbook chưa có tham số khoảng cách góc (không hard-code).
+- Vùng mở cánh xấp xỉ bằng đĩa bán kính = bề rộng cửa; `access` = khoảng cách tới cửa đi gần nhất. Trọng số các thành phần score = 1 (chưa có tham số).
+- Chi tiết ở §11.4 đoạn "Hiện thực F014".
+
+### Việc còn lại / rủi ro
+- Viết + chạy integration test F014 rồi chuyển `pass`.
+- Chưa nối `panel_suggest_location` vào `TOOLSETS[panels]`; code cũ `tools/panel_suggest_location.py` vẫn còn.
+- Hướng `yaw_deg` (pháp tuyến vào phòng) chưa được writer tủ (F-sau) kiểm chứng.
+
+### File đã sửa
+- Mới: `engines/location/{__init__,panel_location}.py`, `tools/phase2/panel_location.py`, `tests/unit/engines/test_panel_location.py`.
+- Sửa: `contracts/panels.py`, `docs/architecture.md` (§11.4), `feature_list.json`, `session-handoff.md`.
+
+### Benchmark
+- 12 test F014 ~3,5 s (phần lớn là đọc `Ifc4_SampleHouse.ifc`).
+
 ## Sprint 3 — F013 Phân mạch, dòng thiết kế, cân pha, nhóm RCD — 2026-12-01
 
 ### Đã hoàn thành

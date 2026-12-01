@@ -1,0 +1,131 @@
+"""Tool Phase 2 ``panel_suggest_location`` (docs/architecture.md §11.4).
+
+Bind với ``PanelDesignContext`` đã ghim, ``BuildingReader`` của working model (đã có thiết bị)
+và danh sách thiết bị đã đặt; dựng ``StoreyGeometry`` rồi gọi engine thuần.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+from contracts.common import Dimensions, ErrorCode, Issue, Point3, Severity, ToolResult
+from contracts.panels import PanelDesignContext, SuggestLocationInput, SuggestLocationOutput
+from contracts.placement import PlacedDevice
+from contracts.project import Opening, SpaceGeometry
+from engines.circuits.common import PlaybookBlocked
+from engines.location.panel_location import StoreyGeometry, suggest_location
+from ifc_engine.reader import SHAFT_SPACE_TYPE, BuildingReader
+
+
+def storey_geometry(
+    reader: BuildingReader, storey_id: str, devices: Sequence[PlacedDevice] = ()
+) -> StoreyGeometry:
+    """Phòng, mặt tường, cửa của một tầng; tâm hộp kỹ thuật (``hop_ky_thuat``) làm điểm trục."""
+    spaces = reader.spaces(storey_id)
+    geometries: dict[str, SpaceGeometry] = {}
+    openings: dict[str, list[Opening]] = {}
+    missing: list[str] = []
+    for space in spaces:
+        try:
+            geometries[space.space_id] = reader.space_geometry(space.space_id)
+        except ValueError:
+            missing.append(space.space_id)
+            continue
+        openings[space.space_id] = reader.openings(space.space_id)
+    risers = []
+    for space in spaces:
+        geometry = geometries.get(space.space_id)
+        if space.space_type != SHAFT_SPACE_TYPE or geometry is None:
+            continue
+        points = geometry.footprint
+        risers.append(
+            Point3(
+                x=sum(p.x for p in points) / len(points),
+                y=sum(p.y for p in points) / len(points),
+                z=geometry.floor_z_m,
+            )
+        )
+    return StoreyGeometry(
+        spaces=spaces,
+        geometries=geometries,
+        openings=openings,
+        devices=[d for d in devices if d.storey_id == storey_id],
+        riser_points_m=risers,
+        missing_space_ids=missing,
+    )
+
+
+class PanelLocationTools:
+    def __init__(
+        self,
+        context: PanelDesignContext,
+        reader: BuildingReader,
+        devices: Sequence[PlacedDevice] = (),
+    ):
+        self.context = context
+        self.reader = reader
+        self.devices = list(devices)
+
+    def panel_suggest_location(
+        self,
+        panel_id: str,
+        panel_role: str,
+        storey_id: str,
+        load_center_m: Point3,
+        envelope_m: Dimensions,
+        mounting: str = "recessed",
+        max_candidates: int = 5,
+        preferred_space_ids: list[str] | None = None,
+    ) -> ToolResult[SuggestLocationOutput]:
+        """Rank wall positions (world metres) for a panel on a storey: skips forbidden rooms (PanelLocationRule), positions colliding with doors/windows (incl. door swing and min door clearance) or placed devices, and walls too thin for a recessed panel (thickness < depth + LOP_TRAT_TOI_THIEU_M). Score = distance to load centre + distance to shaft + distance to room door + rule penalty (lower is better). Pick one candidate and assign it to panel.location."""
+        request = SuggestLocationInput(
+            panel_id=panel_id,
+            panel_role=panel_role,  # type: ignore[arg-type]
+            storey_id=storey_id,
+            load_center_m=load_center_m,
+            envelope_m=envelope_m,
+            mounting=mounting,  # type: ignore[arg-type]
+            max_candidates=max_candidates,
+            preferred_space_ids=preferred_space_ids or [],
+        )
+        if self.reader.model_revision != self.context.source_refs.model_revision:
+            return ToolResult[SuggestLocationOutput](
+                status="error",
+                issues=[
+                    Issue(
+                        code=ErrorCode.STALE_SOURCE,
+                        severity=Severity.ERROR,
+                        message="Working model khác model_revision đã ghim trong ngữ cảnh thiết kế",
+                        data={
+                            "reader": self.reader.model_revision,
+                            "context": self.context.source_refs.model_revision,
+                        },
+                    )
+                ],
+            )
+        geometry = storey_geometry(self.reader, storey_id, self.devices)
+        try:
+            output, issues, assumptions = suggest_location(self.context, request, geometry)
+        except PlaybookBlocked as blocked:
+            return ToolResult[SuggestLocationOutput](
+                status="blocked",
+                issues=[
+                    Issue(
+                        code=ErrorCode.PLAYBOOK_MISSING_DATA,
+                        severity=Severity.ERROR,
+                        message=f"Playbook thiếu dữ liệu: {item.reason}",
+                        entity_type=item.entity_type,
+                        entity_id=item.entity_id,
+                    )
+                    for item in blocked.missing
+                ],
+                missing_data=blocked.missing,
+            )
+        status = "partial" if any(i.severity == Severity.ERROR for i in issues) else "ok"
+        return ToolResult[SuggestLocationOutput](
+            status=status, data=output, issues=issues, assumptions=assumptions
+        )
+
+    def tools(self) -> list[Any]:
+        return [self.panel_suggest_location]
