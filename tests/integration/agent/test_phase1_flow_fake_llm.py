@@ -158,12 +158,17 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
     }
     revision = (
         cloud_client.table("design_revisions")
-        .select("review_status,applied_at")
+        .select("review_status,applied_at,source_refs")
         .eq("project_id", project_id)
         .execute()
         .data
     )
     assert revision[0]["review_status"] == "approved" and revision[0]["applied_at"]
+    # F007: revision ghim snapshot playbook thật (có trong bucket playbook-snapshots).
+    from database.playbook_store import PlaybookRepository
+
+    pinned = revision[0]["source_refs"]["playbook_revision"]
+    assert PlaybookRepository(cloud_client).load(pinned).playbook_revision == pinned
     artifacts = (
         cloud_client.table("artifacts").select("kind,status").eq("project_id", project_id).execute()
     )

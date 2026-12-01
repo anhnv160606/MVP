@@ -74,7 +74,7 @@ FORBIDDEN_EXTERNAL: dict[str, set[str]] = {
 # Thư viện cấm ở mọi nơi (trừ các package được miễn).
 GLOBAL_FORBIDDEN: dict[str, set[str]] = {
     "sqlite3": set(),  # Supabase là nguồn dữ liệu duy nhất
-    "openpyxl": {"scripts", "tests"},  # Excel chỉ dùng trong scripts/import_playbook.py
+    "openpyxl": set(),  # Không đọc Excel ở đâu cả: playbook chỉ qua migration (U2, F007)
 }
 
 # Agent không được có tool duyệt/áp dụng/xuất (docs/architecture.md §7.2).

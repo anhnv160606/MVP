@@ -64,6 +64,9 @@ def create_app(
         runners={Stage.DEVICES: DevicesRunner(backend)},
         appliers={Stage.DEVICES: devices_applier},
         questionnaire_source=devices_applier.questionnaire_revision,
+        playbook_source=None
+        if getattr(backend, "playbook", None) is None
+        else lambda project_id: backend.playbook.snapshot(project_id).playbook_revision,
     )
 
     @app.middleware("http")
@@ -169,13 +172,11 @@ def create_app(
         app.include_router(create_panel_router(panel_service_factory))
     app.include_router(create_websocket_router())
     if hasattr(backend, "questionnaires"):
-        from pathlib import Path
-
         app.include_router(
             create_questionnaire_router(
                 backend.questionnaires,
                 resolve_model,
-                Path(settings.playbook_path) if settings.playbook_path else None,
+                getattr(backend, "playbook", None),
                 on_submitted=app.state.orchestrator.sync_questionnaire,
             )
         )

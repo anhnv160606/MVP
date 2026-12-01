@@ -1,5 +1,48 @@
 # Session handoff
 
+## Sprint 2 — F007 PlaybookRepository và snapshot — 2026-12-01
+
+### Đã hoàn thành
+- **F007 `pass`**: `contracts/playbook.py`; `database/playbook_store.py` (`PlaybookRepository.snapshot()/load()`, `build_snapshot()`);
+  `tools/common/playbook_tools.py` (`playbook_get_parameters`, `playbook_query_catalog`, `register_playbook_tools()`).
+- `Orchestrator(playbook_source=...)` ghim `playbook_revision` khi `run_stage()`; `UNPINNED_PLAYBOOK` đã xóa; `record_draft()` báo lỗi nếu chưa ghim.
+- Gỡ Excel: `openpyxl` (pyproject, uv.lock, requirements-load.txt), `Settings.playbook_path`, `PLAYBOOK_PATH`; Excel reader thay bằng
+  `load_catalog_from_snapshot()` / `checklist_catalog_from_snapshot()`. Baseline kiến trúc 4 → 2 dòng (`panel_store.py`, `project_store.py`).
+
+### Kiểm chứng (theo thứ tự)
+- Mức 1: 161 passed (19 mới). `test-db.sh reset`: 11 migration. Mức 2: **42 passed** (~247 s). Mức 3: chưa có test e2e.
+- `check.sh`, `check-architecture.sh` (2 baseline, 0 mới), `init.sh` đạt; `cleanup_test_cloud.py --check` sạch.
+
+### Quyết định (kèm lý do)
+- **Blocker, sửa ngoài phạm vi hẹp nhất:** project test không cấp quyền mặc định cho bảng do migration tạo → `service_role` bị 42501 trên **mọi** bảng playbook
+  (cả bảng cũ). Thêm migration `20261202000002_playbook_grants.sql`: `revoke all` rồi `grant select` cho `service_role`, `authenticated` (playbook chỉ ghi qua
+  migration; `anon` không có quyền). Cần áp cùng các migration F006 khi lên project chính.
+- **Siết quy tắc kiểm chứng (theo plan U2):** `scripts/check_architecture.py` cấm `openpyxl` mọi nơi (trước đây miễn `scripts`, `tests`).
+- **Sửa test cũ (thêm, không nới):** `tests/integration/agent/test_phase1_flow_fake_llm.py` kiểm thêm `source_refs.playbook_revision` load được từ Storage.
+- Contract mở rộng so với khung §14.7 (`verification_status`, `assumption_note`, `RoomRule`, `LoadClass.phases`, `ObjectRule.common_spaces`, `SupplyProfile` có dữ liệu
+  ngắn mạch, nằm ở `contracts/playbook.py`) — đã ghi §8.6, §11.2, §14.7.
+- `created_at` không tính vào hash; snapshot đã có trong Storage được dùng lại (giữ `created_at` gốc) để upload `upsert=false` idempotent.
+- Catalog bảng hỏi: revision = `playbook_revision` của snapshot project (đã gồm `CUSTOM-*`), thay cho hash items. Tạm tới F009.
+- `playbook_get_parameters`/`playbook_query_catalog` chưa đăng ký vào registry `devices` (không thuộc toolset devices §7.2); Phase 2/3 gọi `register_playbook_tools()`.
+
+### Việc còn lại / rủi ro
+- Tiếp theo: **F008** (upload IFC4, `ifc_inspect`, bỏ baseline `project_store.py → ifc_engine.reader`).
+- Mỗi API bảng hỏi gọi `snapshot()` (đọc 22 bảng song song + 1 upload/download Storage, ~0,5–1 s). Chưa có retry/timeout riêng theo RELIABILITY §4 cho đọc playbook.
+- Snapshot dùng chung ở gốc bucket `playbook-snapshots` không bị dọn (nội dung xác định theo revision, không phải dữ liệu test); snapshot có thiết bị tùy chỉnh của test bị xóa.
+- `docs/backend-pipeline.md` (tài liệu cũ, §17.1 đánh dấu xóa) vẫn nhắc `PLAYBOOK_PATH`.
+- Mapping phạm vi tải theo mã cứng (`TẢI-002`…) trong `calc_preliminary_load`/bảng hỏi vẫn còn (code cũ, TODO F009/F010).
+
+### File đã sửa
+- Mới: `contracts/playbook.py`, `tools/common/{__init__,playbook_tools}.py`, `supabase/migrations/20261202000002_playbook_grants.sql`,
+  `tests/unit/database/test_playbook_snapshot.py`, `tests/integration/playbook/test_repository.py`.
+- Sửa: `database/{playbook_store,artifact_store}.py`, `agent/{orchestrator,runtime}.py`, `api/app.py`, `api/routes/questionnaire.py`, `config/settings.py`,
+  `tools/{calc_preliminary_load,calculation}.py`, `tools/phase1/{questionnaire_get_template,questionnaire_submit}.py`, `scripts/{check_architecture.py,architecture-baseline.txt}`,
+  `pyproject.toml`, `uv.lock`, `requirements-load.txt`, `.env.example`, `tests/integration/agent/test_phase1_flow_fake_llm.py`, `docs/architecture.md`,
+  `feature_list.json`, `session-handoff.md`.
+
+### Benchmark
+- Đọc 10 bảng playbook: tuần tự ~1,8 s, song song ~0,4 s. Integration cloud 42 test ~247 s; unit 161 test ~4 s.
+
 ## Sprint 2 — F006 Migration playbook đích — 2026-12-01
 
 ### Đã hoàn thành

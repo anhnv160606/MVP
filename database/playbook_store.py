@@ -1,16 +1,572 @@
+"""``PlaybookRepository``: snapshot playbook có phiên bản (docs/architecture.md §14.2, §14.7).
+
+- ``snapshot(project_id)``: đọc mọi bảng lớp tính toán (phân trang 500, sắp xếp theo khóa chính),
+  trộn thiết bị tùy chỉnh của project (``project_custom_devices``, tiền tố ``CUSTOM-``), tính
+  ``playbook_revision = canonical_hash(nội dung)`` và lưu ``playbook-snapshots/{revision}.json``
+  (``upsert=false``; object đã có → dùng bản đã lưu). Cùng dữ liệu → cùng revision, bất kể thứ tự dòng.
+- ``load(revision)``: đọc snapshot đã ghim (LRU trong process), kiểm tra lại hash.
+
+Playbook chỉ ghi qua migration; repository chỉ đọc. Không có giá trị kỹ thuật nào trong file này.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from typing import Any
 
-from supabase import Client
+from pydantic import JsonValue
+
+from contracts.common import Dimensions, canonical_hash
+from contracts.playbook import (
+    CatalogCategory,
+    CatalogItem,
+    CircuitRule,
+    DesignParameter,
+    LoadClass,
+    ObjectRule,
+    PanelEnvelope,
+    PanelLocationRule,
+    PlaybookSnapshot,
+    RcdRule,
+    RoomRule,
+    SupplyProfile,
+    TerminalClass,
+)
+from database.artifact_store import is_duplicate_error
+
+log = logging.getLogger(__name__)
+
+SNAPSHOT_BUCKET = "playbook-snapshots"
+PAGE_SIZE = 500
+CUSTOM_PREFIX = "CUSTOM-"
+STATUS = "tinh_trang_kiem_chung"
+NOTE = "ghi_chu_gia_dinh"
+
+# Bảng lớp tính toán đọc vào snapshot → cột khóa (thứ tự sắp xếp tất định).
+SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
+    "nguon_cap": ("ma_nguon",),
+    "tham_so_thiet_ke": ("ma_tham_so",),
+    "lop_phu_tai": ("ma_lop_phu_tai",),
+    "lop_dau_cuoi": ("ma_lop_dau_cuoi",),
+    "quy_tac_doi_tuong": ("ma_quy_tac",),
+    "quy_tac_phong": ("loai_khong_gian",),
+    "quy_tac_phan_mach": ("nhom_mach",),
+    "quy_tac_bao_ve_dong_ro": ("ma_quy_tac",),
+    "quy_tac_vi_tri_tu": ("ma_quy_tac",),
+    "kich_thuoc_tu_du_kien": ("vai_tro_tu", "so_pha", "kieu_lap_dat"),
+    "phuong_phap_lap_dat": ("ma_phuong_phap",),
+    "kha_nang_mang_dong_cap": (
+        "vat_lieu",
+        "cach_dien",
+        "so_loi_mang_tai",
+        "ma_phuong_phap",
+        "tiet_dien_mm2",
+    ),
+    "he_so_hieu_chinh_nhiet_do": ("cach_dien", "moi_truong", "nhiet_do_c"),
+    "he_so_nhom_mach": ("kieu_bo_tri", "so_mach"),
+    "quy_tac_tuyen_day": ("vung",),
+    "danh_muc_day_cap": ("ma_cap",),
+    "thiet_bi_dong_cat": ("ma_thiet_bi",),
+    "tu_phan_phoi": ("ma_tu",),
+    "ong_luon_day": ("ma_ong",),
+    "mang_cap": ("ma_mang",),
+    "phu_kien_tuyen": ("ma_phu_kien",),
+    "dau_noi_dien": ("ten_dau_noi",),
+}
+CUSTOM_TABLE = "project_custom_devices"
+
+Row = Mapping[str, Any]
 
 
-def list_room_rules(client: Client) -> list[dict[str, Any]]:
-    """Liệt kê các quy tắc phòng từ Supabase"""
-    response = (
-        client.table("quy_tac_phong")
-        .select("loai_khong_gian,thiet_bi_thuong_xet,nguyen_tac_bo_tri,cao_do_lap_dat")
-        .order("loai_khong_gian")
-        .limit(5)
-        .execute()
+class PlaybookSnapshotError(RuntimeError):
+    """Snapshot trong Storage không khớp revision (hỏng hoặc bị sửa tay)."""
+
+
+# --- ánh xạ dòng → contract ------------------------------------------------------
+
+
+def _meta(row: Row) -> dict[str, Any]:
+    return {"verification_status": row[STATUS], "assumption_note": row.get(NOTE)}
+
+
+def _supply(row: Row) -> SupplyProfile:
+    return SupplyProfile(
+        supply_profile_id=row["ma_nguon"],
+        name=row["ten"],
+        phases=row["so_pha"],
+        u0_v=row["dien_ap_pha_v"],
+        un_v=row["dien_ap_day_v"],
+        frequency_hz=row["tan_so_hz"],
+        earthing_system=row["he_thong_noi_dat"],
+        ik3_ka=row.get("ik3_diem_dau_noi_ka"),
+        transformer_kva=row.get("cong_suat_ba_kva"),
+        uk_pct=row.get("uk_pct"),
+        r_source_mohm=row.get("r_nguon_mohm"),
+        x_source_mohm=row.get("x_nguon_mohm"),
+        earth_resistance_ohm=row.get("dien_tro_noi_dat_ra_ohm"),
+        max_demand_kw=row.get("cong_suat_toi_da_kw"),
+        **_meta(row),
     )
 
-    return response.data
+
+def _parameter(row: Row) -> DesignParameter:
+    return DesignParameter(
+        code=row["ma_tham_so"],
+        group=row["nhom"],
+        value_num=row.get("gia_tri_so"),
+        value_text=row.get("gia_tri_text"),
+        unit=row.get("don_vi"),
+        description=row["mo_ta"],
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _load_class(row: Row) -> LoadClass:
+    return LoadClass(
+        load_class_id=row["ma_lop_phu_tai"],
+        name=row["ten_lop_phu_tai"],
+        load_group=row["nhom_phu_tai"],
+        p_min_w=row.get("cong_suat_min_w"),
+        p_max_w=row.get("cong_suat_max_w"),
+        demand_factor=row.get("he_so_nhu_cau"),
+        power_factor=row.get("he_so_cong_suat"),
+        phases=row.get("so_pha"),
+        source=row.get("nguon_quy_tac"),
+        **_meta(row),
+    )
+
+
+def _custom_load_class(row: Row) -> LoadClass:
+    """Thiết bị tùy chỉnh của project → ``LoadClass`` có tiền tố ``CUSTOM-`` (§14.2.5)."""
+    item = row["item"]
+    key = str(row["load_class_id"])
+    if not key.startswith(CUSTOM_PREFIX):
+        key = CUSTOM_PREFIX + key
+    power = item.get("reference_power_W") or {}
+    return LoadClass(
+        load_class_id=key,
+        name=item["label"],
+        load_group=item["group"],
+        p_min_w=power.get("min"),
+        p_max_w=power.get("max"),
+        demand_factor=item.get("demand_factor"),
+        power_factor=item.get("power_factor"),
+        phases=None,
+        source="user_declared",
+        verification_status=item["verification_status"],
+        assumption_note=None,
+    )
+
+
+def _terminal_class(row: Row) -> TerminalClass:
+    return TerminalClass(
+        terminal_class_id=row["ma_lop_dau_cuoi"],
+        name=row["ten_lop_dau_cuoi"],
+        load_class_id=row["lop_phu_tai_ma"],
+        supply_type=row["kieu_cap_dien"],
+        circuit_group=row["nhom_mach"],
+        connection_point=row["kieu_diem_ket_noi"],
+        applicable_spaces=row.get("khong_gian_ap_dung"),
+        voltage_drop_limit_pct=row.get("gioi_han_sut_ap_pct"),
+        **_meta(row),
+    )
+
+
+def _object_rule(row: Row) -> ObjectRule:
+    return ObjectRule(
+        rule_id=row["ma_quy_tac"],
+        name=row["ten_quy_tac"],
+        ifc_field=row["truong_ifc_doi_chieu"],
+        keywords=list(row["tu_khoa_nhan_dien"]),
+        match_method=row["phuong_thuc_khop"],
+        terminal_class_id=row.get("lop_dau_cuoi_ma"),
+        common_spaces=row.get("khong_gian_thuong_gap"),
+        extra_condition=row.get("dieu_kien_bo_sung"),
+        warning_action=row.get("xu_ly_canh_bao"),
+        **_meta(row),
+    )
+
+
+def _room_rule(row: Row) -> RoomRule:
+    return RoomRule(
+        space_type=row["loai_khong_gian"],
+        typical_devices=row["thiet_bi_thuong_xet"],
+        placement_principle=row["nguyen_tac_bo_tri"],
+        mounting_height_text=row["cao_do_lap_dat"],
+        mounting_height_m=row.get("cao_do_lap_dat_m"),
+        extra_checks=row["kiem_tra_bo_sung"],
+        warning_limits=row["gioi_han_canh_bao"],
+        **_meta(row),
+    )
+
+
+def _circuit_rule(row: Row) -> CircuitRule:
+    return CircuitRule(
+        circuit_group=row["nhom_mach"],
+        kind=row["loai_mach"],
+        dedicated=row["mach_rieng"],
+        max_points=row.get("so_diem_toi_da"),
+        max_p_w=row.get("cong_suat_toi_da_w"),
+        demand_factor=row.get("he_so_nhu_cau"),
+        default_power_factor=row.get("he_so_cong_suat_mac_dinh"),
+        min_phase_mm2=row["tiet_dien_pha_toi_thieu_mm2"],
+        min_in_a=row.get("in_toi_thieu_a"),
+        default_curve=row.get("duong_cong_mac_dinh"),
+        allowed_curves=list(row["duong_cong_cho_phep"]),
+        voltage_drop_limit_pct=row.get("gioi_han_sut_ap_pct"),
+        mixable_with=list(row.get("cho_phep_tron_nhom") or []),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _rcd_rule(row: Row) -> RcdRule:
+    return RcdRule(
+        rule_id=row["ma_quy_tac"],
+        circuit_group=row.get("nhom_mach"),
+        space_type=row.get("loai_khong_gian"),
+        requirement=row["muc_yeu_cau"],
+        idn_ma=row.get("idn_ma"),
+        rcd_type=row.get("loai_rcd"),
+        implementation=row["cach_thuc_hien"],
+        priority=row["uu_tien"],
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _panel_location_rule(row: Row) -> PanelLocationRule:
+    return PanelLocationRule(
+        rule_id=row["ma_quy_tac"],
+        panel_role=row["vai_tro_tu"],
+        space_type=row["loai_khong_gian"],
+        allowed=row["cho_phep"],
+        penalty=row["diem_phat"],
+        min_door_clearance_m=row.get("khoang_cach_toi_thieu_cua_m"),
+        notes=row.get("ghi_chu"),
+        **_meta(row),
+    )
+
+
+def _panel_envelope(row: Row) -> PanelEnvelope:
+    return PanelEnvelope(
+        panel_role=row["vai_tro_tu"],
+        phases=row["so_pha"],
+        mounting=row["kieu_lap_dat"],
+        dimensions_m=Dimensions(width_m=row["rong_m"], height_m=row["cao_m"], depth_m=row["sau_m"]),
+        **_meta(row),
+    )
+
+
+# Catalog: bảng nguồn → (category, cột khóa, cột tên hiển thị, {spec tiếng Anh: cột nguồn}).
+CATALOG_SOURCES: dict[str, tuple[CatalogCategory, str, str, dict[str, str]]] = {
+    "danh_muc_day_cap": (
+        "cable",
+        "ma_cap",
+        "ten_hien_thi",
+        {
+            "material": "vat_lieu",
+            "insulation": "cach_dien",
+            "cores": "so_loi",
+            "phase_mm2": "tiet_dien_pha_mm2",
+            "neutral_mm2": "tiet_dien_trung_tinh_mm2",
+            "pe_mm2": "tiet_dien_pe_mm2",
+            "outer_diameter_mm": "duong_kinh_ngoai_mm",
+            "r20_ohm_km": "r20_ohm_km",
+            "x_ohm_km": "x_ohm_km",
+            "max_operating_temp_c": "nhiet_do_lam_viec_max_c",
+            "k_factor": "he_so_k",
+            "rated_voltage": "dien_ap_danh_dinh",
+            "notes": "ghi_chu",
+        },
+    ),
+    "thiet_bi_dong_cat": (
+        "protective_device",
+        "ma_thiet_bi",
+        "ten_hien_thi",
+        {
+            "kind": "loai",
+            "in_a": "dong_dinh_muc_a",
+            "poles": "so_cuc",
+            "curve": "duong_cong",
+            "breaking_capacity_ka": "kha_nang_cat_ka",
+            "i2_a": "i2_a",
+            "idn_ma": "dong_ro_ma",
+            "rcd_type": "loai_rcd",
+            "modules": "so_mo_dun",
+            "i2t_a2s": "i2t_cho_qua_a2s",
+            "rated_voltage_v": "dien_ap_dinh_muc_v",
+            "standard": "tieu_chuan",
+            "notes": "ghi_chu",
+        },
+    ),
+    "tu_phan_phoi": (
+        "cabinet",
+        "ma_tu",
+        "ten_hien_thi",
+        {
+            "roles": "vai_tro",
+            "phases": "so_pha",
+            "modules": "so_mo_dun",
+            "busbar_a": "dong_thanh_cai_a",
+            "mounting": "kieu_lap_dat",
+            "width_mm": "rong_mm",
+            "height_mm": "cao_mm",
+            "depth_mm": "sau_mm",
+            "ip_rating": "cap_bao_ve_ip",
+            "notes": "ghi_chu",
+        },
+    ),
+    "ong_luon_day": (
+        "conduit",
+        "ma_ong",
+        "ma_ong",
+        {
+            "type": "loai",
+            "outer_diameter_mm": "duong_kinh_ngoai_mm",
+            "inner_diameter_mm": "duong_kinh_trong_mm",
+            "install_kinds": "kieu_lap",
+            "min_bend_radius_mm": "ban_kinh_uon_min_mm",
+        },
+    ),
+    "mang_cap": (
+        "tray",
+        "ma_mang",
+        "ma_mang",
+        {
+            "kind": "loai",
+            "width_mm": "rong_mm",
+            "height_mm": "cao_mm",
+            "usable_area_mm2": "dien_tich_huu_ich_mm2",
+            "material": "vat_lieu",
+            "install_kinds": "kieu_lap",
+        },
+    ),
+    "phu_kien_tuyen": (
+        "fitting",
+        "ma_phu_kien",
+        "ma_phu_kien",
+        {
+            "applies_to": "ap_dung_cho",
+            "kind": "loai",
+            "size_ref": "kich_thuoc_tham_chieu",
+            "unit": "don_vi",
+            "quantity_rule": "quy_tac_dinh_muc",
+            "quantity_per_unit": "dinh_muc_so",
+        },
+    ),
+    "dau_noi_dien": (
+        "fitting",
+        "ten_dau_noi",
+        "ten_dau_noi",
+        {
+            "kind": "loai_dau_noi",
+            "rated_mm2": "tiet_dien_danh_dinh_mm2",
+            "allowed_current_a": "dong_dien_cho_phep_a",
+            "clamp_type": "kieu_kep",
+            "location": "vi_tri_du_kien",
+            "notes": "luu_y",
+        },
+    ),
+}
+
+
+def _catalog_item(table: str, row: Row) -> CatalogItem:
+    category, key, name, columns = CATALOG_SOURCES[table]
+    specs: dict[str, JsonValue] = {"source_table": table}
+    specs.update({spec: row.get(column) for spec, column in columns.items()})
+    return CatalogItem(
+        catalog_id=str(row[key]),
+        category=category,
+        display_name=str(row[name]),
+        specs=specs,
+        manufacturer=row.get("nha_san_xuat"),
+        product_code=row.get("ma_san_pham"),
+        **_meta(row),
+    )
+
+
+def _sort_key(keys: tuple[str, ...]) -> Callable[[Row], tuple[str, ...]]:
+    return lambda row: tuple(str(row[k]) for k in keys)
+
+
+def _sorted(rows: Iterable[Row], keys: tuple[str, ...]) -> list[Row]:
+    return sorted(rows, key=_sort_key(keys))
+
+
+def _raw(rows: Iterable[Row]) -> list[dict[str, JsonValue]]:
+    return [dict(row) for row in rows]
+
+
+def build_snapshot(
+    tables: Mapping[str, Iterable[Row]], custom_devices: Iterable[Row] = (), *, created_at: str = ""
+) -> PlaybookSnapshot:
+    """Dựng snapshot từ dòng đã đọc (hàm thuần, không I/O).
+
+    Dòng được sắp xếp theo khóa chính trước khi ánh xạ nên thứ tự đọc không ảnh hưởng revision.
+    Thiếu bảng → ``KeyError`` (không đoán dữ liệu).
+    """
+    rows = {name: _sorted(tables[name], keys) for name, keys in SNAPSHOT_TABLES.items()}
+    custom = sorted(custom_devices, key=lambda row: str(row["load_class_id"]))
+    catalog = sorted(
+        (_catalog_item(table, row) for table in CATALOG_SOURCES for row in rows[table]),
+        key=lambda item: (item.category, item.catalog_id),
+    )
+    snapshot = PlaybookSnapshot(
+        playbook_revision="0" * 64,
+        created_at="",
+        supply_profiles=[_supply(r) for r in rows["nguon_cap"]],
+        parameters={r["ma_tham_so"]: _parameter(r) for r in rows["tham_so_thiet_ke"]},
+        load_classes=[_load_class(r) for r in rows["lop_phu_tai"]]
+        + [_custom_load_class(r) for r in custom],
+        terminal_classes=[_terminal_class(r) for r in rows["lop_dau_cuoi"]],
+        object_rules=[_object_rule(r) for r in rows["quy_tac_doi_tuong"]],
+        room_rules=[_room_rule(r) for r in rows["quy_tac_phong"]],
+        circuit_rules=[_circuit_rule(r) for r in rows["quy_tac_phan_mach"]],
+        rcd_rules=[_rcd_rule(r) for r in rows["quy_tac_bao_ve_dong_ro"]],
+        panel_location_rules=[_panel_location_rule(r) for r in rows["quy_tac_vi_tri_tu"]],
+        panel_envelopes=[_panel_envelope(r) for r in rows["kich_thuoc_tu_du_kien"]],
+        install_methods=_raw(rows["phuong_phap_lap_dat"]),
+        ampacity=_raw(rows["kha_nang_mang_dong_cap"]),
+        temperature_factors=_raw(rows["he_so_hieu_chinh_nhiet_do"]),
+        grouping_factors=_raw(rows["he_so_nhom_mach"]),
+        routing_rules=_raw(rows["quy_tac_tuyen_day"]),
+        catalog=catalog,
+    )
+    return snapshot.model_copy(
+        update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}
+    )
+
+
+def snapshot_revision(snapshot: PlaybookSnapshot) -> str:
+    """``canonical_hash`` của nội dung (bỏ ``playbook_revision``, ``created_at``)."""
+    return canonical_hash(
+        snapshot.model_dump(mode="json", exclude={"playbook_revision", "created_at"})
+    )
+
+
+class PlaybookRepository:
+    """Đọc playbook từ Supabase và quản lý snapshot đã ghim (§14.7)."""
+
+    def __init__(self, client: Any, *, cache_size: int = 16, max_workers: int = 8):
+        self.client = client
+        self.cache_size = cache_size
+        self.max_workers = max_workers
+        self._cache: OrderedDict[str, PlaybookSnapshot] = OrderedDict()
+
+    # --- đọc bảng -----------------------------------------------------------------
+
+    def _read_table(self, table: str, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            query = self.client.table(table).select("*")
+            for key in keys:
+                query = query.order(key)
+            page = query.range(offset, offset + PAGE_SIZE - 1).execute().data or []
+            rows.extend(page)
+            if len(page) < PAGE_SIZE:
+                return rows
+            offset += PAGE_SIZE
+
+    def _read_custom(self, project_id: str) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            page = (
+                self.client.table(CUSTOM_TABLE)
+                .select("load_class_id,item")
+                .eq("project_id", project_id)
+                .order("load_class_id")
+                .range(offset, offset + PAGE_SIZE - 1)
+                .execute()
+                .data
+                or []
+            )
+            rows.extend(page)
+            if len(page) < PAGE_SIZE:
+                return rows
+            offset += PAGE_SIZE
+
+    def read_tables(self) -> dict[str, list[dict[str, Any]]]:
+        """Đọc mọi bảng lớp tính toán (song song; kết quả không phụ thuộc thứ tự hoàn thành)."""
+        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+            futures = {
+                name: pool.submit(self._read_table, name, keys)
+                for name, keys in SNAPSHOT_TABLES.items()
+            }
+            return {name: future.result() for name, future in futures.items()}
+
+    # --- snapshot -----------------------------------------------------------------
+
+    def snapshot(self, project_id: str) -> PlaybookSnapshot:
+        """Đọc playbook + thiết bị tùy chỉnh, ghim revision, lưu Storage nếu chưa có."""
+        started = time.perf_counter()
+        built = build_snapshot(
+            self.read_tables(),
+            self._read_custom(project_id),
+            created_at=datetime.now(UTC).isoformat(),
+        )
+        revision = built.playbook_revision
+        cached = self._cache.get(revision)
+        if cached is not None:
+            self._remember(cached)
+            return cached
+        storage = self.client.storage.from_(SNAPSHOT_BUCKET)
+        path = f"{revision}.json"
+        try:
+            storage.upload(
+                path,
+                built.model_dump_json().encode("utf-8"),
+                {"content-type": "application/json", "upsert": "false"},
+            )
+            status = "uploaded"
+            result = built
+        except Exception as error:
+            if not is_duplicate_error(error):
+                raise
+            # Đã có snapshot cùng nội dung (lần chạy trước): dùng bản đã lưu (giữ created_at gốc).
+            result = self._download(revision)
+            status = "already_exists"
+        self._remember(result)
+        log.info(
+            "playbook snapshot",
+            extra={
+                "project_id": project_id,
+                "playbook_revision": revision,
+                "status": status,
+                "load_classes": len(result.load_classes),
+                "catalog_items": len(result.catalog),
+                "duration_ms": round((time.perf_counter() - started) * 1000),
+            },
+        )
+        return result
+
+    def load(self, playbook_revision: str) -> PlaybookSnapshot:
+        """Đọc snapshot đã ghim (cache LRU trong process)."""
+        cached = self._cache.get(playbook_revision)
+        if cached is not None:
+            self._remember(cached)
+            return cached
+        snapshot = self._download(playbook_revision)
+        self._remember(snapshot)
+        return snapshot
+
+    def _download(self, revision: str) -> PlaybookSnapshot:
+        data = self.client.storage.from_(SNAPSHOT_BUCKET).download(f"{revision}.json")
+        snapshot = PlaybookSnapshot.model_validate_json(data)
+        if snapshot.playbook_revision != revision or snapshot_revision(snapshot) != revision:
+            raise PlaybookSnapshotError(f"Snapshot playbook {revision} không khớp nội dung")
+        return snapshot
+
+    def _remember(self, snapshot: PlaybookSnapshot) -> None:
+        self._cache[snapshot.playbook_revision] = snapshot
+        self._cache.move_to_end(snapshot.playbook_revision)
+        while len(self._cache) > self.cache_size:
+            self._cache.popitem(last=False)

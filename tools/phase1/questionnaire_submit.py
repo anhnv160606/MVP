@@ -8,7 +8,6 @@ import argparse
 import json
 import math
 from collections.abc import Callable
-from hashlib import sha256
 from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -121,10 +120,8 @@ class PlaybookStore:
             if len(rows) < page_size:
                 break
             offset += page_size
-        revision = sha256(
-            json.dumps(items, sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
-        return ChecklistCatalog(revision, items, base.recommendations, base.template_revision)
+        # base.revision = playbook_revision của snapshot project (đã gồm thiết bị CUSTOM-*, F007).
+        return ChecklistCatalog(base.revision, items, base.recommendations, base.template_revision)
 
     def _find_custom_device(self, project_id: str, request_id: str) -> dict | None:
         rows = (

@@ -28,7 +28,8 @@ class UploadResult:
     status: str  # "uploaded" | "already_exists"
 
 
-def _is_duplicate(error: Exception) -> bool:
+def is_duplicate_error(error: Exception) -> bool:
+    """Lỗi Storage báo object đã tồn tại (upload `upsert=false` lần hai)."""
     text = str(error).lower()
     return "duplicate" in text or "already exists" in text or "409" in text
 
@@ -46,7 +47,7 @@ class ArtifactStore:
             storage.upload(path, data, {"content-type": content_type, "upsert": "false"})
             status = "uploaded"
         except Exception as error:
-            if not _is_duplicate(error):
+            if not is_duplicate_error(error):
                 raise
             existing = storage.download(path)
             if hashlib.sha256(existing).hexdigest() != digest:

@@ -1151,8 +1151,11 @@ class QueryCatalogInput(Contract):
 
 
 class QueryCatalogOutput(Contract):
+    playbook_revision: Sha256
     items: list["CatalogItem"]  # định nghĩa ở §14.6
 ```
+
+`filters` so khớp đúng khóa `specs`; hậu tố `_min`/`_max` là cận của spec số (ví dụ `in_a_min`). Khóa lạ → `INVALID_TOOL_CALL`. Kết quả phân trang qua `ToolResult.page`. Cả hai tool trả issue `PLAYBOOK_UNVERIFIED` (warning) cho mục chưa `'Đã phê duyệt'`; `playbook_get_parameters` trả `status="partial"` + `PLAYBOOK_MISSING_DATA` (error) + `missing_data` cho mã/nhóm không có.
 
 ---
 
@@ -1633,7 +1636,7 @@ Các tool 2.1–2.9 là **hàm thuần trên dữ liệu** (nhận payload làm 
 Khi vào stage `panels`, orchestrator dựng và ghim `PanelDesignContext` (bảng `design_contexts`, stage `panels`) từ approved `devices`, questionnaire và playbook. Agent không gọi trực tiếp; các tool Phase 2 được bind với context này.
 
 ```python
-# contracts/panels.py
+# contracts/panels.py (SupplyProfile hiện thực ở contracts/playbook.py, xem §14.7)
 class SupplyProfile(Contract):
     supply_profile_id: str  # nguon_cap.ma_nguon
     phases: Literal[1, 3]
@@ -3031,6 +3034,16 @@ class PanelEnvelope(Contract):
     mounting: Literal["recessed", "surface"]
     dimensions_m: Dimensions
 ```
+
+**Hiện thực (F007)** — `contracts/playbook.py`, `database/playbook_store.py`, `tools/common/playbook_tools.py`:
+
+- Mọi contract dòng playbook có thêm `verification_status` và `assumption_note` (cột `ghi_chu_gia_dinh`, §14.2.7). Bổ sung so với khung trên: `room_rules: list[RoomRule]` (có `mounting_height_m`); `LoadClass.phases`; `ObjectRule.common_spaces` (= `khong_gian_thuong_gap`, để nhận diện hộp kỹ thuật/cầu thang); `CircuitRule`/`RcdRule.standard_ref`; `PanelLocationRule.notes`. `SupplyProfile` đặt ở `contracts/playbook.py` (không ở `contracts/panels.py`, tránh trùng contract) và có thêm `name`, `ik3_ka`, `transformer_kva`, `uk_pct`, `r_source_mohm`, `x_source_mohm`, `earth_resistance_ohm`.
+- Bảng đọc vào snapshot: `database/playbook_store.py::SNAPSHOT_TABLES` (22 bảng lớp tính toán, trừ `cau_hinh_cong_trinh`). Catalog gồm cả `dau_noi_dien` (category `fitting`); `CatalogItem.specs` dùng tên tiếng Anh và luôn có `source_table`.
+- `playbook_revision = canonical_hash(snapshot không gồm playbook_revision, created_at)`; dòng sắp xếp theo khóa chính nên thứ tự đọc không ảnh hưởng. Bảng đọc song song (thread pool), phân trang 500.
+- Lưu `playbook-snapshots/{revision}.json` với `upsert=false`; object đã có → tải bản đã lưu (giữ `created_at` gốc) và kiểm lại hash. `load()` kiểm hash, lệch → `PlaybookSnapshotError`.
+- `Orchestrator(playbook_source=...)`: `run_stage()` gọi `snapshot(project_id)` trước khi chuyển `RUNNING`, ghim vào `RunContext.playbook_revision`; runner ghi vào `SourceRefs.playbook_revision`.
+- Catalog bảng hỏi (tạm tới F009): `checklist_catalog_from_snapshot()` + `PlaybookStore.catalog()`; `revision` = `playbook_revision` của snapshot project.
+- Quyền: migration `20261202000002_playbook_grants.sql` thu hồi mọi quyền trên bảng playbook rồi cấp `select` cho `service_role`, `authenticated` (project không tự cấp quyền mặc định cho bảng do migration tạo).
 
 ---
 

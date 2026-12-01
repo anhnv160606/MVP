@@ -28,7 +28,6 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     workspace_dir: str = "data/projects"
-    playbook_path: str | None = None
     max_agent_rounds: int = Field(default=24, ge=1, le=100)
     api_token: SecretStr | None = None
     enable_ifcmcp: bool = False

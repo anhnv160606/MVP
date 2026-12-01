@@ -52,6 +52,7 @@ class RunContext:
     feedback: str = ""
     reconcile: bool = False
     on_event: EventCallback = None
+    playbook_revision: str | None = None  # snapshot playbook ghim khi stage bắt đầu (§14.2.4)
 
 
 @dataclass
@@ -105,6 +106,7 @@ class Orchestrator:
         editors: Mapping[Stage, DraftEditor] | None = None,
         exporter: Exporter | None = None,
         questionnaire_source: Callable[[str], int | None] | None = None,
+        playbook_source: Callable[[str], str] | None = None,
     ):
         self.projects, self.revisions = projects, revisions
         self.events, self.proposals = events, proposals
@@ -113,6 +115,8 @@ class Orchestrator:
         self.editors = dict(editors or {})
         self.exporter = exporter
         self.questionnaire_source = questionnaire_source
+        # project_id → playbook_revision (PlaybookRepository.snapshot) khi stage bắt đầu.
+        self.playbook_source = playbook_source
         self.locks: dict[str, asyncio.Lock] = {}
         self.running: dict[str, asyncio.Task[RunOutcome]] = {}
         self._cancel_requested: set[str] = set()
@@ -236,6 +240,15 @@ class Orchestrator:
                 runner = self.runners.get(stage)
                 if runner is None:
                     raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+                if self.playbook_source is not None:
+                    # Ghim snapshot playbook trước khi chạy: mọi tool trong lượt đọc cùng revision.
+                    context.playbook_revision = await asyncio.to_thread(
+                        self.playbook_source, project_id
+                    )
+                    log.info(
+                        "playbook pinned",
+                        extra={"playbook_revision": context.playbook_revision},
+                    )
                 previous = states[stage]
                 self.revisions.set_stage_status(
                     project_id, stage, StageStatus.RUNNING, expected=previous.status

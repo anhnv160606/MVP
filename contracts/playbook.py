@@ -1,0 +1,250 @@
+"""Contract playbook (docs/architecture.md §8.6, §10.3, §11.2, §14.7).
+
+Snapshot playbook là bản đọc toàn bộ bảng lớp tính toán tại một thời điểm, sắp xếp theo khóa chính,
+cộng thiết bị tùy chỉnh của project (tiền tố ``CUSTOM-``). ``playbook_revision`` là
+``canonical_hash`` của nội dung snapshot (không gồm ``playbook_revision`` và ``created_at``).
+
+Mọi dòng mang ``verification_status`` (giá trị domain ``trang_thai_kiem_chung`` hoặc trạng thái do
+người dùng khai báo) và ``assumption_note`` (cột ``ghi_chu_gia_dinh``, §14.2.7).
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field, JsonValue
+
+from contracts.common import Contract, Dimensions, Sha256
+
+APPROVED_STATUS = "Đã phê duyệt"
+
+CatalogCategory = Literal["cable", "protective_device", "cabinet", "conduit", "tray", "fitting"]
+Curve = Literal["B", "C", "D"]
+
+
+class SupplyProfile(Contract):
+    """Nguồn cấp (bảng ``nguon_cap``). Mở rộng §11.2 với dữ liệu ngắn mạch và trạng thái."""
+
+    supply_profile_id: str  # nguon_cap.ma_nguon
+    name: str
+    phases: Literal[1, 3]
+    u0_v: float  # điện áp pha-trung tính
+    un_v: float  # điện áp dây (= u0_v với 1 pha)
+    frequency_hz: float
+    earthing_system: Literal["TT", "TN-C-S", "TN-S"]
+    ik3_ka: float | None = None
+    transformer_kva: float | None = None
+    uk_pct: float | None = None
+    r_source_mohm: float | None = None
+    x_source_mohm: float | None = None
+    earth_resistance_ohm: float | None = None
+    max_demand_kw: float | None = None
+    entry_point_hint: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class DesignParameter(Contract):
+    """Tham số thiết kế (bảng ``tham_so_thiet_ke``), §8.6."""
+
+    code: str
+    group: str
+    value_num: float | None
+    value_text: str | None
+    unit: str | None
+    description: str
+    standard_ref: str | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class LoadClass(Contract):
+    """Lớp phụ tải (``lop_phu_tai`` hoặc thiết bị tùy chỉnh ``CUSTOM-*``), §10.3."""
+
+    load_class_id: str  # lop_phu_tai.ma_lop_phu_tai
+    name: str
+    load_group: str
+    p_min_w: float | None
+    p_max_w: float | None
+    demand_factor: float | None  # None → phải lấy từ quy_tac_phan_mach / kỹ sư
+    power_factor: float | None
+    phases: Literal[1, 3] | None = None
+    source: str | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class TerminalClass(Contract):
+    """Lớp đầu cuối (``lop_dau_cuoi``), §10.3."""
+
+    terminal_class_id: str  # lop_dau_cuoi.ma_lop_dau_cuoi
+    name: str
+    load_class_id: str
+    supply_type: str
+    circuit_group: str  # khóa nối sang quy_tac_phan_mach
+    connection_point: str
+    applicable_spaces: str | None
+    voltage_drop_limit_pct: float | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class ObjectRule(Contract):
+    """Quy tắc nhận diện đối tượng IFC (``quy_tac_doi_tuong``), §10.3.
+
+    ``terminal_class_id = None`` với dòng nhận diện không gian; ``common_spaces`` cho biết loại
+    không gian (ví dụ ``'Hộp kỹ thuật'``, ``'Cầu thang'``).
+    """
+
+    rule_id: str
+    name: str
+    ifc_field: str
+    keywords: list[str]
+    match_method: str
+    terminal_class_id: str | None
+    common_spaces: str | None = None
+    extra_condition: str | None
+    warning_action: str | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class RoomRule(Contract):
+    """Quy tắc phòng (``quy_tac_phong``)."""
+
+    space_type: str  # quy_tac_phong.loai_khong_gian
+    typical_devices: str
+    placement_principle: str
+    mounting_height_text: str
+    mounting_height_m: float | None
+    extra_checks: str
+    warning_limits: str
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class CircuitRule(Contract):
+    """Quy tắc phân mạch (``quy_tac_phan_mach``), §14.7."""
+
+    circuit_group: str
+    kind: Literal["lighting", "socket", "dedicated"]
+    dedicated: bool
+    max_points: int | None
+    max_p_w: float | None
+    demand_factor: float | None
+    default_power_factor: float | None
+    min_phase_mm2: float
+    min_in_a: float | None
+    default_curve: Curve | None
+    allowed_curves: list[Curve]
+    voltage_drop_limit_pct: float | None
+    mixable_with: list[str]
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class RcdRule(Contract):
+    """Quy tắc chống dòng rò (``quy_tac_bao_ve_dong_ro``), §14.7."""
+
+    rule_id: str
+    circuit_group: str | None
+    space_type: str | None
+    requirement: Literal["bat_buoc", "khuyen_nghi", "khong"]
+    idn_ma: int | None
+    rcd_type: Literal["AC", "A", "F", "B"] | None
+    implementation: Literal["shared_rccb", "per_circuit_rcbo"]
+    priority: int
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class PanelLocationRule(Contract):
+    """Quy tắc vị trí tủ (``quy_tac_vi_tri_tu``), §14.7."""
+
+    rule_id: str
+    panel_role: Literal["main", "storey", "sub", "all"]
+    space_type: str
+    allowed: bool
+    penalty: float
+    min_door_clearance_m: float | None
+    notes: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class PanelEnvelope(Contract):
+    """Kích thước tủ dự kiến (``kich_thuoc_tu_du_kien``), §14.7."""
+
+    panel_role: Literal["main", "storey", "sub"]
+    phases: Literal[1, 3]
+    mounting: Literal["recessed", "surface"]
+    dimensions_m: Dimensions
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class CatalogItem(Contract):
+    """Mục catalog thống nhất cho ``playbook_query_catalog`` và engine, §14.6."""
+
+    catalog_id: str
+    category: CatalogCategory
+    display_name: str
+    specs: dict[str, JsonValue]  # cột kỹ thuật của bảng nguồn, tên cột tiếng Anh
+    manufacturer: str | None
+    product_code: str | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class PlaybookSnapshot(Contract):
+    """Snapshot playbook đã ghim (§14.2.4, §14.7). Lưu ở ``playbook-snapshots/{revision}.json``."""
+
+    playbook_revision: Sha256
+    created_at: str
+    supply_profiles: list[SupplyProfile]
+    parameters: dict[str, DesignParameter]
+    load_classes: list[LoadClass]
+    terminal_classes: list[TerminalClass]
+    object_rules: list[ObjectRule]
+    room_rules: list[RoomRule]
+    circuit_rules: list[CircuitRule]
+    rcd_rules: list[RcdRule]
+    panel_location_rules: list[PanelLocationRule]
+    panel_envelopes: list[PanelEnvelope]
+    install_methods: list[dict[str, JsonValue]]
+    ampacity: list[dict[str, JsonValue]]
+    temperature_factors: list[dict[str, JsonValue]]
+    grouping_factors: list[dict[str, JsonValue]]
+    routing_rules: list[dict[str, JsonValue]]
+    catalog: list[CatalogItem]
+
+
+# --- tool §8.6 -------------------------------------------------------------------
+
+
+class GetParametersInput(Contract):
+    group: str | None = (
+        None  # "sut_ap" | "ngan_mach" | "phan_mach" | "tuyen_day" | "du_phong" | ...
+    )
+    codes: list[str] | None = None
+
+
+class GetParametersOutput(Contract):
+    playbook_revision: Sha256
+    parameters: list[DesignParameter]
+
+
+class QueryCatalogInput(Contract):
+    category: CatalogCategory
+    filters: dict[str, JsonValue] = Field(
+        default_factory=dict
+    )  # ví dụ {"kind": "mcb", "in_a_min": 16}
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class QueryCatalogOutput(Contract):
+    playbook_revision: Sha256
+    items: list[CatalogItem]

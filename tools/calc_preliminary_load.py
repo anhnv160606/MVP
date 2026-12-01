@@ -4,12 +4,9 @@ import argparse
 import json
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
-from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
 
-from openpyxl import load_workbook
-
+from contracts.playbook import PlaybookSnapshot
 from database.project_store import ProjectSnapshot, read_snapshot, require_id
 from ifc_engine.reader import read_spaces
 
@@ -64,43 +61,31 @@ class Playbook:
     classes: dict[str, LoadClass]
 
 
-def read_load_catalog(path: str | Path) -> Playbook:
-    """Đọc danh mục lớp phụ tải cho phép tính sơ bộ."""
-    data = Path(path).read_bytes()
-    workbook = load_workbook(BytesIO(data), read_only=True, data_only=True)
-    try:
-        rows = workbook["Lớp phụ tải"].iter_rows(min_row=4, max_col=11, values_only=True)
-        header = next(rows)
-        if (header[0], header[6], header[9]) != (
-            "Mã lớp phụ tải",
-            "Hệ số nhu cầu",
-            "Nguồn quy tắc",
-        ):
-            raise ValueError("Tiêu đề trong trang tính Lớp phụ tải không đúng định dạng")
-        classes = {}
-        for row_number, row in enumerate(rows, start=5):
-            key, name, _, _, _, _, factor, _, _, source, _ = row
-            if not key:
-                continue
-            if key in classes:
-                raise ValueError(f"Mã lớp phụ tải bị trùng: {key}")
-            if factor is not None and (type(factor) not in (int, float) or not 0 <= factor <= 1):
-                raise ValueError(f"Hệ số nhu cầu không hợp lệ cho {key}")
-            # Ô số có thể chỉnh sửa. Phạm vi áp dụng theo ánh xạ của MVP.
-            if key in {"TẢI-002", "TẢI-003", "TẢI-004", "TẢI-005"}:
-                scope = "receptacle_circuit"
-            elif key in {"TẢI-001", "TẢI-006"}:
-                scope = "full_load_scenario"
-            else:
-                scope = "equipment_scenario"
-            classes[key] = LoadClass(
-                key, name, factor, scope, f"G{row_number}/J{row_number}: {source}"
-            )
-        if not classes:
-            raise ValueError("Playbook không có lớp phụ tải")
-        return Playbook(sha256(data).hexdigest(), classes)
-    finally:
-        workbook.close()
+def load_catalog_from_snapshot(snapshot: PlaybookSnapshot) -> Playbook:
+    """Danh mục lớp phụ tải cho phép tính sơ bộ, lấy từ snapshot playbook đã ghim (§14.7).
+
+    TODO(F010): chuyển sang engines/load/preliminary.py; bỏ ánh xạ phạm vi theo mã cứng.
+    """
+    classes = {}
+    for item in snapshot.load_classes:
+        key = item.load_class_id
+        # Phạm vi áp dụng theo ánh xạ của MVP (mã cũ, giữ tới F010).
+        if key in {"TẢI-002", "TẢI-003", "TẢI-004", "TẢI-005"}:
+            scope = "receptacle_circuit"
+        elif key in {"TẢI-001", "TẢI-006"}:
+            scope = "full_load_scenario"
+        else:
+            scope = "equipment_scenario"
+        classes[key] = LoadClass(
+            key,
+            item.name,
+            item.demand_factor,
+            scope,
+            f"lop_phu_tai.{key}: {item.source or 'không ghi nguồn'}",
+        )
+    if not classes:
+        raise ValueError("Playbook không có lớp phụ tải")
+    return Playbook(snapshot.playbook_revision, classes)
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -461,7 +446,9 @@ def calc_preliminary_load(
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ifc", required=True)
-    parser.add_argument("--playbook", required=True)
+    parser.add_argument(
+        "--playbook-snapshot", required=True, help="Tệp JSON PlaybookSnapshot (playbook-snapshots)"
+    )
     parser.add_argument("--input", required=True, help="Tệp JSON snapshot của phương án")
     parser.add_argument("--scope-type", required=True, choices=("room", "floor", "zone"))
     parser.add_argument("--scope-id", required=True)
@@ -470,7 +457,9 @@ def main(argv=None):
     try:
         model = read_spaces(args.ifc)
         snapshot = read_snapshot(args.input, model)
-        playbook = read_load_catalog(args.playbook)
+        playbook = load_catalog_from_snapshot(
+            PlaybookSnapshot.model_validate_json(Path(args.playbook_snapshot).read_bytes())
+        )
         result = calc_preliminary_load(
             snapshot.plan_id,
             snapshot.plan_revision,

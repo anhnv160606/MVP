@@ -9,14 +9,12 @@ import math
 import unicodedata
 from dataclasses import dataclass
 from hashlib import sha256
-from io import BytesIO
-from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from openpyxl import load_workbook
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from contracts.playbook import PlaybookSnapshot
 from database.project_store import require_id
 from ifc_engine.reader import SpatialIndex
 
@@ -202,80 +200,59 @@ class ChecklistCatalog:
     template_revision: str
 
 
-def read_checklist_catalog(path: str | Path) -> ChecklistCatalog:
-    data = Path(path).read_bytes()
-    revision = sha256(data).hexdigest()
+def checklist_catalog_from_snapshot(snapshot: PlaybookSnapshot) -> ChecklistCatalog:
+    """Catalog bảng hỏi từ snapshot playbook đã ghim (lớp phụ tải ``lop_phu_tai``).
+
+    Thiết bị tùy chỉnh (``CUSTOM-*``) do ``PlaybookStore.catalog()`` trộn vào với dữ liệu đầy đủ.
+    ``revision`` = ``playbook_revision`` của snapshot. TODO(F009): viết lại bảng hỏi trên contract mới.
+    """
+    revision = snapshot.playbook_revision
     mapping = RECOMMENDATIONS
-    workbook = load_workbook(BytesIO(data), read_only=True, data_only=True)
-    try:
-        sheet = workbook["Lớp phụ tải"]
-        rows = sheet.iter_rows(min_row=4, max_col=11, values_only=True)
-        header = next(rows)
-        if header[:5] != (
-            "Mã lớp phụ tải",
-            "Tên lớp phụ tải",
-            "Nhóm phụ tải",
-            "Công suất tham khảo nhỏ nhất (W)",
-            "Công suất tham khảo lớn nhất (W)",
-        ):
-            raise ValueError("Unexpected Playbook load headers")
-        items = {}
-        for number, row in enumerate(rows, 5):
-            key, name, group, low, high, basis, factor, unit, notes, source, status = row
-            if key is None:
-                continue
-            require_id(key, "load_class_id")
-            if key in items:
-                raise ValueError("Duplicate load_class_id")
-            for value in (low, high, factor):
-                if value is not None and (
-                    type(value) not in (int, float) or not math.isfinite(value) or value < 0
-                ):
-                    raise ValueError(f"Invalid catalog value: {key}")
-            if low is not None and high is not None and low > high:
-                raise ValueError(f"Inverted power range: {key}")
-            if factor is not None and factor > 1:
-                raise ValueError(f"Invalid demand factor: {key}")
-            intent = (
-                "supply_point"
-                if key in {"TẢI-002", "TẢI-003", "TẢI-004", "TẢI-005"}
-                else "generation"
-                if key == "TẢI-021"
-                else "equipment"
-            )
-            items[key] = {
-                "load_class_id": key,
-                "label": name,
-                "group": group,
-                "intent": intent,
-                "reference_power_W": {"min": low, "max": high},
-                "input_W": low
-                if intent == "equipment" and low is not None and low == high
-                else None,
-                "input_VA": None,
-                "power_factor": None,
-                "demand_factor": factor,
-                "basis": basis,
-                "unit": unit,
-                "notes": notes,
-                "rule_source": source,
-                "verification_status": status,
-                "source": {
-                    "kind": "playbook",
-                    "revision": revision,
-                    "sheet": sheet.title,
-                    "row": number,
-                    "power_cells": f"D{number}:E{number}",
-                    "factor_cell": f"G{number}",
-                },
-            }
-        if not items:
-            raise ValueError("Empty Playbook load catalog")
-        if any(key not in items for keys in mapping.values() for key in keys):
-            raise ValueError("Questionnaire mapping references missing Playbook entries")
-        return ChecklistCatalog(revision, items, mapping, RECOMMENDATIONS_REVISION)
-    finally:
-        workbook.close()
+    items = {}
+    for load in snapshot.load_classes:
+        key = load.load_class_id
+        if key.startswith("CUSTOM-"):
+            continue
+        low, high, factor = load.p_min_w, load.p_max_w, load.demand_factor
+        for value in (low, high, factor):
+            if value is not None and (not math.isfinite(value) or value < 0):
+                raise ValueError(f"Invalid catalog value: {key}")
+        if low is not None and high is not None and low > high:
+            raise ValueError(f"Inverted power range: {key}")
+        intent = (
+            "supply_point"
+            if key in {"TẢI-002", "TẢI-003", "TẢI-004", "TẢI-005"}
+            else "generation"
+            if key == "TẢI-021"
+            else "equipment"
+        )
+        items[key] = {
+            "load_class_id": key,
+            "label": load.name,
+            "group": load.load_group,
+            "intent": intent,
+            "reference_power_W": {"min": low, "max": high},
+            "input_W": low if intent == "equipment" and low is not None and low == high else None,
+            "input_VA": None,
+            "power_factor": None,
+            "demand_factor": factor,
+            "basis": None,
+            "unit": None,
+            "notes": load.assumption_note,
+            "rule_source": load.source,
+            "verification_status": load.verification_status,
+            "source": {
+                "kind": "playbook",
+                "revision": revision,
+                "table": "lop_phu_tai",
+                "key": key,
+            },
+        }
+    if not items:
+        raise ValueError("Empty Playbook load catalog")
+    if any(key not in items for keys in mapping.values() for key in keys):
+        raise ValueError("Questionnaire mapping references missing Playbook entries")
+    return ChecklistCatalog(revision, items, mapping, RECOMMENDATIONS_REVISION)
 
 
 def load_groups(catalog: ChecklistCatalog) -> list[dict[str, Any]]:

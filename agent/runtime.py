@@ -7,7 +7,6 @@ Trạng thái bền vững nằm trên Supabase (F002): ``project_state``, ``sta
 import asyncio
 import hashlib
 import logging
-import re
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -25,13 +24,14 @@ from contracts.common import (
 )
 from database.event_store import EventStore
 from database.ifc_storage import download_ifc
+from database.playbook_store import PlaybookRepository
 from database.project_store import ProjectStore, get_file_record, snapshot_from_dict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
 from ifc_engine.reader import read_spaces
 from llm.factory import create_llm
 from tools import ifc_write, playbook
-from tools.calc_preliminary_load import calc_preliminary_load, read_load_catalog
+from tools.calc_preliminary_load import calc_preliminary_load, load_catalog_from_snapshot
 from tools.ifc_inspect import IfcInspection
 from tools.ifc_read import (
     ifc_get_placement_context,
@@ -42,11 +42,6 @@ from tools.phase1.questionnaire_get_load_context import questionnaire_get_load_c
 from tools.registry import ToolRegistry
 
 log = logging.getLogger(__name__)
-
-SHA256 = re.compile(r"^[0-9a-f]{64}$")
-# Phase 1 chưa ghim playbook (F007). Giá trị tất định thay cho playbook_revision khi
-# questionnaire không mang revision catalog. TODO(F007): ghim PlaybookSnapshot thật.
-UNPINNED_PLAYBOOK = canonical_hash({"playbook": "unpinned-phase1-legacy"})
 
 
 class PlacementBackend:
@@ -64,6 +59,7 @@ class PlacementBackend:
         self.settings, self.client, self.questionnaires = settings, client, questionnaire_store
         self.projects = projects or (ProjectStore(client) if client is not None else None)
         self.revisions = revisions or (RevisionStore(client) if client is not None else None)
+        self.playbook = PlaybookRepository(client) if client is not None else None
         self.events = events or (EventStore(client) if client is not None else None)
         self.llm_factory = llm_factory
         # Con trỏ draft của lượt chạy hiện tại (cache tiến trình; nguồn sự thật là Supabase).
@@ -132,15 +128,17 @@ class PlacementBackend:
             "proposals": row["proposals"],
             "legacy_validation": row["validation_result"],
         }
-        playbook_revision = context.get("playbook_revision")
+        playbook_revision = state.get("playbook_revision")
+        if not playbook_revision:
+            raise ValueError(
+                "Chưa ghim playbook_revision cho lượt chạy (orchestrator.playbook_source)"
+            )
         refs = SourceRefs(
             project_id=project_id,
             architecture_file_id=state["architecture_file_id"],
             model_revision=state["model_revision"],
             questionnaire_revision=context.get("questionnaire_revision"),
-            playbook_revision=playbook_revision
-            if isinstance(playbook_revision, str) and SHA256.match(playbook_revision)
-            else UNPINNED_PLAYBOOK,
+            playbook_revision=playbook_revision,
         )
         latest = self.revisions.latest(project_id, Stage.DEVICES)
         payload_hash = canonical_hash(payload)
@@ -293,8 +291,9 @@ class PlacementBackend:
 
         def load(scope_type: str, scope_id: str, snapshot: dict) -> dict:
             """Calculate preliminary room/floor/zone load from a revision-pinned snapshot with placements/requirements. Include load_id, room_id, load_class_id, kind and sourced input_W/VA; socket ratings are not consumption. Unknowns remain explicit."""
-            if not self.settings.playbook_path:
-                raise ValueError("Configure PLAYBOOK_PATH for preliminary loads")
+            revision = state.get("playbook_revision")
+            if self.playbook is None or not revision:
+                raise ValueError("Chưa ghim playbook_revision cho lượt chạy")
             model = read_spaces(path)
             data = snapshot_from_dict(snapshot, model)
             return calc_preliminary_load(
@@ -303,7 +302,7 @@ class PlacementBackend:
                 scope_type,
                 scope_id,
                 snapshot=data,
-                playbook=read_load_catalog(self.settings.playbook_path),
+                playbook=load_catalog_from_snapshot(self.playbook.load(revision)),
             )
 
         registry.add(requirements, name="questionnaire_get_load_context")
@@ -382,7 +381,11 @@ class DevicesRunner:
             raise TransitionError(
                 "Bảng hỏi tham chiếu revision kiến trúc khác", code="STALE_SOURCE"
             )
-        state = {**state, "questionnaire_revision": load["questionnaire_revision"]}
+        state = {
+            **state,
+            "questionnaire_revision": load["questionnaire_revision"],
+            "playbook_revision": context.playbook_revision,
+        }
         result = await backend.run_agent(
             state, load, context.message, feedback=context.feedback, on_event=context.on_event
         )

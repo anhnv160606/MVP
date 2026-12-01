@@ -10,6 +10,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict
 
 from config.settings import Settings
+from database.playbook_store import PlaybookRepository
 from database.supabase_client import get_supabase_client
 from ifc_engine.reader import SpatialIndex, read_spaces
 from tools.phase1.questionnaire_get_load_context import (
@@ -21,9 +22,9 @@ from tools.phase1.questionnaire_get_template import (
     CustomDeviceInput,
     FormSubmission,
     QuestionnaireModelConflict,
+    checklist_catalog_from_snapshot,
     load_groups,
     questionnaire_get_template,
-    read_checklist_catalog,
 )
 from tools.phase1.questionnaire_submit import (
     CustomDeviceConflict,
@@ -542,7 +543,7 @@ load();
 def create_questionnaire_router(
     store: QuestionnaireStore,
     resolve_model: Callable[[str], SpatialIndex | None],
-    playbook_path: Path | None = None,
+    playbook: PlaybookRepository | None = None,
     on_submitted: Callable[[str], None] | None = None,
 ) -> APIRouter:
     """``on_submitted(project_id)``: báo orchestrator sau khi nộp bảng hỏi thành công (§9.1)."""
@@ -559,14 +560,15 @@ def create_questionnaire_router(
             raise HTTPException(404, f"Unknown project_id: {project_id}")
         return model
 
-    playbook_store = PlaybookStore(store) if playbook_path is not None else None
+    playbook_store = PlaybookStore(store) if playbook is not None else None
 
     def catalog(project_id: str):
-        if playbook_path is None:
+        if playbook is None or playbook_store is None:
             raise HTTPException(503, "Checklist Playbook is not configured")
         try:
-            return playbook_store.catalog(project_id, read_checklist_catalog(playbook_path))
-        except (OSError, ValueError, KeyError) as error:
+            snapshot = playbook.snapshot(project_id)
+            return playbook_store.catalog(project_id, checklist_catalog_from_snapshot(snapshot))
+        except (ValueError, KeyError) as error:
             raise HTTPException(503, "Checklist Playbook cannot be loaded") from error
 
     @router.get("/demo", include_in_schema=False)
@@ -675,19 +677,14 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ifc", required=True, type=Path)
     parser.add_argument("--project-id", default="demo-house")
-    parser.add_argument(
-        "--playbook",
-        type=Path,
-        default=Path(__file__).resolve().parents[2]
-        / "database/Playbook_dien_nha_pho_Viet_Nam_2-5_tang.xlsx",
-    )
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args(argv)
     if not args.project_id.strip():
         parser.error("--project-id must be non-empty")
 
     try:
-        store = QuestionnaireStore(get_supabase_client(Settings()))
+        client = get_supabase_client(Settings())
+        store = QuestionnaireStore(client)
     except ValueError as error:
         parser.error(str(error))
     except APIError:
@@ -698,7 +695,7 @@ def main(argv: list[str] | None = None) -> None:
         create_questionnaire_router(
             store,
             lambda project_id: model if project_id == args.project_id else None,
-            playbook_path=args.playbook,
+            playbook=PlaybookRepository(client),
         )
     )
     uvicorn.run(app, host="127.0.0.1", port=args.port)
