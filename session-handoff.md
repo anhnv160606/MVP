@@ -1,5 +1,38 @@
 # Session handoff
 
+## Sprint 2 — F008 Upload IFC4 và tool đọc IFC — 2026-12-01
+
+### Đã hoàn thành
+- **F008 `pass`**: `contracts/project.py`; `ifc_engine/geometry.py` + `BuildingReader` (`ifc_engine/reader.py`); `tools/phase0/ifc_inspect.py`
+  (7 tool §9.3, `ToolResult`), `tools/phase0/ifc_upload.py` (`ifc_upload_architecture`, `check_ifc_file`); route `POST /projects` gọi tool mới.
+- Xóa `tools/ifc_inspect.py`; `agent/runtime.py`, `agent/context_builder.py` dùng `IfcInspection` mới (quy tắc nhận diện lấy từ snapshot đã ghim).
+- `database/project_store.py` bỏ import `ifc_engine.reader` → baseline kiến trúc còn **1 dòng** (`database/panel_store.py`).
+
+### Kiểm chứng
+- Mức 1: 173 passed (12 mới). Mức 2 `--run-cloud`: **45 passed** (~273 s). Mức 3: chưa có test e2e (F011).
+- `check.sh`, `check-architecture.sh` đạt; `cleanup_test_cloud.py --check` sạch.
+
+### Quyết định (kèm lý do)
+- `space_type` chỉ suy từ quy tắc playbook (không hard-code tên phòng); phòng không khớp → `None`. Fixture không có hộp kỹ thuật → mọi upload fixture có `GEOMETRY_MISSING(shaft)`.
+- Fixture không có `IfcRelSpaceBoundary`: tường bao/cửa/kề nhau suy từ hình học (trục `Axis` + footprint), dung sai hình học là hằng trong `ifc_engine/geometry.py` (không phải giá trị điện).
+- `file_id = uuid5(project_id, sha256)` để đường dẫn Storage tất định (§4.4) và upload idempotent; IFC khác cho project đã có IFC → `VERSION_CONFLICT`.
+- API upload trả thêm khóa `upload` (IfcUploadOutput) cạnh state; lỗi IFC trả 422 `{error: {code, message, details}}`.
+
+### Việc còn lại / rủi ro
+- Tiếp theo: **F009** (bảng hỏi trên playbook, câu hỏi nguồn cấp).
+- `BuildingReader` dựng lưới cho mọi tường/sàn/trần (~2 s với fixture); nhà 5 tầng có thể chậm hơn — chưa benchmark.
+- Tường không có biểu diễn `Axis` dạng `IfcPolyline` bị bỏ qua khi tìm tường bao (Revit xuất `Axis` cho tường thẳng; tường cong chưa hỗ trợ).
+- Code cũ `tools/ifc_read.py` (đọc IFC Phase 1 cũ) còn — thay ở F010.
+
+### File đã sửa
+- Mới: `contracts/project.py`, `ifc_engine/geometry.py`, `tools/phase0/{__init__,ifc_inspect,ifc_upload}.py`, `tests/unit/phase0/{__init__,test_ifc_inspect_contracts}.py`,
+  `tests/integration/phase0/{__init__,test_upload}.py`.
+- Sửa: `ifc_engine/reader.py`, `api/routes/project.py`, `agent/{runtime,context_builder}.py`, `database/project_store.py`, `scripts/architecture-baseline.txt`,
+  `docs/architecture.md` (§9.3), `feature_list.json`, `session-handoff.md`. Xóa: `tools/ifc_inspect.py`.
+
+### Benchmark
+- Đọc fixture + hình học 4 phòng: ~2 s. Unit 173 test ~13 s; integration cloud 45 test ~273 s.
+
 ## Sprint 2 — F007 PlaybookRepository và snapshot — 2026-12-01
 
 ### Đã hoàn thành

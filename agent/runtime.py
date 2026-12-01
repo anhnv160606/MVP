@@ -32,12 +32,12 @@ from ifc_engine.reader import read_spaces
 from llm.factory import create_llm
 from tools import ifc_write, playbook
 from tools.calc_preliminary_load import calc_preliminary_load, load_catalog_from_snapshot
-from tools.ifc_inspect import IfcInspection
 from tools.ifc_read import (
     ifc_get_placement_context,
     ifc_list_placed_devices,
     playbook_client_context,
 )
+from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase1.questionnaire_get_load_context import questionnaire_get_load_context
 from tools.registry import ToolRegistry
 
@@ -167,6 +167,13 @@ class PlacementBackend:
         )
         return saved["row"]
 
+    def object_rules(self, state: dict) -> list:
+        """Quy tắc nhận diện không gian từ snapshot playbook đã ghim (rỗng nếu chưa ghim)."""
+        revision = state.get("playbook_revision")
+        if self.playbook is None or not revision:
+            return []
+        return self.playbook.load(revision).object_rules
+
     def load_context(self, state):
         return questionnaire_get_load_context(
             state["project_id"],
@@ -185,10 +192,11 @@ class PlacementBackend:
 
         registry = ToolRegistry(context_factory=storage_context)
         path, project_id = state["ifc_path"], state["project_id"]
-        inspection = IfcInspection(path)
-        for name in dir(inspection):
-            if name.startswith("ifc_"):
-                registry.add(getattr(inspection, name))
+        inspection = IfcInspection(
+            path, state.get("model_revision") or "", self.object_rules(state)
+        )
+        for tool in inspection.tools():
+            registry.add(tool)
         registry.add(ifc_get_placement_context, bound={"ifc_file_path": path})
         registry.add(ifc_list_placed_devices, bound={"ifc_file_path": path})
         for name in playbook.__all__:
@@ -229,9 +237,7 @@ class PlacementBackend:
                 # Check the writer contract before an engineer spends time reviewing.
                 from ifc_engine.writer import device_spec, resolve_device_mount
 
-                resolve_device_mount(
-                    inspection.reader.model, device_spec(project_id, "draft", proposal)
-                )
+                resolve_device_mount(inspection.model, device_spec(project_id, "draft", proposal))
             previous = self.saved_plans.get(project_id) or state.get("plan")
             result = ifc_write.draft_save_placements(
                 project_id,
@@ -332,7 +338,10 @@ class PlacementBackend:
     async def run_agent(self, state, context, message, *, feedback="", on_event=None):
         project_id = state["project_id"]
         self.saved_plans.pop(project_id, None)
-        prompt = await asyncio.to_thread(build_device_context, state, context, feedback)
+        rules = await asyncio.to_thread(self.object_rules, state)
+        prompt = await asyncio.to_thread(
+            build_device_context, {**state, "object_rules": rules}, context, feedback
+        )
         llm = self.llm_factory(system_prompt=prompt, settings=self.settings)
         try:
             registry = await asyncio.to_thread(self.registry, state, context)

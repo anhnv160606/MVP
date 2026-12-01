@@ -260,9 +260,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "contracts/project.py (Storey, Space, SpaceGeometry có ceiling_z_m, WallFace, Opening, Adjacency, ElementRef, BuildingSummary có shaft_space_ids, IfcUploadInput/Output). BuildingReader trong ifc_engine/reader.py (+ footprint_from_mesh(), wall_contact() ở ifc_engine/geometry.py) đọc IFC theo mét thế giới; space_type từ ObjectRule playbook. Tool agent IfcInspection.ifc_get_building_summary()/ifc_get_storeys()/ifc_get_spaces()/ifc_get_space_geometry()/ifc_get_doors_windows()/ifc_get_space_adjacency()/ifc_search_elements() (tools/phase0/ifc_inspect.py, đăng ký trong agent/runtime.py; xóa tools/ifc_inspect.py). Tool system ifc_upload_architecture() + check_ifc_file() (tools/phase0/ifc_upload.py): API POST /projects (api/routes/project.py) kiểm tra IFC4 trước khi tạo project, ghi project_files (id uuid5), bucket ifc-files/{project_id}/architecture/{file_id}.ifc (ArtifactStore.upload upsert=false), RPC project_state_save tạo project_state. database/project_store.py bỏ import ifc_engine.reader (baseline 2 → 1 dòng). Kiểm chứng: unit tests/unit/phase0/test_ifc_inspect_contracts.py 12 passed — test_inspect_sample_house_storeys_spaces (2 tầng, 4 phòng, Roof 2,5 m từ mm), test_space_geometry_has_ceiling_z (2,2 m, footprint chữ L 6 đỉnh), test_inspect_outputs_validate_against_contracts, test_doors_and_adjacency, test_summary_deterministic_and_shaft_from_playbook_rule, test_upload_same_file_twice_same_revision (fake). Integration (--run-cloud) tests/integration/phase0/test_upload.py 3 passed. Edge: test_upload_rejects_ifc2x3 (IFC_SCHEMA_UNSUPPORTED, không tạo project/project_state/object, API 422), test_upload_without_ceiling_warns (GEOMETRY_MISSING warning, upload vẫn ok), test_upload_rejects_model_without_spaces (IFC_VALIDATION_FAILED), test_upload_different_model_conflicts (VERSION_CONFLICT). Mức 2 toàn bộ 45 passed; unit 173 passed. E2E: chưa có test (F011).",
+      "notes": "2026-12-01: fixture IFC2X3/thiếu trần sinh trong tmp_path (U5). Fixture không có hộp kỹ thuật → upload luôn có GEOMETRY_MISSING(shaft). Fixture không có IfcRelSpaceBoundary nên tường/cửa/kề nhau suy từ hình học (dung sai hình học ở ifc_engine/geometry.py). Tool đọc IFC cũ trong tools/ifc_read.py vẫn còn (F010/F032)."
     },
     {
       "id": "F009",

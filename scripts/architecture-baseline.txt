@@ -2,4 +2,3 @@
 # Chỉ được XÓA dòng khi đã sửa. Không thêm dòng mới để né kiểm tra.
 # Định dạng: <file> | <quy tắc> | <module>
 database/panel_store.py | layer:database->tools | tools.panel_contracts
-database/project_store.py | layer:database->ifc_engine | ifc_engine.reader

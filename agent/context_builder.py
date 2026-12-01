@@ -3,11 +3,15 @@
 import json
 
 from agent.prompts.phase_devices import SYSTEM_PROMPT
-from tools.ifc_inspect import IfcInspection
+from tools.phase0.ifc_inspect import IfcInspection
 
 
 def build_device_context(state: dict, load_context: dict, feedback: str = "") -> str:
-    summary = IfcInspection(state["ifc_path"]).ifc_get_building_summary()
+    summary = (
+        IfcInspection(state["ifc_path"], state["model_revision"], state.get("object_rules", ()))
+        .ifc_get_building_summary()
+        .model_dump(mode="json")
+    )
     context = {
         "project_id": state["project_id"],
         "model_revision": state["model_revision"],

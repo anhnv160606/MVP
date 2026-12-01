@@ -1293,6 +1293,14 @@ class BuildingSummary(Contract):
     total_floor_area_m2: float | None
 ```
 
+**Hiện thực (F008)** — `ifc_engine/reader.py::BuildingReader`, `ifc_engine/geometry.py`, `tools/phase0/ifc_inspect.py`, `tools/phase0/ifc_upload.py`:
+
+- Mọi tool trả `ToolResult[...]`. `Space.space_type` chỉ lấy từ quy tắc nhận diện playbook (`ObjectRule` có `terminal_class_id = None`, khớp từ khóa trên `Name`/`LongName`/`ObjectType`, nhãn = `khong_gian_thuong_gap` bỏ dấu snake_case, ví dụ `hop_ky_thuat`); không khớp → `None` (không đoán theo tên phòng trong code). `shaft_space_ids` = phòng có nhãn `hop_ky_thuat`; `space_count_by_type` dùng khóa `unknown` cho phòng chưa có nhãn.
+- `footprint`: biên các tam giác mặt đáy của khối `IfcSpace` (hỗ trợ phòng lõm), CCW. `ceiling_z_m`: đáy `IfcCovering(CEILING)` có quan hệ `IfcRelCoversSpaces` hoặc tâm nằm trong footprint. `slab_above_bottom_z_m`: đáy `IfcSlab` cao hơn sàn và chồng XY.
+- Tường bao: `IfcWall` có biểu diễn `Axis`, song song cạnh phòng, cạnh nằm trong bề dày tường (trục có thể là tim hoặc mặt). `Adjacency`: phòng cùng tầng ở **phía bên kia** cùng một tường và chồng đoạn dọc trục; `door_ids` = cửa đi trên tường chung đó.
+- `GEOMETRY_MISSING` (warning) mang `data.missing` = `ceiling` | `shaft` | `walls`.
+- Upload: kiểm tra header STEP, schema `IFC4`, có tầng và phòng **trước** khi tạo project (API trả 422 `{error: {code, message, details}}`). `file_id = uuid5(project_id, sha256)` → `ifc-files/{project_id}/architecture/{file_id}.ifc` tất định; upload lại cùng file → cùng `file_id`/`model_revision` (= SHA-256); file khác cho project đã có IFC → `VERSION_CONFLICT`.
+
 ### 9.4 Tool bảng hỏi
 
 Module: `tools/phase0/questionnaire_*.py` (chuyển từ `tools/phase1/`). Catalog thiết bị cho bảng hỏi đọc từ **playbook Supabase** (`lop_phu_tai`, `lop_dau_cuoi`, `quy_tac_phong`) qua `PlaybookRepository`, **không** đọc file Excel.

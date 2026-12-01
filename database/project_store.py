@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 
 from database.errors import raise_for_conflict
-from ifc_engine.reader import SpatialIndex
 from supabase import Client
 
 
@@ -183,7 +182,7 @@ class ProjectSnapshot:
     plan_revision: str
     plan_status: str
     playbook_revision: str | None
-    model: SpatialIndex
+    model: Any  # ifc_engine.reader.SpatialIndex (database không import ifc_engine)
     zones: dict[str, set[tuple[str, str]]]
     placements: list[dict]
     requirements: list[dict]
@@ -205,11 +204,11 @@ def require_id(value: object, field: str) -> str:
     return value
 
 
-def read_snapshot(path: str | Path, model: SpatialIndex) -> ProjectSnapshot:
+def read_snapshot(path: str | Path, model: Any) -> ProjectSnapshot:
     return snapshot_from_dict(json.loads(Path(path).read_text(encoding="utf-8")), model)
 
 
-def snapshot_from_dict(data: dict, model: SpatialIndex) -> ProjectSnapshot:
+def snapshot_from_dict(data: dict, model: Any) -> ProjectSnapshot:
     if not isinstance(data, dict):
         raise ValueError("Snapshot must be an object")
     if data.get("model_revision", model.revision) != model.revision:
