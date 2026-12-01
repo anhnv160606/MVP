@@ -2616,6 +2616,7 @@ Repo đã có 17 bảng playbook (migration `20261111000000_playbook_schema.sql`
 4. **Phiên bản bằng snapshot nội dung:** không thêm cột version vào từng dòng. Khi một stage bắt đầu, `PlaybookRepository.snapshot()` đọc mọi bảng tính toán, sắp xếp theo khóa chính, tính `playbook_revision = sha256(canonical_json)`, lưu `playbook-snapshots/{playbook_revision}.json` (nếu chưa có) và ghim vào `SourceRefs`. Tool trong lượt chạy chỉ đọc từ snapshot đã ghim → kết quả tái lập được, sửa playbook không làm hỏng revision cũ (chỉ làm `STALE_SOURCE` khi duyệt nếu chính sách yêu cầu cùng playbook).
 5. **Mở rộng theo project:** thiết bị tùy chỉnh (`project_custom_devices`) được trộn vào snapshot như các dòng `lop_phu_tai`/`lop_dau_cuoi` có tiền tố `CUSTOM-`. Snapshot của project = playbook chung + phần mở rộng của project; hash tính trên toàn bộ.
 6. **Không dùng Excel:** dữ liệu playbook chỉ được thêm/sửa bằng migration mới (seed SQL), không có script import workbook (quyết định người dùng 2026-12-01). Runtime **không** đọc Excel; bỏ setting `PLAYBOOK_PATH` và dependency `openpyxl`. Giá trị giả định ở giai đoạn MVP nằm trong seed với `trang_thai_kiem_chung = 'Cần xác minh'`, ghi chú `'Giả định MVP'`, liệt kê trong `docs/playbook-assumptions.md`.
+7. **Cột `ghi_chu_gia_dinh` (F006):** mọi bảng lớp tính toán có cột `ghi_chu_gia_dinh text`. `NULL` = dòng không chứa giá trị giả định; khác `NULL` phải bắt đầu bằng `'Giả định MVP:'` + cột + lý do, và CHECK ở DB buộc dòng đó ở trạng thái `'Cần xác minh'`. Cột trạng thái tên `tinh_trang_kiem_chung` (kiểu domain `trang_thai_kiem_chung`), riêng `cau_hinh_cong_trinh` giữ tên cũ `trang_thai_du_lieu`. Snapshot (F007) đưa `ghi_chu_gia_dinh` vào dữ liệu để Agent giải thích được.
 
 ### 14.3 Danh sách bảng đích
 
@@ -2647,6 +2648,13 @@ Repo đã có 17 bảng playbook (migration `20261111000000_playbook_schema.sql`
 | `ong_luon_day` | Tính toán | **Mới** | Phase 3 |
 | `mang_cap` | Tính toán | **Mới** | Phase 3 |
 | `phu_kien_tuyen` | Tính toán | **Mới** | Export (BOQ) |
+
+Chi tiết đã áp ở migration `20261202000000_playbook_target_schema.sql` / `20261202000001_playbook_target_data.sql` (F006):
+
+- `cau_hinh_cong_trinh.dien_ap_goi_y_v` (text mô tả "Theo đơn vị điện lực") đổi tên thành `dien_ap_goi_y` — cột có hậu tố đơn vị phải là số (§0.2). `ma_nguon_mac_dinh` để `NULL` (bảng hỏi bắt buộc kỹ sư chọn nguồn).
+- `quy_tac_doi_tuong.lop_dau_cuoi_ma` cho phép `NULL`: dòng nhận diện không gian (`NHẬN-016` hộp kỹ thuật, `NHẬN-017` cầu thang) không gán lớp đầu cuối (`ObjectRule.terminal_class_id = None`); loại không gian nằm ở `khong_gian_thuong_gap` (`'Hộp kỹ thuật'`, `'Cầu thang'`).
+- `quy_tac_phong` thêm `tinh_trang_kiem_chung`; `cao_do_lap_dat_m` = cao độ mặc định của thiết bị gắn tường trong phòng, tính từ sàn hoàn thiện.
+- `dau_noi_dien.dong_dien_cho_phep_a` chuyển text → `numeric` (giá trị mô tả → `NULL`, dòng `'Cần xác minh'`, text gốc nối vào `luu_y`).
 
 ### 14.4 Bảng mới — tham số và quy tắc
 
@@ -2922,6 +2930,14 @@ create table phu_kien_tuyen (
 ```
 
 Migration bảng cấu trúc lại: tạo bảng mới `*_v2`, chép dữ liệu cũ có thể chuyển đổi, đánh dấu dòng thiếu số là `'Cần xác minh'`, sau đó `drop` bảng cũ và `rename` bảng mới. Giá trị bảng tiêu chuẩn (Iz, hệ số) **phải** do kỹ sư nhập từ văn bản tiêu chuẩn có bản quyền mà dự án sở hữu.
+
+**Lệch so với DDL trên (đã áp ở F006, vì dữ liệu cũ không có số):**
+
+- Ở `thiet_bi_dong_cat`, `tu_phan_phoi`, `danh_muc_day_cap`, các cột kỹ thuật ghi `not null` ở DDL trên (trừ khóa, `loai`/`vat_lieu`/`cach_dien`/`so_cuc`/`so_pha`/`vai_tro`/`tiet_dien_pha_mm2`/`ten_hien_thi`) được phép `NULL`, nhưng CHECK `*_du_so_lieu` buộc chúng khác `NULL` khi dòng **không** ở `'Cần xác minh'`. Nghĩa là: dòng thiếu số không thể được phê duyệt. Engine phải coi `NULL` là `PLAYBOOK_MISSING_DATA`.
+- `thiet_bi_dong_cat` và `tu_phan_phoi` thêm `ten_hien_thi` (nguồn cho `CatalogItem.display_name`) và `ghi_chu` (giữ text gốc của dữ liệu cũ). `danh_muc_day_cap` thêm `ghi_chu`; mã cáp giữ mã cũ (`DÂY-CU-2_5-NHỰA-ĐƠN`), mã tủ giữ `ma_tu_goi_y` cũ.
+- `thiet_bi_dong_cat.loai` thêm `'spd'`, `'meter'` để gộp đủ `mo_dun_thiet_bi` (thiết bị chống sét lan truyền, đồng hồ đa năng) — không xóa ngầm. Mã thiết bị sinh dạng `MCB-1P-16A`, `RCCB-4P-80A`, `SPD-2P`; `so_mo_dun = round(bề rộng minh họa / 17,5)`. 79 thiết bị + 55 mô đun − 48 cặp trùng (loại, số cực, In) = 86 dòng.
+- Ánh xạ `tu_phan_phoi`: `loai_tu` 'Tủ điện chính' → `{main}`, 'Tủ điện tầng' → `{storey}`; `dong_danh_dinh_goi_y_a` → `dong_thanh_cai_a`; `kieu_lap_dat` 'Âm tường hoặc nổi' (mơ hồ) → `NULL`.
+- Cột `danh_muc_day_cap.dong_mang_tai_sau_hieu_chinh_a` cũ (toàn `NULL`) bị bỏ: Iz nằm ở `kha_nang_mang_dong_cap`. Migration báo lỗi nếu cột cũ có giá trị.
 
 ### 14.7 Truy cập playbook trong code
 

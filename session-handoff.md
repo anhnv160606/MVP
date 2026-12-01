@@ -1,5 +1,62 @@
 # Session handoff
 
+## Sprint 2 — F006 Migration playbook đích — 2026-12-01
+
+### Đã hoàn thành
+- **F006 `pass`**: `supabase/migrations/20261202000000_playbook_target_schema.sql` (cấu trúc) và
+  `20261202000001_playbook_target_data.sql` (chuyển dữ liệu + seed giả định U1); `docs/playbook-assumptions.md` (73 dòng giả định);
+  `tests/integration/playbook/test_playbook_migration.py` (9 test, marker `cloud`).
+- Domain `trang_thai_kiem_chung` thêm `'Đã phê duyệt'`; 14 bảng mới §14.4–14.6; `thiet_bi_dong_cat` (gộp `mo_dun_thiet_bi`, 86 dòng),
+  `tu_phan_phoi` (42), `danh_muc_day_cap` (40) cấu trúc lại qua `*_v2`; `mo_dun_thiet_bi` đã xóa.
+- Seed Phase 0–1: `nguon_cap` (4 hồ sơ 1P/3P × TT/TN-C-S), `tham_so_thiet_ke` (38 giá trị đề xuất §14.4), `lop_phu_tai.he_so_cong_suat/so_pha`,
+  `quy_tac_phong.cao_do_lap_dat_m`, `quy_tac_doi_tuong` NHẬN-016 (hộp kỹ thuật), NHẬN-017 (cầu thang). Tất cả `'Cần xác minh'` + `'Giả định MVP: …'`.
+
+### Kiểm chứng (theo thứ tự)
+- `bash init.sh` đạt. Mức 1 `uv run pytest tests/unit`: 142 passed.
+- `bash scripts/test-db.sh reset`: áp 10 migration từ DB trống (project test). Mức 2 `uv run pytest tests/integration --run-cloud`: **38 passed** (29 cũ + 9 mới, ~228 s).
+- Mức 3 `uv run pytest tests/e2e`: chưa có test (no tests ran) — e2e đầu tiên thuộc F011.
+- `bash scripts/check.sh` đạt; `bash scripts/check-architecture.sh` đạt (4 baseline, 0 mới); `cleanup_test_cloud.py --check` không sót.
+
+### Rubric F006 (tự đánh giá)
+| # | Điểm | Bằng chứng |
+|---|---|---|
+| R1 | 2 | unit 142; integration 38; e2e không áp dụng (migration, không có luồng API) |
+| R2 | 2 | AC1 → `test_calc_tables_numeric_columns`; AC2 → `test_legacy_rows_migrated_with_status`; contract AC3 → `test_module_table_removed_and_merged`; AC4 → `test_assumed_values_are_flagged` |
+| R3 | 2 | check-architecture đạt, không đổi code Python |
+| R4 | 2 | lệch DDL ghi ở `docs/architecture.md` §14.2.7, §14.3, §14.6 |
+| R5 | 2 | `validate_feature_list.py` hợp lệ |
+| R6 | 2 | CheckViolation: domain lạ, phê duyệt dòng thiếu số, giả định không `'Cần xác minh'`; migration tự `raise` khi mất dòng/khoảng giá trị |
+| R7 | 2 | Migration chạy lại từ DB trống tất định; test ghi chỉ trong transaction rollback |
+| R8 | 2 | Giá trị giả định chỉ nằm trong seed SQL, không có số trong Python |
+| R9–R12 | 2 | check.sh đạt; clean-state đạt |
+
+### Quyết định (kèm lý do)
+- **Nới NOT NULL ở bảng cấu trúc lại (§14.6)**: dữ liệu cũ không có số (kA, kích thước, điện trở…). Cột cho phép `NULL` nhưng CHECK `*_du_so_lieu`
+  buộc đủ số khi dòng không `'Cần xác minh'` (không xóa ngầm, không phê duyệt được dòng thiếu số). Đã ghi §14.6.
+- **Cột `ghi_chu_gia_dinh` chuẩn** ở 23 bảng tính toán (U1 cần chỗ ghi `'Giả định MVP'`, nhiều bảng §14.4 không có cột ghi chú). Đã ghi §14.2.7.
+- `thiet_bi_dong_cat.loai` thêm `spd`, `meter` để giữ đủ 55 dòng `mo_dun_thiet_bi`. Thêm `ten_hien_thi`, `ghi_chu` (nguồn `CatalogItem.display_name`, text cũ).
+- `quy_tac_doi_tuong.lop_dau_cuoi_ma` nullable cho dòng nhận diện không gian (khớp `ObjectRule.terminal_class_id: str | None`).
+- `cau_hinh_cong_trinh.dien_ap_goi_y_v` → `dien_ap_goi_y` (text mô tả, AC1). `dau_noi_dien.dong_dien_cho_phep_a` → numeric (toàn `NULL`).
+- Không giả định: `HE_SO_DONG_THOI_*` ("kỹ sư nhập"), cao độ Giếng trời, `ma_nguon_mac_dinh`, TẢI-021 — xem `docs/playbook-assumptions.md`.
+
+### Việc còn lại / rủi ro
+- Tiếp theo: **F007** (`PlaybookRepository.snapshot()/load()`, gỡ `openpyxl`, ghim `playbook_revision`).
+- **Thiếu tài liệu cho F010**: `quy_tac_phong.cao_do_lap_dat_m` chỉ có một cao độ/phòng (§14.3); công tắc, ổ cắm, điều hòa trong cùng phòng có thể cần
+  cao độ khác nhau. Cần người dùng quyết định trước F010 (thêm cao độ theo `lop_dau_cuoi`?).
+- `nguon_cap` dùng 230/400 V, Ik3 6/10 kA là giả định, mâu thuẫn ghi chú `huong_dan` ('Không tự mặc định…') — đã ghi trong `docs/playbook-assumptions.md`.
+- Code cũ Phase 2 đọc bảng bị đổi, **sẽ lỗi trên project test** (ngoài phạm vi, không sửa theo contract §3): `tools/ifc_read.py`
+  (`tu_phan_phoi` cột cũ `ma_tu_goi_y`/`so_pha` text…, `mo_dun_thiet_bi`, `thiet_bi_dong_cat.ma_cau_hinh_mo_ta`). Test hiện tại không phủ đường này.
+- `tu_dien_du_lieu` (bảng tham khảo) vẫn nhắc `mo_dun_thiet_bi` và số bản ghi cũ — giữ nguyên theo §14.3.
+- Migration **chưa** áp lên project chính (U3).
+
+### File đã sửa
+- Mới: `supabase/migrations/20261202000000_playbook_target_schema.sql`, `supabase/migrations/20261202000001_playbook_target_data.sql`,
+  `docs/playbook-assumptions.md`, `tests/integration/playbook/{__init__,test_playbook_migration}.py`.
+- Sửa: `docs/architecture.md` (§14.2, §14.3, §14.6), `feature_list.json` (F006), `session-handoff.md`.
+
+### Benchmark
+- `test-db.sh reset` (10 migration) ~1 phút; integration cloud 38 test ~228 s; test playbook 9 test ~10 s.
+
 ## Sprint 1 implement: F003 → T0 → F001 → F002 → F004 → F005 — 2026-12-01
 
 ### Đã hoàn thành (6 feature sprint đều `pass` trong `feature_list.json`)
