@@ -35,7 +35,7 @@ Nếu một file trong danh sách trên chưa tồn tại, ghi rõ điều đó 
 - Giữ thay đổi trong phạm vi feature đã chọn. Chỉ được sửa ngoài phạm vi khi có blocker, và chỉ sửa hẹp nhất có thể. Ghi lại chỗ sửa đó.
 - **Không** xóa hoặc vô hiệu hóa test để làm pipeline xanh.
 - Gặp mâu thuẫn giữa code và `docs/architecture.md` thì làm theo tài liệu. Nếu chính tài liệu sai hoặc thiếu, dừng lại và ghi vào báo cáo; không tự quyết thiết kế mới.
-
+- chạy test với -q --tb=short, chỉ lấy vài dòng cuối; khi lỗi, chạy lại đúng test lỗi để xem chi tiết.
 ---
 
 ## 3. Ranh giới kiến trúc (bắt buộc)
