@@ -35,6 +35,28 @@ def _curve(item: CatalogItem, rule: CircuitRule | None) -> tuple[bool, str | Non
     return curve == wanted, curve
 
 
+def protection_spec(
+    item: CatalogItem, curve: str | None, owner_type: str, owner_id: str
+) -> ProtectionSpec:
+    """``ProtectionSpec`` từ mục catalog ``protective_device`` (đã lọc đủ ``in_a``/``poles``/``modules``)."""
+    specs = item.specs
+    idn = as_float(specs.get("idn_ma"))
+    rcd_type = specs.get("rcd_type")
+    return ProtectionSpec(
+        protective_device_id=protective_device_id(owner_type, owner_id),
+        catalog_id=item.catalog_id,
+        kind=str(specs.get("kind")),
+        in_a=float(as_float(specs.get("in_a")) or 0.0),
+        poles=int(as_float(specs.get("poles")) or 0),
+        curve=curve,
+        breaking_capacity_ka=as_float(specs.get("breaking_capacity_ka")),
+        idn_ma=int(idn) if idn is not None else None,
+        rcd_type=rcd_type if rcd_type in RCD_TYPES else None,
+        modules=float(as_float(specs.get("modules")) or 0.0),
+        i2t_a2s=as_float(specs.get("i2t_a2s")),
+    )
+
+
 def protection_candidates(
     catalog: Sequence[CatalogItem],
     kinds: Sequence[str],
@@ -76,7 +98,7 @@ def select_protection(
     """Thiết bị In nhỏ nhất thỏa điều kiện; None kèm dữ liệu chẩn đoán khi không có."""
     floor = max(ib_a, (rule.min_in_a if rule and rule.min_in_a else 0.0), min_in_a or 0.0)
     candidates = protection_candidates(catalog, kinds, phase_count, rule)
-    for in_a, poles, catalog_id, item, curve in candidates:
+    for in_a, _poles, _catalog_id, item, curve in candidates:
         if in_a + 1e-9 < floor:
             continue
         specs = item.specs
@@ -84,22 +106,7 @@ def select_protection(
             capacity = as_float(specs.get("breaking_capacity_ka"))
             if capacity is None or capacity + 1e-9 < min_breaking_ka:
                 continue
-        idn = as_float(specs.get("idn_ma"))
-        rcd_type = specs.get("rcd_type")
-        spec = ProtectionSpec(
-            protective_device_id=protective_device_id(owner_type, owner_id),
-            catalog_id=catalog_id,
-            kind=str(specs.get("kind")),
-            in_a=in_a,
-            poles=poles,
-            curve=curve,
-            breaking_capacity_ka=as_float(specs.get("breaking_capacity_ka")),
-            idn_ma=int(idn) if idn is not None else None,
-            rcd_type=rcd_type if rcd_type in RCD_TYPES else None,
-            modules=float(as_float(specs.get("modules")) or 0.0),
-            i2t_a2s=as_float(specs.get("i2t_a2s")),
-        )
-        return spec, {}
+        return protection_spec(item, curve, owner_type, owner_id), {}
     return None, {
         "required_in_a": floor,
         "kinds": list(kinds),

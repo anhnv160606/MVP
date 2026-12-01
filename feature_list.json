@@ -795,9 +795,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "select_rcd_and_cabinets() trong engines/sizing/cabinet.py (3.7) và size_containment() trong engines/sizing/containment.py (3.8), nối vào run_sizing() (engines/sizing/runner.py; run_sizing_loop() giữ 3.3–3.6, attach_checks() tính lại 3.5/3.6 khi CB feeder đổi); tool Agent sizing_select_rcd_and_cabinets, sizing_size_containment (tools/phase3/sizing_tools.py, contract SelectRcdCabinetsInput/Output, SizeContainmentInput/Output trong contracts/sizing.py). Kết quả quan sát: tủ P1 dùng 5 module, cần ceil(5×1,2)=6 → chọn TU-1P-6M (bỏ tủ 5 module), spare_pct 20 (tests/unit/engines/test_rcd_cabinet.py::test_cabinet_keeps_module_spare); RCCB nhóm shared_rccb 40 A ≥ CB tổng 32 A, cộng 2 module → tủ 12 (test_shared_rccb_sized_from_upstream_breaker_and_counted_in_modules); CB đầu feeder F1 nâng 32→63 A, cáp 6→16 mm² theo TI_LE_CHON_LOC (test_feeder_breaker_raised_for_selectivity); máng T1 tính tại đoạn C1+C3 nặng nhất, ống K3 tăng D16→D20 khi lấp đầy > 40 % (tests/unit/engines/test_containment_sizing.py::test_tray_sized_at_section_with_most_cables, test_conduit_grows_when_fill_exceeded). Edge case: catalog thiếu tủ đủ module → CABINET_NOT_FOUND, tool trả status partial (test_no_cabinet_large_enough_gives_cabinet_not_found); không có ống đủ → CONTAINMENT_OVERFILL (test_no_size_large_enough_gives_containment_overfill, test_tray_overfill); thiếu HE_SO_DONG_THOI_NHOM_RCD → PLAYBOOK_MISSING_DATA, tool status blocked (test_missing_rcd_simultaneity_parameter_blocks); vượt catalog → SELECTIVITY_NOT_MET warning (test_selectivity_not_met_is_warning); CB feeder khóa không đổi (test_locked_feeder_breaker_not_changed); chạy lại tất định (test_rerun_is_deterministic, test_containment_rerun_is_idempotent). 21 unit test mới, toàn bộ unit 429 passed.",
+      "notes": "Integration/e2e: feature không khai báo. Va chạm tủ thật tại vị trí chỉ báo warning PANEL_LOCATION_INVALID (cần hình học IFC)."
     },
     {
       "id": "F027",

@@ -1,4 +1,4 @@
-"""Workspace sizing giả cho unit test F024/F025 (giá trị thử nghiệm, không phải số liệu đã duyệt).
+"""Workspace sizing giả cho unit test F024/F025/F026 (giá trị thử nghiệm, không phải số liệu đã duyệt).
 
 Bố cục: tủ P1; feeder F1 (nguồn → P1) đi trong trunking TR1 ở hộp kỹ thuật; ba mạch nhánh
 C1 (chiếu sáng), C2 (ổ cắm, RCBO), C3 (ổ cắm) đi chung máng T1 trên trần dọc trục X:
@@ -154,10 +154,80 @@ def device(
     )
 
 
+def cabinet(
+    modules: int, busbar_a: float = 63, mounting: str = "surface", phases: int = 1, **extra: Any
+) -> CatalogItem:
+    return CatalogItem(
+        catalog_id=f"TU-{phases}P-{modules}M-{mounting[:3].upper()}-{busbar_a:g}A",
+        category="cabinet",
+        display_name=f"Tủ {modules} module",
+        specs={
+            "roles": extra.get("roles", ["main", "storey"]),
+            "phases": phases,
+            "modules": modules,
+            "busbar_a": busbar_a,
+            "mounting": mounting,
+            "width_mm": extra.get("width_mm", 18 * modules + 60),
+            "height_mm": 300,
+            "depth_mm": 90,
+        },
+        manufacturer=None,
+        product_code=None,
+        verification_status=CXM,
+    )
+
+
+def conduit(
+    outer: float, inner: float, installs: tuple[str, ...] = ("embedded_wall",)
+) -> CatalogItem:
+    return CatalogItem(
+        catalog_id=f"ONG-D{outer:g}",
+        category="conduit",
+        display_name=f"ONG-D{outer:g}",
+        specs={
+            "type": "PVC cứng",
+            "outer_diameter_mm": outer,
+            "inner_diameter_mm": inner,
+            "install_kinds": list(installs),
+        },
+        manufacturer=None,
+        product_code=None,
+        verification_status=CXM,
+    )
+
+
+def tray(
+    kind: str, width: float, height: float, usable: float, installs: tuple[str, ...]
+) -> CatalogItem:
+    return CatalogItem(
+        catalog_id=f"MANG-{kind}-{width:g}x{height:g}",
+        category="tray",
+        display_name=f"{kind} {width:g}x{height:g}",
+        specs={
+            "kind": kind,
+            "width_mm": width,
+            "height_mm": height,
+            "usable_area_mm2": usable,
+            "install_kinds": list(installs),
+        },
+        manufacturer=None,
+        product_code=None,
+        verification_status=CXM,
+    )
+
+
 def catalog() -> list[CatalogItem]:
     items = [cable(s) for s in (1.5, 2.5, 4, 6, 10, 16)] + [cable(2.5, "XLPE")]
     items += [device("mcb", 1, i) for i in (6, 10, 16, 20, 25, 32, 40, 50, 63)]
     items += [device("rcbo", 2, i, idn_ma=30, rcd_type="A") for i in (16, 20, 25)]
+    items += [device("rccb", 2, i, idn_ma=30, rcd_type="A") for i in (25, 40, 63)]
+    items += [cabinet(m) for m in (4, 5, 6, 8, 12)]
+    items += [conduit(16, 12), conduit(20, 16), conduit(25, 21)]
+    items += [
+        tray("tray", 60, 40, 2000, ("above_ceiling",)),
+        tray("tray", 100, 50, 4000, ("above_ceiling",)),
+    ]
+    items += [tray("trunking", 40, 40, 1200, ("in_shaft",))]
     return items
 
 
@@ -200,6 +270,12 @@ PARAMETERS: dict[str, float] = {
     "TIET_DIEN_TOI_DA_MACH_NHANH_MM2": 10,
     "TIET_DIEN_TOI_DA_FEEDER_MM2": 35,
     "SO_VONG_LAP_TOI_DA": 10,
+    "TI_LE_CHON_LOC": 1.6,
+    "DU_PHONG_MO_DUN_PCT": 20,
+    "HE_SO_DONG_THOI_NHOM_RCD": 0.7,
+    "HE_SO_LAP_DAY_ONG_PCT": 40,
+    "HE_SO_LAP_DAY_MANG_PCT": 50,
+    "HE_SO_DUONG_KINH_ONG": 1.5,
 }
 
 

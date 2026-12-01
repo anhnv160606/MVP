@@ -12,27 +12,34 @@ Mỗi lượt (tối đa ``SO_VONG_LAP_TOI_DA``), xử lý từ gốc xuống l�
 
 Trường kỹ sư khóa (``meta.locked_fields`` của bản trước: ``cable*``, ``protection*``) không bao giờ
 tự đổi; kiểm tra fail → issue error. Lỗi còn lại sau vòng lặp → ``unresolved``.
-3.7/3.8 (RCD, tủ, ống/máng) thuộc F026, chưa gọi ở đây. Hàm thuần.
+Sau vòng lặp (``run_sizing``): 3.7 (RCD, CB tổng, chọn lọc CB đầu feeder, vỏ tủ); CB đầu feeder đổi
+theo chọn lọc → tính lại 3.5/3.6 một lần cho mọi tuyến (không lặp); rồi 3.8 (ống/máng) trên cáp
+cuối cùng. ``run_sizing_loop`` chỉ chạy 3.3 → 3.6. Hàm thuần.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from contracts.common import ErrorCode, Issue, Severity
 from contracts.sizing import (
     BusbarFault,
+    ContainmentSizing,
     InstallationCondition,
     LineSizing,
+    PanelSelection,
+    RcdSelection,
     ShortCircuitResult,
     SizingWorkspace,
     VoltageDropResult,
 )
+from engines.sizing.cabinet import select_rcd_and_cabinets
 from engines.sizing.cable import Owner, apply_locked, line_owners, select_cable_protection
 from engines.sizing.common import MAX_ITERATIONS, is_locked, require_params
+from engines.sizing.containment import size_containment
 from engines.sizing.installation import assign_installation
 from engines.sizing.protection import protection_candidates
 from engines.sizing.short_circuit import ShortCircuitContext, check_short_circuit
@@ -54,6 +61,13 @@ class SizingLoopResult:
     busbars: list[BusbarFault]
     unresolved: list[Issue]
     iterations_total: int  # số lượt có thay đổi
+    rcd_selections: list[RcdSelection] = field(default_factory=list)  # 3.7
+    panel_selections: list[PanelSelection] = field(default_factory=list)  # 3.7
+    containment_sizings: list[ContainmentSizing] = field(default_factory=list)  # 3.8
+    feeder_protection_updates: list[str] = field(default_factory=list)  # owner_id đổi CB ở 3.7
+    # Tách issue để tính lại 3.5/3.6 sau 3.7: (3.3/3.4 + quá tải) và (3.5/3.6).
+    base_issues: list[Issue] = field(default_factory=list)
+    check_issues: list[Issue] = field(default_factory=list)
 
 
 @dataclass
@@ -191,7 +205,71 @@ def _overload_issues(lines: Sequence[LineSizing]) -> list[Issue]:
     ]
 
 
+def attach_checks(
+    ws: SizingWorkspace, lines: Sequence[LineSizing]
+) -> tuple[
+    list[LineSizing],
+    list[VoltageDropResult],
+    list[ShortCircuitResult],
+    list[BusbarFault],
+    list[Issue],
+]:
+    """Tính lại 3.5/3.6 (không lặp) và gắn kết quả vào từng tuyến."""
+    lines = _ordered(lines)
+    vd_ctx = VoltageDropContext.build(ws, lines)
+    vd, vd_issues = check_voltage_drop(ws, lines, context=vd_ctx)
+    sc, busbars, sc_issues = check_short_circuit(
+        ws, lines, context=ShortCircuitContext.build(ws, lines)
+    )
+    vd_by = {r.owner_id: r.check for r in vd}
+    sc_by = {r.owner_id: r.check for r in sc}
+    out = []
+    for line in lines:
+        update: dict[str, object] = {}
+        if line.owner_id in vd_by:
+            update["voltage_drop"] = vd_by[line.owner_id]
+        if line.owner_id in sc_by:
+            update["short_circuit"] = sc_by[line.owner_id]
+        out.append(line.model_copy(update=update))
+    return out, vd, sc, busbars, [*vd_issues, *sc_issues]
+
+
 def run_sizing(
+    ws: SizingWorkspace,
+    *,
+    mode: Literal["full", "affected_only"] = "full",
+    affected_owner_ids: Sequence[str] = (),
+    previous: Sequence[LineSizing] = (),
+) -> SizingLoopResult:
+    """Chạy 3.3 → 3.8: vòng lặp 3.3–3.6 (``run_sizing_loop``), rồi 3.7 và 3.8."""
+    loop = run_sizing_loop(ws, mode=mode, affected_owner_ids=affected_owner_ids, previous=previous)
+    rc = select_rcd_and_cabinets(ws, loop.lines, busbars=loop.busbars)
+    lines, vd, sc, busbars = loop.lines, loop.voltage_drop, loop.short_circuit, loop.busbars
+    check_issues = loop.check_issues
+    if rc.feeder_protection_updates:
+        changed = {line.owner_id: line for line in rc.feeder_protection_updates}
+        lines = [changed.get(line.owner_id, line) for line in lines]
+        lines, vd, sc, busbars, check_issues = attach_checks(ws, lines)
+    containment, containment_issues = size_containment(ws, lines)
+    unresolved = _dedupe([*loop.base_issues, *check_issues, *rc.issues, *containment_issues])
+    return SizingLoopResult(
+        conditions=loop.conditions,
+        lines=lines,
+        voltage_drop=vd,
+        short_circuit=sc,
+        busbars=busbars,
+        unresolved=unresolved,
+        iterations_total=loop.iterations_total,
+        rcd_selections=rc.rcd_selections,
+        panel_selections=rc.panel_selections,
+        containment_sizings=containment,
+        feeder_protection_updates=sorted(line.owner_id for line in rc.feeder_protection_updates),
+        base_issues=loop.base_issues,
+        check_issues=check_issues,
+    )
+
+
+def run_sizing_loop(
     ws: SizingWorkspace,
     *,
     mode: Literal["full", "affected_only"] = "full",
@@ -243,9 +321,8 @@ def run_sizing(
         if line.owner_id in computed_ids:
             update["iterations"] = overrides.upsizes[line.owner_id]
         final.append(line.model_copy(update=update))
-    unresolved = _dedupe(
-        [*cond_issues, *sel_issues, *_overload_issues(final), *vd_issues, *sc_issues]
-    )
+    base_issues = [*cond_issues, *sel_issues, *_overload_issues(final)]
+    unresolved = _dedupe([*base_issues, *vd_issues, *sc_issues])
     return SizingLoopResult(
         conditions=conditions,
         lines=final,
@@ -254,4 +331,6 @@ def run_sizing(
         busbars=busbars,
         unresolved=unresolved,
         iterations_total=rounds,
+        base_issues=base_issues,
+        check_issues=[*vd_issues, *sc_issues],
     )

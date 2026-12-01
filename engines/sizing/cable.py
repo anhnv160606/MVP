@@ -320,6 +320,7 @@ def size_line(
     min_phase_override: float | None,
     notes: Sequence[str] = (),
     min_breaking_ka: float | None = None,
+    min_in_a: float | None = None,
 ) -> LineSizing:
     if owner.ib_a is None:
         raise _overload_issue(
@@ -335,6 +336,7 @@ def size_line(
         phase_count=len(owner.phases),
         ib_a=owner.ib_a,
         rule=owner.rule,
+        min_in_a=min_in_a,
         min_breaking_ka=min_breaking_ka,
     )
     if protection is None:
@@ -360,6 +362,7 @@ def size_line(
         "condition": condition.model_dump(mode="json"),
         "min_phase_mm2": min_phase,
         "min_breaking_ka": min_breaking_ka,
+        **({"min_in_a": min_in_a} if min_in_a is not None else {}),
     }
     return LineSizing(
         sizing_id=sizing_id(owner.owner_type, owner.owner_id),

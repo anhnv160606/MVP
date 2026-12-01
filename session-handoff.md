@@ -1,5 +1,34 @@
 # Session handoff
 
+## F026 — Sizing: RCD, tủ, ống/máng → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `engines/sizing/cabinet.py` (mới): `select_rcd_and_cabinets()` — 3.7: CB tổng tủ (In ≥ Ib feeder, ≥ `TI_LE_CHON_LOC` × In lớn nhất phía dưới, Icn ≥ Ik max thanh cái), nâng CB đầu feeder theo chọn lọc (chọn lại cáp qua `size_line(min_in_a=…)`), RCCB nhóm `shared_rccb`, kiểm tra RCBO nhóm `per_circuit_rcbo`, chọn vỏ tủ nhỏ nhất có dự phòng `DU_PHONG_MO_DUN_PCT` (`CABINET_NOT_FOUND`).
+- `engines/sizing/containment.py` (mới): `size_containment()` — 3.8: ống (lấp đầy + tỉ lệ đường kính), máng/trunking (lấp đầy diện tích hữu ích), tính tại điểm nhiều cáp nhất, một cỡ cho cả run (`CONTAINMENT_OVERFILL`).
+- `engines/sizing/runner.py`: tách `run_sizing_loop()` (3.3–3.6); `run_sizing()` chạy thêm 3.7 → (CB feeder đổi thì `attach_checks()` tính lại 3.5/3.6) → 3.8; `SizingLoopResult` thêm `rcd_selections`, `panel_selections`, `containment_sizings`, `feeder_protection_updates`.
+- `engines/sizing/protection.py`: tách `protection_spec()`; `cable.size_line()` thêm `min_in_a`.
+- Contract §12.6 3.7/3.8 (`SelectRcdCabinetsInput/Output`, `SizeContainmentInput/Output`); tool `SizingTools.sizing_select_rcd_and_cabinets`, `sizing_size_containment`.
+- Test: `test_rcd_cabinet.py` 11, `test_containment_sizing.py` 10 passed (toàn unit 429 passed). Integration/e2e: feature không khai báo, không chạy.
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận; đã ghi ở §12.6 "Chi tiết F026")
+- "In lớn nhất phía dưới" không tính RCCB; CB tổng tủ và CB đầu feeder vào tủ dùng cùng yêu cầu chọn lọc (CB tổng tủ phụ coi như thiết bị cách ly, không xét chọn lọc giữa hai CB này).
+- CB tổng còn phải có Icn/Icu ≥ Ik max thanh cái (§13.5 không ghi rõ) → `BREAKING_CAPACITY_INSUFFICIENT`.
+- RCCB: IΔn bằng đúng `required_idn_ma`, loại ≥ yêu cầu (AC < A < F < B). Sai IΔn/loại → `DISCONNECTION_NOT_ASSURED`; In không đủ → `OVERLOAD_COORDINATION_FAILED`.
+- `spare_pct = (modules_available/modules_used − 1) × 100`; tủ chưa có vị trí → không lọc kiểu lắp; tủ vượt envelope → warning `PANEL_LOCATION_INVALID` (va chạm thật cần IFC, chưa kiểm).
+- Cáp một lõi tính `số pha + 2` sợi (pha, N, PE) cùng đường kính pha (thiên an toàn).
+
+### Việc còn lại / rủi ro
+- Playbook thật: `HE_SO_DONG_THOI_NHOM_RCD` chưa seed → mọi phương án có nhóm `shared_rccb` bị `blocked`; `tu_phan_phoi.kieu_lap_dat` nhiều dòng NULL → tủ có vị trí sẽ `CABINET_NOT_FOUND` (data `incomplete_items`).
+- RCBO ở 3.4 (`select_protection`) chưa lọc IΔn/loại; 3.7 chỉ phát hiện, chưa tự chọn lại.
+- F027: `sizing_run`/`SizingRunInput/Output`, `SizingPayload`, khóa `cabinet_catalog_id`/`containment.catalog_id`.
+
+### File đã sửa
+- Mới: `engines/sizing/{cabinet,containment}.py`, `tests/unit/engines/{test_rcd_cabinet,test_containment_sizing}.py`.
+- Sửa: `contracts/sizing.py`, `engines/sizing/{runner,cable,protection}.py`, `tools/phase3/sizing_tools.py`, `tests/unit/engines/sizing_fixture.py` (tham số 3.7/3.8, RCCB, tủ, ống, máng), `docs/architecture.md` (§12.6), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- 21 unit test mới ~2,9 s; `run_sizing` trên fixture < 0,1 s.
+
 ## F025 — Sizing: sụt áp, ngắn mạch, vòng lặp → `pass` — 2026-12-02
 
 ### Đã hoàn thành

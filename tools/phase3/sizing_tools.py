@@ -1,9 +1,11 @@
-"""Tool sizing 3.3–3.6 (§12.6): ``sizing_assign_installation``, ``sizing_select_cable_protection``,
-``sizing_check_voltage_drop``, ``sizing_check_short_circuit``.
+"""Tool sizing 3.3–3.8 (§12.6): ``sizing_assign_installation``, ``sizing_select_cable_protection``,
+``sizing_check_voltage_drop``, ``sizing_check_short_circuit``, ``sizing_select_rcd_and_cabinets``,
+``sizing_size_containment``.
 
 Bind với ``SizingWorkspace`` (panels + routing đã duyệt, snapshot playbook đã ghim); Agent chỉ
 truyền id. Không ghi gì. 3.5/3.6 kiểm tra trên kết quả 3.4 mới của mọi tuyến (để cộng dồn từ nguồn),
-chưa qua vòng lặp tăng tiết diện của ``run_sizing``.
+chưa qua vòng lặp tăng tiết diện của ``run_sizing``. 3.7 chạy trên kết quả vòng lặp 3.3–3.6
+(``run_sizing_loop``); 3.8 trên cáp cuối cùng của ``run_sizing`` (đã gồm CB feeder đổi ở 3.7).
 """
 
 from __future__ import annotations
@@ -21,11 +23,18 @@ from contracts.sizing import (
     CheckVoltageDropOutput,
     SelectCableProtectionInput,
     SelectCableProtectionOutput,
+    SelectRcdCabinetsInput,
+    SelectRcdCabinetsOutput,
+    SizeContainmentInput,
+    SizeContainmentOutput,
     SizingWorkspace,
 )
 from engines.circuits.common import PlaybookBlocked
+from engines.sizing.cabinet import select_rcd_and_cabinets
 from engines.sizing.cable import select_cable_protection
+from engines.sizing.containment import size_containment
 from engines.sizing.installation import assign_installation
+from engines.sizing.runner import attach_checks, run_sizing, run_sizing_loop
 from engines.sizing.short_circuit import check_short_circuit
 from engines.sizing.voltage_drop import check_voltage_drop
 from tools.phase3.routing_tools import blocked
@@ -103,10 +112,50 @@ class SizingTools:
             issues=issues,
         )
 
+    def sizing_select_rcd_and_cabinets(self, panel_ids: list[str] | None = None) -> ToolResult[Any]:
+        """Step 3.7 on the converged step 3.3-3.6 result, for panels panel_ids (None = all). Shared RCD groups get an RCCB with In >= max(panel main CB In, sum Ib x HE_SO_DONG_THOI_NHOM_RCD, largest In in the group), IDn = required_idn_ma, type >= required_type; per_circuit_rcbo groups are checked. Panel main CB and feeder head CB need In >= Ib and In >= TI_LE_CHON_LOC x largest downstream In (else SELECTIVITY_NOT_MET warning); updated feeder head CBs are returned with re-checked voltage drop/short circuit. Cabinet = smallest tu_phan_phoi item with modules >= ceil(used x (1 + DU_PHONG_MO_DUN_PCT/100)), matching role/phases/mounting and busbar >= main CB In; none gives CABINET_NOT_FOUND."""
+        request = SelectRcdCabinetsInput(panel_ids=panel_ids)
+        try:
+            loop = run_sizing_loop(self.workspace)
+            result = select_rcd_and_cabinets(
+                self.workspace, loop.lines, request.panel_ids, busbars=loop.busbars
+            )
+            updates = result.feeder_protection_updates
+            if updates:
+                changed = {line.owner_id: line for line in updates}
+                merged = [changed.get(line.owner_id, line) for line in loop.lines]
+                rechecked, *_ = attach_checks(self.workspace, merged)
+                updates = [line for line in rechecked if line.owner_id in changed]
+        except PlaybookBlocked as error:
+            return blocked(error)
+        return ToolResult[SelectRcdCabinetsOutput](
+            status=_status(result.issues),
+            data=SelectRcdCabinetsOutput(
+                rcd_selections=result.rcd_selections,
+                panel_selections=result.panel_selections,
+                feeder_protection_updates=updates,
+            ),
+            issues=result.issues,
+        )
+
+    def sizing_size_containment(self, containment_ids: list[str] | None = None) -> ToolResult[Any]:
+        """Step 3.8: size every conduit/tray/trunking run (containment_ids=None = all) on the final cables of the sizing run. Cable area = pi D^2/4 per conductor (single-core cables: phases + N + PE), summed where most cables share the run. Conduit: smallest ong_luon_day item for the install kind with fill <= HE_SO_LAP_DAY_ONG_PCT and inner diameter >= HE_SO_DUONG_KINH_ONG x largest cable diameter; tray/trunking: smallest mang_cap item with fill <= HE_SO_LAP_DAY_MANG_PCT of usable area. One size per run. No size large enough gives CONTAINMENT_OVERFILL."""
+        request = SizeContainmentInput(containment_ids=containment_ids)
+        try:
+            final = run_sizing(self.workspace)
+            sizings, issues = size_containment(self.workspace, final.lines, request.containment_ids)
+        except PlaybookBlocked as error:
+            return blocked(error)
+        return ToolResult[SizeContainmentOutput](
+            status=_status(issues), data=SizeContainmentOutput(sizings=sizings), issues=issues
+        )
+
     def tools(self) -> list[Any]:
         return [
             self.sizing_assign_installation,
             self.sizing_select_cable_protection,
             self.sizing_check_voltage_drop,
             self.sizing_check_short_circuit,
+            self.sizing_select_rcd_and_cabinets,
+            self.sizing_size_containment,
         ]

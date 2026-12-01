@@ -218,3 +218,24 @@ class CheckShortCircuitInput(Contract):
 class CheckShortCircuitOutput(Contract):
     results: list[ShortCircuitResult]
     busbars: list[BusbarFault]
+
+
+# --- §12.6 Tool sizing (3.7, 3.8) --------------------------------------------------------------
+
+
+class SelectRcdCabinetsInput(Contract):
+    panel_ids: list[str] | None = None
+
+
+class SelectRcdCabinetsOutput(Contract):
+    rcd_selections: list[RcdSelection]
+    panel_selections: list[PanelSelection]
+    feeder_protection_updates: list[LineSizing]  # CB đầu feeder cập nhật theo chọn lọc
+
+
+class SizeContainmentInput(Contract):
+    containment_ids: list[str] | None = None
+
+
+class SizeContainmentOutput(Contract):
+    sizings: list[ContainmentSizing]
