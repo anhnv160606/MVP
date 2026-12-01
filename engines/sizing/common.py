@@ -6,13 +6,42 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from contracts.common import EntityMeta, ErrorCode, Issue, Severity, canonical_hash
+from contracts.common import EntityMeta, ErrorCode, Issue, MissingData, Severity, canonical_hash
 from contracts.sizing import SizingWorkspace
+from engines.circuits.common import PlaybookBlocked
 
 SIZING_NAMESPACE = uuid.UUID("5e2b8c4a-7d1f-5a93-b6e0-3c9d1f7a2e48")
 
 MAX_ITERATIONS = "SO_VONG_LAP_TOI_DA"
 DEFAULT_REACTANCE = "LAMBDA_MAC_DINH_OHM_M"
+
+
+def require_params(ws: SizingWorkspace, codes: Iterable[str]) -> dict[str, float]:
+    """Giá trị số của các tham số ``tham_so_thiet_ke``; thiếu → ``PlaybookBlocked``."""
+    values: dict[str, float] = {}
+    absent: list[MissingData] = []
+    for code in dict.fromkeys(codes):
+        parameter = ws.playbook.parameters.get(code)
+        if parameter is None or parameter.value_num is None:
+            absent.append(
+                MissingData(
+                    entity_type="design_parameter",
+                    entity_id=code,
+                    field="value_num",
+                    source="playbook",
+                    reason=f"thiếu tham số {code} trong tham_so_thiet_ke",
+                )
+            )
+        else:
+            values[code] = parameter.value_num
+    if absent:
+        raise PlaybookBlocked(absent)
+    return values
+
+
+def is_locked(locked_fields: Iterable[str], prefix: str) -> bool:
+    """Trường ``prefix`` hoặc trường con (``prefix.*``) bị khóa."""
+    return any(f == prefix or f.startswith(prefix + ".") for f in locked_fields)
 
 
 def sizing_id(owner_type: str, owner_id: str) -> str:

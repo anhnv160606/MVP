@@ -1,5 +1,38 @@
 # Session handoff
 
+## F025 — Sizing: sụt áp, ngắn mạch, vòng lặp → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `contracts/sizing.py`: thêm contract §12.6 3.5/3.6 (`VoltageDropResult`, `CheckVoltageDropInput/Output`, `ShortCircuitAction`, `ShortCircuitResult`, `BusbarFault`, `CheckShortCircuitInput/Output`).
+- `engines/sizing/network.py` (mới): nguồn cấp, chuỗi feeder nguồn → tủ, tổng trở pha/PE.
+- `engines/sizing/voltage_drop.py` (mới): `check_voltage_drop()` — ΔU cộng dồn từ điểm đấu nối, giới hạn theo lớp đầu cuối/quy tắc mạch/tham số, tiết diện gợi ý ≤ `TIET_DIEN_TOI_DA_*`, `VOLTAGE_DROP_UNRESOLVABLE`.
+- `engines/sizing/short_circuit.py` (mới): `check_short_circuit()` — Ik max thanh cái, Ik min cuối tuyến, Icn, cắt tự động TN (Ia theo đường cong hoặc RCD) / TT (RA·IΔn ≤ 50 V), bền nhiệt k²S² ≥ I²t, `suggested_action`.
+- `engines/sizing/runner.py` (mới): `run_sizing()` vòng lặp 3.3→3.6 (gốc xuống lá, ưu tiên feeder khi vượt `SUT_AP_PHAN_BO_TRUC_PCT`, tăng Icn khi catalog có), giữ trường khóa từ `previous`, chế độ `affected_only`.
+- `engines/sizing/cable.py`: tách `ampacity_rows()`, `cable_options()`, `apply_locked()`, `line_owners()` (đổi tên từ `_owners`), thêm `min_breaking_ka_override`; `protection.py`: `min_breaking_ka`; `common.py`: `require_params()`, `is_locked()`.
+- Tool `SizingTools.sizing_check_voltage_drop`, `sizing_check_short_circuit`.
+- Test: unit `test_voltage_drop.py` 10, `test_short_circuit.py` 9, `test_sizing_runner.py` 9 passed (toàn unit 408 passed); fixture `sizing_fixture.py` thêm nguồn SP1 (1 pha, TN-C-S, Ik 6 kA) và bộ tham số §14.4. Integration/e2e: feature không khai báo, không chạy.
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận)
+- Feeder: giới hạn sụt áp = giới hạn nhỏ nhất của các mạch phía sau; `SUT_AP_PHAN_BO_TRUC_PCT` chỉ dùng để quyết định ưu tiên tăng feeder khi mạch nhánh fail (không phải giới hạn cứng).
+- Chỉ biết `|Zs|` (Ik3 hoặc S/uk%) → Ik max coi Zs thuần kháng, Ik min thuần trở (thiên an toàn); `Zs_loop = 2·Zs`; nguồn 1 pha hiểu `ik3_ka` là dòng ngắn mạch pha–trung tính tại điểm đấu nối.
+- R ngắn mạch lấy `r20_ohm_per_km` của catalog (không dùng `RHO_*_20` trực tiếp); ΔU quy đổi r20 bằng tỉ lệ `RHO_LAM_VIEC/RHO_20`.
+- RA hệ TT: `nguon_cap.dien_tro_noi_dat_ra_ohm` trước, rồi tham số `DIEN_TRO_NOI_DAT_RA_OHM` (mã này chưa có trong bảng §14.4). Ngưỡng 50 V là hằng tiêu chuẩn trong code (như 1,45 của F024).
+- TN: tuyến có RCD được coi đạt cắt tự động nếu Ik_min ≥ IΔn. TT: feeder không có RCD → `DISCONNECTION_NOT_ASSURED` + `add_rcd` (cần CB tổng/RCD ở 3.7 để xử lý).
+- Runner không tự `change_curve`/`add_rcd` (để Agent/kỹ sư); `SizingLoopResult` là dataclass nội bộ engine, `SizingRunInput/Output` + `sizing_run` sẽ nối khi có 3.7/3.8.
+- Tool 3.5/3.6 kiểm tra trên kết quả 3.4 mới của mọi tuyến (không qua vòng lặp).
+
+### Việc còn lại / rủi ro
+- Playbook chưa seed đường cong (`curve`), `i2t_a2s` của thiết bị → feeder MCB không có đường cong báo `PLAYBOOK_MISSING_DATA`, bền nhiệt luôn `None` + cảnh báo.
+- Nguồn cấp thật cần `ik3_diem_dau_noi_ka` hoặc S/uk% hoặc R/X, nếu không 3.6 bị `blocked`.
+- F026: 3.7/3.8 và ghép vào `run_sizing`; F027: `sizing_run`/`sizing_rerun` dùng `previous` để giữ trường khóa.
+
+### File đã sửa
+- Mới: `engines/sizing/{network,voltage_drop,short_circuit,runner}.py`, `tests/unit/engines/{test_voltage_drop,test_short_circuit,test_sizing_runner}.py`.
+- Sửa: `contracts/sizing.py`, `engines/sizing/{cable,common,protection}.py`, `tools/phase3/sizing_tools.py`, `tests/unit/engines/sizing_fixture.py`, `docs/architecture.md` (§12.6), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- 53 unit test sizing ~2,9 s; vòng lặp fixture hội tụ trong 1–2 lượt.
+
 ## F024 — Sizing: lắp đặt, chọn In và tiết diện → `pass` — 2026-12-02
 
 ### Đã hoàn thành

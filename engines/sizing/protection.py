@@ -71,6 +71,7 @@ def select_protection(
     ib_a: float,
     rule: CircuitRule | None,
     min_in_a: float | None = None,
+    min_breaking_ka: float | None = None,
 ) -> tuple[ProtectionSpec | None, dict[str, Any]]:
     """Thiết bị In nhỏ nhất thỏa điều kiện; None kèm dữ liệu chẩn đoán khi không có."""
     floor = max(ib_a, (rule.min_in_a if rule and rule.min_in_a else 0.0), min_in_a or 0.0)
@@ -79,6 +80,10 @@ def select_protection(
         if in_a + 1e-9 < floor:
             continue
         specs = item.specs
+        if min_breaking_ka is not None:
+            capacity = as_float(specs.get("breaking_capacity_ka"))
+            if capacity is None or capacity + 1e-9 < min_breaking_ka:
+                continue
         idn = as_float(specs.get("idn_ma"))
         rcd_type = specs.get("rcd_type")
         spec = ProtectionSpec(
@@ -100,4 +105,5 @@ def select_protection(
         "kinds": list(kinds),
         "candidates": len(candidates),
         "max_in_a": candidates[-1][0] if candidates else None,
+        "min_breaking_ka": min_breaking_ka,
     }

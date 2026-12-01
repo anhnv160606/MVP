@@ -1,4 +1,4 @@
-"""Workspace sizing giả cho unit test F024 (giá trị thử nghiệm, không phải số liệu đã duyệt).
+"""Workspace sizing giả cho unit test F024/F025 (giá trị thử nghiệm, không phải số liệu đã duyệt).
 
 Bố cục: tủ P1; feeder F1 (nguồn → P1) đi trong trunking TR1 ở hộp kỹ thuật; ba mạch nhánh
 C1 (chiếu sáng), C2 (ổ cắm, RCBO), C3 (ổ cắm) đi chung máng T1 trên trần dọc trục X:
@@ -11,7 +11,13 @@ from typing import Any
 
 from contracts.common import EntityMeta, Point3
 from contracts.panels import Circuit, Feeder, Panel, PanelPlanPayload, RcdGroup
-from contracts.playbook import CatalogItem, CircuitRule, DesignParameter, PlaybookSnapshot
+from contracts.playbook import (
+    CatalogItem,
+    CircuitRule,
+    DesignParameter,
+    PlaybookSnapshot,
+    SupplyProfile,
+)
 from contracts.routing import ContainmentRun, Route, RouteSegment, RoutingPayload
 from contracts.sizing import SizingWorkspace
 
@@ -176,23 +182,67 @@ def circuit_rule(
     )
 
 
+PARAMETERS: dict[str, float] = {
+    "LAMBDA_MAC_DINH_OHM_M": 0.00008,
+    "SUT_AP_MAX_CHIEU_SANG_PCT": 3,
+    "SUT_AP_MAX_KHAC_PCT": 5,
+    "SUT_AP_PHAN_BO_TRUC_PCT": 1.5,
+    "RHO_CU_LAM_VIEC_OHM_MM2_M": 0.0225,
+    "RHO_CU_20_OHM_MM2_M": 0.0178,
+    "RHO_AL_LAM_VIEC_OHM_MM2_M": 0.036,
+    "RHO_AL_20_OHM_MM2_M": 0.0287,
+    "HE_SO_C_MAX": 1.05,
+    "HE_SO_C_MIN": 0.95,
+    "HE_SO_RHO_NGAN_MACH": 1.5,
+    "HE_SO_CAT_TUC_THOI_B": 5,
+    "HE_SO_CAT_TUC_THOI_C": 10,
+    "HE_SO_CAT_TUC_THOI_D": 20,
+    "TIET_DIEN_TOI_DA_MACH_NHANH_MM2": 10,
+    "TIET_DIEN_TOI_DA_FEEDER_MM2": 35,
+    "SO_VONG_LAP_TOI_DA": 10,
+}
+
+
+def parameter(code: str, value: float) -> DesignParameter:
+    return DesignParameter(
+        code=code,
+        group="test",
+        value_num=value,
+        value_text=None,
+        unit=None,
+        description="test",
+        standard_ref=None,
+        verification_status=CXM,
+    )
+
+
+def parameters(**overrides: float | None) -> dict[str, DesignParameter]:
+    values: dict[str, float | None] = {**PARAMETERS, **overrides}
+    return {code: parameter(code, v) for code, v in values.items() if v is not None}
+
+
+def supply(**overrides: Any) -> SupplyProfile:
+    data: dict[str, Any] = {
+        "supply_profile_id": "SP1",
+        "name": "Nguồn test 1 pha",
+        "phases": 1,
+        "u0_v": 230.0,
+        "un_v": 230.0,
+        "frequency_hz": 50.0,
+        "earthing_system": "TN-C-S",
+        "ik3_ka": 6.0,
+        "verification_status": CXM,
+    }
+    data.update(overrides)
+    return SupplyProfile(**data)
+
+
 def snapshot(**overrides: Any) -> PlaybookSnapshot:
     data: dict[str, Any] = {
         "playbook_revision": "a" * 64,
         "created_at": "2026-12-02T00:00:00Z",
-        "supply_profiles": [],
-        "parameters": {
-            "LAMBDA_MAC_DINH_OHM_M": DesignParameter(
-                code="LAMBDA_MAC_DINH_OHM_M",
-                group="sut_ap",
-                value_num=0.00008,
-                value_text=None,
-                unit="Ω/m",
-                description="test",
-                standard_ref=None,
-                verification_status=CXM,
-            )
-        },
+        "supply_profiles": [supply()],
+        "parameters": parameters(),
         "load_classes": [],
         "terminal_classes": [],
         "object_rules": [],
@@ -393,3 +443,28 @@ def workspace(
         routing=routing(),
         playbook=snapshot(**(snapshot_overrides or {})),
     )
+
+
+def with_route_length(ws: SizingWorkspace, route_id: str, length_m: float) -> SizingWorkspace:
+    """Đổi chiều dài tính toán của một route (giữ hình học) để thử sụt áp/ngắn mạch."""
+    routes = [
+        r.model_copy(update={"length_total_m": length_m}) if r.route_id == route_id else r
+        for r in ws.routing.routes
+    ]
+    return ws.model_copy(update={"routing": ws.routing.model_copy(update={"routes": routes})})
+
+
+def with_supply(ws: SizingWorkspace, **overrides: Any) -> SizingWorkspace:
+    playbook = ws.playbook.model_copy(update={"supply_profiles": [supply(**overrides)]})
+    return ws.model_copy(update={"playbook": playbook})
+
+
+def with_playbook(ws: SizingWorkspace, **overrides: Any) -> SizingWorkspace:
+    return ws.model_copy(update={"playbook": ws.playbook.model_copy(update=overrides)})
+
+
+def with_device_specs(items: list[CatalogItem], catalog_id: str, **specs: Any) -> list[CatalogItem]:
+    return [
+        i.model_copy(update={"specs": {**i.specs, **specs}}) if i.catalog_id == catalog_id else i
+        for i in items
+    ]

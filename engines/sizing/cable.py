@@ -38,7 +38,14 @@ from contracts.sizing import (
     VoltageDropCheck,
 )
 from engines.circuits.common import num_parameter
-from engines.sizing.common import DEFAULT_REACTANCE, as_float, missing, sizing_id, sizing_meta
+from engines.sizing.common import (
+    DEFAULT_REACTANCE,
+    as_float,
+    is_locked,
+    missing,
+    sizing_id,
+    sizing_meta,
+)
 from engines.sizing.installation import (
     RouteMissing,
     assign_route,
@@ -98,7 +105,8 @@ def pe_section_mm2(phase_mm2: float) -> float:
     return phase_mm2 / 2
 
 
-def _owners(ws: SizingWorkspace) -> list[Owner]:
+def line_owners(ws: SizingWorkspace) -> list[Owner]:
+    """Feeder rồi mạch nhánh (bỏ mạch dự phòng), theo id."""
     rules = {r.circuit_group: r for r in ws.playbook.circuit_rules}
     rcd: dict[str, RcdGroup] = {g.rcd_group_id: g for g in ws.panels.rcd_groups}
     owners: list[Owner] = []
@@ -156,6 +164,75 @@ def _cable_spec(
     )
 
 
+def loaded_cores_for(phases: Sequence[str]) -> int:
+    return 2 if len(phases) <= 1 else 3
+
+
+def ampacity_rows(
+    ws: SizingWorkspace, condition: InstallationCondition, loaded_cores: int
+) -> list[dict[str, Any]]:
+    """Dòng ``kha_nang_mang_dong_cap`` cùng cách điện, số lõi mang tải và phương pháp lắp."""
+    return [
+        dict(r)
+        for r in ws.playbook.ampacity
+        if r.get("cach_dien") == condition.insulation
+        and as_float(r.get("so_loi_mang_tai")) == loaded_cores
+        and r.get("ma_phuong_phap") == condition.method
+    ]
+
+
+def _default_x_ohm_km(ws: SizingWorkspace) -> float | None:
+    reactance = num_parameter(list(ws.playbook.parameters.values()), DEFAULT_REACTANCE)
+    return reactance * 1000 if reactance is not None else None
+
+
+def _catalog_cables(
+    ws: SizingWorkspace, material: Any, insulation: str | None, section: float, loaded_cores: int
+) -> list[CatalogItem]:
+    out = []
+    for item in ws.playbook.catalog:
+        if item.category != "cable":
+            continue
+        s = item.specs
+        cores = as_float(s.get("cores"))
+        phase = as_float(s.get("phase_mm2"))
+        if (
+            s.get("material") != material
+            or s.get("insulation") != insulation
+            or phase is None
+            or abs(phase - section) > 1e-6
+            or cores is None
+            or not (cores == 1 or cores >= loaded_cores)
+        ):
+            continue
+        out.append(item)
+    return out
+
+
+def cable_options(ws: SizingWorkspace, line: LineSizing) -> list[tuple[float, float, CableSpec]]:
+    """(tiết diện, Iz_bảng, cáp) mà 3.4 có thể chọn cho tuyến (cùng vật liệu, cách điện, phương
+    pháp lắp, số lõi mang tải), mỗi tiết diện một cáp (``catalog_id`` nhỏ nhất), tăng dần."""
+    loaded_cores = loaded_cores_for(line.phases)
+    default_x = _default_x_ohm_km(ws)
+    out: dict[float, tuple[float, float, CableSpec]] = {}
+    for row in ampacity_rows(ws, line.installation, loaded_cores):
+        if row.get("vat_lieu") != line.cable.material:
+            continue
+        section, iz_table = as_float(row.get("tiet_dien_mm2")), as_float(row.get("iz_a"))
+        if section is None or iz_table is None:
+            continue
+        items = _catalog_cables(
+            ws, line.cable.material, line.installation.insulation, section, loaded_cores
+        )
+        for item in sorted(items, key=lambda i: i.catalog_id):
+            spec = _cable_spec(item, section, len(line.phases), default_x)
+            if spec is not None:
+                if section not in out or iz_table > out[section][1]:
+                    out[section] = (section, iz_table, spec)
+                break
+    return [out[s] for s in sorted(out)]
+
+
 def select_cable(
     ws: SizingWorkspace,
     owner: Owner,
@@ -164,14 +241,8 @@ def select_cable(
     min_phase_mm2: float,
 ) -> tuple[CableSpec, float]:
     """Cáp tiết diện nhỏ nhất đạt Iz; trả (cable, iz_bảng)."""
-    loaded_cores = 2 if len(owner.phases) <= 1 else 3
-    rows = [
-        r
-        for r in ws.playbook.ampacity
-        if r.get("cach_dien") == condition.insulation
-        and as_float(r.get("so_loi_mang_tai")) == loaded_cores
-        and r.get("ma_phuong_phap") == condition.method
-    ]
+    loaded_cores = loaded_cores_for(owner.phases)
+    rows = ampacity_rows(ws, condition, loaded_cores)
     key = {
         "insulation": condition.insulation,
         "loaded_cores": loaded_cores,
@@ -186,9 +257,7 @@ def select_cable(
             key,
         )
     iz_required = in_a / condition.k_total
-    reactance = num_parameter(list(ws.playbook.parameters.values()), DEFAULT_REACTANCE)
-    default_x = reactance * 1000 if reactance is not None else None
-    cables = [i for i in ws.playbook.catalog if i.category == "cable"]
+    default_x = _default_x_ohm_km(ws)
     best: tuple[float, float, str, CableSpec] | None = None
     sections_without_cable: list[float] = []
     for row in rows:
@@ -199,18 +268,9 @@ def select_cable(
         if section + TOL < min_phase_mm2 or iz_table + TOL < iz_required:
             continue
         found = False
-        for item in cables:
-            s = item.specs
-            cores = as_float(s.get("cores"))
-            if (
-                s.get("material") != row.get("vat_lieu")
-                or s.get("insulation") != condition.insulation
-                or as_float(s.get("phase_mm2")) is None
-                or abs(float(as_float(s.get("phase_mm2")) or 0.0) - section) > 1e-6
-                or cores is None
-                or not (cores == 1 or cores >= loaded_cores)
-            ):
-                continue
+        for item in _catalog_cables(
+            ws, row.get("vat_lieu"), condition.insulation, section, loaded_cores
+        ):
             spec = _cable_spec(item, section, len(owner.phases), default_x)
             if spec is None:
                 continue
@@ -259,6 +319,7 @@ def size_line(
     condition: InstallationCondition,
     min_phase_override: float | None,
     notes: Sequence[str] = (),
+    min_breaking_ka: float | None = None,
 ) -> LineSizing:
     if owner.ib_a is None:
         raise _overload_issue(
@@ -274,6 +335,7 @@ def size_line(
         phase_count=len(owner.phases),
         ib_a=owner.ib_a,
         rule=owner.rule,
+        min_breaking_ka=min_breaking_ka,
     )
     if protection is None:
         if not diag["candidates"]:
@@ -297,6 +359,7 @@ def size_line(
         "route": route.meta.inputs_fingerprint,
         "condition": condition.model_dump(mode="json"),
         "min_phase_mm2": min_phase,
+        "min_breaking_ka": min_breaking_ka,
     }
     return LineSizing(
         sizing_id=sizing_id(owner.owner_type, owner.owner_id),
@@ -331,11 +394,16 @@ def select_cable_protection(
     conditions: Sequence[InstallationCondition] | None = None,
     owner_ids: Sequence[str] | None = None,
     min_phase_mm2_override: Mapping[str, float] | None = None,
+    min_breaking_ka_override: Mapping[str, float] | None = None,
 ) -> tuple[list[LineSizing], list[Issue]]:
-    """3.4 cho feeder + mạch nhánh có route (None = tất cả); thứ tự feeder rồi mạch, theo id."""
+    """3.4 cho feeder + mạch nhánh có route (None = tất cả); thứ tự feeder rồi mạch, theo id.
+
+    ``min_breaking_ka_override`` (vòng lặp 3.6): Icn/Icu tối thiểu của thiết bị theo owner.
+    """
     require_tables(ws)
     overrides = dict(min_phase_mm2_override or {})
-    owners = _owners(ws)
+    breaking = dict(min_breaking_ka_override or {})
+    owners = line_owners(ws)
     if owner_ids is not None:
         wanted = list(dict.fromkeys(owner_ids))
         known = {o.owner_id for o in owners}
@@ -368,10 +436,50 @@ def select_cable_protection(
             if condition is None:
                 condition, notes = assign_route(ws, route, containments, counts)
             lines.append(
-                size_line(ws, owner, route, condition, overrides.get(owner.owner_id), notes)
+                size_line(
+                    ws,
+                    owner,
+                    route,
+                    condition,
+                    overrides.get(owner.owner_id),
+                    notes,
+                    breaking.get(owner.owner_id),
+                )
             )
         except RouteMissing as error:
             issues.append(error.issue)
         except LineFailed as error:
             issues.append(error.issue)
     return lines, issues
+
+
+def apply_locked(ws: SizingWorkspace, line: LineSizing, previous: LineSizing) -> LineSizing:
+    """Giữ nguyên trường kỹ sư đã khóa (``cable``/``protection`` của bản trước), tính lại
+    kiểm tra quá tải với cáp/thiết bị đã khóa; giữ ``locked_fields`` và ``origin``."""
+    locked = previous.meta.locked_fields
+    if not locked:
+        return line
+    cable = previous.cable if is_locked(locked, "cable") else line.cable
+    protection = previous.protection if is_locked(locked, "protection") else line.protection
+    iz_table = None
+    for row in ampacity_rows(ws, line.installation, loaded_cores_for(line.phases)):
+        section = as_float(row.get("tiet_dien_mm2"))
+        if row.get("vat_lieu") == cable.material and section is not None:
+            if abs(section - cable.phase_mm2) <= 1e-6:
+                iz_table = as_float(row.get("iz_a"))
+    iz = (iz_table or 0.0) * line.installation.k_total
+    if protection.kind in MCB_KINDS:
+        i2 = OVERLOAD_RATIO * protection.in_a
+    else:
+        item = next((i for i in ws.playbook.catalog if i.catalog_id == protection.catalog_id), None)
+        i2_catalog = as_float(item.specs.get("i2_a")) if item else None
+        i2 = i2_catalog if i2_catalog is not None else previous.overload.i2_a
+    ok = line.ib_a <= protection.in_a + TOL and protection.in_a <= iz + TOL
+    ok = ok and i2 <= OVERLOAD_RATIO * iz + TOL
+    overload = OverloadCheck(ib_a=line.ib_a, in_a=protection.in_a, iz_a=iz, i2_a=i2, ok=ok)
+    meta = line.meta.model_copy(
+        update={"origin": previous.meta.origin, "locked_fields": list(locked)}
+    )
+    return line.model_copy(
+        update={"cable": cable, "protection": protection, "overload": overload, "meta": meta}
+    )

@@ -1,7 +1,9 @@
-"""Tool sizing 3.3 ``sizing_assign_installation`` và 3.4 ``sizing_select_cable_protection`` (§12.6).
+"""Tool sizing 3.3–3.6 (§12.6): ``sizing_assign_installation``, ``sizing_select_cable_protection``,
+``sizing_check_voltage_drop``, ``sizing_check_short_circuit``.
 
 Bind với ``SizingWorkspace`` (panels + routing đã duyệt, snapshot playbook đã ghim); Agent chỉ
-truyền id. Không ghi gì.
+truyền id. Không ghi gì. 3.5/3.6 kiểm tra trên kết quả 3.4 mới của mọi tuyến (để cộng dồn từ nguồn),
+chưa qua vòng lặp tăng tiết diện của ``run_sizing``.
 """
 
 from __future__ import annotations
@@ -13,6 +15,10 @@ from contracts.common import Issue, Severity, ToolResult
 from contracts.sizing import (
     AssignInstallationInput,
     AssignInstallationOutput,
+    CheckShortCircuitInput,
+    CheckShortCircuitOutput,
+    CheckVoltageDropInput,
+    CheckVoltageDropOutput,
     SelectCableProtectionInput,
     SelectCableProtectionOutput,
     SizingWorkspace,
@@ -20,6 +26,8 @@ from contracts.sizing import (
 from engines.circuits.common import PlaybookBlocked
 from engines.sizing.cable import select_cable_protection
 from engines.sizing.installation import assign_installation
+from engines.sizing.short_circuit import check_short_circuit
+from engines.sizing.voltage_drop import check_voltage_drop
 from tools.phase3.routing_tools import blocked
 
 
@@ -65,5 +73,40 @@ class SizingTools:
             status=_status(issues), data=SelectCableProtectionOutput(lines=lines), issues=issues
         )
 
+    def sizing_check_voltage_drop(self, owner_ids: list[str] | None = None) -> ToolResult[Any]:
+        """Step 3.5: voltage drop of each feeder/branch circuit (owner_ids=None = all) on the step 3.4 selection, cumulative from the supply connection point (du_upstream = sum of the feeder chain). Limits: terminal class / circuit rule limit, else SUT_AP_MAX_CHIEU_SANG_PCT (lighting) or SUT_AP_MAX_KHAC_PCT. Failing lines get suggested_phase_mm2 = smallest section that passes (VOLTAGE_DROP_EXCEEDED) or null when even TIET_DIEN_TOI_DA_* is not enough (VOLTAGE_DROP_UNRESOLVABLE)."""
+        request = CheckVoltageDropInput(owner_ids=owner_ids)
+        try:
+            lines, issues = select_cable_protection(self.workspace)
+            results, vd_issues = check_voltage_drop(self.workspace, lines, request.owner_ids)
+        except PlaybookBlocked as error:
+            return blocked(error)
+        issues = [*issues, *vd_issues]
+        return ToolResult[CheckVoltageDropOutput](
+            status=_status(issues), data=CheckVoltageDropOutput(results=results), issues=issues
+        )
+
+    def sizing_check_short_circuit(self, owner_ids: list[str] | None = None) -> ToolResult[Any]:
+        """Step 3.6: short circuit of each feeder/branch circuit (owner_ids=None = all) on the step 3.4 selection: Ik max at the protective device busbar vs breaking capacity, Ik min at the line end vs instantaneous trip (TN) or RA x IDn <= 50 V with a mandatory RCD (TT), cable thermal withstand k2S2 >= I2t (null when I2t unknown). Returns suggested_action (increase_section, change_curve, increase_breaking_capacity, add_rcd) and Ik max/min at every panel busbar."""
+        request = CheckShortCircuitInput(owner_ids=owner_ids)
+        try:
+            lines, issues = select_cable_protection(self.workspace)
+            results, busbars, sc_issues = check_short_circuit(
+                self.workspace, lines, request.owner_ids
+            )
+        except PlaybookBlocked as error:
+            return blocked(error)
+        issues = [*issues, *sc_issues]
+        return ToolResult[CheckShortCircuitOutput](
+            status=_status(issues),
+            data=CheckShortCircuitOutput(results=results, busbars=busbars),
+            issues=issues,
+        )
+
     def tools(self) -> list[Any]:
-        return [self.sizing_assign_installation, self.sizing_select_cable_protection]
+        return [
+            self.sizing_assign_installation,
+            self.sizing_select_cable_protection,
+            self.sizing_check_voltage_drop,
+            self.sizing_check_short_circuit,
+        ]

@@ -175,3 +175,46 @@ class SelectCableProtectionInput(Contract):
 
 class SelectCableProtectionOutput(Contract):
     lines: list[LineSizing]  # voltage_drop/short_circuit chưa tính (ok=False, giá trị 0)
+
+
+# --- §12.6 Tool sizing (3.5, 3.6) --------------------------------------------------------------
+
+
+class VoltageDropResult(Contract):
+    owner_id: str
+    check: VoltageDropCheck
+    suggested_phase_mm2: float | None  # tiết diện nhỏ nhất đạt, None nếu không có
+
+
+class CheckVoltageDropInput(Contract):
+    owner_ids: list[str] | None = None
+
+
+class CheckVoltageDropOutput(Contract):
+    results: list[VoltageDropResult]
+
+
+ShortCircuitAction = Literal[
+    "none", "increase_section", "change_curve", "increase_breaking_capacity", "add_rcd"
+]
+
+
+class ShortCircuitResult(Contract):
+    owner_id: str
+    check: ShortCircuitCheck
+    suggested_action: ShortCircuitAction | None
+
+
+class BusbarFault(Contract):
+    panel_id: str
+    ik_max_ka: float
+    ik_min_ka: float
+
+
+class CheckShortCircuitInput(Contract):
+    owner_ids: list[str] | None = None
+
+
+class CheckShortCircuitOutput(Contract):
+    results: list[ShortCircuitResult]
+    busbars: list[BusbarFault]

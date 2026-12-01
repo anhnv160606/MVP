@@ -2484,6 +2484,14 @@ class VoltageDropResult(Contract):
     suggested_phase_mm2: float | None  # tiết diện nhỏ nhất đạt, None nếu không có
 ```
 
+Chi tiết F025 (`engines/sizing/voltage_drop.py`, tool `SizingTools.sizing_check_voltage_drop`):
+
+- Tool kiểm tra trên kết quả 3.4 mới của mọi tuyến (cần feeder để cộng dồn), chưa qua vòng lặp.
+- `R` = `r20_ohm_per_km` catalog × `RHO_<VL>_LAM_VIEC_OHM_MM2_M / RHO_<VL>_20_OHM_MM2_M`; `cosφ` của mạch/feeder (mạch thiếu → `CircuitRule.default_power_factor`; thiếu hẳn → `PLAYBOOK_MISSING_DATA`, bỏ tuyến). `U0` = `nguon_cap` của `panels.supply_profile_id`.
+- `du_upstream` = tổng `du_own` của chuỗi feeder từ điểm đấu nối tới tủ đầu tuyến; feeder không có sizing → cảnh báo `NO_ROUTE`, không cộng.
+- Giới hạn mạch nhánh: min `lop_dau_cuoi.gioi_han_sut_ap_pct` của các lớp đầu cuối cùng `circuit_group` → `CircuitRule.voltage_drop_limit_pct` → `SUT_AP_MAX_CHIEU_SANG_PCT`/`SUT_AP_MAX_KHAC_PCT`. Feeder: giới hạn nhỏ nhất của các mạch phía sau.
+- `suggested_phase_mm2`: đạt → tiết diện hiện tại; không đạt → tiết diện nhỏ nhất (cáp 3.4 chọn được, cùng vật liệu/cách điện/phương pháp) đạt và ≤ `TIET_DIEN_TOI_DA_MACH_NHANH_MM2`/`TIET_DIEN_TOI_DA_FEEDER_MM2` (issue `VOLTAGE_DROP_EXCEEDED`); không có → `None` + `VOLTAGE_DROP_UNRESOLVABLE`. Cáp bị khóa → `VOLTAGE_DROP_EXCEEDED` kèm `data.locked_fields`.
+
 #### `sizing_check_short_circuit` (3.6) — system/agent · `engines/sizing/short_circuit.py`
 
 ```python
@@ -2510,6 +2518,13 @@ class BusbarFault(Contract):
     ik_max_ka: float
     ik_min_ka: float
 ```
+
+Chi tiết F025 (`engines/sizing/short_circuit.py`, tool `SizingTools.sizing_check_short_circuit`):
+
+- `Zs` mỗi pha: `r_source_mohm` + `x_source_mohm`; hoặc `ik3_ka` (3 pha `c_max·Un/(√3·Ik3)`, 1 pha `c_max·U0/(2·Ik)`); hoặc `transformer_kva` + `uk_pct` (`uk·Un²/S`). Chỉ biết `|Zs|` → Ik max coi thuần kháng, Ik min coi thuần trở (phía an toàn). `Zs_loop = 2·Zs`. Thiếu cả ba → `blocked` + `PLAYBOOK_MISSING_DATA`.
+- R cáp lấy `r20_ohm_per_km` catalog; Ik min × `HE_SO_RHO_NGAN_MACH`; PE quy đổi theo tỉ lệ tiết diện pha/PE. Ik max tại tủ đặt thiết bị (feeder từ nguồn: tại điểm đấu nối); 3 pha theo pha của feeder cấp vào tủ.
+- TN: đạt khi `Ik_min ≥ HE_SO_CAT_TUC_THOI_<đường cong> × In` hoặc tuyến có RCD (RCBO, nhóm RCCB chung qua `required_idn_ma`) và `Ik_min ≥ IΔn`; thiết bị không có đường cong và không RCD → `PLAYBOOK_MISSING_DATA`. TT: bắt buộc RCD, `RA·IΔn ≤ 50 V` (50 V là hằng tiêu chuẩn trong code), `RA` = `nguon_cap.dien_tro_noi_dat_ra_ohm`, thiếu → tham số `DIEN_TRO_NOI_DAT_RA_OHM`, thiếu cả hai → `blocked`.
+- Thiếu Icn → `PLAYBOOK_MISSING_DATA` (`breaking_ok=False`). Thứ tự `suggested_action`: `increase_breaking_capacity` → (cắt không đạt) TT `add_rcd`; TN `increase_section` (còn tiết diện ≤ tối đa) → `change_curve` (có đường cong cho phép thấp hơn) → `add_rcd` → (nhiệt fail) `increase_section`.
 
 #### `sizing_select_rcd_and_cabinets` (3.7) — system/agent · `engines/sizing/protection.py`, `cabinet.py`
 
@@ -2575,6 +2590,12 @@ def run_sizing(ws: SizingWorkspace, mode, affected) -> SizingPayload:
 - Thay đổi tiết diện **feeder** làm đổi tổng trở phía sau → vòng lặp xử lý từ gốc xuống lá trong mỗi lượt.
 - Đã tới `TIET_DIEN_TOI_DA_MM2` mà vẫn không đạt → `VOLTAGE_DROP_UNRESOLVABLE` vào `unresolved`; Agent ở bước 3.9 phải giải thích và tạo `pipeline_propose_change` (ví dụ dời tủ, tách mạch).
 - Trường bị khóa (ví dụ kỹ sư khóa `cable.phase_mm2`) không được tự đổi; nếu kiểm tra fail → issue error.
+
+Chi tiết F025 (`engines/sizing/runner.py::run_sizing`, hiện chạy 3.3 → 3.6; 3.7/3.8 và contract `SizingRunInput/Output` nối ở F026/F027):
+
+- `run_sizing(ws, mode, affected_owner_ids, previous)` trả `SizingLoopResult` (dataclass nội bộ engine: lines đã gắn `voltage_drop`/`short_circuit`/`iterations`, kết quả 3.5/3.6, `busbars`, `unresolved`, `iterations_total`).
+- Mỗi lượt: chọn lại 3.4 với `min_phase_mm2_override` và Icn tối thiểu (`min_breaking_ka_override`, nội bộ engine); feeder không đạt sụt áp, hoặc mạch nhánh không đạt mà feeder trong chuỗi có `du_own > SUT_AP_PHAN_BO_TRUC_PCT` → tăng feeder (tiết diện nhỏ nhất để `du_own ≤` phân bổ, không có thì tối đa) và sang lượt mới; không đổi feeder → tăng mạch nhánh theo `suggested_phase_mm2`, xử lý `increase_section` (tiết diện kế tiếp) và `increase_breaking_capacity` (chỉ khi catalog có thiết bị Icn ≥ Ik max). `change_curve`/`add_rcd` không tự làm.
+- `previous`: `locked_fields` bắt đầu bằng `cable`/`protection` → giữ nguyên cáp/thiết bị của bản trước, tính lại quá tải, không tăng; kiểm tra fail → issue error trong `unresolved`. `affected_only` giữ nguyên tuyến ngoài danh sách.
 
 #### `sizing_validate` (3.9) — agent · `engines/validation/sizing.py`
 
