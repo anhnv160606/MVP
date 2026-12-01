@@ -1,5 +1,17 @@
 # Session handoff
 
+## Sprint 3 — Integration cloud: F016, F017, F018 → `pass` — 2026-12-01
+
+### Đã hoàn thành
+- Chạy trên Supabase project test (`.env.test`): `tests/integration/phase2/test_sld_artifact.py`, `tests/integration/phase2/test_panel_apply.py`, `tests/integration/agent/test_reopen_reconcile.py` với `--run-cloud` → 4 passed; toàn bộ `uv run pytest tests/integration --run-cloud` → 61 passed (10 phút 05 giây). Thay đổi `stamp` (fingerprint §5.3) của F018 không làm hỏng test cloud.
+- `feature_list.json`: F016, F017, F018 `status: pass` kèm evidence (validator đạt, 19 pass). `check.sh` và `check-architecture.sh` đạt.
+
+### Việc còn lại
+- Như mục F018 bên dưới: vị trí tủ khi tâm tải đổi chỉ cảnh báo; đối soát routing/sizing chưa có.
+
+### File đã sửa
+- `feature_list.json`, `session-handoff.md`.
+
 ## Sprint 3 — F018 Rollback và chạy lại một phần (`in_progress`) — 2026-12-01
 
 ### Đã hoàn thành

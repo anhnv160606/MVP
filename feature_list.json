@@ -492,9 +492,9 @@
         ],
         "e2e": []
       },
-      "status": "in_progress",
-      "evidence": "",
-      "notes": "Unit đạt: tests/unit/sld/test_renderer.py 9 passed (render_preliminary_sld() trong sld/renderer.py: cùng payload/đảo thứ tự list → cùng byte; >MAX_CIRCUITS_PER_PAGE mạch → P-p1..p3; nhóm RCD không bị cắt / cắt có '(tiếp)'), tests/unit/tools/test_panel_sld.py 4 passed (PanelSldRenderer trong tools/phase2/panel_sld.py: bucket artifacts, project_files sld_svg, artifacts sld_preliminary qua RPC artifact_set, idempotent, revision thiếu → artifact failed). Chưa chạy integration tests/integration/phase2/test_sld_artifact.py --run-cloud (theo yêu cầu người dùng) nên chưa pass."
+      "status": "pass",
+      "evidence": "render_preliminary_sld() trong sld/renderer.py sinh SVG tất định: cùng payload (kể cả đảo thứ tự list) → cùng byte; > MAX_CIRCUITS_PER_PAGE mạch → chia trang P-p1..p3, nhóm RCD không bị cắt hoặc ghi '(tiếp)' (tests/unit/sld/test_renderer.py, 9 passed). PanelSldRenderer trong tools/phase2/panel_sld.py được PanelDraftService.panel_save_draft() (tools/phase2/panel_drafts.py, tool Agent panel_save_draft, RPC design_save_revision) gọi sau khi lưu: upload SVG lên bucket artifacts, ghi bảng project_files (file_kind sld_svg) và bảng artifacts (kind sld_preliminary, status ready) qua RPC artifact_set — test tests/integration/phase2/test_save_draft_renders_sld_artifacts trên Supabase project test (tests/integration/phase2/test_sld_artifact.py::test_save_draft_renders_sld_artifacts, --run-cloud, passed 2026-12-01). Edge case: render lại idempotent (không thêm dòng), revision thiếu → artifact status failed mà revision vẫn giữ (tests/unit/tools/test_panel_sld.py).",
+      "notes": "2026-12-01: integration --run-cloud đạt (toàn bộ tests/integration --run-cloud: 61 passed)."
     },
     {
       "id": "F017",
@@ -524,9 +524,9 @@
           "tests/e2e/test_phase2_flow.py"
         ]
       },
-      "status": "in_progress",
-      "evidence": "",
-      "notes": "2026-12-01: đã hiện thực PanelsRunner/PanelsEditor/PanelsApplier (agent/runtime_panels.py), build_panel_design_context() (tools/phase2/panel_context.py, ghim qua RPC context_register), panel_apply() (tools/phase2/panel_apply.py) + write_panels() (ifc_engine/writers/panels.py), prompt agent/prompts/phase_panels.py; API POST /projects/{id}/agent/run {stage:'panels'}, /projects/{id}/review[/operations|/approve]?stage=panels. Đạt: unit 5 test mới, e2e tests/e2e/test_phase2_flow.py::test_phase2_flow (AC1 NO_DRAFT_SAVED giữ not_started; AC2 IfcElectricDistributionBoard SWITCHBOARD trong đúng IfcBuildingStorey; apply chạy lại idempotent). Chưa chạy tests/integration/phase2/test_panel_apply.py --run-cloud (người dùng yêu cầu không chạy integration) và F016 còn in_progress → giữ in_progress."
+      "status": "pass",
+      "evidence": "PanelsRunner.run() trong agent/runtime_panels.py dựng và ghim PanelDesignContext qua build_panel_design_context() (tools/phase2/panel_context.py, RPC context_register, bảng design_contexts) rồi chạy Agent với toolset_for(panels) (không có panel_apply); Orchestrator._finish_run() (agent/orchestrator.py) chỉ chuyển stage_states(panels) sang in_review khi draft_version tăng. Endpoint POST /projects/{id}/agent/run {stage:'panels'} và POST /projects/{id}/review/approve?stage=panels gọi PanelsApplier → panel_apply() (tools/phase2/panel_apply.py) + write_panels() (ifc_engine/writers/panels.py): sinh layer_panels có IfcElectricDistributionBoard SWITCHBOARD trong đúng IfcBuildingStorey, file working_model lên Storage, dòng project_files (layer_panels, working_model) và artifacts (ifc_layer ready) qua RPC stage_mark_applied — tests/e2e/test_phase2_flow.py::test_phase2_flow và tests/integration/phase2/test_panel_apply.py::test_panel_apply_writes_layer_panels (Supabase project test, --run-cloud, passed 2026-12-01). Edge case: Agent không lưu draft → panels giữ not_started, last_error NO_DRAFT_SAVED; duyệt version cũ → 409 VERSION_CONFLICT; chạy lại panel_apply idempotent (cùng file_id, không thêm dòng project_files).",
+      "notes": "2026-12-01: integration --run-cloud đạt (toàn bộ tests/integration --run-cloud: 61 passed); F016 pass."
     },
     {
       "id": "F018",
@@ -557,9 +557,9 @@
           "tests/e2e/test_rollback_flow.py"
         ]
       },
-      "status": "in_progress",
-      "evidence": "",
-      "notes": "2026-12-01: hiện thực fingerprint §5.3 (engines/reconcile/fingerprint.py::plan_fingerprints, circuit_inputs/feeder_inputs/rcd_group_inputs/panel_inputs), ChangeSet (contracts/reconcile.py, engines/reconcile/changeset.py::device_changeset), reconcile_panels() + classify() (engines/reconcile/merge.py), PanelDraftService.save_reconciled() (tools/phase2/panel_drafts.py), PanelsRunner.reconcile() (agent/runtime_panels.py, Agent chỉ được gọi với toolset_for(panels, reconcile=True) khi còn thiết bị chưa gán), Orchestrator._auto_reconcile() sau approve; API POST /projects/{id}/review/reopen?stage= (RPC stage_reopen) và agent/run {reconcile}. Đạt: unit tests/unit/engines/test_fingerprint.py + test_reconcile.py (13), integration (fake store, không cloud) tests/integration/agent/test_reopen_reconcile.py::test_locked_circuit_with_removed_device_is_lock_conflict (LOCK_CONFLICT error, approve 409) và ::test_new_device_assigned_by_agent_with_reconcile_toolset (không có panel_save_draft, panel_modify_draft gán device, version 3 hợp lệ), e2e tests/e2e/test_rollback_flow.py::test_rollback_flow (reopen devices → panels stale; duyệt lại → panels in_review v2 created_by=system, circuits giữ nguyên; restore from_version=1 → devices v4 restored_from.version=1, không xóa v1–v3; from_version=99 → 409). Giữ in_progress: F017 phụ thuộc còn in_progress và chưa chạy tests/integration --run-cloud (thay đổi stamp ảnh hưởng tests/integration/phase2/test_panel_apply.py)."
+      "status": "pass",
+      "evidence": "Fingerprint đầu vào phụ thuộc §5.3: plan_fingerprints()/circuit_inputs()/feeder_inputs()/rcd_group_inputs()/panel_inputs() trong engines/reconcile/fingerprint.py, ghi vào meta.inputs_fingerprint bởi PanelDraftService.stamp() (tools/phase2/panel_drafts.py); ChangeSet (contracts/reconcile.py) từ device_changeset() (engines/reconcile/changeset.py); classify() và reconcile_panels() trong engines/reconcile/merge.py. Endpoint POST /projects/{id}/review/reopen?stage=devices gọi Orchestrator.reopen() → RPC stage_reopen: devices in_review, stage_states(panels) approved → stale. Duyệt lại devices (POST /projects/{id}/review/approve) → Orchestrator._auto_reconcile() → PanelsRunner.reconcile() (agent/runtime_panels.py) → PanelDraftService.save_reconciled() lưu design_revisions panels v2 created_by=system, các circuit không đổi đầu vào giữ nguyên byte-for-byte, panels in_review (tests/e2e/test_rollback_flow.py::test_rollback_flow). Restore from_version=1 tạo devices v4 với restored_from.version=1, v1–v3 vẫn còn. Thiết bị mới → Agent với toolset_for(panels, reconcile=True) (không panel_save_draft) gán bằng panel_modify_draft (tests/integration/agent/test_reopen_reconcile.py::test_new_device_assigned_by_agent_with_reconcile_toolset). Edge case: mạch khóa device_ids chứa device đã xóa → issue LOCK_CONFLICT mức error, validation invalid, approve bị từ chối 409 (test_locked_circuit_with_removed_device_is_lock_conflict, tests/unit/engines/test_reconcile.py::test_locked_device_ids_with_removed_device_is_lock_conflict); restore from_version=99 → 409 VERSION_CONFLICT, không tạo version mới.",
+      "notes": "2026-12-01: unit (13), integration (fake store; cả bộ tests/integration --run-cloud 61 passed), e2e đạt. Giới hạn: vị trí tủ khi tâm tải đổi chỉ cảnh báo; đối soát routing/sizing mới có khung classify()."
     },
     {
       "id": "F019",
