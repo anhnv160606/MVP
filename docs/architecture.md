@@ -2073,6 +2073,13 @@ Nội dung SLD sơ bộ được quy định ở [§15.2](#152-sld).
 
 Sinh `layer_panels`: mỗi panel một `IfcElectricDistributionBoard` hình hộp theo `envelope_m` tại `location`, `Pset_MVP_Design.Status="preliminary"`. Không có `IfcProtectiveDevice` ở bước này. Output: `ApplyOutput`.
 
+**Hiện thực (F017):**
+
+- Context §11.2: `tools/phase2/panel_context.py::build_panel_design_context()` (hàm thuần) từ approved `devices`, tầng/loại phòng của IFC kiến trúc, `project_state.supply_profile_id` và snapshot playbook; `source_refs.upstream` = revision `devices` đã duyệt; `context_id = "ctx-panels-" + canonical_hash(nội dung)[:32]`; ghim qua RPC `context_register` (`ContextStore.register`, thêm `ContextStore.get` theo `context_id`). `circuit_group` = `lop_dau_cuoi.nhom_mach` của `terminal_class_id`; không có thì lấy lớp đầu cuối **duy nhất** của `load_class_id`; không xác định → `missing_data(field="circuit_group", source="playbook")`. Không có nguồn cấp trong snapshot → `PLAYBOOK_MISSING_DATA` (409).
+- Runtime `agent/runtime_panels.py`: `PanelBackend` (dùng chung store của `PlacementBackend`), `PanelsRunner` (ghim context → Agent với `TOOLSETS[panels]`, prompt `agent/prompts/phase_panels.py` + `context_builder.build_panel_prompt`), `PanelsEditor` (sửa draft với context ghim theo `payload.context_id`), `PanelsApplier`. `panel_save_draft` render SLD sơ bộ qua `PanelSldRenderer`.
+- `tools/phase2/panel_apply.py::panel_apply()`: tủ chưa có `location` → `PANEL_LOCATION_INVALID`; `ifc_engine/writers/panels.py::write_panels()` — `position_m` là tâm mặt sau, `yaw_deg` là pháp tuyến ra phòng, hộp đùn theo chiều cao; `PredefinedType` `SWITCHBOARD` (main) / `DISTRIBUTIONBOARD`; `Pset_MVP_Link`, `Pset_MVP_Design`; GlobalId `deterministic_global_id("{project_id}:panels", panel_id, "element")`. Layer → `ifc-files/{project_id}/layers/panels/{plan_id}-v{version}.ifc` (`layer_panels`); working model = base + `layer_devices` đã duyệt + `layer_panels` → `{project_id}/working/panels-{plan_id}-v{version}.ifc`; `stage_mark_applied` nhận artifact `ifc_layer`. Idempotent như `placement_apply`.
+- API tạm (API stage đầy đủ thuộc F030): `POST /projects/{id}/agent/run` nhận `stage ∈ {devices, panels}`; `GET /projects/{id}/review`, `POST .../review/operations`, `POST .../review/approve` nhận `?stage=panels`.
+
 ---
 
 ## 12. Phase 3 — Đi tuyến, chọn cáp và thiết bị đóng cắt, xuất hồ sơ

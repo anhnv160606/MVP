@@ -513,7 +513,10 @@
         "layer_panels có IfcElectricDistributionBoard đúng tầng"
       ],
       "verification": {
-        "unit": [],
+        "unit": [
+          "tests/unit/tools/test_panel_context.py",
+          "tests/unit/ifc_engine/test_layers_panels.py"
+        ],
         "integration": [
           "tests/integration/phase2/test_panel_apply.py"
         ],
@@ -521,9 +524,9 @@
           "tests/e2e/test_phase2_flow.py"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "2026-12-01: đã hiện thực PanelsRunner/PanelsEditor/PanelsApplier (agent/runtime_panels.py), build_panel_design_context() (tools/phase2/panel_context.py, ghim qua RPC context_register), panel_apply() (tools/phase2/panel_apply.py) + write_panels() (ifc_engine/writers/panels.py), prompt agent/prompts/phase_panels.py; API POST /projects/{id}/agent/run {stage:'panels'}, /projects/{id}/review[/operations|/approve]?stage=panels. Đạt: unit 5 test mới, e2e tests/e2e/test_phase2_flow.py::test_phase2_flow (AC1 NO_DRAFT_SAVED giữ not_started; AC2 IfcElectricDistributionBoard SWITCHBOARD trong đúng IfcBuildingStorey; apply chạy lại idempotent). Chưa chạy tests/integration/phase2/test_panel_apply.py --run-cloud (người dùng yêu cầu không chạy integration) và F016 còn in_progress → giữ in_progress."
     },
     {
       "id": "F018",

@@ -42,6 +42,20 @@ class ContextStore:
             "Ghim context",
         )
 
+    def get(self, project_id: str, stage: Stage, context_id: str) -> dict[str, Any] | None:
+        """Context đã ghim theo ``context_id`` (draft cũ tham chiếu context không còn current)."""
+        rows = (
+            self.client.table("design_contexts")
+            .select("*")
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .eq("context_id", context_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        return rows[0] if rows else None
+
     def current(self, project_id: str, stage: Stage) -> dict[str, Any] | None:
         rows = (
             self.client.table("design_contexts")

@@ -1,5 +1,30 @@
 # Session handoff
 
+## Sprint 3 — F017 Phase 2 end-to-end (`in_progress`) — 2026-12-01
+
+### Đã hoàn thành
+- Context §11.2: `tools/phase2/panel_context.py::build_panel_design_context()` + ghim qua RPC `context_register` (`ContextStore.get` mới theo `context_id`).
+- `agent/runtime_panels.py`: `PanelBackend`, `PanelsRunner`, `PanelsEditor`, `PanelsApplier`; đăng ký trong `api/app.py` (runners/editors/appliers `Stage.PANELS`). Prompt `agent/prompts/phase_panels.py`, `context_builder.build_panel_prompt()`.
+- `panel_apply` (`tools/phase2/panel_apply.py`) + `ifc_engine/writers/panels.py::write_panels()`; `ifc_engine/layers.py::build_layer` hỗ trợ `Stage.PANELS`. Working model = base + layer_devices + layer_panels.
+- API: `POST /projects/{id}/agent/run` nhận `stage`; review routes nhận `?stage=panels` (tạm, F030 làm API stage đầy đủ).
+- Test: `tests/e2e/test_phase2_flow.py` (fake Supabase, LLM kịch bản), unit `tests/unit/tools/test_panel_context.py`, `tests/unit/ifc_engine/test_layers_panels.py`; viết `tests/integration/phase2/test_panel_apply.py` (cloud, playbook test qua `StaticPlaybook`) — **chưa chạy**. Playbook Phase 2 giả cho test: `tests/support/panel_playbook.py`.
+
+### Kiểm chứng
+- `uv run pytest tests/e2e`: 2 passed (phase1 + phase2). `check.sh` đạt (302 unit passed), `check-architecture.sh` đạt (0 vi phạm mới).
+
+### Quyết định (kèm lý do)
+- Người dùng yêu cầu không chạy integration test → F017 giữ `in_progress` (DoD cần mức 2; F016 cũng còn `in_progress`).
+- `circuit_group` suy từ lớp đầu cuối duy nhất của lớp phụ tải khi thiết bị không có `terminal_class_id` (không đoán khi có nhiều) — ghi ở §11.4 "Hiện thực (F017)".
+- Không thêm route `/stages/{stage}/...` (thuộc F030); chỉ thêm tham số `stage` vào route cũ.
+
+### Việc còn lại / rủi ro
+- Chạy `uv run pytest tests/integration/phase2/test_sld_artifact.py tests/integration/phase2/test_panel_apply.py --run-cloud`; đạt thì đặt F016, F017 `pass` kèm evidence.
+- `api/routes/panels.py` (code Phase 2 cũ: `tools.panel_contracts`, `database.panel_store`) vẫn còn, chỉ mount khi có `panel_service_factory`; dọn ở F032.
+- `GET /projects/{id}/ifc` lấy working model mới nhất theo `created_at` → sau khi duyệt panels trả model có tủ.
+
+### File đã sửa
+- Mới: `agent/runtime_panels.py`, `tools/phase2/panel_context.py`, `tools/phase2/panel_apply.py`, `ifc_engine/writers/panels.py`, `tests/support/panel_playbook.py`, `tests/e2e/test_phase2_flow.py`, `tests/integration/phase2/test_panel_apply.py`, `tests/unit/tools/test_panel_context.py`, `tests/unit/ifc_engine/test_layers_panels.py`. Sửa: `agent/prompts/phase_panels.py`, `agent/context_builder.py`, `api/app.py`, `api/routes/agent.py`, `api/routes/review.py`, `database/context_store.py`, `ifc_engine/layers.py`, `docs/architecture.md` (§11.4), `feature_list.json`, `session-handoff.md`.
+
 ## Sprint 3 — F016 SLD sơ bộ (`in_progress`) — 2026-12-01
 
 ### Đã hoàn thành

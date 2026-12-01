@@ -11,6 +11,7 @@ from storage3.exceptions import StorageException
 
 from agent.orchestrator import Orchestrator
 from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
+from agent.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
 from api.frontend import attach_frontend
 from api.routes.agent import create_agent_router
 from api.routes.project import create_project_router
@@ -55,14 +56,16 @@ def create_app(
     app.state.settings, app.state.backend = settings, backend
     app.state.projects = backend.projects
     devices_applier = DevicesApplier(backend)
+    panels = PanelBackend(backend)
+    app.state.panels = panels
     app.state.orchestrator = Orchestrator(
         backend.projects,
         backend.revisions,
         events=backend.events,
         proposals=ProposalStore(backend.client),
-        runners={Stage.DEVICES: DevicesRunner(backend)},
-        appliers={Stage.DEVICES: devices_applier},
-        editors={Stage.DEVICES: DevicesEditor(backend)},
+        runners={Stage.DEVICES: DevicesRunner(backend), Stage.PANELS: PanelsRunner(panels)},
+        appliers={Stage.DEVICES: devices_applier, Stage.PANELS: PanelsApplier(panels)},
+        editors={Stage.DEVICES: DevicesEditor(backend), Stage.PANELS: PanelsEditor(panels)},
         questionnaire_source=devices_applier.questionnaire_revision,
         playbook_source=None
         if getattr(backend, "playbook", None) is None
