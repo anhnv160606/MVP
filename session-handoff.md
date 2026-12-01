@@ -1,5 +1,32 @@
 # Session handoff
 
+## F024 — Sizing: lắp đặt, chọn In và tiết diện → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `contracts/sizing.py` (mới): contract §12.5 (`InstallationCondition`, `CableSpec`, `ProtectionSpec`, `OverloadCheck`, `VoltageDropCheck`, `ShortCircuitCheck`, `LineSizing`, `RcdSelection`, `PanelSelection`, `ContainmentSizing`, `SizingPayload`), `SizingWorkspace` và I/O tool 3.3/3.4.
+- `engines/sizing/installation.py`: `assign_installation()` — phương pháp lắp theo `phuong_phap_lap_dat`, `k_temperature` theo nhiệt độ zone (`quy_tac_tuyen_day.nhiet_do_moi_truong_c`), `k_grouping` theo số route chồng hình học trong cùng containment; đoạn `k_total` nhỏ nhất là governing.
+- `engines/sizing/protection.py` + `engines/sizing/cable.py`: `select_cable_protection()` theo §13.2 (In nhỏ nhất, Iz_yc = In/k_total, tiết diện nhỏ nhất đạt và ≥ min_phase, Iz = Iz_bảng·k_total, kiểm Ib ≤ In ≤ Iz, I2 ≤ 1,45·Iz, N/PE).
+- `tools/phase3/sizing_tools.py`: `SizingTools.sizing_assign_installation`, `sizing_select_cable_protection` (bind workspace; bảng rỗng → `blocked` + `PLAYBOOK_MISSING_DATA`).
+- Test: unit `tests/unit/engines/test_installation.py` 11 + `test_cable_selection.py` 14 passed (toàn unit 380 passed); fixture `tests/unit/engines/sizing_fixture.py`. Integration/e2e: feature không khai báo, không chạy.
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận)
+- **Contract mở rộng:** `InstallationCondition.insulation` (docs §12.5 đã cập nhật). Lý do: §12.6 yêu cầu tra `k_temperature` theo cách điện ở bước 3.3, trước khi chọn cáp. Chọn cách điện cho `k_total` nhỏ nhất trong các cách điện có cả ở bảng Iz và catalog cáp (thiên an toàn); 3.4 chỉ chọn cáp cùng cách điện.
+- Tra hệ số nhiệt ở nhiệt độ ≥ gần nhất; nhóm mạch: `so_mach` nhỏ nhất ≥ n, nhiều `kieu_bo_tri` → hệ số nhỏ nhất; 1 mạch → 1,0 (không tra bảng). Nhiều phương pháp khớp → thứ tự A1…F.
+- Thiết bị: RCBO cho nhóm `per_circuit_rcbo`, còn lại MCB rồi MCCB; 1 pha chấp nhận 1P/2P, 3 pha 3P/4P; catalog không ghi đường cong → coi là đường cong mặc định của `CircuitRule` (dữ liệu thật hiện chưa có cột `duong_cong`).
+- Hằng số tiêu chuẩn trong code (theo §13.2, không lấy từ playbook): `1,45` (I2) và bảng PE (16/35 mm²) — `pe_section_mm2()`; dùng `pe_mm2` của catalog khi có. Cần quyết định có đưa vào `tham_so_thiet_ke` không.
+- Tuyến không có route (ví dụ feeder từ điểm đấu nối nguồn) → `NO_ROUTE` **warning**, không có `LineSizing`.
+
+### Việc còn lại / rủi ro
+- Playbook project chính/test chưa seed `phuong_phap_lap_dat`, `kha_nang_mang_dong_cap`, `he_so_hieu_chinh_nhiet_do`, `he_so_nhom_mach`, `nhiet_do_moi_truong_c`, cột kỹ thuật của `danh_muc_day_cap` (đường kính, R20, k) → runtime thật sẽ `PLAYBOOK_MISSING_DATA`.
+- Chưa có runner sizing/agent/API (3.5–3.9, `sizing_run`); chưa xử lý trường khóa của `LineSizing`.
+
+### File đã sửa
+- Mới: `contracts/sizing.py`, `engines/sizing/{__init__,common,installation,protection,cable}.py`, `tools/phase3/sizing_tools.py`, `tests/unit/engines/{sizing_fixture,test_installation,test_cable_selection}.py`.
+- Sửa: `docs/architecture.md` (§12.5, §12.6), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- 25 unit test sizing ~2,7 s.
+
 ## F023 — Stage routing: validate, draft, duyệt → `pass` — 2026-12-02
 
 ### Đã hoàn thành

@@ -734,9 +734,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "assign_installation()/assign_route()/grouped_counts() trong engines/sizing/installation.py và select_cable_protection()/size_line()/select_cable() trong engines/sizing/cable.py + select_protection() trong engines/sizing/protection.py; contract mới contracts/sizing.py (§12.5: InstallationCondition, CableSpec, ProtectionSpec, OverloadCheck, LineSizing, SizingPayload, SizingWorkspace, Assign/SelectCableProtection I/O). Tool Agent sizing_assign_installation, sizing_select_cable_protection (tools/phase3/sizing_tools.py::SizingTools, bind SizingWorkspace; đọc snapshot playbook đã ghim: phuong_phap_lap_dat, kha_nang_mang_dong_cap, he_so_hieu_chinh_nhiet_do, he_so_nhom_mach, quy_tac_tuyen_day.nhiet_do_moi_truong_c, catalog thiet_bi_dong_cat/danh_muc_day_cap). Kết quả: unit tests/unit/engines/test_installation.py 11 passed + tests/unit/engines/test_cable_selection.py 14 passed (toàn unit 380 passed). AC1 test_governing_segment_has_smallest_k_total: route R-C1 governing = đoạn máng trần C1-b (E, 35 °C k_t 0,94 × 3 mạch k_g 0,82) thay vì ống âm tường k=1; test_grouping_counts_only_overlapping_routes (đếm route chồng hình học trong cùng containment). AC2 test_ib_le_in_le_iz_on_sample: F1/C1/C2/C3 đều Ib ≤ In ≤ Iz và I2 ≤ 1,45·Iz; test_expected_selection_values (C3 Ib 18 → MCB 20 A cong C, 2,5 mm², Iz 30×0,94×0,88; F1 Ib 32 → 32 A, 6 mm²); test_per_circuit_rcbo_group_gets_rcbo; test_rule_minimum_section_and_curve; test_override_upsizes_section. AC3 test_missing_iz_rows_reports_playbook_missing_data (thiếu dòng Iz phương pháp E → PLAYBOOK_MISSING_DATA data.table=kha_nang_mang_dong_cap, mạch bị bỏ) và test_empty_iz_table_blocks_tool (bảng Iz rỗng → ToolResult status=blocked, missing_data kha_nang_mang_dong_cap). Edge: test_no_section_large_enough_reports_overload_failure (OVERLOAD_COORDINATION_FAILED), test_missing_ambient_reports_playbook_missing_data, test_cable_catalog_without_specs_reports_missing, test_unrouted_owner_is_warning (NO_ROUTE warning), test_deterministic_ids_and_meta (chạy lại tất định). Integration/e2e: feature không khai báo (verification.integration/e2e rỗng), chưa chạy.",
+      "notes": "Contract mở rộng InstallationCondition.insulation (docs §12.5). Chưa nối runner/agent sizing (F025+). Playbook thật chưa seed các bảng Iz/hệ số → runtime sẽ blocked PLAYBOOK_MISSING_DATA."
     },
     {
       "id": "F025",

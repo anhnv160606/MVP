@@ -1,0 +1,395 @@
+"""Workspace sizing giả cho unit test F024 (giá trị thử nghiệm, không phải số liệu đã duyệt).
+
+Bố cục: tủ P1; feeder F1 (nguồn → P1) đi trong trunking TR1 ở hộp kỹ thuật; ba mạch nhánh
+C1 (chiếu sáng), C2 (ổ cắm, RCBO), C3 (ổ cắm) đi chung máng T1 trên trần dọc trục X:
+C1 x∈[0,6], C2 x∈[0,4], C3 x∈[5,6] → C3 chỉ chồng với C1 (2 mạch), C1 chồng C2 và C3 (3 mạch).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from contracts.common import EntityMeta, Point3
+from contracts.panels import Circuit, Feeder, Panel, PanelPlanPayload, RcdGroup
+from contracts.playbook import CatalogItem, CircuitRule, DesignParameter, PlaybookSnapshot
+from contracts.routing import ContainmentRun, Route, RouteSegment, RoutingPayload
+from contracts.sizing import SizingWorkspace
+
+HASH = "0" * 64
+STOREY = "0" * 21 + "S"
+CXM = "Cần xác minh"
+LIGHTING = "Chiếu sáng"
+SOCKET = "Ổ cắm"
+
+
+def meta() -> EntityMeta:
+    return EntityMeta(origin="rule", inputs_fingerprint=HASH, updated_in_version=1)
+
+
+def install_methods() -> list[dict[str, Any]]:
+    return [
+        {
+            "ma_phuong_phap": "B1",
+            "vung_ap_dung": ["wall_chase", "panel_entry", "device_entry"],
+            "kieu_ong_mang": ["conduit"],
+            "kieu_lap": ["embedded_wall", "embedded_ceiling"],
+        },
+        {
+            "ma_phuong_phap": "B2",
+            "vung_ap_dung": ["shaft"],
+            "kieu_ong_mang": ["trunking"],
+            "kieu_lap": ["in_shaft"],
+        },
+        {
+            "ma_phuong_phap": "E",
+            "vung_ap_dung": ["ceiling"],
+            "kieu_ong_mang": ["tray"],
+            "kieu_lap": ["above_ceiling"],
+        },
+    ]
+
+
+def ambient_rules() -> list[dict[str, Any]]:
+    temps = {"ceiling": 35, "wall_chase": 30, "shaft": 35, "panel_entry": 30, "device_entry": 30}
+    return [
+        {"vung": z, "cho_phep": True, "he_so_chi_phi": 1.0, "nhiet_do_moi_truong_c": t}
+        for z, t in temps.items()
+    ]
+
+
+def temperature_factors() -> list[dict[str, Any]]:
+    rows = {"PVC": {30: 1.0, 35: 0.94, 40: 0.87}, "XLPE": {30: 1.0, 35: 0.96, 40: 0.91}}
+    return [
+        {"cach_dien": ins, "moi_truong": "khong_khi", "nhiet_do_c": t, "he_so": k}
+        for ins, by_t in rows.items()
+        for t, k in by_t.items()
+    ]
+
+
+def grouping_factors() -> list[dict[str, Any]]:
+    rows = {
+        ("bo_chung_ong", ("B1", "B2")): {1: 1.0, 2: 0.8, 3: 0.7},
+        ("mot_lop_tren_mang", ("E",)): {1: 1.0, 2: 0.88, 3: 0.82},
+    }
+    return [
+        {"kieu_bo_tri": layout, "so_mach": n, "he_so": k, "ma_phuong_phap": list(methods)}
+        for (layout, methods), by_n in rows.items()
+        for n, k in by_n.items()
+    ]
+
+
+def ampacity() -> list[dict[str, Any]]:
+    table = {
+        ("PVC", "B1"): {1.5: 17.5, 2.5: 24, 4: 32, 6: 41, 10: 57},
+        ("PVC", "B2"): {2.5: 22, 4: 30, 6: 38, 10: 52, 16: 69},
+        ("PVC", "E"): {1.5: 22, 2.5: 30, 4: 40, 6: 51, 10: 70},
+        ("XLPE", "E"): {1.5: 26, 2.5: 36, 4: 49},
+    }
+    return [
+        {
+            "vat_lieu": "Cu",
+            "cach_dien": ins,
+            "so_loi_mang_tai": 2,
+            "ma_phuong_phap": m,
+            "tiet_dien_mm2": s,
+            "iz_a": iz,
+        }
+        for (ins, m), by_s in table.items()
+        for s, iz in by_s.items()
+    ]
+
+
+def cable(section: float, insulation: str = "PVC") -> CatalogItem:
+    code = f"CU-{insulation}-1C-{section:g}".replace(".", "_")
+    return CatalogItem(
+        catalog_id=code,
+        category="cable",
+        display_name=f"Cu/{insulation} 1×{section:g} mm²",
+        specs={
+            "material": "Cu",
+            "insulation": insulation,
+            "cores": 1,
+            "phase_mm2": section,
+            "neutral_mm2": None,
+            "pe_mm2": None,
+            "outer_diameter_mm": 3.0 + section / 4,
+            "r20_ohm_km": 18.1 / section,
+            "x_ohm_km": None,
+            "k_factor": 115,
+        },
+        manufacturer=None,
+        product_code=None,
+        verification_status=CXM,
+    )
+
+
+def device(
+    kind: str, poles: int, in_a: float, curve: str | None = None, **extra: Any
+) -> CatalogItem:
+    return CatalogItem(
+        catalog_id=f"{kind.upper()}-{poles}P-{in_a:g}A",
+        category="protective_device",
+        display_name=f"{kind} {poles}P {in_a:g}A",
+        specs={
+            "kind": kind,
+            "in_a": in_a,
+            "poles": poles,
+            "curve": curve,
+            "breaking_capacity_ka": 6,
+            "modules": poles,
+            "idn_ma": extra.get("idn_ma"),
+            "rcd_type": extra.get("rcd_type"),
+            "i2_a": extra.get("i2_a"),
+            "i2t_a2s": None,
+        },
+        manufacturer=None,
+        product_code=None,
+        verification_status=CXM,
+    )
+
+
+def catalog() -> list[CatalogItem]:
+    items = [cable(s) for s in (1.5, 2.5, 4, 6, 10, 16)] + [cable(2.5, "XLPE")]
+    items += [device("mcb", 1, i) for i in (6, 10, 16, 20, 25, 32, 40, 50, 63)]
+    items += [device("rcbo", 2, i, idn_ma=30, rcd_type="A") for i in (16, 20, 25)]
+    return items
+
+
+def circuit_rule(
+    group: str, kind: str, min_phase: float, min_in: float | None, curve: str
+) -> CircuitRule:
+    return CircuitRule(
+        circuit_group=group,
+        kind=kind,
+        dedicated=False,
+        max_points=None,
+        max_p_w=None,  # type: ignore[arg-type]
+        demand_factor=1.0,
+        default_power_factor=0.9,
+        min_phase_mm2=min_phase,
+        min_in_a=min_in,
+        default_curve=curve,
+        allowed_curves=[curve],
+        voltage_drop_limit_pct=None,  # type: ignore[arg-type,list-item]
+        mixable_with=[],
+        verification_status=CXM,
+    )
+
+
+def snapshot(**overrides: Any) -> PlaybookSnapshot:
+    data: dict[str, Any] = {
+        "playbook_revision": "a" * 64,
+        "created_at": "2026-12-02T00:00:00Z",
+        "supply_profiles": [],
+        "parameters": {
+            "LAMBDA_MAC_DINH_OHM_M": DesignParameter(
+                code="LAMBDA_MAC_DINH_OHM_M",
+                group="sut_ap",
+                value_num=0.00008,
+                value_text=None,
+                unit="Ω/m",
+                description="test",
+                standard_ref=None,
+                verification_status=CXM,
+            )
+        },
+        "load_classes": [],
+        "terminal_classes": [],
+        "object_rules": [],
+        "room_rules": [],
+        "circuit_rules": [
+            circuit_rule(LIGHTING, "lighting", 1.5, None, "B"),
+            circuit_rule(SOCKET, "socket", 2.5, 16, "C"),
+        ],
+        "rcd_rules": [],
+        "panel_location_rules": [],
+        "panel_envelopes": [],
+        "install_methods": install_methods(),
+        "ampacity": ampacity(),
+        "temperature_factors": temperature_factors(),
+        "grouping_factors": grouping_factors(),
+        "routing_rules": ambient_rules(),
+        "catalog": catalog(),
+    }
+    data.update(overrides)
+    return PlaybookSnapshot(**data)
+
+
+def p(x: float, y: float, z: float) -> Point3:
+    return Point3(x=x, y=y, z=z)
+
+
+def seg(sid: str, a: Point3, b: Point3, zone: str, containment: str | None) -> RouteSegment:
+    length = abs(b.x - a.x) + abs(b.y - a.y) + abs(b.z - a.z)
+    return RouteSegment(
+        segment_id=sid,
+        start=a,
+        end=b,
+        zone=zone,
+        storey_id=STOREY,  # type: ignore[arg-type]
+        space_id=None,
+        host_ids=[],
+        containment_id=containment,
+        length_m=length,
+    )
+
+
+def route(rid: str, owner_type: str, owner_id: str, segments: list[RouteSegment]) -> Route:
+    length = sum(s.length_m for s in segments)
+    return Route(
+        route_id=rid,
+        owner_type=owner_type,
+        owner_id=owner_id,
+        from_panel_id="P1",  # type: ignore[arg-type]
+        stops=[],
+        segments=segments,
+        length_geometric_m=length,
+        length_allowance_m=0.8,
+        length_total_m=length + 0.8,
+        meta=meta(),
+    )
+
+
+def containment(cid: str, kind: str, install: str, route_ids: list[str]) -> ContainmentRun:
+    return ContainmentRun(
+        containment_id=cid,
+        kind=kind,
+        install=install,  # type: ignore[arg-type]
+        path=[p(0, 0, 0), p(1, 0, 0)],
+        storey_id=STOREY,
+        route_ids=route_ids,
+        meta=meta(),
+    )
+
+
+def routing() -> RoutingPayload:
+    top = 2.8
+    routes = [
+        route("R-F1", "feeder", "F1", [seg("F1-s", p(0, 1, 0), p(0, 1, 3), "shaft", "TR1")]),
+        route(
+            "R-C1",
+            "circuit",
+            "C1",
+            [
+                seg("C1-a", p(0, 0, 1.5), p(0, 0, top), "panel_entry", "K1"),
+                seg("C1-b", p(0, 0, top), p(6, 0, top), "ceiling", "T1"),
+                seg("C1-c", p(6, 0, top), p(6, 0, 1.2), "wall_chase", "K1"),
+            ],
+        ),
+        route(
+            "R-C2",
+            "circuit",
+            "C2",
+            [
+                seg("C2-a", p(0, 0, 1.5), p(0, 0, top), "panel_entry", "K2"),
+                seg("C2-b", p(0, 0, top), p(4, 0, top), "ceiling", "T1"),
+                seg("C2-c", p(4, 0, top), p(4, 0, 0.4), "wall_chase", "K2"),
+            ],
+        ),
+        route(
+            "R-C3",
+            "circuit",
+            "C3",
+            [
+                seg("C3-b", p(5, 0, top), p(6, 0, top), "ceiling", "T1"),
+                seg("C3-c", p(5, 0, top), p(5, 0, 0.4), "wall_chase", "K3"),
+            ],
+        ),
+    ]
+    containments = [
+        containment("TR1", "trunking", "in_shaft", ["R-F1"]),
+        containment("T1", "tray", "above_ceiling", ["R-C1", "R-C2", "R-C3"]),
+        containment("K1", "conduit", "embedded_wall", ["R-C1"]),
+        containment("K2", "conduit", "embedded_wall", ["R-C2"]),
+        containment("K3", "conduit", "embedded_wall", ["R-C3"]),
+    ]
+    return RoutingPayload(
+        routing_graph_revision="b" * 64, risers=[], routes=routes, containments=containments
+    )
+
+
+def circuit(cid: str, group: str, kind: str, ib: float | None, rcd: str | None = None) -> Circuit:
+    return Circuit(
+        circuit_id=cid,
+        panel_id="P1",
+        name=cid,
+        number=int(cid[1:]),
+        kind=kind,  # type: ignore[arg-type]
+        circuit_group=group,
+        device_ids=["D"],
+        phases=["L1"],
+        p_installed_w=1000,
+        demand_factor=1.0,
+        p_demand_w=1000,
+        power_factor=0.9,
+        ib_a=ib,
+        rcd_group_id=rcd,
+        dedicated=False,
+        meta=meta(),
+    )
+
+
+def panels(circuits: list[Circuit] | None = None, feeder_ib: float | None = 32) -> PanelPlanPayload:
+    panel = Panel(
+        panel_id="P1",
+        name="TĐ-T1",
+        role="main",
+        storey_id=STOREY,
+        served_storey_ids=[STOREY],
+        phases=["L1"],
+        envelope_m={"width_m": 0.3, "height_m": 0.4, "depth_m": 0.1},  # type: ignore[arg-type]
+        location=None,
+        meta=meta(),
+    )
+    feeder = Feeder(
+        feeder_id="F1",
+        name="F1",
+        upstream_panel_id=None,
+        downstream_panel_id="P1",
+        phases=["L1"],
+        p_installed_w=7000,
+        simultaneity_factor=1.0,
+        p_demand_w=7000,
+        power_factor=0.9,
+        ib_a=feeder_ib,
+        meta=meta(),
+    )
+    rcd = RcdGroup(
+        rcd_group_id="G1",
+        panel_id="P1",
+        name="RCD1",
+        circuit_ids=["C2"],
+        implementation="per_circuit_rcbo",
+        required_idn_ma=30,
+        required_type="A",
+        reason="test",
+        rule_ids=[],
+        meta=meta(),
+    )
+    if circuits is None:
+        circuits = [
+            circuit("C1", LIGHTING, "lighting", 5.0),
+            circuit("C2", SOCKET, "socket", 14.0, "G1"),
+            circuit("C3", SOCKET, "socket", 18.0),
+        ]
+    return PanelPlanPayload(
+        context_id="ctx",
+        topology_mode="centralized",
+        supply_profile_id="SP1",
+        panels=[panel],
+        feeders=[feeder],
+        circuits=circuits,
+        rcd_groups=[rcd],
+        phase_loads=[],
+    )
+
+
+def workspace(
+    *, snapshot_overrides: dict[str, Any] | None = None, **kwargs: Any
+) -> SizingWorkspace:
+    return SizingWorkspace(
+        project_id="proj",
+        panels=panels(**kwargs),
+        routing=routing(),
+        playbook=snapshot(**(snapshot_overrides or {})),
+    )

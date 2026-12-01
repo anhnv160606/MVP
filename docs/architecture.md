@@ -2297,6 +2297,9 @@ class InstallationCondition(Contract):
     k_grouping: float
     k_other: float = 1.0
     k_total: float
+    # F024: cách điện dùng tra k_temperature (cách điện cho k_total nhỏ nhất trong các cách điện
+    # có cả ở bảng Iz và catalog cáp); 3.4 chỉ chọn cáp cùng cách điện.
+    insulation: Literal["PVC", "XLPE"] | None = None
 
 
 class CableSpec(Contract):
@@ -2434,6 +2437,13 @@ class AssignInstallationOutput(Contract):
 
 Ánh xạ `(zone, containment.install, containment.kind)` → `InstallMethod` theo bảng `phuong_phap_lap_dat`. Với mỗi route: duyệt mọi đoạn, tính `k_temperature` (theo `ambient_c` của zone và cách điện), `k_grouping` (số mạch mang tải trong cùng containment tại đoạn đó, tra `he_so_nhom_mach`); **đoạn có `k_total` nhỏ nhất** là `governing_segment_id`.
 
+Chi tiết F024 (`engines/sizing/installation.py`):
+
+- Khớp `phuong_phap_lap_dat`: `zone ∈ vung_ap_dung`, `containment.kind ∈ kieu_ong_mang` (`'none'` khi đoạn không có ống/máng), `containment.install ∈ kieu_lap` (bỏ qua khi không có ống/máng); nhiều dòng khớp → phương pháp đứng trước theo thứ tự A1, A2, B1, B2, C, D1, D2, E, F.
+- `ambient_c` = `quy_tac_tuyen_day.nhiet_do_moi_truong_c` của zone; `k_temperature` tra `he_so_hieu_chinh_nhiet_do` (`dat` với D1/D2, còn lại `khong_khi`) tại nhiệt độ bằng hoặc cao hơn gần nhất.
+- Số mạch chung = số route có đoạn cùng `containment_id` **chồng hình học** lên đoạn đang xét; 1 mạch → `k_grouping = 1`; nhiều mạch → dòng `he_so_nhom_mach` có phương pháp trong `ma_phuong_phap`, `so_mach` nhỏ nhất ≥ n (vượt bảng → dòng lớn nhất), nhiều `kieu_bo_tri` → hệ số nhỏ nhất.
+- Bảng rỗng (`phuong_phap_lap_dat`, `kha_nang_mang_dong_cap`, `he_so_hieu_chinh_nhiet_do`, `he_so_nhom_mach`, `quy_tac_tuyen_day`) → `status="blocked"` + `PLAYBOOK_MISSING_DATA`; thiếu dòng cho một route → issue `PLAYBOOK_MISSING_DATA` (`data.table`), bỏ route.
+
 #### `sizing_select_cable_protection` (3.4) — system/agent · `engines/sizing/cable.py`, `protection.py`
 
 ```python
@@ -2449,6 +2459,13 @@ class SelectCableProtectionOutput(Contract):
 ```
 
 Thuật toán ở [§13.2](#132-chọn-in-và-tiết-diện-34).
+
+Chi tiết F024 (`engines/sizing/cable.py`, `protection.py`; tool `tools/phase3/sizing_tools.py::SizingTools`):
+
+- Loại thiết bị: mạch thuộc nhóm RCD `per_circuit_rcbo` → `rcbo`; còn lại `mcb` rồi `mccb`. Số cực: 1 pha → 1 hoặc 2; 3 pha → 3 hoặc 4. Mục catalog không ghi đường cong được coi là có đường cong mặc định của `CircuitRule`; mục thiếu `so_mo_dun` bị loại.
+- Cáp: cùng vật liệu của dòng Iz, cùng cách điện của `InstallationCondition.insulation`, 1 lõi hoặc ≥ số lõi mang tải, đủ `duong_kinh_ngoai_mm`, `r20_ohm_km`, `he_so_k` (`x_ohm_km` NULL → `LAMBDA_MAC_DINH_OHM_M`). Hòa tiết diện → Iz bảng lớn hơn, rồi `catalog_id`.
+- Không có dòng Iz cho (cách điện, lõi mang tải, phương pháp) hoặc không có cáp catalog đủ số liệu → `PLAYBOOK_MISSING_DATA`; thiếu `CircuitRule` → `PLAYBOOK_MISSING_DATA`; MCCB thiếu `i2_a` → `PLAYBOOK_MISSING_DATA`; không có In/tiết diện đủ lớn hoặc thiếu Ib → `OVERLOAD_COORDINATION_FAILED`; tuyến chưa có route → `NO_ROUTE` (warning). Tuyến lỗi không có `LineSizing`.
+- `sizing_id`, `protective_device_id` = UUID5 theo `(owner_type, owner_id)`.
 
 #### `sizing_check_voltage_drop` (3.5) — system/agent · `engines/sizing/voltage_drop.py`
 
