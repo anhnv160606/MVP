@@ -1,0 +1,83 @@
+"""Contract Phase 3 — payload đi tuyến (docs/architecture.md §12.2).
+
+Tọa độ là mét trong hệ tọa độ thế giới của model. Mọi đoạn tuyến song song một trục X/Y/Z.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from contracts.common import Contract, EntityMeta, GlobalId, Point3, Sha256
+
+SegmentZone = Literal[
+    "ceiling",  # đi ngang trong không gian trần / dưới sàn trên
+    "wall_chase",  # đi dọc âm tường (xuống/lên thiết bị)
+    "wall_horizontal",  # đi ngang âm tường (khi không có trần)
+    "floor_screed",  # đi trong lớp vữa sàn (dự phòng)
+    "shaft",  # trong hộp kỹ thuật / trục đứng
+    "panel_entry",  # đoạn vào tủ
+    "device_entry",  # đoạn vào thiết bị
+]
+
+
+class RouteSegment(Contract):
+    segment_id: str
+    start: Point3
+    end: Point3  # đoạn thẳng; luôn song song một trục X/Y/Z
+    zone: SegmentZone
+    storey_id: GlobalId
+    space_id: GlobalId | None
+    host_ids: list[GlobalId]  # tường/sàn/trần mà đoạn nằm trong hoặc xuyên qua
+    containment_id: str | None
+    length_m: float
+
+
+class Route(Contract):
+    route_id: str
+    owner_type: Literal["circuit", "feeder"]
+    owner_id: str  # circuit_id hoặc feeder_id
+    from_panel_id: str | None  # None với feeder từ điểm đấu nối nguồn
+    stops: list[str]  # thứ tự device_id (mạch nhánh) hoặc [downstream_panel_id]
+    segments: list[RouteSegment]
+    length_geometric_m: float
+    length_allowance_m: float  # dự phòng đầu tủ + đầu thiết bị + % (từ playbook)
+    length_total_m: float
+    riser_id: str | None = None
+    meta: EntityMeta
+
+
+class RiserCandidate(Contract):
+    riser_id: str
+    kind: Literal["shaft_space", "wall_chase", "stair_wall"]
+    space_id: GlobalId | None
+    host_id: GlobalId | None
+    axis_point_m: Point3  # điểm trên mặt phẳng XY của trục đứng
+    storey_ids: list[GlobalId]  # các tầng trục đi qua
+    capacity_hint: str | None
+    score: float
+    score_breakdown: dict[str, float]
+
+
+class ContainmentRun(Contract):
+    containment_id: str
+    kind: Literal["conduit", "tray", "trunking"]
+    install: Literal[
+        "embedded_wall",
+        "embedded_ceiling",
+        "embedded_floor",
+        "surface",
+        "in_shaft",
+        "above_ceiling",
+    ]
+    path: list[Point3]  # polyline trục ống/máng
+    storey_id: GlobalId
+    route_ids: list[str]
+    meta: EntityMeta
+
+
+class RoutingPayload(Contract):
+    schema_version: Literal[1] = 1
+    routing_graph_revision: Sha256
+    risers: list[RiserCandidate]  # trục đã chọn
+    routes: list[Route]
+    containments: list[ContainmentRun]

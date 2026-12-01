@@ -1,5 +1,33 @@
 # Session handoff
 
+## F020 — Đồ thị đi tuyến → `pass` — 2026-12-01
+
+### Đã hoàn thành
+- `contracts/routing.py`: contract §12.2 (`SegmentZone`, `RouteSegment`, `Route`, `RiserCandidate`, `ContainmentRun`, `RoutingPayload`).
+- `engines/routing/graph.py`: `build_routing_graph()` (engine thuần, shapely + networkx), `routing_graph_revision()`, `GraphCache`, `parse_routing_rules()`; tham số `KHOANG_HO_TRAN_M`, `CACH_DAY_SAN_M`, `BUOC_LUOI_TUYEN_M`, `CACH_TUONG_M`, `KHOANG_CACH_VAT_CAN_M` và hệ số `quy_tac_tuyen_day` lấy từ playbook; thiếu → `PlaybookBlocked`.
+- `tools/phase3/routing_graph.py`: `routing_model()` (đọc `BuildingReader`, dầm/cột qua `search`) và `build_graph()` (dùng `PlaybookSnapshot`).
+- Test: `tests/unit/engines/test_routing_graph.py` 11 passed; `tests/integration/phase3/test_graph_on_fixture.py --run-cloud` 3 passed (42 s). `check.sh` (326 unit passed) và `check-architecture.sh` đạt.
+- Dependency mới: `networkx>=3,<4` (`uv add`), đúng §2 (engines được dùng networkx).
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận)
+- **Mặt phẳng đi ngang một z mỗi tầng:** có trần → `max(trần + KHOANG_HO_TRAN_M)` của các phòng; không phòng nào có trần → `min(đáy sàn trên − CACH_DAY_SAN_M)`; không có cả hai → `elevation + height − CACH_DAY_SAN_M`, nếu cũng không có thì bỏ tầng + `GEOMETRY_MISSING`(storey). §12.3 không nói cách gộp nhiều trần khác cao độ.
+- **Xuyên tường:** chỉ phía trên cửa đi nếu tường có cửa; tường không cửa → một điểm giữa đoạn tường chung. Tường xiên không tạo cạnh (issue info). "Nhóm tường cấm (playbook)" chưa có bảng trong schema → chỉ áp `is_external=True` và loại phòng `space:<loại>` có `cho_phep=false`.
+- **Hệ số loại phòng** không có dòng `space:<loại>` → 1 (không đổi trọng số); cạnh xuyên tường lấy hệ số lớn hơn của hai phòng.
+- **`routing_graph_revision`** gồm thêm danh sách `RiserCandidate` (ngoài model_revision, layer hashes, tham số, quy tắc vùng) để cache không trả nhầm đồ thị khi đổi trục.
+- Cửa/cửa sổ (bbox) cũng là vật cản (§12.3 mục 4 "lỗ mở"); thiết bị/tủ mất mọi cạnh nối → issue `NO_ROUTE` warning.
+
+### Việc còn lại / rủi ro
+- Playbook (project test, có lẽ cả project chính) **chưa seed `quy_tac_tuyen_day`** → dựng đồ thị với playbook thật bị chặn `PLAYBOOK_MISSING_DATA` (routing_rule/he_so_chi_phi). Cần seed hệ số vùng trước F021+.
+- `ctr.ifc`: `BuildingReader.space_geometry` không tìm thấy tường của phòng → không có cạnh xuyên tường; các phòng mỗi tầng rời nhau. Cần xem lại `wall_contacts` với mô hình này.
+- Chưa chạy lại toàn bộ `tests/integration --run-cloud` (thay đổi chỉ thêm file mới + dependency); không có e2e cho F020.
+
+### File đã sửa
+- Mới: `contracts/routing.py`, `engines/routing/__init__.py`, `engines/routing/graph.py`, `tools/phase3/__init__.py`, `tools/phase3/routing_graph.py`, `tests/unit/engines/test_routing_graph.py`, `tests/integration/phase3/__init__.py`, `tests/integration/phase3/test_graph_on_fixture.py`.
+- Sửa: `pyproject.toml`, `uv.lock`, `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- Dựng đồ thị (sau khi đọc IFC): Ifc4_SampleHouse ~0,03 s (1 090 nút, 2 068 cạnh); ctr.ifc ~0,07 s (1 747 nút, 3 158 cạnh). Đọc IFC chiếm phần lớn (2,3 s / 5,1 s).
+
 ## Sprint 3 — Integration cloud: F016, F017, F018 → `pass` — 2026-12-01
 
 ### Đã hoàn thành
