@@ -1686,9 +1686,10 @@ class LoadDevice(Contract):
     space_type: str | None
     storey_id: GlobalId
     position_m: Point3
-    load_class_id: str
+    requires_supply: bool = True  # F012: False với công tắc (context chứa cả công tắc)
+    load_class_id: str | None  # None với công tắc
     terminal_class_id: str | None
-    circuit_group: str  # từ lop_dau_cuoi.nhom_mach
+    circuit_group: str | None  # từ lop_dau_cuoi.nhom_mach; None với công tắc
     p_w: float | None
     power_factor: float | None
     phases_required: Literal[1, 3]
@@ -1877,6 +1878,15 @@ class SuggestTopologyOutput(Contract):
 ```
 
 Quy tắc: `centralized` = 1 tủ tổng; `per_storey` = tủ tổng + tủ tầng cho mỗi tầng có tải (tầng đặt tủ tổng có thể dùng chung tủ tổng theo tham số `TU_TONG_KIEM_TU_TANG`); `service_groups` = như `per_storey` + tủ riêng cho nhóm dịch vụ. Agent **gọi nhiều mode, so sánh `metrics`, chọn một**, ghi lý do vào `design_reasons`.
+
+Hiện thực F012 (`contracts/panels.py`, `engines/load/summary.py`, `engines/topology/suggest.py`, tool bind context `PanelTopologyTools` trong `tools/phase2/load_summary.py`):
+
+- `demand_factor` lấy từ `CircuitRule` theo `circuit_group`; `power_factor` của thiết bị, thiếu thì `CircuitRule.default_power_factor`. `total_ib_a` = S/U0 (1 pha) hoặc S/(√3·Un) (3 pha) theo `supply`.
+- Tủ tổng đặt ở tầng có cao độ gần ±0,00 nhất (hòa → tầng thấp hơn). Mọi tủ theo số pha của nguồn. `envelope_m` khớp `(panel_role, phases)` của `panel_envelopes`; nhiều kiểu lắp thì lấy kích thước lớn nhất.
+- `TU_TONG_KIEM_TU_TANG` chỉ đọc khi mode khác `centralized` và tầng tủ tổng có tải; thiếu tham số / thiếu envelope / không có tầng → `status="blocked"` + `PLAYBOOK_MISSING_DATA` (nguồn playbook). Thiếu `p_w`/`demand_factor` → `partial`.
+- `panel_id`/`feeder_id` = UUID5 tất định từ `(project_id, khóa tủ)`; khóa `main`, `storey:<GlobalId>`, `sub:<tên nhóm>` → tủ tổng cùng id ở mọi mode. Feeder `simultaneity_factor=None` (để bước tính dòng F013); `p_installed_w` là tổng các `p_w` đã biết.
+- `metrics`: `panel_count`, `feeder_count`, `feeder_length_est_m`, `final_circuit_length_est_m`, `total_length_est_m` (đường thẳng tới tâm tải của tủ), `max_sub_feeder_p_demand_w`.
+- Hạn chế: `storey_to_panel` không biểu diễn thiết bị thuộc tủ dịch vụ (`service_groups`); F013 cần thêm cách gán theo `circuit_group` cho tủ `sub`.
 
 #### `panel_propose_circuits` — agent · Rule · `engines/circuits/proposer.py`
 

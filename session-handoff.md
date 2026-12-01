@@ -1,5 +1,42 @@
 # Session handoff
 
+## Sprint 3 — F012 Tổng hợp tải và cây cấp điện — 2026-12-01
+
+### Đã hoàn thành
+- **F012 `pass`**: contract `contracts/panels.py` (LoadDevice, PanelDesignContext, PanelLocation, Panel, Feeder, LoadSummary*, ServiceGroupSpec,
+  SuggestTopology*, TopologyOption); engine `engines/load/summary.py` (`summarize_loads`, `device_loads`, `design_current_a`, `load_center`) và
+  `engines/topology/suggest.py` (`suggest_topology`, `TopologyBlocked`); tool `PanelTopologyTools.panel_get_load_summary` /
+  `panel_suggest_topology` (`tools/phase2/load_summary.py`) bind `PanelDesignContext`.
+- `pyproject.toml`: `filterwarnings` bỏ DeprecationWarning `The '(timeout|verify|proxy)' parameter is deprecated` của postgrest/storage3/
+  supabase_functions (theo yêu cầu người dùng; lọc theo thông điệp vì thư viện dùng `stacklevel=2`).
+
+### Kiểm chứng
+- `uv run pytest tests/unit/engines/test_load_summary.py tests/unit/engines/test_topology.py`: **21 passed**.
+- `check.sh`: đạt (**229 unit passed**) — chỉ khi có `tests/fixtures/Ifc4_SampleHouse.ifc` (đã tạm khôi phục từ HEAD rồi xóa lại, xem rủi ro).
+  `check-architecture.sh` đạt (baseline 1 dòng). `validate_feature_list.py` đạt.
+- **Không chạy** integration/e2e theo chỉ dẫn người dùng phiên này (F012 không khai báo test integration/e2e).
+
+### Quyết định (kèm lý do)
+- `LoadDevice` thêm `requires_supply`; `load_class_id`/`circuit_group` cho phép `None` (context chứa công tắc). Ghi tại §11.2.
+- `demand_factor` lấy từ `CircuitRule` theo `circuit_group` (đúng §11.4 "quy_tac_phan_mach"), không từ `LoadClass`.
+- Tủ tổng đặt ở tầng có cao độ gần ±0,00 nhất; mọi tủ theo số pha nguồn; envelope lớn nhất khi nhiều kiểu lắp; feeder `simultaneity_factor=None`
+  (để F013). Thiếu `TU_TONG_KIEM_TU_TANG`/envelope/tầng → `blocked` + `PLAYBOOK_MISSING_DATA`. Ghi ở §11.4 (đoạn "Hiện thực F012").
+
+### Việc còn lại / rủi ro
+- **Working tree có thay đổi không phải của phiên này**: `tests/fixtures/Ifc4_SampleHouse.ifc` bị xóa (24 unit test phụ thuộc → lỗi khi thiếu),
+  `tests/fixtures/ctr.ifc` mới chưa track, `AGENTS.md` bị sửa. Không commit các file này; người dùng cần quyết định.
+- Chưa nối `panel_*` vào `TOOLSETS[panels]` và chưa có orchestrator dựng/ghim `PanelDesignContext` (bảng `design_contexts`).
+- `storey_to_panel` không biểu diễn được thiết bị thuộc tủ dịch vụ (mode `service_groups`) → F013 cần cơ chế gán theo `circuit_group`.
+- Code cũ `tools/panel_get_load_summary.py`, `tools/panel_suggest_topology.py` vẫn còn (thay thế bởi `tools/phase2/`), xóa khi nối toolset.
+
+### File đã sửa
+- Mới: `contracts/panels.py`, `engines/load/summary.py`, `engines/topology/{__init__,suggest}.py`, `tools/phase2/{__init__,load_summary}.py`,
+  `tests/unit/engines/{panel_context,test_load_summary,test_topology}.py`.
+- Sửa: `docs/architecture.md` (§11.2, §11.4), `pyproject.toml`, `feature_list.json`, `session-handoff.md`.
+
+### Benchmark
+- 21 test engine F012 ~0,7 s.
+
 ## Sprint 2 — F010 + F011, kết thúc sprint — 2026-12-01
 
 ### Đã hoàn thành

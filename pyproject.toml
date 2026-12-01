@@ -61,6 +61,11 @@ markers = [
     "ifc: real ctr.ifc integration",
     "cloud: chạm Supabase project test riêng; chạy với --run-cloud (AGENTS.md §4.1)",
 ]
+# supabase-py truyền timeout/verify/proxy cho postgrest, storage3, functions → DeprecationWarning lặp
+# ở mọi lần tạo client (cảnh báo của thư viện, không phải code dự án).
+filterwarnings = [
+    "ignore:The '(timeout|verify|proxy)' parameter is deprecated:DeprecationWarning",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["E402"]

@@ -1,0 +1,170 @@
+"""Contract Phase 2 — tủ điện, cây cấp điện, tổng hợp tải (docs/architecture.md §11.2–§11.4).
+
+``SupplyProfile`` và các quy tắc playbook (``CircuitRule``, ``RcdRule``…) nằm ở
+``contracts/playbook.py`` (§14.7); module này chỉ dùng lại.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field
+
+from contracts.common import (
+    Contract,
+    Dimensions,
+    EntityMeta,
+    GlobalId,
+    MissingData,
+    PhaseName,
+    Point3,
+    SourceRefs,
+)
+from contracts.placement import Orientation
+from contracts.playbook import (
+    CircuitRule,
+    DesignParameter,
+    PanelEnvelope,
+    PanelLocationRule,
+    RcdRule,
+    SupplyProfile,
+)
+from contracts.project import Storey
+
+# --- §11.2 Ngữ cảnh thiết kế ---------------------------------------------------------------
+
+
+class LoadDevice(Contract):
+    device_id: str
+    ifc_global_id: GlobalId
+    space_id: GlobalId
+    space_type: str | None
+    storey_id: GlobalId
+    position_m: Point3
+    # Bổ sung so với §11.2 (ghi tại đó): context chứa cả công tắc "để biết điều khiển",
+    # nên cần cờ phân biệt; công tắc không có lớp phụ tải/nhóm mạch.
+    requires_supply: bool = True
+    load_class_id: str | None
+    terminal_class_id: str | None
+    circuit_group: str | None  # từ lop_dau_cuoi.nhom_mach; None với công tắc
+    p_w: float | None
+    power_factor: float | None
+    phases_required: Literal[1, 3] = 1
+    dedicated_circuit: bool | None = None
+    controls_device_ids: list[str] = Field(default_factory=list)
+
+
+class PanelDesignContext(Contract):
+    schema_version: Literal[3] = 3
+    context_id: str
+    source_refs: SourceRefs
+    supply: SupplyProfile
+    devices: list[LoadDevice]
+    storeys: list[Storey]
+    circuit_rules: list[CircuitRule]
+    rcd_rules: list[RcdRule] = Field(default_factory=list)
+    panel_location_rules: list[PanelLocationRule] = Field(default_factory=list)
+    panel_envelopes: list[PanelEnvelope] = Field(default_factory=list)
+    parameters: list[DesignParameter] = Field(default_factory=list)
+    missing_data: list[MissingData] = Field(default_factory=list)
+
+
+# --- §11.3 Payload ---------------------------------------------------------------------------
+
+
+class PanelLocation(Contract):
+    space_id: GlobalId
+    host_id: GlobalId  # tường gắn tủ
+    position_m: Point3  # tâm mặt sau tủ
+    orientation: Orientation
+    mounting: Literal["recessed", "surface"]
+    candidate_id: str | None = None
+    score: float | None = None
+
+
+class Panel(Contract):
+    panel_id: str
+    name: str  # ví dụ "TĐ-T1"
+    role: Literal["main", "storey", "sub"]
+    storey_id: GlobalId
+    served_storey_ids: list[GlobalId]
+    phases: list[PhaseName]
+    envelope_m: Dimensions  # kích thước DỰ KIẾN (Phase 3 thay bằng tủ thật)
+    location: PanelLocation | None
+    meta: EntityMeta
+
+
+class Feeder(Contract):
+    feeder_id: str
+    name: str
+    upstream_panel_id: str | None  # None = từ điểm đấu nối nguồn tới tủ tổng
+    downstream_panel_id: str
+    phases: list[PhaseName]
+    p_installed_w: float
+    simultaneity_factor: float | None
+    p_demand_w: float | None
+    power_factor: float | None
+    ib_a: float | None
+    meta: EntityMeta
+
+
+# --- §11.4 Tool ------------------------------------------------------------------------------
+
+GroupBy = Literal["storey", "space", "circuit_group", "load_class"]
+
+
+def _default_group_by() -> list[GroupBy]:
+    return ["storey", "circuit_group"]
+
+
+class LoadSummaryInput(Contract):
+    group_by: list[GroupBy] = Field(default_factory=_default_group_by)
+
+
+class LoadBucket(Contract):
+    key: dict[str, str]  # ví dụ {"storey_id": "...", "circuit_group": "Chiếu sáng"}
+    device_count: int
+    p_installed_w: float | None
+    p_demand_w: float | None  # dùng demand_factor của quy_tac_phan_mach
+    s_demand_va: float | None
+    unknown_device_ids: list[str]
+
+
+class LoadCenter(Contract):
+    scope: Literal["building", "storey"]
+    scope_id: str | None
+    point_m: Point3  # trọng tâm có trọng số Ptt (Pb nếu thiếu Ptt)
+    weight_w: float
+
+
+class LoadSummaryOutput(Contract):
+    total_p_installed_w: float | None
+    total_p_demand_w: float | None
+    total_ib_a: float | None
+    buckets: list[LoadBucket]
+    load_centers: list[LoadCenter]
+    exceeds_supply_max_demand: bool | None
+
+
+class ServiceGroupSpec(Contract):
+    name: str = Field(min_length=1, max_length=60)
+    circuit_groups: list[str] = Field(min_length=1)  # ví dụ ["Bơm nước", "Thang máy"]
+
+
+class SuggestTopologyInput(Contract):
+    mode: Literal["centralized", "per_storey", "service_groups"]
+    service_groups: list[ServiceGroupSpec] = Field(default_factory=list)  # chỉ mode service_groups
+
+
+class TopologyOption(Contract):
+    mode: str
+    panels: list[Panel]  # location=None ở bước này
+    feeders: list[Feeder]
+    storey_to_panel: dict[str, str]
+    rationale: list[str]
+    metrics: dict[str, float]
+
+
+class SuggestTopologyOutput(Contract):
+    option: TopologyOption
+    alternatives_hint: list[str]

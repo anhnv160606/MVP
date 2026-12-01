@@ -376,8 +376,8 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
+      "status": "pass",
+      "evidence": "summarize_loads()/device_loads() trong engines/load/summary.py: Ptt = p_w × CircuitRule.demand_factor (quy_tac_phan_mach theo circuit_group), S = Ptt/cosφ, total_ib_a = S/U0 (1 pha) hoặc S/(√3·Un) (3 pha), bucket theo storey/space/circuit_group/load_class, LoadCenter trọng số Ptt (thiếu thì Pb), exceeds_supply_max_demand. suggest_topology() trong engines/topology/suggest.py dựng TopologyOption 3 mode (centralized/per_storey/service_groups): Panel location=None, envelope_m từ panel_envelopes, Feeder (upstream None = nguồn), storey_to_panel, metrics chiều dài ước lượng, panel_id UUID5 tất định. Contract contracts/panels.py (LoadDevice, PanelDesignContext, Panel, Feeder, LoadSummary*, SuggestTopology*). Tool agent panel_get_load_summary và panel_suggest_topology trong PanelTopologyTools (tools/phase2/load_summary.py) bind PanelDesignContext, trả ToolResult. Kiểm chứng: uv run pytest tests/unit/engines/test_load_summary.py tests/unit/engines/test_topology.py → 21 passed. AC1: test_missing_demand_factor_is_partial_not_one (thiếu demand_factor → p_demand_w=None, missing_data demand_factor nguồn playbook, tool status=partial, không gán 1,0), test_missing_demand_factor_partial_in_feeders. AC2: test_per_storey_exactly_one_main_combined (TU_TONG_KIEM_TU_TANG=true → 1 main + tủ tầng T2, T1 dùng tủ tổng), test_per_storey_exactly_one_main_not_combined. Edge: thiếu tham số TU_TONG_KIEM_TU_TANG → status=blocked + PLAYBOOK_MISSING_DATA (test_per_storey_missing_parameter_blocks); thiếu envelope → TopologyBlocked (test_missing_envelope_blocks); id tất định và tủ tổng cùng id giữa các mode (test_deterministic_ids_stable_across_modes). verification.integration/e2e của F012 rỗng; chưa nối vào toolset stage panels (PanelDesignContext do orchestrator dựng ở feature sau).",
       "notes": ""
     },
     {
