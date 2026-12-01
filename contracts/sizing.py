@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, JsonValue
 
 from contracts.common import Contract, Dimensions, EntityMeta, Issue, PhaseName, RevisionRef
 from contracts.panels import PanelPlanPayload
-from contracts.playbook import PlaybookSnapshot
+from contracts.playbook import DesignParameter, PlaybookSnapshot
 from contracts.routing import RoutingPayload
 
 InstallMethod = Literal["A1", "A2", "B1", "B2", "C", "D1", "D2", "E", "F"]  # TCVN 7447-5-52
@@ -239,3 +239,38 @@ class SizeContainmentInput(Contract):
 
 class SizeContainmentOutput(Contract):
     sizings: list[ContainmentSizing]
+
+
+# --- §12.6 sizing_run, sizing_explain_entity, draft ---------------------------------------------
+
+# Mục đọc được qua sizing_get_draft (§12.6).
+SIZING_DRAFT_SECTIONS: tuple[str, ...] = (
+    "lines",
+    "rcd_selections",
+    "panel_selections",
+    "containment_sizings",
+    "unresolved",
+)
+
+
+class SizingRunInput(Contract):
+    mode: Literal["full", "affected_only"] = "full"
+    affected_owner_ids: list[str] = Field(default_factory=list)
+
+
+class SizingRunOutput(Contract):
+    payload: SizingPayload
+    iterations_total: int
+    unresolved: list[Issue]
+
+
+class ExplainEntityInput(Contract):
+    entity_type: Literal["line", "rcd_group", "panel", "containment"]
+    entity_id: str
+
+
+class ExplainEntityOutput(Contract):
+    entity: dict[str, JsonValue]
+    calculation_steps: list[str]  # các bước, công thức đã thế số
+    parameters_used: list[DesignParameter]
+    catalog_items_used: list[str]

@@ -18,7 +18,7 @@ Hàm thuần.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contracts.common import ErrorCode, Issue, Point3, Severity
@@ -112,6 +112,7 @@ def _size_run(
     run: ContainmentRun,
     lines: dict[str, LineSizing],
     params: dict[str, float],
+    locked_catalog_id: str | None = None,
 ) -> tuple[ContainmentSizing | None, list[Issue]]:
     run_lines = [lines[rid] for rid in run.route_ids if rid in lines]
     if not run_lines:
@@ -121,6 +122,14 @@ def _size_run(
     total = sum(area[rid] for rid in governing)
     d_max = max(lines[rid].cable.outer_diameter_mm for rid in governing)
     items, table = _candidates(ws, run)
+    if locked_catalog_id is not None:
+        # Kỹ sư đã khóa cỡ ống/máng (F027): chỉ xét đúng mục đó (cùng nhóm catalog).
+        category = "conduit" if run.kind == "conduit" else "tray"
+        items = [
+            i
+            for i in ws.playbook.catalog
+            if i.category == category and i.catalog_id == locked_catalog_id
+        ]
     fill_limit = params[FILL_CONDUIT if run.kind == "conduit" else FILL_TRAY]
     data: dict[str, Any] = {
         "kind": run.kind,
@@ -131,10 +140,14 @@ def _size_run(
         "fill_limit_pct": fill_limit,
         "table": table,
     }
+    if locked_catalog_id is not None:
+        data = {**data, "catalog_id": locked_catalog_id, "locked": True}
     if not items:
         return None, [
             missing(
-                f"Catalog {table} không có mục loại {run.kind} cho kiểu lắp {run.install}",
+                f"Catalog {table} không có mục {locked_catalog_id} (đã khóa)"
+                if locked_catalog_id is not None
+                else f"Catalog {table} không có mục loại {run.kind} cho kiểu lắp {run.install}",
                 entity_type="containment",
                 entity_id=run.containment_id,
                 data=data,
@@ -153,7 +166,7 @@ def _size_run(
                 incomplete += 1
                 continue
             base = math.pi * inner**2 / 4
-            if inner + TOL < params[DIAMETER_RATIO] * d_max:
+            if inner + TOL < params[DIAMETER_RATIO] * d_max and locked_catalog_id is None:
                 continue
             label = f"D{outer:g}" if outer is not None else item.catalog_id
             key: tuple[float, ...] = (inner, outer or 0.0)
@@ -166,8 +179,31 @@ def _size_run(
             base = usable
             label = f"{width:g}×{height:g}" if width and height else item.catalog_id
             key = (usable, width or 0.0, height or 0.0)
-        if total <= fill_limit / 100 * base + TOL:
+        if total <= fill_limit / 100 * base + TOL or locked_catalog_id is not None:
             fit.append((key, item, total / base * 100, label))
+    locked_issues: list[Issue] = []
+    if locked_catalog_id is not None and fit:
+        _key, item, fill, _label = fit[0]
+        inner = as_float(item.specs.get("inner_diameter_mm"))
+        too_thin = (
+            run.kind == "conduit"
+            and inner is not None
+            and inner + TOL < params[DIAMETER_RATIO] * d_max
+        )
+        if fill > fill_limit + TOL or too_thin:
+            locked_issues.append(
+                Issue(
+                    code=ErrorCode.CONTAINMENT_OVERFILL,
+                    severity=Severity.ERROR,
+                    message=f"Cỡ {run.kind} đã khóa {locked_catalog_id} không chứa đủ cáp (lấp đầy "
+                    f"{fill:.1f} % / giới hạn {fill_limit:g} %"
+                    + (", đường kính trong nhỏ hơn yêu cầu" if too_thin else "")
+                    + ")",
+                    entity_type="containment",
+                    entity_id=run.containment_id,
+                    data={**data, "fill_pct": round(fill, 2), "diameter_too_small": too_thin},
+                )
+            )
     if not fit:
         return None, [
             Issue(
@@ -199,7 +235,7 @@ def _size_run(
             cable_sizing_ids=sizing_ids,
             meta=sizing_meta(ws, "containment", run.containment_id, inputs),
         ),
-        [],
+        locked_issues,
     )
 
 
@@ -207,8 +243,12 @@ def size_containment(
     ws: SizingWorkspace,
     lines: Sequence[LineSizing],
     containment_ids: Sequence[str] | None = None,
+    locked: Mapping[str, str] | None = None,
 ) -> tuple[list[ContainmentSizing], list[Issue]]:
-    """3.8 cho các ống/máng (``None`` = tất cả) trên cáp đã chọn (``lines``)."""
+    """3.8 cho các ống/máng (``None`` = tất cả) trên cáp đã chọn (``lines``).
+
+    ``locked``: ``containment_id → catalog_id`` kỹ sư đã khóa (F027): giữ cỡ, kiểm tra lại lấp đầy."""
+    locked = locked or {}
     params = require_params(ws, [FILL_CONDUIT, FILL_TRAY, DIAMETER_RATIO])
     runs = sorted(ws.routing.containments, key=lambda c: c.containment_id)
     if containment_ids is not None:
@@ -221,7 +261,7 @@ def size_containment(
     sizings: list[ContainmentSizing] = []
     issues: list[Issue] = []
     for run in runs:
-        sizing, run_issues = _size_run(ws, run, by_route, params)
+        sizing, run_issues = _size_run(ws, run, by_route, params, locked.get(run.containment_id))
         issues += run_issues
         if sizing is not None:
             sizings.append(sizing)

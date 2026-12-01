@@ -2631,6 +2631,16 @@ class ExplainEntityOutput(Contract):
 - `sizing_rerun(mode="affected_only", owner_ids=[...])`: chạy lại runner cho các tuyến chỉ định.
 - Lưu draft sizing tự render **SLD hoàn chỉnh** (`panel_render_sld(stage="sizing")`).
 
+Chi tiết F027 (`engines/validation/sizing.py`, `engines/sizing/explain.py`, `tools/phase3/sizing_drafts.py::SizingDraftService`, `agent/runtime_sizing.py`):
+
+- Vào stage (`SizingRunner`, kể cả tự chạy sau khi duyệt routing): `sizing_run` (system, không có trong toolset Agent) chạy `run_sizing` trên draft mới nhất (giữ trường khóa) và lưu revision `created_by="system"`; kết quả trùng draft mới nhất → không tạo version mới. Playbook thiếu dữ liệu → `SizingBlocked` (`code=PLAYBOOK_MISSING_DATA`), không lưu draft; Orchestrator không hủy việc duyệt routing, `last_error` ghi mã lỗi. Sau đó Agent làm 3.9 với `TOOLSETS[sizing]`.
+- `source_refs.upstream` = revision `panels` + `routing` đã duyệt; `routing_graph_revision` lấy từ payload routing.
+- `sizing_validate`: nhóm `sizing.coverage` (tuyến có route mà thiếu `LineSizing` → `OVERLOAD_COORDINATION_FAILED`, không có route → `NO_ROUTE` warning), `overload`, `voltage_drop`, `short_circuit` (`BREAKING_CAPACITY_INSUFFICIENT`, `DISCONNECTION_NOT_ASSURED`, `THERMAL_WITHSTAND_FAILED`; `thermal_ok=None` không thành issue), `rcd_groups`, `cabinets` (`CABINET_NOT_FOUND`, kể cả thiếu mô đun dự phòng), `containments` (`CONTAINMENT_OVERFILL`), `selectivity` (warning; CB tổng tủ và CB đầu feeder vào tủ), `playbook_verification` (một `PLAYBOOK_UNVERIFIED` cho mỗi mục catalog chưa "Đã phê duyệt"), `locks`.
+- Sửa tay: `set` line `cable.catalog_id` (cáp cùng cách điện với điều kiện lắp đặt) / `protection.catalog_id` (thiết bị thuộc `protection_candidates` của tuyến), panel `cabinet_catalog_id`, containment `catalog_id` (bí danh `containment.catalog_id`). Trường sửa **luôn tự khóa** (cả Agent, để engine giữ khi kiểm tra lại); Agent chỉ bị chặn (`LOCK_CONFLICT`) với trường khóa của thực thể `origin="engineer"`; lock/unlock chỉ kỹ sư. Sau sửa chạy `run_sizing(mode="affected_only")` cho tuyến bị sửa với `locked_cabinets`/`locked_containments`: vỏ tủ/ống đã khóa được giữ và kiểm tra lại; không đạt → `CABINET_NOT_FOUND`/`CONTAINMENT_OVERFILL` (error) nhưng vẫn giữ lựa chọn đã khóa; mục khóa không có trong catalog → `PLAYBOOK_MISSING_DATA`.
+- `sizing_rerun(owner_ids, mode)` luôn lưu revision mới (`created_by="agent"`). `sizing_explain_entity` chỉ đọc draft mới nhất.
+- SLD hoàn chỉnh: `render_final_sld` (`sld/renderer.py`), artifact `sld_final`, đường dẫn `{project}/sizing/{plan_id}-v{version}/sld/{page}.svg` (`PanelSldRenderer(stage="sizing")`).
+- API: `/projects/{id}/review?stage=sizing` (đọc, `/operations`, `/approve`); duyệt sizing chưa có applier (F028).
+
 #### `design_apply` (3.10) — system
 
 Khi duyệt `sizing`:
@@ -3215,6 +3225,8 @@ class PanelEnvelope(Contract):
 | Chú thích "giá trị chưa kiểm chứng" khi có `PLAYBOOK_UNVERIFIED` | ✓ | ✓ |
 
 Bố cục: thanh cái ngang ở trên, mạch ra dọc xuống, nhóm RCD là thanh cái phụ; khổ A3 ngang (420 × 297 mm, `viewBox` theo mm); nhiều mạch hơn một trang thì chia trang. Frontend hiển thị bằng `sld_viewer.js` (zoom/pan).
+
+SLD hoàn chỉnh (F027, `render_final_sld`): cùng bố cục và chia trang; bảng dưới mỗi mạch thêm hàng CB (loại, đường cong, In, số cực), Icn (kA), cáp (vật liệu/cách điện, tiết diện), L (m), phương pháp lắp, ΔU cộng dồn (%), Ik max (tại thanh cái) và Ik min (cuối tuyến); tuyến chưa có `LineSizing` ghi "—". Tiêu đề tủ ghi mã vỏ tủ, mô đun dùng/tổng và dự phòng; nhãn thanh cái ghi CB tổng và Ik max; feeder vào (và cạnh cây tủ) ghi thiết bị, cáp, ΔU%; nhóm RCCB ghi thiết bị thật (In, IΔn, loại).
 
 ### 15.3 `cable_schedule.csv`
 

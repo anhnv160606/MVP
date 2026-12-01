@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -351,11 +351,16 @@ def _select_cabinet(
     modules_used: float,
     spare_pct: float,
     busbar_ka: float,
+    locked_catalog_id: str | None = None,
 ) -> tuple[PanelSelection | None, list[Issue]]:
     required = math.ceil(modules_used * (1 + spare_pct / 100) - TOL)
     phase_count = 1 if len(panel.phases) <= 1 else 3
     mounting = panel.location.mounting if panel.location else None
     cabinets = [i for i in ws.playbook.catalog if i.category == "cabinet"]
+    if locked_catalog_id is not None:
+        return _locked_cabinet(
+            ws, panel, main, modules_used, required, phase_count, busbar_ka, locked_catalog_id
+        )
     fit: list[tuple[float, float, str, CatalogItem, Dimensions]] = []
     incomplete = 0
     for item in cabinets:
@@ -410,6 +415,96 @@ def _select_cabinet(
         ]
     fit.sort(key=lambda c: (c[0], c[1], c[2]))
     modules, _volume, catalog_id, _item, dims_m = fit[0]
+    meta_inputs = {**data, "main": main.catalog_id, "spare_pct": spare_pct}
+    return _panel_selection(
+        ws, panel, main, catalog_id, dims_m, modules, modules_used, busbar_ka, meta_inputs
+    )
+
+
+def _locked_cabinet(
+    ws: SizingWorkspace,
+    panel: Panel,
+    main: ProtectionSpec,
+    modules_used: float,
+    required: int,
+    phase_count: int,
+    busbar_ka: float,
+    catalog_id: str,
+) -> tuple[PanelSelection | None, list[Issue]]:
+    """Vỏ tủ kỹ sư đã khóa (``cabinet_catalog_id``): giữ nguyên, chỉ kiểm tra lại số mô đun (kể
+    cả dự phòng), số pha và thanh cái; không đạt → ``CABINET_NOT_FOUND`` (vẫn trả lựa chọn đã khóa)."""
+    item = next(
+        (i for i in ws.playbook.catalog if i.category == "cabinet" and i.catalog_id == catalog_id),
+        None,
+    )
+    s = item.specs if item is not None else {}
+    modules, busbar = as_float(s.get("modules")), as_float(s.get("busbar_a"))
+    phases = as_float(s.get("phases"))
+    dims = [as_float(s.get(k)) for k in ("width_mm", "height_mm", "depth_mm")]
+    data: dict[str, Any] = {
+        "cabinet_catalog_id": catalog_id,
+        "locked": True,
+        "modules_used": modules_used,
+        "modules_required": required,
+        "phases": phase_count,
+        "main_in_a": main.in_a,
+    }
+    if item is None or modules is None or busbar is None or phases is None or None in dims:
+        return None, [
+            _issue(
+                ErrorCode.PLAYBOOK_MISSING_DATA,
+                Severity.ERROR,
+                "panel",
+                panel.panel_id,
+                f"Tủ đã khóa {catalog_id} không có hoặc thiếu số liệu trong tu_phan_phoi",
+                {**data, "table": "tu_phan_phoi"},
+            )
+        ]
+    reasons = []
+    if modules + TOL < required:
+        reasons.append(f"{modules:g} mô đun < {required} cần (kể cả dự phòng)")
+    if int(phases) != phase_count:
+        reasons.append(f"tủ {int(phases)} pha, tủ điện cần {phase_count} pha")
+    if busbar + TOL < main.in_a:
+        reasons.append(f"thanh cái {busbar:g} A < In CB tổng {main.in_a:g} A")
+    w, h, d = (float(v or 0.0) / 1000 for v in dims)
+    selection, issues = _panel_selection(
+        ws,
+        panel,
+        main,
+        catalog_id,
+        Dimensions(width_m=w, height_m=h, depth_m=d),
+        modules,
+        modules_used,
+        busbar_ka,
+        data,
+    )
+    if reasons:
+        issues.insert(
+            0,
+            _issue(
+                ErrorCode.CABINET_NOT_FOUND,
+                Severity.ERROR,
+                "panel",
+                panel.panel_id,
+                f"Tủ đã khóa {catalog_id} không đạt: " + "; ".join(reasons),
+                {**data, "reasons": reasons},
+            ),
+        )
+    return selection, issues
+
+
+def _panel_selection(
+    ws: SizingWorkspace,
+    panel: Panel,
+    main: ProtectionSpec,
+    catalog_id: str,
+    dims_m: Dimensions,
+    modules: float,
+    modules_used: float,
+    busbar_ka: float,
+    meta_inputs: dict[str, Any],
+) -> tuple[PanelSelection, list[Issue]]:
     issues: list[Issue] = []
     env = panel.envelope_m
     if (
@@ -441,9 +536,7 @@ def _select_cabinet(
         modules_available=int(modules),
         spare_pct=round((modules / modules_used - 1) * 100, 2) if modules_used > 0 else 0.0,
         busbar_ik_max_ka=busbar_ka,
-        meta=sizing_meta(
-            ws, "panel", panel.panel_id, {**data, "main": main.catalog_id, "spare_pct": spare_pct}
-        ),
+        meta=sizing_meta(ws, "panel", panel.panel_id, meta_inputs),
     )
     return selection, issues
 
@@ -456,9 +549,13 @@ def select_rcd_and_cabinets(
     lines: Sequence[LineSizing],
     panel_ids: Sequence[str] | None = None,
     busbars: Sequence[BusbarFault] | None = None,
+    locked_cabinets: Mapping[str, str] | None = None,
 ) -> RcdCabinetResult:
     """3.7 trên kết quả 3.4–3.6 (``lines``). ``panel_ids=None`` = mọi tủ; luôn tính cả cây để
-    chọn lọc đúng nhưng chỉ trả về phần của tủ chỉ định (feeder theo tủ phía dưới)."""
+    chọn lọc đúng nhưng chỉ trả về phần của tủ chỉ định (feeder theo tủ phía dưới).
+
+    ``locked_cabinets``: ``panel_id → cabinet_catalog_id`` kỹ sư đã khóa (F027), giữ nguyên vỏ tủ."""
+    locked_cabinets = locked_cabinets or {}
     params = require_params(ws, [SELECTIVITY_RATIO, MODULE_SPARE])
     panels = {p.panel_id: p for p in ws.panels.panels}
     if panel_ids is not None:
@@ -532,6 +629,7 @@ def select_rcd_and_cabinets(
                 modules + main.modules,
                 params[MODULE_SPARE],
                 ik.get(pid, 0.0),
+                locked_cabinets.get(pid),
             )
             local += cab_issues
             if selection_p is not None and in_scope:

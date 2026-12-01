@@ -164,6 +164,17 @@ def _cable_spec(
     )
 
 
+def cable_spec_for(
+    ws: SizingWorkspace, item: CatalogItem, phases: Sequence[str]
+) -> CableSpec | None:
+    """``CableSpec`` của một mục catalog ``cable`` (tiết diện pha theo catalog) — dùng khi kỹ sư
+    chọn tay ``cable.catalog_id`` (F027). Thiếu số liệu → ``None``."""
+    section = as_float(item.specs.get("phase_mm2"))
+    if item.category != "cable" or section is None:
+        return None
+    return _cable_spec(item, section, len(phases), _default_x_ohm_km(ws))
+
+
 def loaded_cores_for(phases: Sequence[str]) -> int:
     return 2 if len(phases) <= 1 else 3
 

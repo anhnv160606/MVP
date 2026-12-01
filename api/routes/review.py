@@ -1,4 +1,5 @@
-"""Cổng duyệt và sửa draft ``devices``/``panels``/``routing`` của kỹ sư. Không bao giờ là tool của Agent.
+"""Cổng duyệt và sửa draft ``devices``/``panels``/``routing``/``sizing`` của kỹ sư. Không bao giờ là
+tool của Agent.
 
 API stage đầy đủ (mọi stage) thuộc F030; route này giữ đường dẫn cũ cho Phase 1, thêm tham số
 ``?stage=panels`` cho Phase 2 (F017).
@@ -37,7 +38,7 @@ class ReopenRequest(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
-ReviewStage = Literal["devices", "panels", "routing"]
+ReviewStage = Literal["devices", "panels", "routing", "sizing"]
 
 
 def create_review_router():

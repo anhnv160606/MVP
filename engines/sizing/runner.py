@@ -20,7 +20,7 @@ cuối cùng. ``run_sizing_loop`` chỉ chạy 3.3 → 3.6. Hàm thuần.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -240,17 +240,24 @@ def run_sizing(
     mode: Literal["full", "affected_only"] = "full",
     affected_owner_ids: Sequence[str] = (),
     previous: Sequence[LineSizing] = (),
+    locked_cabinets: Mapping[str, str] | None = None,
+    locked_containments: Mapping[str, str] | None = None,
 ) -> SizingLoopResult:
-    """Chạy 3.3 → 3.8: vòng lặp 3.3–3.6 (``run_sizing_loop``), rồi 3.7 và 3.8."""
+    """Chạy 3.3 → 3.8: vòng lặp 3.3–3.6 (``run_sizing_loop``), rồi 3.7 và 3.8.
+
+    ``locked_cabinets`` (``panel_id → cabinet_catalog_id``) và ``locked_containments``
+    (``containment_id → catalog_id``): lựa chọn kỹ sư đã khóa, giữ nguyên và kiểm tra lại (F027)."""
     loop = run_sizing_loop(ws, mode=mode, affected_owner_ids=affected_owner_ids, previous=previous)
-    rc = select_rcd_and_cabinets(ws, loop.lines, busbars=loop.busbars)
+    rc = select_rcd_and_cabinets(
+        ws, loop.lines, busbars=loop.busbars, locked_cabinets=locked_cabinets
+    )
     lines, vd, sc, busbars = loop.lines, loop.voltage_drop, loop.short_circuit, loop.busbars
     check_issues = loop.check_issues
     if rc.feeder_protection_updates:
         changed = {line.owner_id: line for line in rc.feeder_protection_updates}
         lines = [changed.get(line.owner_id, line) for line in lines]
         lines, vd, sc, busbars, check_issues = attach_checks(ws, lines)
-    containment, containment_issues = size_containment(ws, lines)
+    containment, containment_issues = size_containment(ws, lines, locked=locked_containments)
     unresolved = _dedupe([*loop.base_issues, *check_issues, *rc.issues, *containment_issues])
     return SizingLoopResult(
         conditions=loop.conditions,

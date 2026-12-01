@@ -1,5 +1,37 @@
 # Session handoff
 
+## F027 — Stage sizing: validate, draft, giải thích, SLD hoàn chỉnh → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `engines/validation/sizing.py` (mới): `validate_sizing()` (bước 3.9: phủ tuyến, quá tải, ΔU, ngắn mạch, RCD, tủ + mô đun dự phòng, ống/máng, chọn lọc, `PLAYBOOK_UNVERIFIED` mỗi mục catalog, `lock_conflicts()`).
+- `engines/sizing/explain.py` (mới): `explain_entity()` — các bước tính đã thế số cho line/rcd_group/panel/containment + tham số + catalog đã dùng.
+- `engines/sizing/cabinet.py`, `containment.py`, `runner.py`: `locked_cabinets` / `locked_containments` (giữ vỏ tủ/ống kỹ sư khóa, kiểm tra lại); `cable.cable_spec_for()`.
+- `sld/renderer.py`: `render_final_sld()` (SLD hoàn chỉnh: CB, Icn, cáp, L, PP lắp, ΔU cộng dồn, Ik max/min, vỏ tủ, RCCB thật); SLD sơ bộ không đổi.
+- `tools/phase2/panel_sld.py`: `PanelSldRenderer(stage="sizing")` → artifact `sld_final`, path `{project}/sizing/...`.
+- `tools/phase3/sizing_drafts.py` (mới): `SizingDraftService` (`sizing_run` system; tool Agent `sizing_validate`, `sizing_get_draft`, `sizing_explain_entity`, `sizing_modify_draft`, `sizing_rerun`; `modify()` cho kỹ sư).
+- `agent/runtime_sizing.py` (mới), `agent/prompts/phase_sizing.py`, `build_sizing_prompt`; `api/app.py` cắm runner/editor; `api/routes/review.py` thêm `stage=sizing`; `Orchestrator.approve` bắt lỗi auto sizing.
+- Contract `SizingRunInput/Output`, `ExplainEntityInput/Output`, `SIZING_DRAFT_SECTIONS` (contracts/sizing.py).
+- Test: unit `test_sizing_validation.py` 9, `test_sizing_explain.py` 3, `sld/test_final_sld.py` 3, `tools/test_sizing_drafts.py` 5 (toàn unit 449 passed); integration `tests/integration/phase3/test_sizing_stage.py` + `phase2/test_sld_artifact.py` passed (--run-cloud, project test); e2e 5 passed (mới `test_sizing_flow.py`). check.sh, check-architecture.sh đạt.
+
+### Quyết định (cần kỹ sư/tài liệu xác nhận; ghi ở §12.6 "Chi tiết F027")
+- Sửa catalog luôn tự khóa trường kể cả khi Agent sửa (engine chỉ giữ trường khóa khi kiểm tra lại); Agent chỉ bị `LOCK_CONFLICT` với khóa của thực thể `origin="engineer"`.
+- Vỏ tủ/ống đã khóa không đạt → vẫn giữ lựa chọn + error (`CABINET_NOT_FOUND`/`CONTAINMENT_OVERFILL`), không tự thay.
+- `sizing_run` không tạo version mới khi kết quả trùng draft mới nhất; playbook thiếu dữ liệu → `SizingBlocked` (PLAYBOOK_MISSING_DATA), duyệt routing vẫn thành công, `last_error` ghi mã.
+- `thermal_ok=None` (thiếu I²t) không thành issue ở validate (engine đã cảnh báo trong `unresolved`).
+- Sửa ngoài phạm vi (hẹp): `api/routes/review.py` (`ReviewStage` thêm sizing, F030 làm API đầy đủ); `tests/e2e/test_routing_flow.py` chỉ sửa chú thích + thêm assert `last_error` vì sizing nay tự chạy (trạng thái sizing vẫn `not_started` như trước).
+
+### Việc còn lại / rủi ro
+- Duyệt sizing chưa có applier (layer IFC cuối, F028). `sizing_rerun` chưa có endpoint API riêng (F030).
+- Playbook thật: `HE_SO_DONG_THOI_NHOM_RCD` chưa seed, `tu_phan_phoi.kieu_lap_dat` nhiều NULL (xem F026) → sizing trên dữ liệu thật có thể `blocked`/`CABINET_NOT_FOUND`.
+- Feeder không có đường cong trong catalog (MCB thiếu `duong_cong`) → `DISCONNECTION_NOT_ASSURED` + `PLAYBOOK_MISSING_DATA`.
+
+### File đã sửa
+- Mới: `engines/validation/sizing.py`, `engines/sizing/explain.py`, `tools/phase3/sizing_drafts.py`, `agent/runtime_sizing.py`, `agent/prompts/phase_sizing.py`, `tests/support/sizing_playbook.py`, `tests/unit/engines/{test_sizing_validation,test_sizing_explain}.py`, `tests/unit/sld/test_final_sld.py`, `tests/unit/tools/test_sizing_drafts.py`, `tests/integration/phase3/test_sizing_stage.py`, `tests/e2e/test_sizing_flow.py`.
+- Sửa: `contracts/sizing.py`, `engines/sizing/{cabinet,containment,runner,cable}.py`, `sld/renderer.py`, `tools/phase2/panel_sld.py`, `agent/context_builder.py`, `agent/orchestrator.py`, `api/app.py`, `api/routes/review.py`, `tests/e2e/test_routing_flow.py`, `docs/architecture.md` (§12.6, §15.2), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- `run_sizing` trên fixture < 0,1 s; e2e sizing ~19 s (chủ yếu Phase 0–2 trên IFC mẫu); integration sizing ~13 s.
+
 ## F026 — Sizing: RCD, tủ, ống/máng → `pass` — 2026-12-02
 
 ### Đã hoàn thành

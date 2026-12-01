@@ -419,11 +419,16 @@ class Orchestrator:
                 self._sync_phase(project_id, last_error=None)
                 view = self.state_view(project_id)
         if stage == Stage.ROUTING and Stage.SIZING in self.runners:
-            # §3.4: duyệt routing tự kích hoạt sizing (engine tự chạy).
-            result = await self.run_stage(
-                project_id, Stage.SIZING, "auto: sizing sau khi duyệt routing"
-            )
-            view = result["state"]
+            # §3.4: duyệt routing tự kích hoạt sizing (engine tự chạy). Lỗi sizing (ví dụ playbook
+            # thiếu dữ liệu) không hủy việc duyệt: sizing giữ trạng thái cũ, last_error ghi mã lỗi.
+            try:
+                result = await self.run_stage(
+                    project_id, Stage.SIZING, "auto: sizing sau khi duyệt routing"
+                )
+                view = result["state"]
+            except Exception:
+                log.warning("auto sizing failed", exc_info=True, extra={"stage": "sizing"})
+                view = self.state_view(project_id)
         elif stage == Stage.ROUTING:
             # Chưa có runner sizing (F024+): duyệt vẫn thành công, sizing chờ được cắm vào.
             log.warning("no sizing runner; auto sizing skipped", extra={"project_id": project_id})

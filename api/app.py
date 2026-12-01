@@ -13,6 +13,7 @@ from agent.orchestrator import Orchestrator
 from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
 from agent.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
 from agent.runtime_routing import RoutingBackend, RoutingEditor, RoutingRunner
+from agent.runtime_sizing import SizingBackend, SizingEditor, SizingRunner
 from api.frontend import attach_frontend
 from api.routes.agent import create_agent_router
 from api.routes.project import create_project_router
@@ -61,6 +62,8 @@ def create_app(
     app.state.panels = panels
     routing = RoutingBackend(backend)
     app.state.routing = routing
+    sizing = SizingBackend(backend)
+    app.state.sizing = sizing
     app.state.orchestrator = Orchestrator(
         backend.projects,
         backend.revisions,
@@ -70,6 +73,7 @@ def create_app(
             Stage.DEVICES: DevicesRunner(backend),
             Stage.PANELS: PanelsRunner(panels),
             Stage.ROUTING: RoutingRunner(routing),
+            Stage.SIZING: SizingRunner(sizing),
         },
         # routing: duyệt chỉ ghi DB (§12.4) → không có applier
         appliers={Stage.DEVICES: devices_applier, Stage.PANELS: PanelsApplier(panels)},
@@ -77,6 +81,7 @@ def create_app(
             Stage.DEVICES: DevicesEditor(backend),
             Stage.PANELS: PanelsEditor(panels),
             Stage.ROUTING: RoutingEditor(routing),
+            Stage.SIZING: SizingEditor(sizing),
         },
         questionnaire_source=devices_applier.questionnaire_revision,
         playbook_source=None

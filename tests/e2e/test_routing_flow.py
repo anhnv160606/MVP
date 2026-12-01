@@ -1,6 +1,6 @@
 """F023 — e2e stage ``routing`` qua API: Phase 0–2 trên IFC mẫu → Agent (LLM giả lập) đi tuyến mạch
 nhánh, ``routing_validate`` bắt route đứt, lưu draft → kỹ sư đặt ``via_points`` (tính lại đường) →
-duyệt (chỉ ghi DB, không sinh layer IFC; chưa có runner sizing nên sizing chưa chạy).
+duyệt (chỉ ghi DB, không sinh layer IFC; sizing tự chạy nhưng bị chặn vì playbook test thiếu dữ liệu).
 
 Store: fake Supabase với playbook giả (giá trị chỉ dùng trong test), chạy không cần mạng.
 """
@@ -196,6 +196,9 @@ def test_routing_flow(app):
     assert done.status_code == 200, done.text
     assert stages(done.json())["routing"]["status"] == "approved"
     assert done.json()["phase"] == "ROUTING_APPROVED"
-    assert stages(done.json())["sizing"]["status"] == "not_started"  # chưa có runner sizing
+    # sizing tự chạy sau duyệt (F027) nhưng playbook test này không có dữ liệu sizing → engine bị
+    # chặn (PLAYBOOK_MISSING_DATA), duyệt routing vẫn thành công, sizing giữ not_started.
+    assert stages(done.json())["sizing"]["status"] == "not_started"
+    assert done.json()["last_error"] == {"code": "PLAYBOOK_MISSING_DATA", "stage": "sizing"}
     assert len(client.tables["project_files"]) == files_before
     assert not [r for r in client.tables["artifacts"] if r["stage"] == "routing"]
