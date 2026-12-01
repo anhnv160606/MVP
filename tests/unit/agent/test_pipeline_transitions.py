@@ -385,9 +385,9 @@ def test_reopen_negative_never_approved(env):
 def test_reconcile_positive_after_upstream_reapproved(env):
     approve_through(env, Stage.PANELS)
     run(env.orch.reopen(env.pid, Stage.DEVICES))
-    approve_latest(env, Stage.DEVICES)
     assert status(env, Stage.PANELS) == "stale"
-    run(env.orch.reconcile(env.pid, Stage.PANELS))
+    # F018 (§5.4): duyệt lại devices → Orchestrator tự đối soát panels đang STALE.
+    approve_latest(env, Stage.DEVICES)
     assert status(env, Stage.PANELS) == "in_review"
     assert env.runners[Stage.PANELS].calls[-1].reconcile is True
 

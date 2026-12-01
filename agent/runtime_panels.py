@@ -20,11 +20,13 @@ from agent.context_builder import build_panel_prompt
 from agent.pipeline import TransitionError, toolset_for
 from agent.runtime import PlacementBackend
 from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage
-from contracts.panels import PanelDesignContext
+from contracts.panels import PanelDesignContext, PanelPlanPayload
 from contracts.placement import PlacedDevice, PlacementPayload
 from contracts.playbook import PlaybookSnapshot
 from database.context_store import ContextStore
 from database.project_store import get_file_record
+from engines.reconcile.changeset import device_changeset
+from engines.reconcile.merge import reconcile_panels
 from ifc_engine.reader import BuildingReader
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase0.ifc_inspect import IfcInspection
@@ -198,7 +200,16 @@ class PanelBackend:
             "review_status": latest["review_status"],
         }
 
-    async def run_agent(self, state, context, message, *, feedback="", on_event=None):  # noqa: ANN001, ANN201
+    async def run_agent(  # noqa: ANN201
+        self,
+        state,  # noqa: ANN001
+        context,  # noqa: ANN001
+        message,  # noqa: ANN001
+        *,
+        feedback="",  # noqa: ANN001
+        on_event=None,  # noqa: ANN001
+        reconcile=False,  # noqa: ANN001
+    ):
         base, project_id = self.base, state["project_id"]
         prompt = build_panel_prompt(
             {**state, "plan": await asyncio.to_thread(self.latest_plan, project_id)},
@@ -211,7 +222,7 @@ class PanelBackend:
             history = await asyncio.to_thread(base.events.turns, project_id, Stage.PANELS)
             llm.load_history(history)
             base.events.append_turn(project_id, Stage.PANELS, "user", message)
-            toolset = registry.subset(toolset_for(Stage.PANELS))
+            toolset = registry.subset(toolset_for(Stage.PANELS, reconcile=reconcile))
             text = await Agent(llm, toolset, base.settings.max_agent_rounds).run(
                 message, on_event=on_event
             )
@@ -235,10 +246,88 @@ class PanelsRunner:
         state = {**state, "playbook_revision": context.playbook_revision}
         devices = await asyncio.to_thread(backend.approved_devices, context.project_id)
         pinned = await asyncio.to_thread(backend.build_context, state, devices)
+        if context.reconcile:
+            return await self.reconcile(context, state, devices, pinned)
         result = await backend.run_agent(
             state, pinned, context.message, feedback=context.feedback, on_event=context.on_event
         )
         return RunOutcome(text=result["text"], data={"context_id": pinned.context_id})
+
+    async def reconcile(self, context, state, devices_row, pinned):  # noqa: ANN001, ANN201
+        """§5.4: đối soát bản panels đã duyệt (đang STALE) với devices mới duyệt.
+
+        Lưu draft ``origin=reconcile`` (giữ thực thể có fingerprint không đổi); chỉ gọi Agent
+        (toolset đối soát, không có ``panel_save_draft``) khi còn thiết bị chưa gán mạch.
+        """
+        from agent.orchestrator import RunOutcome
+
+        backend, project_id = self.backend, context.project_id
+        revisions = backend.base.revisions
+        stage_state = await asyncio.to_thread(revisions.stage_state, project_id, Stage.PANELS)
+        if stage_state.approved_version is None:
+            raise TransitionError("Chưa có bản panels đã duyệt để đối soát", reason="no_approved")
+        prev_row = await asyncio.to_thread(
+            revisions.get, project_id, Stage.PANELS, stage_state.approved_version
+        )
+        if prev_row is None:
+            raise TransitionError("Không đọc được bản panels đã duyệt", reason="no_approved")
+        previous = PanelPlanPayload.model_validate(prev_row["payload"])
+        old_context = await asyncio.to_thread(
+            backend.pinned_context, project_id, previous.context_id
+        )
+        base_ref = next(
+            (r for r in old_context.source_refs.upstream if r.stage == Stage.DEVICES), None
+        )
+        target_ref = next(
+            (r for r in pinned.source_refs.upstream if r.stage == Stage.DEVICES), None
+        )
+        changes = device_changeset(
+            old_context.devices, pinned.devices, base=base_ref, target=target_ref
+        )
+        result = reconcile_panels(previous, old_context, pinned, changes)
+        service, *_ = await asyncio.to_thread(backend.service, state, pinned)
+        request_id = (
+            f"reconcile:{prev_row['version']}:{devices_row['plan_id']}:{devices_row['version']}"
+        )
+        saved = await asyncio.to_thread(service.save_reconciled, result, previous, request_id)
+        counts: dict[str, int] = {}
+        for entity in result.report.entities:
+            counts[entity.status] = counts.get(entity.status, 0) + 1
+        log.info(
+            "panels reconciled",
+            extra={
+                "project_id": project_id,
+                "stage": "panels",
+                "version": saved.version,
+                "counts": counts,
+                "unassigned": len(result.report.unassigned_ids),
+            },
+        )
+        report = result.report.model_dump(mode="json")
+        text = (
+            f"Đối soát panels: lưu bản {saved.version} "
+            f"({', '.join(f'{k}={v}' for k, v in sorted(counts.items()))})."
+        )
+        if result.report.unassigned_ids:
+            message = (
+                "Đối soát sau khi thiết bị thay đổi: bản nháp panels phiên bản "
+                f"{saved.version} còn thiết bị chưa gán mạch: "
+                f"{', '.join(result.report.unassigned_ids)}. Chỉ gán các thiết bị này vào mạch "
+                "phù hợp bằng panel_modify_draft (move_to hoặc add mạch mới); không đổi phần khác."
+            )
+            answer = await backend.run_agent(
+                state,
+                pinned,
+                message,
+                feedback=context.feedback,
+                on_event=context.on_event,
+                reconcile=True,
+            )
+            text = f"{text}\n{answer['text']}"
+        return RunOutcome(
+            text=text,
+            data={"context_id": pinned.context_id, "version": saved.version, "report": report},
+        )
 
 
 class PanelsEditor:

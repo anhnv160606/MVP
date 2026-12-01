@@ -1,5 +1,36 @@
 # Session handoff
 
+## Sprint 3 — F018 Rollback và chạy lại một phần (`in_progress`) — 2026-12-01
+
+### Đã hoàn thành
+- Contract `contracts/reconcile.py` (`ChangeSet`, `ReconcileEntity`, `ReconcileReport`).
+- Engine `engines/reconcile/`: `fingerprint.py` (đầu vào phụ thuộc §5.3 cho circuit/feeder/rcd_group/panel.location, `plan_fingerprints`), `changeset.py` (`device_changeset`), `merge.py` (`classify` dùng chung, `reconcile_panels`: giữ thực thể không đổi, tính lại phần bị ảnh hưởng, `LOCK_CONFLICT` mức error, device mới → `unassigned`, mạch/nhóm RCD rỗng → xóa kèm lý do).
+- `tools/phase2/panel_drafts.py`: `stamp` dùng fingerprint §5.3; `save_reconciled` (created_by=system, ghim tạm thực thể unchanged khi cân pha/gom RCD, gộp issue đối soát vào validation, lý do trong `diff.removed`).
+- `agent/runtime_panels.py`: `PanelsRunner.reconcile`; Agent chỉ chạy (toolset đối soát, không `panel_save_draft`) khi còn thiết bị chưa gán.
+- `agent/orchestrator.py`: `_auto_reconcile` sau `approve` (stage kế tiếp đang STALE + có runner); `run_stage` trả thêm `data` (báo cáo đối soát).
+- API: `POST /projects/{id}/review/reopen?stage=` (`from_version`, `reason`); `POST /projects/{id}/agent/run` nhận `reconcile`.
+- Docs: `docs/architecture.md` §5.6 "Hiện thực (F018)".
+
+### Kiểm chứng
+- `check.sh` đạt (315 unit), `check-architecture.sh` đạt (0 vi phạm mới).
+- `uv run pytest tests/e2e`: 3 passed (gồm `tests/e2e/test_rollback_flow.py`).
+- `uv run pytest tests/integration` (không `--run-cloud`): 7 passed, 54 skipped (cloud) — gồm `tests/integration/agent/test_reopen_reconcile.py` (2 test, fake store).
+
+### Quyết định (kèm lý do)
+- **Đổi test** `tests/unit/agent/test_pipeline_transitions.py::test_reconcile_positive_after_upstream_reapproved`: trước đây khẳng định panels vẫn `stale` sau khi duyệt lại devices rồi gọi `reconcile` thủ công; §5.4 (sequence diagram) quy định Orchestrator tự gọi `reconcile(panels)` sau `approve(devices)` → test nay khẳng định panels `stale` sau reopen và `in_review` (runner gọi với `reconcile=True`) sau khi duyệt lại. Không nới ngưỡng nào.
+- Fingerprint cũ (hash thực thể) không tương thích → `classify` chấp nhận thêm so sánh với fingerprint tính trên context cũ đã ghim (tương thích revision trước F018).
+- Vị trí tủ khi tâm tải đổi: chỉ cảnh báo (`STALE_SOURCE` warning), không tự tính lại vị trí (cần hình học tầng; để kỹ sư/Agent xử lý).
+- Integration test F018 dùng fake store (AGENTS §4 cho phép) để không chạm cloud theo yêu cầu người dùng.
+
+### Việc còn lại / rủi ro
+- Chưa chạy `tests/integration --run-cloud`; `stamp` đổi cách tính fingerprint ảnh hưởng `tests/integration/phase2/test_panel_apply.py` → chạy khi được phép rồi đặt F016/F017/F018 `pass`.
+- Đối soát routing/sizing (lan truyền điện học §5.4 bước 6) chưa có — chỉ có khung `classify`; làm ở feature routing/sizing.
+- `stage_reopen` chỉ đánh dấu stale stage đã từng duyệt (routing/sizing chưa duyệt giữ nguyên).
+
+### File đã sửa
+- Mới: `contracts/reconcile.py`, `engines/reconcile/__init__.py`, `engines/reconcile/fingerprint.py`, `engines/reconcile/changeset.py`, `engines/reconcile/merge.py`, `tests/unit/engines/test_fingerprint.py`, `tests/unit/engines/test_reconcile.py`, `tests/integration/agent/test_reopen_reconcile.py`, `tests/e2e/test_rollback_flow.py`.
+- Sửa: `tools/phase2/panel_drafts.py`, `agent/runtime_panels.py`, `agent/orchestrator.py`, `api/routes/agent.py`, `api/routes/review.py`, `tests/unit/agent/test_pipeline_transitions.py`, `docs/architecture.md` (§5.6), `feature_list.json`, `session-handoff.md`.
+
 ## Sprint 3 — F017 Phase 2 end-to-end (`in_progress`) — 2026-12-01
 
 ### Đã hoàn thành

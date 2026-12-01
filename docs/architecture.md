@@ -669,6 +669,17 @@ Kỹ sư cũng có thể chọn **"Chạy lại toàn bộ"** cho stage (bỏ qu
 
 Agent dùng tool `pipeline_propose_change` (xem [§8.6](#86-tool-dùng-chung)) khi gặp tình huống không giải được trong stage hiện tại (ví dụ `VOLTAGE_DROP_UNRESOLVABLE`, tủ không có vị trí hợp lệ). Proposal chỉ được thực hiện khi kỹ sư bấm **Chấp nhận**. Một proposal đã `accepted` hoặc `rejected` không thể đổi trạng thái lại.
 
+### 5.6 Hiện thực (F018)
+
+- Contract: `contracts/reconcile.py` (`ChangeSet`, `ReconcileEntity`, `ReconcileReport`).
+- Engine: `engines/reconcile/fingerprint.py` (`*_inputs`, `plan_fingerprints` theo bảng §5.3), `engines/reconcile/changeset.py` (`device_changeset`), `engines/reconcile/merge.py` (`classify` dùng chung mọi stage, `reconcile_panels`).
+- `PanelDraftService.stamp` ghi `inputs_fingerprint` = hash đầu vào phụ thuộc (§5.3), không còn là hash của chính thực thể. Để tương thích revision lưu trước F018, `classify` coi thực thể là "không đổi" khi fingerprint mới bằng `meta.inputs_fingerprint` **hoặc** bằng fingerprint tính trên context cũ đã ghim.
+- `PanelDraftService.save_reconciled` lưu draft `created_by="system"`; tính lại dòng/cân pha/RCD chỉ cho tủ bị ảnh hưởng, thực thể `unchanged` được ghim tạm để không đổi; issue `LOCK_CONFLICT` của đối soát gộp vào validation (chặn duyệt); `diff.removed` có `reason`.
+- Vị trí tủ có tâm tải đổi: giữ vị trí cũ + issue `STALE_SOURCE` mức `warning` (chưa tự tính lại vị trí — cần hình học tầng).
+- `Orchestrator.approve(X)` tự gọi `reconcile` cho stage ngay sau nếu stage đó `STALE` và có runner (trừ `routing` → `sizing` giữ §3.4); lỗi đối soát không hủy việc duyệt.
+- API tạm (F030 làm API stage đầy đủ): `POST /projects/{id}/review/reopen?stage=devices|panels` body `{from_version?, reason}` → RPC `stage_reopen`; `POST /projects/{id}/agent/run` nhận `reconcile: true`.
+- `stage_reopen` chỉ đánh dấu `stale` các stage sau **đã từng duyệt**; stage chưa từng duyệt giữ nguyên.
+
 ---
 
 ## 6. Chiến lược IFC theo lớp

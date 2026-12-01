@@ -25,6 +25,7 @@ from contracts.common import (
     EntityChange,
     EntityMeta,
     GetDraftOutput,
+    Issue,
     MissingData,
     ModifyDraftOutput,
     Page,
@@ -56,6 +57,8 @@ from engines.circuits.phase_balance import balance_phases
 from engines.circuits.rcd_groups import group_rcd
 from engines.load.summary import dedupe_missing
 from engines.location.panel_location import StoreyGeometry
+from engines.reconcile.fingerprint import plan_fingerprints
+from engines.reconcile.merge import PanelReconcile
 from engines.validation.panels import (
     CHECKED_RULES,
     ENTITY_SECTIONS,
@@ -120,9 +123,13 @@ class PanelDraftService:
         return self._geometries
 
     def validation(
-        self, payload: PanelPlanPayload, previous: PanelPlanPayload | None
+        self,
+        payload: PanelPlanPayload,
+        previous: PanelPlanPayload | None,
+        extra: Sequence[Issue] = (),
     ) -> ValidationReport:
         issues = validate_panel_plan(payload, self.context, self.geometries(payload), previous)
+        issues = [*issues, *extra]
         return ValidationReport(
             valid=not has_errors(issues),
             validated_payload_hash=canonical_hash(payload),
@@ -267,23 +274,22 @@ class PanelDraftService:
         Agent không gỡ được khóa: ``locked_fields`` luôn lấy từ bản trước.
         """
         update: dict[str, Any] = {}
+        # §5.3: fingerprint = hash đầu vào phụ thuộc (không phải hash của chính thực thể).
+        fingerprints = plan_fingerprints(
+            payload, self.context.devices, self.context.source_refs.model_revision
+        )
         for section, (_, id_field) in ENTITY_SECTIONS.items():
             old = {getattr(e, id_field): e for e in getattr(previous, section)} if previous else {}
             items = []
             for entity in getattr(payload, section):
                 before = old.get(getattr(entity, id_field))
                 meta: EntityMeta = entity.meta
-                fingerprint = canonical_hash(
-                    {
-                        "entity": _comparable(entity),
-                        "model_revision": self.context.source_refs.model_revision,
-                        "playbook_revision": self.context.source_refs.playbook_revision,
-                    }
-                )
+                fingerprint = fingerprints[(section, str(getattr(entity, id_field)))]
                 if before is not None and _comparable(before) == _comparable(entity):
-                    meta = before.meta.model_copy(
-                        update={"locked_fields": meta.locked_fields} if actor == "engineer" else {}
-                    )
+                    keep: dict[str, Any] = {"inputs_fingerprint": fingerprint}
+                    if actor == "engineer":
+                        keep["locked_fields"] = meta.locked_fields
+                    meta = before.meta.model_copy(update=keep)
                 else:
                     locked = (
                         meta.locked_fields
@@ -349,10 +355,31 @@ class PanelDraftService:
         latest: Mapping[str, Any] | None,
         request_id: str,
         actor: Actor,
+        *,
+        extra_issues: Sequence[Issue] = (),
+        removed_reasons: Mapping[tuple[str, str], str] | None = None,
     ) -> SaveDraftOutput:
         base = int(latest["version"]) if latest else None
-        validation = self.validation(payload, previous)
+        validation = self.validation(payload, previous, extra_issues)
         diff = self.diff(previous, payload, base)
+        if removed_reasons:
+            entity_section = {entity_type: s for s, (entity_type, _) in ENTITY_SECTIONS.items()}
+            diff = diff.model_copy(
+                update={
+                    "changes": [
+                        c.model_copy(
+                            update={
+                                "reason": removed_reasons.get(
+                                    (entity_section.get(c.entity_type, ""), c.entity_id)
+                                )
+                            }
+                        )
+                        if c.change == "removed"
+                        else c
+                        for c in diff.changes
+                    ]
+                }
+            )
         row = revision_to_row(
             request_id=request_id,
             payload=payload,
@@ -393,6 +420,75 @@ class PanelDraftService:
             validation=validation,
             diff=diff,
             artifacts=artifacts,
+        )
+
+    def save_reconciled(
+        self, result: PanelReconcile, previous: PanelPlanPayload, request_id: str
+    ) -> SaveDraftOutput:
+        """§5.4 bước 7: lưu draft đối soát (``created_by="system"``, ``origin="reconcile"``).
+
+        Tính lại dòng, cân pha và nhóm RCD **chỉ cho tủ bị ảnh hưởng**; issue ``LOCK_CONFLICT`` của
+        đối soát được gộp vào validation nên draft không duyệt được tới khi kỹ sư xử lý.
+        """
+        latest = self.latest()
+        version = int(latest["version"]) + 1 if latest else 1
+        payload = result.payload
+        affected = result.affected_panel_ids
+        if affected:
+            # Thực thể "unchanged" được ghim tạm (pha của mạch, nhóm RCD) để cân pha / gom RCD
+            # của tủ bị ảnh hưởng không đổi chúng; meta gốc khôi phục ngay sau đó.
+            keep = {
+                (e.entity_type, e.entity_id)
+                for e in result.report.entities
+                if e.status == "unchanged"
+            }
+            metas = {
+                **{("circuit", c.circuit_id): c.meta for c in payload.circuits},
+                **{("rcd_group", g.rcd_group_id): g.meta for g in payload.rcd_groups},
+            }
+
+            def pin(entity: Any, key: tuple[str, str]) -> Any:
+                if key not in keep:
+                    return entity
+                locked = sorted({*entity.meta.locked_fields, _TEMP_LOCK})
+                return entity.model_copy(
+                    update={"meta": entity.meta.model_copy(update={"locked_fields": locked})}
+                )
+
+            payload = payload.model_copy(
+                update={
+                    "circuits": [pin(c, ("circuit", c.circuit_id)) for c in payload.circuits],
+                    "rcd_groups": [
+                        pin(g, ("rcd_group", g.rcd_group_id)) for g in payload.rcd_groups
+                    ],
+                }
+            )
+            payload, _ = self.recalc_currents(payload, affected)
+            payload = self._rebalance(payload, affected)
+            payload, _ = self._regroup_rcd(payload, affected)
+
+            def restore(entity: Any, key: tuple[str, str]) -> Any:
+                meta = metas.get(key)
+                return entity if meta is None else entity.model_copy(update={"meta": meta})
+
+            payload = payload.model_copy(
+                update={
+                    "circuits": [restore(c, ("circuit", c.circuit_id)) for c in payload.circuits],
+                    "rcd_groups": [
+                        restore(g, ("rcd_group", g.rcd_group_id)) for g in payload.rcd_groups
+                    ],
+                }
+            )
+        payload, _ = self.recalc_currents(payload, set())
+        stamped = self.stamp(payload, previous, version, "system")
+        return self._save(
+            stamped,
+            previous,
+            latest,
+            request_id,
+            "system",
+            extra_issues=result.report.issues,
+            removed_reasons=result.removed_reasons,
         )
 
     # --- tool agent ---------------------------------------------------------------------------

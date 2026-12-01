@@ -557,9 +557,9 @@
           "tests/e2e/test_rollback_flow.py"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "2026-12-01: hiện thực fingerprint §5.3 (engines/reconcile/fingerprint.py::plan_fingerprints, circuit_inputs/feeder_inputs/rcd_group_inputs/panel_inputs), ChangeSet (contracts/reconcile.py, engines/reconcile/changeset.py::device_changeset), reconcile_panels() + classify() (engines/reconcile/merge.py), PanelDraftService.save_reconciled() (tools/phase2/panel_drafts.py), PanelsRunner.reconcile() (agent/runtime_panels.py, Agent chỉ được gọi với toolset_for(panels, reconcile=True) khi còn thiết bị chưa gán), Orchestrator._auto_reconcile() sau approve; API POST /projects/{id}/review/reopen?stage= (RPC stage_reopen) và agent/run {reconcile}. Đạt: unit tests/unit/engines/test_fingerprint.py + test_reconcile.py (13), integration (fake store, không cloud) tests/integration/agent/test_reopen_reconcile.py::test_locked_circuit_with_removed_device_is_lock_conflict (LOCK_CONFLICT error, approve 409) và ::test_new_device_assigned_by_agent_with_reconcile_toolset (không có panel_save_draft, panel_modify_draft gán device, version 3 hợp lệ), e2e tests/e2e/test_rollback_flow.py::test_rollback_flow (reopen devices → panels stale; duyệt lại → panels in_review v2 created_by=system, circuits giữ nguyên; restore from_version=1 → devices v4 restored_from.version=1, không xóa v1–v3; from_version=99 → 409). Giữ in_progress: F017 phụ thuộc còn in_progress và chưa chạy tests/integration --run-cloud (thay đổi stamp ảnh hưởng tests/integration/phase2/test_panel_apply.py)."
     },
     {
       "id": "F019",

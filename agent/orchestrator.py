@@ -285,7 +285,7 @@ class Orchestrator:
                 )
                 await self._event(context, seq, {"type": "done", "status": str(status)})
                 view = self.state_view(project_id)
-        return {"state": view, "text": outcome.text, "run_id": run_id}
+        return {"state": view, "text": outcome.text, "run_id": run_id, "data": outcome.data}
 
     def _finish_run(
         self,
@@ -424,7 +424,33 @@ class Orchestrator:
                 project_id, Stage.SIZING, "auto: sizing sau khi duyệt routing"
             )
             view = result["state"]
+        else:
+            view = await self._auto_reconcile(project_id, stage, view)
         return view
+
+    async def _auto_reconcile(
+        self, project_id: str, stage: Stage, view: dict[str, Any]
+    ) -> dict[str, Any]:
+        """§5.4: duyệt stage X → đối soát stage ngay sau nếu nó đang ``STALE`` và có runner.
+
+        Lỗi đối soát không hủy việc duyệt: stage về trạng thái cũ, ``last_error`` ghi mã lỗi.
+        """
+        index = STAGE_ORDER.index(stage)
+        if index + 1 >= len(STAGE_ORDER):
+            return view
+        target = STAGE_ORDER[index + 1]
+        if target not in self.runners or self._states(project_id)[target].status != (
+            StageStatus.STALE
+        ):
+            return view
+        try:
+            result = await self.reconcile(
+                project_id, target, message=f"auto: đối soát {target} sau khi duyệt {stage}"
+            )
+        except Exception:
+            log.warning("auto reconcile failed", exc_info=True, extra={"stage": str(target)})
+            return self.state_view(project_id)
+        return dict(result["state"])
 
     async def reopen(
         self, project_id: str, stage: Stage, from_version: int | None = None, reason: str = ""
@@ -441,7 +467,8 @@ class Orchestrator:
         return self.state_view(project_id)
 
     async def reconcile(self, project_id: str, stage: Stage, **kwargs: Any) -> dict[str, Any]:
-        """Chỉ kiểm tra transition + gọi runner ở chế độ đối soát. TODO(F018): logic đối soát."""
+        """Đối soát stage ``STALE`` (§5.4): runner chạy với ``RunContext.reconcile=True``
+        (panels: ``PanelsRunner.reconcile`` → ``engines/reconcile/merge.py``)."""
         return await self.run_stage(project_id, stage, reconcile=True, **kwargs)
 
     async def accept_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:

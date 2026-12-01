@@ -29,6 +29,14 @@ class OperationsRequest(BaseModel):
     operations: list[DraftOperation] = Field(min_length=1, max_length=200)
 
 
+class ReopenRequest(BaseModel):
+    """§5.1: mở lại stage đã duyệt; ``from_version`` = khôi phục bản N thành version mới."""
+
+    model_config = ConfigDict(extra="forbid")
+    from_version: int | None = Field(default=None, ge=1, strict=True)
+    reason: str = Field(default="", max_length=500)
+
+
 ReviewStage = Literal["devices", "panels"]
 
 
@@ -84,6 +92,18 @@ def create_review_router():
             str(payload.plan_id),
             payload.version,
             str(payload.reviewer_id),
+        )
+
+    @router.post("/reopen")
+    async def reopen(
+        project_id: str,
+        payload: ReopenRequest,
+        request: Request,
+        stage: ReviewStage = Query("devices"),
+    ):
+        """RPC ``stage_reopen``: stage → ``in_review``; stage sau đã duyệt → ``stale``."""
+        return await request.app.state.orchestrator.reopen(
+            project_id, Stage(stage), payload.from_version, payload.reason
         )
 
     return router
