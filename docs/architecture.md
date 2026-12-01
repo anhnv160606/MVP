@@ -268,8 +268,7 @@ tools/
   registry.py
   phase0/  phase1/  phase2/  phase3/  common/
 llm/                        # giữ nguyên
-scripts/
-  import_playbook.py        # Excel playbook → Supabase (công cụ soạn dữ liệu, không chạy lúc runtime)
+scripts/                    # công cụ dev/test (không có import playbook: dữ liệu playbook chỉ đi qua migration, §14.2)
 supabase/migrations/
 tests/
   unit/  integration/  fixtures/
@@ -2609,14 +2608,14 @@ Repo đã có 17 bảng playbook (migration `20261111000000_playbook_schema.sql`
 
 ### 14.2 Nguyên tắc thiết kế
 
-1. **Giữ quy ước hiện có:** bảng/cột tiếng Việt không dấu snake_case, `comment on` bằng tiếng Việt, RLS `select` cho `authenticated`, ghi chỉ qua migration hoặc `scripts/import_playbook.py` bằng `service_role`.
+1. **Giữ quy ước hiện có:** bảng/cột tiếng Việt không dấu snake_case, `comment on` bằng tiếng Việt, RLS `select` cho `authenticated`, ghi **chỉ qua migration** trong `supabase/migrations/` (quyết định người dùng 2026-12-01).
 2. **Hai lớp bảng:**
    - **Lớp tham khảo** (cho người đọc và Agent giải thích): `huong_dan`, `nguon_tieu_chuan`, `quy_tac_thiet_ke`, `kiem_tra_day_cap`, `tu_dien_du_lieu`, `cau_hinh_di_day`. Giữ nguyên, kiểu text.
    - **Lớp tính toán** (engine đọc): mọi cột số có kiểu số thật, đơn vị trong tên cột, khóa chính ổn định dạng mã (`text`), có `trang_thai_kiem_chung`.
 3. **Mọi dòng tính toán có `trang_thai_kiem_chung`** với domain mở rộng: `'Tham khảo' | 'Cần xác minh' | 'Chờ phê duyệt' | 'Đã phê duyệt'`. Engine dùng giá trị chưa `'Đã phê duyệt'` vẫn chạy nhưng sinh `PLAYBOOK_UNVERIFIED` (warning) — hiển thị trên SLD và CSV.
 4. **Phiên bản bằng snapshot nội dung:** không thêm cột version vào từng dòng. Khi một stage bắt đầu, `PlaybookRepository.snapshot()` đọc mọi bảng tính toán, sắp xếp theo khóa chính, tính `playbook_revision = sha256(canonical_json)`, lưu `playbook-snapshots/{playbook_revision}.json` (nếu chưa có) và ghim vào `SourceRefs`. Tool trong lượt chạy chỉ đọc từ snapshot đã ghim → kết quả tái lập được, sửa playbook không làm hỏng revision cũ (chỉ làm `STALE_SOURCE` khi duyệt nếu chính sách yêu cầu cùng playbook).
 5. **Mở rộng theo project:** thiết bị tùy chỉnh (`project_custom_devices`) được trộn vào snapshot như các dòng `lop_phu_tai`/`lop_dau_cuoi` có tiền tố `CUSTOM-`. Snapshot của project = playbook chung + phần mở rộng của project; hash tính trên toàn bộ.
-6. **Excel chỉ là công cụ soạn:** `scripts/import_playbook.py` đọc workbook, kiểm tra kiểu, upsert vào Supabase. Runtime **không** đọc Excel. Bỏ setting `PLAYBOOK_PATH`.
+6. **Không dùng Excel:** dữ liệu playbook chỉ được thêm/sửa bằng migration mới (seed SQL), không có script import workbook (quyết định người dùng 2026-12-01). Runtime **không** đọc Excel; bỏ setting `PLAYBOOK_PATH` và dependency `openpyxl`. Giá trị giả định ở giai đoạn MVP nằm trong seed với `trang_thai_kiem_chung = 'Cần xác minh'`, ghi chú `'Giả định MVP'`, liệt kê trong `docs/playbook-assumptions.md`.
 
 ### 14.3 Danh sách bảng đích
 
@@ -3208,7 +3207,7 @@ Không có trình xem IFC 3D; questionnaire dùng form sinh từ `QuestionnaireT
 
 1. Migration Supabase runtime (§4) + bỏ SQLite; orchestrator dùng `stage_states`.
 2. Contract chung (§8) và `design_revisions`; chuyển Phase 1 sang mô hình mới (đổi tên tool, envelope `ToolResult`).
-3. Migration playbook (§14) + `PlaybookRepository` + `scripts/import_playbook.py`; bỏ đọc Excel.
+3. Migration playbook (§14) + `PlaybookRepository`; bỏ đọc Excel.
 4. Layer IFC + merger (§6), áp cho `devices`.
 5. Phase 2 mới (§11) + SLD sơ bộ.
 6. Reconcile/rollback (§5).

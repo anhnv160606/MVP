@@ -1,83 +1,93 @@
-# Sprint contract — Sprint 1: Nền tảng
+# Sprint contract — Sprint 2: Playbook, Phase 0–1 trên mô hình mới, layer `devices`
 
 > Hợp đồng phạm vi giữa người dùng và coding Agent cho sprint hiện tại.
 > Agent **không được** tự mở rộng phạm vi hoặc thay đổi tiêu chí chấp nhận. Muốn thay đổi thì đề xuất trong báo cáo cuối phiên và chờ người dùng sửa file này.
+> Hợp đồng Sprint 1 (F000–F005, đã `pass`, commit `46e2f46`) xem trong lịch sử git của file này.
 
 | Mục | Giá trị |
 |---|---|
-| Sprint | 1 — Nền tảng |
-| Bắt đầu | 2026-11-30 |
-| Tài liệu gốc | `docs/architecture.md` §3, §4, §8; `docs/RELIABILITY.md` |
-| Feature trong phạm vi | F000, F001, F002, F003, F004, F005 (`feature_list.json`) |
-| Thứ tự | F000 → F003 → F001 → F002 → F004 → F005 |
+| Sprint | 2 — Playbook, Phase 0–1 trên mô hình mới, layer `devices` |
+| Bắt đầu | 2026-12-01 |
+| Tài liệu gốc | `docs/architecture.md` §6, §8.6, §9, §10, §14, §17.2; plan chi tiết `sprint-2-plan.md` |
+| Feature trong phạm vi | F006, F007, F008, F009, F010, F011 (`feature_list.json`) |
+| Thứ tự | F006 → F007 → F008 → F009 → F010 → F011 (F008 được làm trước nếu F006 bị chặn) |
 
 ## 1. Mục tiêu sprint
 
-Có một lõi chạy được: state của project và mọi revision nằm trên Supabase, contract dùng chung đã chốt, registry trả kết quả chuẩn, và orchestrator quản lý đủ 6 stage. Phase 0–1 hiện tại vẫn phải chạy được sau sprint (được phép đổi chỗ lưu trữ, chưa đổi tên tool).
+Lát cắt dọc Phase 0 → Phase 1 chạy hoàn toàn theo kiến trúc đích: playbook trên Supabase có kiểu số và snapshot có phiên bản, runtime không đọc Excel; Phase 0 (upload IFC4, đọc IFC, bảng hỏi có nguồn cấp) và Phase 1 (`placement_*`, `design_revisions`, khóa trường) dùng tool/contract mới; duyệt `devices` sinh `layer_devices` và working model tất định, hợp lệ; có test e2e đầu tiên.
 
 ## 2. Trong phạm vi
 
 | ID | Phải giao |
 |---|---|
-| F000 | Harness: `AGENTS.md`, `init.sh`, `scripts/check.sh`, `scripts/check-architecture.sh` + baseline, `scripts/validate_feature_list.py`, `tests/{unit,integration,e2e}`, `feature_list.json`, file này, `evaluator-rubric.md`, `clean-state-checklist.md`, `docs/PRODUCT.md`, `docs/RELIABILITY.md`. |
-| F003 | `contracts/common.py` đúng §8.2–8.4; `canonical_hash()`. |
-| F001 | Một migration mới trong `supabase/migrations/` theo §4.2–4.4 (không sửa migration cũ). |
-| F002 | `database/project_store.py`, `revision_store.py`, `context_store.py`, `event_store.py`, `artifact_store.py`; xóa `memory/`; bỏ `STATE_DB`. |
-| F004 | `ToolRegistry` trả `ToolResult`; `agent/pipeline.py` với `TOOLSETS`. |
-| F005 | `agent/pipeline.py` (`Stage`, `StageStatus`, `Phase`, `derive_phase`, transition) và `agent/orchestrator.py` mới. |
+| F006 | Migration playbook đích (cấu trúc + dữ liệu) theo §14.3–14.6; `docs/playbook-assumptions.md`. |
+| F007 | `contracts/playbook.py`; `PlaybookRepository.snapshot()/load()` (`database/playbook_store.py`); tool `playbook_get_parameters`, `playbook_query_catalog`; bỏ `PLAYBOOK_PATH`, đọc Excel và dependency `openpyxl`; orchestrator ghim `playbook_revision` thật. |
+| F008 | `contracts/project.py`; `tools/phase0/ifc_upload.py`, `tools/phase0/ifc_inspect.py`. |
+| F009 | `contracts/questionnaire.py`; `tools/phase0/questionnaire_*.py` đọc playbook qua repository; câu hỏi nguồn cấp → `supply_profile_id`. |
+| F010 | `contracts/placement.py`; `engines/validation/placements.py`, `engines/load/preliminary.py`; `tools/phase1/*` tên `placement_*`; draft trong `design_revisions`; bỏ cầu nối `phien_ban_phuong_an_bo_tri`. |
+| F011 | `ifc_engine/ids.py`, `writers/common.py`, `writers/devices.py`, `layers.py`, `merger.py`, `validator.py`; tool system `placement_apply`; `tests/e2e/test_phase1_flow.py`; `tests/acceptance/revit.md`. |
+
+Được xóa code cũ **bị thay trực tiếp** bởi các feature trên (§17.1–17.2, phần Phase 0/1), và sửa hẹp route API cũ để gọi tool mới.
 
 ## 3. Ngoài phạm vi
 
-- Playbook (F006, F007), đổi tên tool Phase 1 (F010), layer IFC (F011).
-- Mọi tool Phase 2/3, SLD, export, frontend.
-- Gọi LLM thật hoặc ghi lên Supabase **project chính** (chỉ dùng Supabase **project test riêng** theo `AGENTS.md` §4.1, hoặc fake client).
+- F012+ (Phase 2/3), reconcile/rollback đầy đủ (F018), đề xuất thay đổi (F019).
+- API mới `api/routes/stages.py`, WebSocket (F030), frontend (F031), dọn code cũ toàn bộ (F032).
+- Sửa code Phase 2 cũ (`tools/panel_*.py`, `database/panel_store.py`) kể cả khi migration F006 làm nó không chạy với project test — chỉ ghi danh sách vào handoff.
+- Áp migration lên Supabase **project chính**; gọi LLM thật.
 
 ## 3a. Quyết định của người dùng (2026-12-01)
 
 | # | Quyết định |
 |---|---|
-| D1 | Không dùng Supabase local (thiếu RAM). Test DB chạy trên một project Supabase cloud riêng cho test; Agent tự reset/push migration và ghi/xóa dữ liệu trên project đó không cần hỏi (`AGENTS.md` §4.1). Người dùng tự tạo project và điền `.env.test`. |
-| D2 | Thứ tự giữ nguyên: F003 → F001 → F002 → F004 → F005. Trước F001 làm việc harness T0 (guard test cloud) trong `sprint-1-plan.md`. |
-| D3 | IFC mẫu: `tests/fixtures/Ifc4_SampleHouse.ifc` (IFC4, 2 tầng "Ground Floor"/"Roof", 4 `IfcSpace`, 3 `IfcCovering`). |
-| D4 | `Stage` chỉ định nghĩa trong `contracts/common.py`; `agent/pipeline.py` import lại. |
-| D5 | F002 AC1 hiểu là: `git grep -n "import sqlite3"` không còn kết quả, trừ `scripts/check_architecture.py`. |
-| D6 | `config/logging.py` tối thiểu (`configure_logging`, `log_context`, `RedactSecretsFilter`) làm trong F004. |
+| U1 | Dùng dữ liệu playbook cũ khi đã có. Ô thiếu số mà engine cần thì Agent **được giả định** giá trị (giai đoạn MVP), với điều kiện: giá trị chỉ nằm trong migration seed, không trong code Python; dòng đó có `trang_thai_kiem_chung = 'Cần xác minh'` và ghi chú `'Giả định MVP'` + lý do; liệt kê đủ trong `docs/playbook-assumptions.md`; ô engine không dùng thì để `NULL`. |
+| U2 | **Không** có `scripts/import_playbook.py`. Dữ liệu playbook chỉ đi qua migration. Đã sửa `docs/architecture.md` (§2.4, §14.2.1, §14.2.6, §17.3) và F007 trong `feature_list.json` (mô tả + AC3). |
+| U3 | Migration chỉ áp lên project test. Áp lên project chính do người dùng quyết định sau. |
+| U4 | Fixture IFC4 nhiều tầng có phòng: người dùng thêm trước Sprint 3; không chặn Sprint 2. |
+| U5 | Fixture IFC2X3 và IFC thiếu trần do test tự sinh bằng `ifcopenshell` trong `tmp_path`; không commit file lớn mới. |
 
 ## 4. Tiêu chí chấp nhận
 
-### F000 — Harness
-1. `bash init.sh` thoát 0 trên clone sạch **không có** `.env`.
-2. `bash scripts/check.sh` chạy đủ: ruff check, ruff format --check, mypy (package đích nếu có), validate `feature_list.json`, unit test.
-3. `bash scripts/check-architecture.sh` thoát 1 khi thêm một import cấm mới (ví dụ `engines/x.py` import `supabase`), thoát 0 với baseline hiện tại.
-4. `--write-baseline` từ chối khi có vi phạm mới.
+### F006 — Migration playbook đích
+1. `bash scripts/test-db.sh reset` áp toàn bộ migration (gồm migration mới của F006) từ DB trống.
+2. Mọi cột số (có hậu tố đơn vị) của bảng lớp tính toán có kiểu `numeric`/`integer`.
+3. Dữ liệu cũ chuyển được; dòng thiếu số có trạng thái `'Cần xác minh'`; `mo_dun_thiet_bi` đã gộp vào `thiet_bi_dong_cat` và bị xóa.
+4. Mọi dòng có giá trị giả định mang `'Giả định MVP'` + `'Cần xác minh'`, khớp `docs/playbook-assumptions.md`.
 
-### F003 — Contract dùng chung
-1. `uv run mypy contracts` đạt ở chế độ strict.
-2. `canonical_hash` cho cùng kết quả khi đảo thứ tự khóa và khi số thực khác nhau sau chữ số thập phân thứ 6.
-3. Mọi model từ chối trường lạ (`extra="forbid"`).
+### F007 — PlaybookRepository và snapshot
+1. Cùng dữ liệu → cùng `playbook_revision` (kể cả khi thứ tự dòng đổi); thiết bị tùy chỉnh làm đổi revision.
+2. Giá trị chưa `'Đã phê duyệt'` sinh `PLAYBOOK_UNVERIFIED`; thiếu tham số sinh `PLAYBOOK_MISSING_DATA`.
+3. Không còn import `openpyxl` trong mã nguồn; `openpyxl` gỡ khỏi `pyproject.toml`; `Settings` không còn `playbook_path`.
+4. Revision mới ghim `playbook_revision` thật (không còn `UNPINNED_PLAYBOOK`).
 
-### F001 — Schema runtime
-1. `bash scripts/test-db.sh reset` (project test cloud) áp dụng toàn bộ migration không lỗi.
-2. Test integration (marker `cloud`, chạy với `--run-cloud`): `design_save_revision` cùng `request_id` + cùng hash trả lại bản cũ; khác hash → conflict; sai `expected_version` → conflict.
-3. `design_approve_revision` từ chối khi `validation.valid=false` hoặc `validated_payload_hash ≠ payload_hash`.
+### F008 — Upload IFC4 và đọc IFC
+1. IFC2X3 bị từ chối với `IFC_SCHEMA_UNSUPPORTED`, không tạo `project_state`.
+2. Thiếu trần sinh `GEOMETRY_MISSING` (warning), upload vẫn thành công.
+3. Đọc fixture mẫu ra 2 tầng, 4 phòng, tọa độ theo mét; upload cùng file hai lần cho cùng revision.
 
-### F002 — Store trên Supabase
-1. `grep -r "sqlite3"` trong mã nguồn (trừ `.venv`) không còn kết quả; dòng `memory/project.py` bị xóa khỏi `scripts/architecture-baseline.txt`.
-2. `ProjectStore.save_state()` với `state_revision` sai trả `VERSION_CONFLICT`.
-3. Luồng Phase 1 hiện có (questionnaire → đặt thiết bị → duyệt) vẫn chạy trong test integration với LLM giả lập.
+### F009 — Bảng hỏi trên playbook Supabase
+1. Submit sai `expected_revision` trả conflict.
+2. `requirement_id` ổn định qua revision.
+3. Thiếu câu trả lời nguồn cấp → submit bị từ chối.
 
-### F004 — Registry và toolset
-1. Test xác nhận không toolset nào chứa tên khớp `*_approve`, `*_apply`, `export_*`, `stage_reopen`.
-2. Exception trong tool → `ToolResult(status="error", issues=[Issue(code="TOOL_FAILED")])`, log có `run_id` và tên tool, không lộ stack trace cho LLM.
+### F010 — Tool đặt thiết bị mô hình mới
+1. Agent sửa trường khóa nhận `LOCK_CONFLICT`.
+2. Lưu draft thiếu thiết bị cũ = xóa thiết bị đó, có diff.
+3. `TOOLSETS[devices]` dùng tên `placement_*`, không chứa tool cấm; luồng Phase 1 với LLM giả lập vẫn đạt.
 
-### F005 — Orchestrator
-1. Mỗi dòng của bảng transition §3.4 có ít nhất một test dương và một test âm.
-2. Chạy Agent không lưu draft → stage không chuyển sang `IN_REVIEW`.
-3. Giả lập crash sau khi ghi `APPLYING` → gọi lại `approve` cho cùng kết quả, không tạo bản ghi trùng.
+### F011 — GlobalId tất định, layer, merger, validator
+1. Gộp hai lần cho cùng SHA-256.
+2. Mọi GlobalId của base còn nguyên sau gộp.
+3. `ifcopenshell.validate` không lỗi ở thực thể do hệ thống sinh (lỗi có sẵn của base chỉ là warning, liệt kê trong evidence).
+4. `uv run pytest tests/e2e` chạy `tests/e2e/test_phase1_flow.py` và đạt.
+
+### Chung cho sprint
+1. Baseline kiến trúc còn ≤ 1 dòng (`database/panel_store.py`).
+2. Không giá trị kỹ thuật điện nào hard-code trong `engines/`, `tools/phase0/`, `tools/phase1/`, `ifc_engine/`.
 
 ## 5. Điều kiện kết thúc sprint
 
 - Mọi feature trong phạm vi có `status: "pass"` với evidence đạt `AGENTS.md` mục 6, **hoặc** `blocked` kèm lý do cụ thể.
-- `bash scripts/check.sh` và `bash scripts/check-architecture.sh` đạt.
+- `bash scripts/check.sh` và `bash scripts/check-architecture.sh` đạt; `uv run python scripts/cleanup_test_cloud.py --check` không sót.
 - Điểm `evaluator-rubric.md` đạt ngưỡng.
 - `session-handoff.md` cập nhật.

@@ -215,11 +215,11 @@
         "F006",
         "F003"
       ],
-      "description": "PlaybookRepository.snapshot()/load(), lưu playbook-snapshots, trộn thiết bị tùy chỉnh; scripts/import_playbook.py; bỏ PLAYBOOK_PATH và đọc Excel ở runtime.",
+      "description": "PlaybookRepository.snapshot()/load(), lưu playbook-snapshots, trộn thiết bị tùy chỉnh; bỏ PLAYBOOK_PATH, đọc Excel ở runtime và dependency openpyxl (dữ liệu playbook chỉ qua migration, không có script import — quyết định người dùng 2026-12-01).",
       "acceptance_criteria": [
         "Cùng dữ liệu → cùng playbook_revision",
         "Giá trị chưa 'Đã phê duyệt' sinh PLAYBOOK_UNVERIFIED",
-        "Không còn import openpyxl ngoài scripts/"
+        "Không còn import openpyxl trong mã nguồn; openpyxl bị gỡ khỏi pyproject.toml"
       ],
       "verification": {
         "unit": [
