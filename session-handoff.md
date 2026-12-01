@@ -1,5 +1,41 @@
 # Session handoff
 
+## Sprint 3 — F013 Phân mạch, dòng thiết kế, cân pha, nhóm RCD — 2026-12-01
+
+### Đã hoàn thành
+- **F013 `pass`**: contract `Circuit`, `RcdGroup`, `PhaseLoad`, `ProposeCircuitsInput/Output`, `CalcCurrents*`, `BalancePhases*`, `GroupRcd*`
+  (`contracts/panels.py`); engine `engines/circuits/proposer.py` (`propose_circuits`), `currents.py` (`calc_currents`, `feeder_loads`),
+  `phase_balance.py` (`balance_phases`), `rcd_groups.py` (`group_rcd`), `common.py` (tham số, id UUID5, `PlaybookBlocked`);
+  tool `PanelCircuitTools` (`tools/phase2/circuits.py`): `panel_propose_circuits`, `panel_calc_currents`, `panel_balance_phases`, `panel_group_rcd`.
+
+### Kiểm chứng
+- `uv run pytest tests/unit/engines/test_circuits.py tests/unit/engines/test_phase_balance.py tests/unit/engines/test_rcd_groups.py`: **22 passed**.
+- `check.sh`: đạt (**251 unit passed**) — chỉ khi có `tests/fixtures/Ifc4_SampleHouse.ifc`; fixture này đã bị xóa trong commit `3186c28`
+  ("add ctr.ifc"), nên đã tạm khôi phục từ `3186c28^` để chạy rồi xóa lại. Thiếu fixture → 7 failed + 17 errors (đều `FileNotFoundError`).
+- `check-architecture.sh` đạt (baseline 1 dòng). `validate_feature_list.py` đạt. **Không chạy** integration/e2e (theo chỉ dẫn người dùng; F013 không khai báo).
+
+### Quyết định (kèm lý do)
+- `ProposeCircuitsInput.circuit_group_to_panel` (mới, mặc định rỗng): khắc phục hạn chế F012 — `storey_to_panel` không gán được thiết bị cho tủ `sub`.
+- Thiết bị 3 pha luôn thành mạch riêng; trên tủ 1 pha → `DEVICE_UNASSIGNED`. Thiếu `CircuitRule` → unassigned + `PLAYBOOK_MISSING_DATA`.
+- `kđt`: feeder vào tủ `main` dùng `HE_SO_DONG_THOI_TU_TONG`, tủ `storey`/`sub` dùng `_TU_TANG`. Hai tham số này **không seed** (kỹ sư nhập) → với
+  playbook hiện tại feeder luôn `p_demand_w=None` + `partial`.
+- RCD: `priority` lớn hơn thắng (theo comment cột `uu_tien`); `khuyen_nghi` chỉ ghi `assumptions` (không có mã issue phù hợp trong §8.5).
+- Chi tiết ở §11.4 đoạn "Hiện thực F013".
+
+### Việc còn lại / rủi ro
+- `tests/fixtures/Ifc4_SampleHouse.ifc` bị xóa ở HEAD → `check.sh` lỗi 24 test nếu không khôi phục. Người dùng cần quyết định (khôi phục hoặc đổi fixture).
+- Chưa nối `panel_*` vào `TOOLSETS[panels]`, chưa có orchestrator dựng `PanelDesignContext`; code cũ `tools/panel_*.py` vẫn còn.
+- Cân pha với tủ con 1 pha chỉ đổi `feeder.phases`, không đổi `panel.phases` của tủ con (F012 hiện luôn tạo tủ theo số pha nguồn nên chưa phát sinh).
+- Lock: chỉ hỗ trợ `phases`, `demand_factor` (mạch), `simultaneity_factor` (feeder); `rcd_group_id` khóa chưa được giữ.
+
+### File đã sửa
+- Mới: `engines/circuits/{__init__,common,proposer,currents,phase_balance,rcd_groups}.py`, `tools/phase2/circuits.py`,
+  `tests/unit/engines/{test_circuits,test_phase_balance,test_rcd_groups}.py`.
+- Sửa: `contracts/panels.py`, `tests/unit/engines/panel_context.py`, `docs/architecture.md` (§11.4), `feature_list.json`, `session-handoff.md`.
+
+### Benchmark
+- 22 test engine F013 ~0,4 s.
+
 ## Sprint 3 — F012 Tổng hợp tải và cây cấp điện — 2026-12-01
 
 ### Đã hoàn thành

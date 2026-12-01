@@ -168,3 +168,99 @@ class TopologyOption(Contract):
 class SuggestTopologyOutput(Contract):
     option: TopologyOption
     alternatives_hint: list[str]
+
+
+# --- §11.3 Payload: mạch, nhóm RCD, tải pha (F013) ------------------------------------------
+
+CircuitKind = Literal["lighting", "socket", "dedicated", "spare"]
+
+
+class Circuit(Contract):
+    circuit_id: str
+    panel_id: str
+    name: str  # ví dụ "C1 – Chiếu sáng T1"
+    number: int  # số thứ tự trong tủ
+    kind: CircuitKind
+    circuit_group: str  # khóa quy_tac_phan_mach
+    device_ids: list[str]  # thiết bị tiêu thụ + công tắc
+    phases: list[PhaseName]  # 1 phần tử với mạch 1 pha
+    p_installed_w: float | None
+    demand_factor: float | None
+    p_demand_w: float | None
+    power_factor: float | None
+    ib_a: float | None
+    rcd_group_id: str | None
+    dedicated: bool
+    meta: EntityMeta
+
+
+class RcdGroup(Contract):
+    rcd_group_id: str
+    panel_id: str
+    name: str  # ví dụ "RCD1 – Ổ cắm khu ướt"
+    circuit_ids: list[str] = Field(min_length=1)
+    implementation: Literal["shared_rccb", "per_circuit_rcbo"]
+    required_idn_ma: int | None  # từ quy tắc; Phase 3 chọn thiết bị
+    required_type: Literal["AC", "A", "F", "B"] | None
+    reason: str
+    rule_ids: list[str]
+    meta: EntityMeta
+
+
+class PhaseLoad(Contract):
+    panel_id: str
+    l1_w: float
+    l2_w: float
+    l3_w: float
+    unbalance_pct: float  # (max - min) / trung bình × 100
+
+
+# --- §11.4 Tool phân mạch / dòng / cân pha / RCD (F013) -------------------------------------
+
+
+class ProposeCircuitsInput(Contract):
+    panels: list[Panel]  # từ topology đã chọn
+    storey_to_panel: dict[str, str]
+    # Bổ sung so với §11.4 (ghi tại đó): gán nhóm mạch → tủ dịch vụ (mode service_groups);
+    # ưu tiên hơn storey_to_panel.
+    circuit_group_to_panel: dict[str, str] = Field(default_factory=dict)
+    device_ids: list[str] | None = None  # None = tất cả; dùng khi đối soát chỉ gán device mới
+
+
+class ProposeCircuitsOutput(Contract):
+    circuits: list[Circuit]
+    unassigned_device_ids: list[str]
+    applied_rules: list[str]
+
+
+class CalcCurrentsInput(Contract):
+    circuits: list[Circuit]
+    feeders: list[Feeder]
+    panels: list[Panel]
+
+
+class CalcCurrentsOutput(Contract):
+    circuits: list[Circuit]  # đã điền p_installed_w, p_demand_w, power_factor, ib_a
+    feeders: list[Feeder]  # đã điền p_demand_w, ib_a (cộng dồn từ dưới lên)
+
+
+class BalancePhasesInput(Contract):
+    circuits: list[Circuit]
+    panels: list[Panel]
+    feeders: list[Feeder]
+
+
+class BalancePhasesOutput(Contract):
+    circuits: list[Circuit]  # phases đã gán
+    feeders: list[Feeder]
+    phase_loads: list[PhaseLoad]
+
+
+class GroupRcdInput(Contract):
+    circuits: list[Circuit]
+    panels: list[Panel]
+
+
+class GroupRcdOutput(Contract):
+    rcd_groups: list[RcdGroup]
+    circuits: list[Circuit]  # đã điền rcd_group_id

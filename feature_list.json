@@ -406,9 +406,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "propose_circuits() trong engines/circuits/proposer.py, calc_currents()/feeder_loads() trong engines/circuits/currents.py, balance_phases() trong engines/circuits/phase_balance.py, group_rcd() trong engines/circuits/rcd_groups.py; tool Agent panel_propose_circuits, panel_calc_currents, panel_balance_phases, panel_group_rcd (lớp PanelCircuitTools, tools/phase2/circuits.py); contract Circuit/RcdGroup/PhaseLoad/ProposeCircuitsInput... trong contracts/panels.py. Quan sát: mỗi device cần cấp điện thuộc đúng một mạch, công tắc theo mạch đèn, mạch dự phòng theo SO_MACH_DU_PHONG_MOI_TU (tests/unit/engines/test_circuits.py::test_every_supply_device_in_exactly_one_circuit_and_switch_follows_light); Ptt=ΣPb×ks, Ib feeder cộng dồn với HE_SO_DONG_THOI_TU_TANG/_TU_TONG (test_calc_currents_circuits_and_feeders); nguồn 1 pha mọi mạch L1 (tests/unit/engines/test_phase_balance.py::test_single_phase_supply_puts_every_circuit_on_l1); mạch khóa phases giữ nguyên (test_locked_phases_are_not_rebalanced); nhóm shared_rccb tối đa SO_MACH_TOI_DA_MOI_RCCB và RCBO riêng (tests/unit/engines/test_rcd_groups.py::test_shared_rccb_groups_respect_max_circuits_and_rcbo_is_separate). Edge case: thiếu SO_MACH_TOI_DA_MOI_RCCB → status blocked + PLAYBOOK_MISSING_DATA (test_missing_max_circuits_parameter_blocks); thiếu kđt → feeder p_demand_w=None + missing_data (test_calc_currents_missing_simultaneity_and_locked_demand_factor); thiết bị 3 pha trên nguồn 1 pha → DEVICE_UNASSIGNED; lệch pha > LECH_PHA_MAX_PCT → PHASE_UNBALANCED (test_three_phase_circuit_and_unbalance_warning).",
+      "notes": "ProposeCircuitsInput bổ sung circuit_group_to_panel (ghi ở §11.4 'Hiện thực F013'). Chưa nối vào TOOLSETS[panels]."
     },
     {
       "id": "F014",

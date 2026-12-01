@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from contracts.common import Dimensions, Point3, SourceRefs
-from contracts.panels import LoadDevice, PanelDesignContext
+from contracts.common import Dimensions, EntityMeta, Point3, SourceRefs
+from contracts.panels import Circuit, Feeder, LoadDevice, Panel, PanelDesignContext
 from contracts.playbook import CircuitRule, DesignParameter, PanelEnvelope, SupplyProfile
 from contracts.project import Storey
 
@@ -140,4 +140,90 @@ def context(
             else envelopes
         ),
         parameters=combine_param(params[0] if params else None),
+    )
+
+
+# --- F013: mạch, tủ, feeder dựng tay ----------------------------------------------------------
+
+
+def param(code: str, value: float) -> DesignParameter:
+    return DesignParameter(
+        code=code,
+        group="phan_mach",
+        value_num=value,
+        value_text=None,
+        unit=None,
+        description=code,
+        standard_ref=None,
+        verification_status="Cần xác minh",
+    )
+
+
+def meta(locked: tuple[str, ...] = ()) -> EntityMeta:
+    return EntityMeta(
+        origin="engineer" if locked else "rule",
+        locked_fields=list(locked),
+        inputs_fingerprint="b" * 64,
+        updated_in_version=1,
+    )
+
+
+def panel(panel_id: str, role: str = "main", phases: int = 1, storey: str = T1) -> Panel:
+    return Panel(
+        panel_id=panel_id,
+        name=f"TĐ-{panel_id}",
+        role=role,
+        storey_id=storey,
+        served_storey_ids=[storey],
+        phases=["L1", "L2", "L3"] if phases == 3 else ["L1"],
+        envelope_m=Dimensions(width_m=0.4, height_m=0.5, depth_m=0.12),
+        location=None,
+        meta=meta(),
+    )
+
+
+def feeder(downstream: str, upstream: str | None = None, phases: int = 1) -> Feeder:
+    return Feeder(
+        feeder_id=f"f-{downstream}",
+        name=f"{upstream or 'Nguồn'} → {downstream}",
+        upstream_panel_id=upstream,
+        downstream_panel_id=downstream,
+        phases=["L1", "L2", "L3"] if phases == 3 else ["L1"],
+        p_installed_w=0.0,
+        simultaneity_factor=None,
+        p_demand_w=None,
+        power_factor=None,
+        ib_a=None,
+        meta=meta(),
+    )
+
+
+def circuit(
+    number: int,
+    panel_id: str = "P",
+    p_demand: float | None = 1000.0,
+    phases: tuple[str, ...] = ("L1",),
+    locked: tuple[str, ...] = (),
+    group: str = "Ổ cắm",
+    device_ids: tuple[str, ...] = (),
+    kind: str = "socket",
+    pf: float | None = 0.9,
+) -> Circuit:
+    return Circuit(
+        circuit_id=f"c-{panel_id}-{number:02d}",
+        panel_id=panel_id,
+        name=f"C{number}",
+        number=number,
+        kind=kind,
+        circuit_group=group,
+        device_ids=list(device_ids),
+        phases=list(phases),
+        p_installed_w=p_demand,
+        demand_factor=1.0,
+        p_demand_w=p_demand,
+        power_factor=pf,
+        ib_a=None,
+        rcd_group_id=None,
+        dedicated=kind == "dedicated",
+        meta=meta(locked),
     )

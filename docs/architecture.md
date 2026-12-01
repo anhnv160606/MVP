@@ -1962,6 +1962,14 @@ class GroupRcdOutput(Contract):
 
 Thuật toán: với mỗi mạch, tra `RcdRule` theo `(circuit_group, space_type)` → `required` (bắt buộc/khuyến nghị/không), `idn_ma`, `rcd_type`, `implementation`. Mạch bắt buộc RCD được gom theo `(panel, idn_ma, rcd_type)`; mỗi nhóm `shared_rccb` tối đa `SO_MACH_TOI_DA_MOI_RCCB` mạch; mạch có quy tắc `per_circuit_rcbo` thành nhóm riêng.
 
+Hiện thực F013 (`engines/circuits/{proposer,currents,phase_balance,rcd_groups,common}.py`, tool bind context `PanelCircuitTools` trong `tools/phase2/circuits.py`):
+
+- `ProposeCircuitsInput` **bổ sung** `circuit_group_to_panel: dict[str, str] = {}` (nhóm mạch → tủ dịch vụ, ưu tiên hơn `storey_to_panel`) để khắc phục hạn chế của F012 với mode `service_groups`.
+- Proposer: thiết bị `phases_required=3` cũng thành mạch `dedicated` 3 pha; trên tủ 1 pha → `unassigned` + `DEVICE_UNASSIGNED`. Thiếu `CircuitRule` cho nhóm mạch → `unassigned` + `PLAYBOOK_MISSING_DATA` (không đoán giới hạn). `max_points`/`max_p_w` = NULL nghĩa là không giới hạn. Tủ chưa có `location` → khoảng cách đo tới trọng tâm (theo Pb) thiết bị của tủ. Đánh số mạch: chung (chiếu sáng → ổ cắm, theo tên nhóm) rồi riêng rồi dự phòng (`circuit_group="Dự phòng"`, không thêm khi gọi với `device_ids`). `circuit_id`/`rcd_group_id` = UUID5 tất định từ `(project_id, tủ, nhóm, danh sách thiết bị/mạch)`.
+- Dòng: tôn trọng `locked_fields` `demand_factor` (mạch) và `simultaneity_factor` (feeder). `kđt` = `HE_SO_DONG_THOI_TU_TONG` với feeder vào tủ `main`, `HE_SO_DONG_THOI_TU_TANG` với tủ `storey`/`sub`; thiếu → feeder `p_demand_w/ib_a = None` + `missing_data`. Mạch dự phòng: P = 0, Ib = 0. `PhaseLoad` của tủ = tải trực tiếp (mạch + feeder con đã nhân kđt), chưa nhân kđt của chính tủ.
+- Cân pha: tủ 1 pha ép mọi mạch về pha của tủ (mạch khóa pha khác → `LOCK_CONFLICT` cảnh báo). Hòa tải → L1 < L2 < L3; thứ tự hòa theo số mạch. Feeder 1 pha tới tủ con được xếp như tải 1 pha (chỉ đổi `feeder.phases`, `panel.phases` của tủ con không đổi ở bước này). Thiếu `LECH_PHA_MAX_PCT` → `missing_data`, không kiểm tra lệch.
+- RCD: quy tắc cho từng loại phòng của thiết bị trong mạch chọn theo `priority` lớn nhất (hòa → `rule_id`); nhiều quy tắc bắt buộc → chọn IΔn nhỏ nhất, loại B > F > A > AC, rồi `per_circuit_rcbo`. `khuyen_nghi` chỉ ghi vào `assumptions`. Có mạch cần RCCB chung mà thiếu `SO_MACH_TOI_DA_MOI_RCCB` → `status="blocked"` + `PLAYBOOK_MISSING_DATA`.
+
 #### `panel_suggest_location` — agent · Rule (hình học) · `engines/location/panel_location.py`
 
 ```python
