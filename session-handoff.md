@@ -1,5 +1,20 @@
 # Session handoff
 
+## Sprint 3 — F015 integration test — 2026-12-01
+
+### Đã hoàn thành
+- Viết `tests/integration/phase2/test_panel_drafts.py` (marker `cloud`): RPC `design_save_revision` thật, hình học `Ifc4_SampleHouse.ifc`. F015 **vẫn `in_progress`**: `validate_feature_list.py` từ chối `pass` khi phụ thuộc F014 chưa `pass` (không đổi quy tắc kiểm chứng).
+
+### Kiểm chứng
+- `uv run pytest tests/integration/phase2/test_panel_drafts.py --run-cloud`: **1 passed** (~14 s). Chỉ chạy test của feature (theo yêu cầu người dùng), không chạy toàn bộ integration.
+- F015 không có e2e trong `verification.e2e`.
+
+### Việc còn lại / rủi ro
+- Như mục F015 bên dưới (nối `TOOLSETS[panels]`/API, SLD F016, `origin` khi chỉ tính lại); integration F014 (`tests/integration/phase2/test_location_on_fixture.py`) vẫn chưa viết — xong F014 thì chuyển F014 rồi F015 sang `pass`.
+
+### File đã sửa
+- Mới: `tests/integration/phase2/{__init__,test_panel_drafts}.py`. Sửa: `feature_list.json`, `session-handoff.md`.
+
 ## Sprint 3 — F015 Validate, draft, sửa Phase 2 — 2026-12-01
 
 ### Đã hoàn thành
