@@ -1,0 +1,569 @@
+"""Draft đặt thiết bị trên ``design_revisions`` (docs/architecture.md §8.3, §8.4, §10.3).
+
+``PlacementService`` bind một lượt chạy (project, ``SourceRefs`` đã ghim, model, snapshot playbook,
+yêu cầu bảng hỏi) và cung cấp tool agent ``placement_validate``, ``placement_save_draft``,
+``placement_get_draft``, ``placement_modify_draft``, ``calc_preliminary_load``; kỹ sư sửa qua
+``modify(..., actor="engineer")`` (API). Lưu draft = **thay toàn bộ** payload: thiết bị có trong bản
+trước mà thiếu ở bản mới là bị xóa (ghi trong ``RevisionDiff``).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal
+
+from pydantic import JsonValue
+
+from contracts.common import (
+    DraftOperation,
+    EntityChange,
+    EntityMeta,
+    ErrorCode,
+    GetDraftOutput,
+    ModifyDraftOutput,
+    Page,
+    RevisionDiff,
+    SaveDraftOutput,
+    Severity,
+    SourceRefs,
+    Stage,
+    ToolResult,
+    ValidationReport,
+    canonical_hash,
+)
+from contracts.placement import (
+    DEVICE_IFC_CLASS,
+    EDITABLE_DEVICE_FIELDS,
+    Orientation,
+    PlacedDevice,
+    PlacementPayload,
+    PlacementProposal,
+    PreliminaryLoadOutput,
+)
+from contracts.playbook import PlaybookSnapshot
+from contracts.questionnaire import LoadRequirement
+from database.errors import StoreConflict, VersionConflict
+from database.revision_rows import revision_to_row
+from database.revision_store import RevisionStore
+from engines.load.preliminary import preliminary_load
+from engines.validation.placements import (
+    CHECKED_RULES,
+    PlacementInputs,
+    has_errors,
+    validate_placements,
+)
+from ifc_engine.ids import deterministic_global_id, deterministic_uuid
+from ifc_engine.reader import BuildingReader
+
+log = logging.getLogger(__name__)
+
+Actor = Literal["agent", "engineer", "system"]
+SCHEMA_VERSION = 2
+
+
+class LockConflict(StoreConflict):
+    """Agent sửa/xóa trường kỹ sư đã khóa (``LOCK_CONFLICT``, §5.2)."""
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None):
+        super().__init__(ErrorCode.LOCK_CONFLICT, message, details)
+
+
+def device_id_for(project_id: str, proposed_id: str) -> str:
+    """``device_id`` tất định theo ``proposed_id`` → ổn định giữa các lần lưu."""
+    return str(deterministic_uuid(project_id, "devices", proposed_id))
+
+
+def _comparable(device: PlacedDevice) -> dict[str, Any]:
+    return device.model_dump(mode="json", exclude={"meta"})
+
+
+def _changed_fields(old: PlacedDevice, new: PlacedDevice) -> list[str]:
+    a, b = _comparable(old), _comparable(new)
+    return sorted(key for key in a if a[key] != b[key])
+
+
+def _path_value(data: Mapping[str, Any], path: str) -> Any:
+    value: Any = data
+    for part in path.split("."):
+        value = value.get(part) if isinstance(value, Mapping) else None
+    return value
+
+
+def _overlaps(locked: str, path: str) -> bool:
+    return locked == path or locked.startswith(path + ".") or path.startswith(locked + ".")
+
+
+class PlacementService:
+    def __init__(
+        self,
+        project_id: str,
+        *,
+        reader: BuildingReader,
+        snapshot: PlaybookSnapshot,
+        revisions: RevisionStore,
+        source_refs: SourceRefs,
+        requirements: Sequence[LoadRequirement] = (),
+    ):
+        self.project_id = project_id
+        self.reader = reader
+        self.snapshot = snapshot
+        self.revisions = revisions
+        self.refs = source_refs
+        self.requirements = list(requirements)
+        self._spaces = {s.space_id: s for s in reader.spaces()}
+        self._geometry: dict[str, Any] = {}
+        self._openings: dict[str, Any] = {}
+        self._ceiling: dict[str, set[str]] = {}
+
+    # --- ngữ cảnh hình học ---------------------------------------------------------------
+
+    def geometry(self, space_id: str) -> Any:
+        if space_id not in self._geometry:
+            self._geometry[space_id] = self.reader.space_geometry(space_id)
+            self._openings[space_id] = self.reader.openings(space_id)
+            self._ceiling[space_id] = set(self.reader.ceiling_host_ids(space_id))
+        return self._geometry[space_id]
+
+    def inputs(
+        self, devices: Iterable[PlacedDevice], rules: Mapping[str, JsonValue]
+    ) -> PlacementInputs:
+        spaces = {d.space_id for d in devices if d.space_id in self._spaces}
+        spaces |= {r.space_id for r in self.requirements if r.space_id in self._spaces}
+        for space_id in sorted(s for s in spaces if s):
+            self.geometry(space_id)
+        return PlacementInputs(
+            geometries=self._geometry,
+            openings=self._openings,
+            ceiling_hosts=self._ceiling,
+            space_types={k: v.space_type for k, v in self._spaces.items()},
+            mounting_rules=self.snapshot.mounting_rules,
+            requirements=self.requirements,
+            rules=rules,
+        )
+
+    def validation(
+        self, payload: PlacementPayload, rules: Mapping[str, JsonValue]
+    ) -> ValidationReport:
+        issues = validate_placements(payload.devices, self.inputs(payload.devices, rules))
+        return ValidationReport(
+            valid=not has_errors(issues),
+            validated_payload_hash=canonical_hash(payload),
+            issues=issues,
+            checked_rules=CHECKED_RULES,
+        )
+
+    # --- dựng thiết bị ------------------------------------------------------------------
+
+    def _requirement(self, requirement_id: str | None) -> LoadRequirement | None:
+        if requirement_id is None:
+            return None
+        return next((r for r in self.requirements if r.requirement_id == requirement_id), None)
+
+    def build_device(
+        self,
+        proposal: PlacementProposal,
+        previous: PlacedDevice | None,
+        version: int,
+        origin: Actor,
+    ) -> PlacedDevice:
+        space = self._spaces.get(proposal.space_id)
+        if space is None:
+            raise ValueError(f"space_id không phải IfcSpace của model: {proposal.space_id}")
+        geometry = self.geometry(proposal.space_id)
+        requirement = self._requirement(proposal.requirement_id)
+        load_class_id = proposal.load_class_id
+        if load_class_id is None and requirement is not None and proposal.device_type != "switch":
+            load_class_id = requirement.load_class_id
+        load = next(
+            (c for c in self.snapshot.load_classes if c.load_class_id == load_class_id), None
+        )
+        device_id = device_id_for(self.project_id, proposal.proposed_id)
+        controls = [device_id_for(self.project_id, p) for p in proposal.controls]
+        phases = requirement.phases if requirement else (load.phases if load and load.phases else 1)
+        device = PlacedDevice(
+            device_id=device_id,
+            proposed_id=proposal.proposed_id,
+            ifc_global_id=deterministic_global_id(self.project_id, "devices", device_id, "element"),
+            device_type=proposal.device_type,
+            ifc_class=DEVICE_IFC_CLASS[proposal.device_type],
+            space_id=space.space_id,
+            storey_id=space.storey_id,
+            host_id=proposal.host_id,
+            position_m=proposal.position,
+            orientation=proposal.orientation or Orientation(),
+            mounting_height_m=proposal.position.z - geometry.floor_z_m,
+            requirement_id=proposal.requirement_id,
+            load_class_id=load_class_id,
+            terminal_class_id=proposal.terminal_class_id,
+            p_w=requirement.p_w if requirement else None,
+            power_factor=(requirement.power_factor if requirement else None)
+            or (load.power_factor if load else None),
+            phases_required=phases,
+            requires_supply=proposal.device_type != "switch",
+            controls_device_ids=controls,
+            dedicated_circuit=requirement.dedicated_circuit if requirement else None,
+            rule_ids=proposal.rule_ids,
+            properties=proposal.properties,
+            meta=EntityMeta(
+                origin=origin,
+                inputs_fingerprint=self._fingerprint(space.space_id, requirement),
+                updated_in_version=version,
+            ),
+        )
+        return self._carry_meta(device, previous, version)
+
+    def _fingerprint(self, space_id: str, requirement: LoadRequirement | None) -> str:
+        """§5.3: yêu cầu bảng hỏi liên quan + model_revision của phòng chứa."""
+        return canonical_hash(
+            {
+                "requirement": requirement.model_dump(mode="json") if requirement else None,
+                "model_revision": self.refs.model_revision,
+                "space_id": space_id,
+            }
+        )
+
+    @staticmethod
+    def _carry_meta(
+        device: PlacedDevice, previous: PlacedDevice | None, version: int
+    ) -> PlacedDevice:
+        if previous is None:
+            return device
+        unchanged = _comparable(device) == _comparable(previous)
+        meta = previous.meta.model_copy(
+            update={
+                "inputs_fingerprint": device.meta.inputs_fingerprint,
+                "updated_in_version": previous.meta.updated_in_version if unchanged else version,
+                "origin": previous.meta.origin if unchanged else device.meta.origin,
+            }
+        )
+        return device.model_copy(update={"meta": meta})
+
+    def _refresh(self, device: PlacedDevice) -> PlacedDevice:
+        """Tính lại trường suy ra sau khi kỹ sư sửa (lớp IFC, tầng, cao độ)."""
+        space = self._spaces.get(device.space_id)
+        if space is None:
+            raise ValueError(f"space_id không phải IfcSpace của model: {device.space_id}")
+        geometry = self.geometry(device.space_id)
+        return device.model_copy(
+            update={
+                "ifc_class": DEVICE_IFC_CLASS[device.device_type],
+                "storey_id": space.storey_id,
+                "mounting_height_m": device.position_m.z - geometry.floor_z_m,
+                "requires_supply": device.device_type != "switch",
+            }
+        )
+
+    # --- revision ----------------------------------------------------------------------
+
+    def latest(self) -> dict[str, Any] | None:
+        return self.revisions.latest(self.project_id, Stage.DEVICES)
+
+    @staticmethod
+    def payload_of(row: Mapping[str, Any] | None) -> PlacementPayload:
+        if not row or row.get("schema_version") != SCHEMA_VERSION:
+            return PlacementPayload(devices=[])
+        return PlacementPayload.model_validate(row["payload"])
+
+    @staticmethod
+    def diff(
+        previous: Sequence[PlacedDevice], current: Sequence[PlacedDevice], base: int | None
+    ) -> RevisionDiff:
+        old = {d.device_id: d for d in previous}
+        new = {d.device_id: d for d in current}
+        changes = [
+            EntityChange(entity_type="device", entity_id=key, change="removed")
+            for key in sorted(set(old) - set(new))
+        ]
+        changes += [
+            EntityChange(entity_type="device", entity_id=key, change="added")
+            for key in sorted(set(new) - set(old))
+        ]
+        for key in sorted(set(old) & set(new)):
+            fields = _changed_fields(old[key], new[key])
+            if fields:
+                changes.append(
+                    EntityChange(
+                        entity_type="device", entity_id=key, change="modified", fields=fields
+                    )
+                )
+        return RevisionDiff(
+            base_version=base, changes=sorted(changes, key=lambda c: (c.entity_id, c.change))
+        )
+
+    def _save(
+        self,
+        devices: list[PlacedDevice],
+        previous: Sequence[PlacedDevice],
+        latest: Mapping[str, Any] | None,
+        request_id: str,
+        actor: Actor,
+        rules: Mapping[str, JsonValue],
+    ) -> SaveDraftOutput:
+        payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
+        validation = self.validation(payload, rules)
+        diff = self.diff(previous, payload.devices, latest["version"] if latest else None)
+        row = revision_to_row(
+            request_id=request_id,
+            payload=payload,
+            schema_version=SCHEMA_VERSION,
+            source_refs=self.refs,
+            validation=validation,
+            diff=diff,
+            created_by=actor,
+        )
+        saved = self.revisions.save(
+            self.project_id, Stage.DEVICES, row, latest["version"] if latest else None
+        )["row"]
+        log.info(
+            "placement draft saved",
+            extra={"project_id": self.project_id, "stage": "devices", "devices": len(devices)},
+        )
+        return SaveDraftOutput(
+            plan_id=str(saved["plan_id"]),
+            version=int(saved["version"]),
+            payload_hash=saved["payload_hash"],
+            validation=validation,
+            diff=diff,
+        )
+
+    # --- tool agent ------------------------------------------------------------------------
+
+    def placement_validate(
+        self, proposals: list[PlacementProposal], rules: dict[str, JsonValue] | None = None
+    ) -> ToolResult[ValidationReport]:
+        """Validate a proposed device layout without saving: inside room, mounted on a bounding wall or on the ceiling/slab above, mounting height per device type from playbook rule (quy_tac_cao_do_lap_dat), clear of doors/windows, switch→light references, questionnaire requirements covered. Optional rules {"min_separation_m": number}."""
+        parsed = [PlacementProposal.model_validate(p) for p in proposals]
+        latest = self.latest()
+        previous = {d.device_id: d for d in self.payload_of(latest).devices}
+        version = (latest["version"] + 1) if latest else 1
+        devices = [
+            self.build_device(
+                p, previous.get(device_id_for(self.project_id, p.proposed_id)), version, "agent"
+            )
+            for p in parsed
+        ]
+        payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
+        report = self.validation(payload, rules or {})
+        return ToolResult[ValidationReport](
+            status="ok",
+            data=report,
+            issues=[i for i in report.issues if i.severity != Severity.INFO],
+        )
+
+    def placement_save_draft(
+        self, proposals: list[PlacementProposal], request_id: str
+    ) -> ToolResult[SaveDraftOutput]:
+        """Save the COMPLETE device layout as the next pending-review revision (design_revisions). Devices of the previous draft missing here are REMOVED. Keep proposed_id stable between saves. Backend re-validates; engineer-locked fields cannot be changed (LOCK_CONFLICT). request_id makes the save idempotent."""
+        parsed = [PlacementProposal.model_validate(p) for p in proposals]
+        latest = self.latest()
+        previous = self.payload_of(latest).devices
+        by_id = {d.device_id: d for d in previous}
+        version = (latest["version"] + 1) if latest else 1
+        devices = [
+            self.build_device(
+                p, by_id.get(device_id_for(self.project_id, p.proposed_id)), version, "agent"
+            )
+            for p in parsed
+        ]
+        self._check_locks_for_agent(previous, devices)
+        result = self._save(devices, previous, latest, f"placement:{request_id}", "agent", {})
+        return ToolResult[SaveDraftOutput](
+            status="ok", data=result, issues=result.validation.issues
+        )
+
+    def _check_locks_for_agent(
+        self, previous: Sequence[PlacedDevice], devices: Sequence[PlacedDevice]
+    ) -> None:
+        new = {d.device_id: d for d in devices}
+        for old in previous:
+            if not old.meta.locked_fields:
+                continue
+            current = new.get(old.device_id)
+            if current is None:
+                raise LockConflict(
+                    f"Thiết bị {old.proposed_id} có trường kỹ sư đã khóa; Agent không được xóa",
+                    {"device_id": old.device_id, "locked_fields": old.meta.locked_fields},
+                )
+            a, b = _comparable(old), _comparable(current)
+            changed = [p for p in old.meta.locked_fields if _path_value(a, p) != _path_value(b, p)]
+            if changed:
+                raise LockConflict(
+                    f"Thiết bị {old.proposed_id}: trường đã khóa {changed} không được sửa",
+                    {"device_id": old.device_id, "locked_fields": changed},
+                )
+
+    def placement_get_draft(
+        self,
+        section: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+        entity_ids: list[str] | None = None,
+    ) -> ToolResult[GetDraftOutput]:
+        """Page the current device draft (section "devices"): stable device_id, proposed_id, positions, locked fields (meta.locked_fields), validation and version. Read all pages before saving a revised COMPLETE layout."""
+        if section not in (None, "devices"):
+            raise ValueError("section hợp lệ: devices")
+        if offset < 0 or not 1 <= limit <= 200:
+            raise ValueError("offset ≥ 0; limit 1..200")
+        latest = self.latest()
+        payload = self.payload_of(latest)
+        devices = [d for d in payload.devices if entity_ids is None or d.device_id in entity_ids]
+        validation = ValidationReport.model_validate(latest["validation"]) if latest else None
+        by_type: dict[str, int] = {}
+        for device in payload.devices:
+            by_type[device.device_type] = by_type.get(device.device_type, 0) + 1
+        severities: dict[str, int] = {}
+        for issue in validation.issues if validation else []:
+            severities[issue.severity] = severities.get(issue.severity, 0) + 1
+        page = devices[offset : offset + limit]
+        summary: dict[str, JsonValue] = {
+            "devices": len(payload.devices),
+            "by_type": dict(sorted(by_type.items())),
+            "issues": dict(sorted(severities.items())),
+        }
+        return ToolResult[GetDraftOutput](
+            status="ok",
+            data=GetDraftOutput(
+                plan_id=str(latest["plan_id"]) if latest else None,
+                version=int(latest["version"]) if latest else None,
+                review_status=latest["review_status"] if latest else None,
+                summary=summary,
+                items=[d.model_dump(mode="json") for d in page],
+                validation=validation,
+            ),
+            page=Page(
+                offset=offset,
+                limit=limit,
+                total=len(devices),
+                next_offset=offset + limit if offset + limit < len(devices) else None,
+            ),
+        )
+
+    def placement_modify_draft(
+        self, expected_version: int, operations: list[DraftOperation]
+    ) -> ToolResult[ModifyDraftOutput]:
+        """Apply operations to the current device draft as a NEW revision: set (path = a PlacedDevice field such as position_m, host_id, device_type), add (value = proposal object), remove. Fields locked by the engineer cannot be changed (LOCK_CONFLICT); wrong expected_version → VERSION_CONFLICT."""
+        result = self.modify(expected_version, operations, "agent")
+        return ToolResult[ModifyDraftOutput](
+            status="ok", data=result, issues=result.validation.issues
+        )
+
+    def calc_preliminary_load(
+        self, scope_type: Literal["room", "floor", "building"], scope_id: str | None = None
+    ) -> ToolResult[PreliminaryLoadOutput]:
+        """Preliminary load of the current device draft for a room (space GlobalId), floor (storey GlobalId) or the whole building: installed W, demand W (needs playbook demand factor) and VA; missing data is listed, never assumed."""
+        devices = self.payload_of(self.latest()).devices
+        output = preliminary_load(devices, self.snapshot.load_classes, scope_type, scope_id)
+        return ToolResult[PreliminaryLoadOutput](
+            status="partial" if output.unknown_loads else "ok",
+            data=output,
+            missing_data=output.unknown_loads,
+        )
+
+    # --- sửa draft (agent + kỹ sư) -------------------------------------------------------------
+
+    def modify(
+        self,
+        expected_version: int,
+        operations: Sequence[DraftOperation | Mapping[str, Any]],
+        actor: Actor,
+    ) -> ModifyDraftOutput:
+        ops = [DraftOperation.model_validate(op) for op in operations]
+        if not ops:
+            raise ValueError("Cần ít nhất một thao tác")
+        latest = self.latest()
+        if latest is None or int(latest["version"]) != expected_version:
+            raise VersionConflict(
+                "Draft đã thay đổi; đọc lại trước khi sửa",
+                {"current_version": latest["version"] if latest else None},
+            )
+        previous = self.payload_of(latest).devices
+        devices = {d.device_id: d for d in previous}
+        version = expected_version + 1
+        for op in ops:
+            if op.entity_type != "device":
+                raise ValueError("entity_type hợp lệ: device")
+            if op.op == "add":
+                proposal = PlacementProposal.model_validate(op.value)
+                device = self.build_device(proposal, None, version, actor)  # type: ignore[arg-type]
+                if device.device_id in devices:
+                    raise ValueError(f"proposed_id đã tồn tại: {proposal.proposed_id}")
+                devices[device.device_id] = device
+                continue
+            target = devices.get(op.entity_id or "")
+            if target is None:
+                raise ValueError(f"Không có thiết bị {op.entity_id} trong draft")
+            locked = target.meta.locked_fields
+            if op.op == "remove":
+                if actor == "agent" and locked:
+                    raise LockConflict(
+                        f"Thiết bị {target.proposed_id} có trường đã khóa; Agent không được xóa",
+                        {"device_id": target.device_id},
+                    )
+                del devices[target.device_id]
+            elif op.op == "set":
+                path = op.path or ""
+                if path.split(".")[0] not in EDITABLE_DEVICE_FIELDS:
+                    raise ValueError(
+                        f"Trường không sửa được: {path}; cho phép {sorted(EDITABLE_DEVICE_FIELDS)}"
+                    )
+                if actor == "agent" and any(_overlaps(lock, path) for lock in locked):
+                    raise LockConflict(
+                        f"Trường {path} của {target.proposed_id} đã được kỹ sư khóa",
+                        {"device_id": target.device_id, "path": path},
+                    )
+                data = target.model_dump(mode="json")
+                node = data
+                parts = path.split(".")
+                for part in parts[:-1]:
+                    node = node.setdefault(part, {})
+                node[parts[-1]] = op.value
+                updated = self._refresh(PlacedDevice.model_validate(data))
+                meta = updated.meta
+                if actor == "engineer":
+                    meta = meta.model_copy(
+                        update={"origin": "engineer", "locked_fields": sorted({*locked, path})}
+                    )
+                devices[target.device_id] = updated.model_copy(
+                    update={"meta": meta.model_copy(update={"updated_in_version": version})}
+                )
+            elif op.op in ("lock", "unlock"):
+                if actor != "engineer":
+                    raise LockConflict(
+                        "Chỉ kỹ sư được khóa/mở khóa trường", {"device_id": target.device_id}
+                    )
+                path = op.path or ""
+                fields = set(locked) | {path} if op.op == "lock" else set(locked) - {path}
+                devices[target.device_id] = target.model_copy(
+                    update={
+                        "meta": target.meta.model_copy(update={"locked_fields": sorted(fields)})
+                    }
+                )
+            else:
+                raise ValueError(f"Thao tác {op.op} không áp dụng cho thiết bị")
+        request_id = (
+            "modify:"
+            + canonical_hash(
+                {
+                    "base": expected_version,
+                    "actor": actor,
+                    "ops": [o.model_dump(mode="json") for o in ops],
+                }
+            )[:40]
+        )
+        saved = self._save(list(devices.values()), previous, latest, request_id, actor, {})
+        return ModifyDraftOutput(
+            plan_id=saved.plan_id,
+            version=saved.version,
+            validation=saved.validation,
+            diff=saved.diff,
+        )
+
+    def tools(self) -> list[Any]:
+        return [
+            self.placement_validate,
+            self.placement_save_draft,
+            self.placement_get_draft,
+            self.placement_modify_draft,
+            self.calc_preliminary_load,
+        ]

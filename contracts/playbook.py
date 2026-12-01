@@ -185,6 +185,41 @@ class PanelEnvelope(Contract):
     assumption_note: str | None = None
 
 
+DeviceType = Literal["outlet", "light", "switch", "junction_box", "appliance", "isolator"]
+
+
+class MountingHeightRule(Contract):
+    """Cao độ lắp đặt theo loại thiết bị (``quy_tac_cao_do_lap_dat``, F010).
+
+    ``terminal_class_id``/``space_type`` ``None`` = áp dụng mọi lớp/mọi phòng. ``mounting="tran"``:
+    cao độ = trần (hoặc đáy sàn trên), ``height_m = None``.
+    """
+
+    rule_id: str
+    device_type: DeviceType
+    terminal_class_id: str | None
+    space_type: str | None
+    mounting: Literal["tuong", "tran", "san"]
+    height_m: float | None
+    tolerance_m: float
+    size_m: Dimensions  # khối biểu diễn trong layer IFC
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class DeviceSuggestion(Contract):
+    """Gợi ý thiết bị cho phòng (§10.3 ``playbook_query_devices``)."""
+
+    load_class_id: str
+    name: str
+    terminal_class_ids: list[str]
+    device_type: DeviceType | None
+    typical_count_rule: str | None
+    placement_rule: str | None
+    mounting_height_m: float | None
+    verification_status: str
+
+
 class CatalogItem(Contract):
     """Mục catalog thống nhất cho ``playbook_query_catalog`` và engine, §14.6."""
 
@@ -219,6 +254,7 @@ class PlaybookSnapshot(Contract):
     grouping_factors: list[dict[str, JsonValue]]
     routing_rules: list[dict[str, JsonValue]]
     catalog: list[CatalogItem]
+    mounting_rules: list[MountingHeightRule] = Field(default_factory=list)
 
 
 # --- tool §8.6 -------------------------------------------------------------------

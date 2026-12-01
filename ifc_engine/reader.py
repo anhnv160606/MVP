@@ -512,6 +512,35 @@ class BuildingReader:
             walls=faces,
         )
 
+    def ceiling_host_ids(self, space_id: str) -> list[str]:
+        """GlobalId trần (``IfcCovering CEILING``) và sàn/mái phía trên phòng — host hợp lệ cho
+        thiết bị gắn trần (cùng tiêu chí với ``ceiling_z_m``/``slab_above_bottom_z_m``)."""
+        space = self.element(space_id, "IfcSpace")
+        found = self.footprint(space)
+        if found is None:
+            return []
+        footprint, floor_z = found
+        xs, ys = [p[0] for p in footprint], [p[1] for p in footprint]
+        low, high = (min(xs), min(ys)), (max(xs), max(ys))
+        hosts = []
+        for covering in self.model.by_type("IfcCovering"):
+            mesh = self.mesh(covering) if covering.PredefinedType == "CEILING" else None
+            if mesh is None:
+                continue
+            c_lo, c_hi = mesh[0].min(axis=0), mesh[0].max(axis=0)
+            centre = (float(c_lo[0] + c_hi[0]) / 2, float(c_lo[1] + c_hi[1]) / 2)
+            covers = {rel.RelatingSpace.GlobalId for rel in getattr(covering, "CoversSpaces", ())}
+            if (space_id in covers or point_in_polygon(centre, footprint)) and c_lo[2] > floor_z:
+                hosts.append(covering.GlobalId)
+        for slab in [*self.model.by_type("IfcSlab"), *self.model.by_type("IfcRoof")]:
+            mesh = self.mesh(slab)
+            if mesh is None:
+                continue
+            s_lo, s_hi = mesh[0].min(axis=0), mesh[0].max(axis=0)
+            if s_lo[2] > floor_z + ADJACENT_TOL_M and bboxes_overlap_xy(low, high, s_lo, s_hi):
+                hosts.append(slab.GlobalId)
+        return sorted(set(hosts))
+
     def _openings_near(
         self, space: Any, walls: Iterable[WallEntry]
     ) -> list[tuple[Any, Any, BBox3]]:

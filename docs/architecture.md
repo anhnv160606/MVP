@@ -733,6 +733,8 @@ def merge_layers(base_path: Path, layer_paths: list[Path], output_path: Path) ->
 
 GlobalId tất định nên gộp lại nhiều lần cho cùng kết quả.
 
+**Hiện thực (F011)**: `ifc_engine/ids.py::deterministic_global_id(*parts)` (UUIDv5 → nén 22 ký tự). Layer (`ifc_engine/writers/common.py::new_layer`, `writers/devices.py::write_devices`): khung không gian cùng GlobalId với base, đặt tuyệt đối theo tọa độ thế giới (đơn vị dự án của base), header `ReferenceView_V1.2` + timestamp cố định → layer tất định byte-by-byte. Merger sao chép sâu có ghi nhớ (memo), ánh xạ context `Model`/`Body` của layer sang context của base, dựng `IfcRelReferencedInSpatialStructure` từ `Pset_MVP_Link.SpaceGlobalId`; `MergeReport` (`contracts/artifacts.py`) thêm `first_system_step_id`, `system_global_ids`. Validator: lỗi `ifcopenshell.validate` ở thực thể có STEP id ≥ `first_system_step_id` là lỗi hệ thống (fail apply với `IFC_VALIDATION_FAILED`), còn lại là cảnh báo của base (file mẫu có 15 lỗi `IfcStyledItem` trùng); kiểm thêm mỗi `IfcElement` hệ thống nằm đúng một `IfcBuildingStorey` và có biểu diễn `Body`.
+
 ---
 
 ## 7. Agent
@@ -1049,6 +1051,8 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `GEOMETRY_MISSING` | warning | Thiếu trần/hộp kỹ thuật; dùng phương án dự phòng |
 | `PLAYBOOK_MISSING_DATA` | error | Thiếu giá trị playbook bắt buộc |
 | `PLAYBOOK_UNVERIFIED` | warning | Dùng giá trị playbook chưa "Đã phê duyệt" |
+| `PLACEMENT_INVALID` | error | Thiết bị ngoài phòng, sai host, trùng cửa/cửa sổ, sai cao độ theo `quy_tac_cao_do_lap_dat`, tham chiếu sai (F010; `data.check` nêu phép kiểm tra). Khoảng cách tối thiểu: mức warning |
+| `REQUIREMENT_UNPLACED` | warning | Yêu cầu bảng hỏi chưa đủ số thiết bị (F010) |
 | `DEVICE_UNASSIGNED` | error | Thiết bị cần cấp điện chưa thuộc mạch nào |
 | `CIRCUIT_OVERLOADED` | error | Mạch vượt giới hạn điểm/công suất trong `quy_tac_phan_mach` |
 | `PHASE_UNBALANCED` | warning | Lệch pha vượt ngưỡng |
@@ -1623,6 +1627,17 @@ class ApplyOutput(Contract):
 ```
 
 ---
+
+### 10.4 Hiện thực (F010, F011)
+
+- **Cao độ lắp đặt theo loại thiết bị** (quyết định người dùng 2026-12-01): bảng playbook `quy_tac_cao_do_lap_dat` (migration `20261202000003_mounting_heights.sql`) → `PlaybookSnapshot.mounting_rules: list[MountingHeightRule]`. Chọn quy tắc cụ thể nhất (loại thiết bị + lớp đầu cuối + loại phòng) bằng `engines/validation/placements.py::select_mounting_rule`. `vi_tri_lap`: `tuong` (z = sàn + `cao_do_lap_dat_m`), `tran` (z = `ceiling_z_m`, nếu không có thì `slab_above_bottom_z_m`), `san`. Dung sai và kích thước khối biểu diễn IFC cũng lấy từ bảng này. `quy_tac_phong.cao_do_lap_dat_m` chỉ còn là dữ liệu tham khảo. Tool agent mới `playbook_get_mounting_rule` (có trong `TOOLSETS[devices]`).
+- Contract `contracts/placement.py`: bổ sung so với §10.2 — `Orientation.yaw_deg` mặc định 0; `PlacementContext.ceiling_host_ids` (trần/sàn trên làm host cho thiết bị gắn trần); `ListedDevice{source, device}` cho `ifc_list_placed_devices`; `DEVICE_IFC_CLASS`, `EDITABLE_DEVICE_FIELDS`.
+- Tool: `tools/phase1/playbook_tools.py` (`PlaybookPhase1Tools`), `placement_context.py`, `placement_drafts.py` (`PlacementService`: `placement_validate`, `placement_save_draft(proposals, request_id)`, `placement_get_draft`, `placement_modify_draft`, `calc_preliminary_load`), `placement_apply.py` (system). Engine thuần `engines/validation/placements.py`, `engines/load/preliminary.py`.
+- `device_id = uuid5(project_id, "devices", proposed_id)` (ổn định giữa các lần lưu); `ifc_global_id = deterministic_global_id(project_id, "devices", device_id, "element")`. `p_w`, `power_factor`, `phases_required` lấy từ yêu cầu bảng hỏi (`requirement_id`), không có thì từ `LoadClass`.
+- Khóa trường: kỹ sư `set` qua `POST /projects/{id}/review/operations` (§8.3) → `meta.locked_fields += path`, `origin="engineer"`; Agent `set`/`remove`/lưu toàn bộ làm đổi trường khóa hoặc xóa thiết bị có trường khóa → `LOCK_CONFLICT`; `lock`/`unlock` chỉ kỹ sư.
+- Kiểm tra (`placement_validate` và mỗi lần lưu): trong phòng (dung sai hình học 0,05 m), host là tường bao (điểm trong bề dày tường) hoặc trần/sàn trên, cao độ ± dung sai quy tắc, không trùng hộp bao cửa đi/cửa sổ, công tắc chỉ điều khiển đèn, `requirement_id` tồn tại → `PLACEMENT_INVALID` (error); khoảng cách tối thiểu (khi có `rules.min_separation_m`) → `PLACEMENT_INVALID` (warning); yêu cầu chưa đủ thiết bị → `REQUIREMENT_UNPLACED` (warning); quy tắc playbook chưa phê duyệt → `PLAYBOOK_UNVERIFIED`; thiếu quy tắc → `PLAYBOOK_MISSING_DATA`.
+- Apply (`DevicesApplier` → `placement_apply`): `ifc_engine/layers.py::build_layer` → `ifc-files/{project_id}/layers/devices/{plan_id}-v{version}.ifc` (`project_files.file_kind = layer_devices`), `ifc_engine/merger.py::merge_layers` → working model `{project_id}/working/devices-{plan_id}-v{version}.ifc` (`working_model`), `ifc_engine/validator.py::validate_model`; `file_id = uuid5(project, kind, plan, version)`; RPC `stage_mark_applied` nhận artifact `ifc_layer`. `GET /projects/{id}/ifc` trả working model mới nhất.
+- Đã xóa code Phase 1 cũ: `tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py`, cầu nối `phien_ban_phuong_an_bo_tri`/`legacy_plan_id`. Còn lại vì code Phase 2/3 cũ import: `tools/ifc_read.py` (bởi `tools/panel_calc.py`), `tools/calc_preliminary_load.py` (bởi `tools/panel_*`), `ifc_engine/writer.py` (bởi `tools/routing.py`) — dọn ở F017/F032.
 
 ## 11. Phase 2 — Phân nhóm tải vào tủ và SLD sơ bộ
 
@@ -2667,6 +2682,7 @@ Repo đã có 17 bảng playbook (migration `20261111000000_playbook_schema.sql`
 | `ong_luon_day` | Tính toán | **Mới** | Phase 3 |
 | `mang_cap` | Tính toán | **Mới** | Phase 3 |
 | `phu_kien_tuyen` | Tính toán | **Mới** | Export (BOQ) |
+| `quy_tac_cao_do_lap_dat` | Tính toán | **Mới (F010)** — cao độ/vị trí lắp và kích thước biểu diễn theo loại thiết bị | Phase 1, layer IFC |
 
 Chi tiết đã áp ở migration `20261202000000_playbook_target_schema.sql` / `20261202000001_playbook_target_data.sql` (F006):
 

@@ -21,13 +21,16 @@ pytestmark = pytest.mark.cloud
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "Ifc4_SampleHouse.ifc"
 ROOM = "3w0zWKm7n8SB1qbfwUzt0G"  # Entrance hall
 WALL = "3cUkl32yn9qRSPvBJVyWXt"
+CEILING = "3cUkl32yn9qRSPvBJVyWgM"
+# F010: tool placement_* + PlacementProposal (§10.3); ổ cắm trên tường ngăn, cao độ 0,4 m theo
+# quy_tac_cao_do_lap_dat (CDL-OUTLET), không trùng cửa đi.
 PROPOSAL = {
     "proposed_id": "outlet-hall-1",
     "device_type": "outlet",
     "space_id": ROOM,
     "host_id": WALL,
-    "position": {"x": 1.70, "y": 0.0, "z": 0.3},
-    "orientation": {"yaw": 0},
+    "position": {"x": 1.6677, "y": -0.8, "z": 0.4},
+    "orientation": {"yaw_deg": 0},
 }
 
 
@@ -42,7 +45,10 @@ def phase1_app(cloud_config, cloud_client, tmp_path):
         max_agent_rounds=6,
     )
     llm_factory = factory(
-        [call("draft_save_placements", {"proposals": [PROPOSAL]}), say("Đã lưu bản nháp.")],
+        [
+            call("placement_save_draft", {"proposals": [PROPOSAL], "request_id": "flow-1"}),
+            say("Đã lưu bản nháp."),
+        ],
         [say("Không lưu gì trong lượt này.")],
     )
     backend = PlacementBackend(
@@ -109,9 +115,10 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
     assert stages(after_run)["devices"]["draft_version"] == 1
     assert stages(after_run)["questionnaire"]["status"] == "approved"
     llm = llm_factory.created[0]
-    assert "draft_save_placements" in llm.tool_names
+    assert "placement_save_draft" in llm.tool_names
     saved = llm.tool_results[0][1]
-    assert saved["status"] == "ok" and saved["data"]["status"] == "pending_review"
+    assert saved["status"] == "ok" and saved["data"]["version"] == 1
+    assert saved["data"]["validation"]["valid"] is True
 
     # Lịch sử hội thoại lưu trong agent_turns theo stage devices.
     turns = (
@@ -130,7 +137,8 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
     review = client.get(f"/projects/{project_id}/review")
     assert review.status_code == 200, review.text
     plan = review.json()["plan"]
-    assert plan["proposals"][0]["proposed_id"] == "outlet-hall-1"
+    assert plan["payload"]["devices"][0]["proposed_id"] == "outlet-hall-1"
+    assert plan["review_status"] == "pending_review"
 
     reviewer = str(uuid.uuid4())
     stale = client.post(
@@ -171,14 +179,18 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
         cloud_client.table("artifacts").select("kind,status").eq("project_id", project_id).execute()
     )
     assert artifacts.data == [{"kind": "ifc_layer", "status": "ready"}]
-    electrical = (
+    files = (
         cloud_client.table("project_files")
         .select("file_kind,status")
         .eq("project_id", project_id)
-        .eq("file_kind", "electrical")
+        .in_("file_kind", ["layer_devices", "working_model"])
+        .order("file_kind")
         .execute()
     )
-    assert electrical.data == [{"file_kind": "electrical", "status": "ready"}]
+    assert files.data == [
+        {"file_kind": "layer_devices", "status": "ready"},
+        {"file_kind": "working_model", "status": "ready"},
+    ]
 
     # Đã duyệt → chạy lại devices bị từ chối (phải reopen trước).
     again = client.post(f"/projects/{project_id}/agent/run", json={"message": "Chạy lại"})

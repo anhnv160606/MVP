@@ -39,8 +39,9 @@
 - `huong_dan` ('Nguồn điện') ghi "Không tự mặc định 220/380 hay 230/400 cho mọi công trình". Các dòng `nguon_cap`
   dưới đây vẫn dùng 230/400 V vì engine cần số; chúng là **giả định** `'Cần xác minh'`, và bảng hỏi buộc kỹ sư
   chọn nguồn cấp. Kỹ sư thay bằng số liệu thỏa thuận đấu nối.
-- `quy_tac_phong.cao_do_lap_dat_m` là **một** cao độ cho mỗi loại phòng (§14.3). Thiết bị khác loại trong cùng
-  phòng (công tắc, ổ cắm, điều hòa) có thể cần cao độ khác — ghi nhận cho F010 (xem `session-handoff.md`).
+- Cao độ lắp đặt: theo quyết định người dùng 2026-12-01, engine dùng bảng `quy_tac_cao_do_lap_dat` (theo loại thiết bị,
+  tùy chọn theo lớp đầu cuối/loại phòng, migration `20261202000003_mounting_heights.sql`). `quy_tac_phong.cao_do_lap_dat_m`
+  chỉ còn là dữ liệu tham khảo, engine không dùng.
 
 ## Danh sách giá trị giả định
 
@@ -119,5 +120,15 @@
 | `lop_phu_tai` | `TẢI-020` | `he_so_cong_suat`, `so_pha` | 0,95; 1 | Bộ sạc có PFC; dữ liệu cũ "1 pha hoặc 3 pha" → chọn 1 pha (≤ 7,4 kW) |
 | `quy_tac_doi_tuong` | `NHẬN-016` | `tu_khoa_nhan_dien` | hộp kỹ thuật, hộp gen, gen kỹ thuật, trục kỹ thuật, hkt, shaft, riser, technical shaft | Playbook cũ chưa có quy tắc nhận diện hộp kỹ thuật |
 | `quy_tac_doi_tuong` | `NHẬN-017` | `tu_khoa_nhan_dien` | cầu thang, thang bộ, lồng thang, stair, stairs, staircase, stairwell | Playbook cũ chưa có quy tắc nhận diện cầu thang |
+| `quy_tac_cao_do_lap_dat` | `CDL-OUTLET` | `cao_do_lap_dat_m`, `dung_sai_m`, `rong_m`, `cao_m`, `sau_m` | 0,4; 0,05; 0,086×0,086×0,045 | Ổ cắm chung (thông dụng nhà ở) |
+| `quy_tac_cao_do_lap_dat` | `CDL-OUTLET-BEP` | `cao_do_lap_dat_m`, … | 1,1 | Ổ cắm bếp trên mặt bàn bếp |
+| `quy_tac_cao_do_lap_dat` | `CDL-SWITCH` | `cao_do_lap_dat_m`, … | 1,25 | Công tắc (thông dụng nhà ở) |
+| `quy_tac_cao_do_lap_dat` | `CDL-LIGHT` | `vi_tri_lap`, kích thước | trần; 0,3×0,3×0,08 | Đèn gắn trần |
+| `quy_tac_cao_do_lap_dat` | `CDL-JBOX` | `vi_tri_lap`, kích thước | trần; 0,1×0,1×0,06 | Hộp nối trên trần |
+| `quy_tac_cao_do_lap_dat` | `CDL-APPLIANCE` | `cao_do_lap_dat_m`, … | 1,5; 0,4×0,3×0,2 | Điểm cấp nguồn thiết bị cố định chung |
+| `quy_tac_cao_do_lap_dat` | `CDL-AC` | `cao_do_lap_dat_m`, … | 2,2; 0,8×0,3×0,2 | Dàn lạnh điều hòa treo tường (ĐIỂM-006) |
+| `quy_tac_cao_do_lap_dat` | `CDL-WH` | `cao_do_lap_dat_m`, … | 1,8; 0,4×0,4×0,4 | Bình nước nóng (ĐIỂM-007), ngoài vùng ướt |
+| `quy_tac_cao_do_lap_dat` | `CDL-PUMP` | `vi_tri_lap`, `cao_do_lap_dat_m` | sàn; 0 | Máy bơm đặt sàn (ĐIỂM-009) |
+| `quy_tac_cao_do_lap_dat` | `CDL-ISOLATOR` | `cao_do_lap_dat_m`, … | 1,4; 0,1×0,1×0,06 | Cầu dao cách ly tại thiết bị |
 
-Tổng: 73 dòng (4 `nguon_cap`, 38 `tham_so_thiet_ke`, 9 `quy_tac_phong`, 20 `lop_phu_tai`, 2 `quy_tac_doi_tuong`).
+Tổng: 83 dòng (4 `nguon_cap`, 38 `tham_so_thiet_ke`, 9 `quy_tac_phong`, 20 `lop_phu_tai`, 2 `quy_tac_doi_tuong`, 10 `quy_tac_cao_do_lap_dat`).

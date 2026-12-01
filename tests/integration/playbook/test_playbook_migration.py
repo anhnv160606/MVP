@@ -44,6 +44,7 @@ CALC_TABLES: dict[str, str] = {
     "ong_luon_day": "tinh_trang_kiem_chung",
     "mang_cap": "tinh_trang_kiem_chung",
     "phu_kien_tuyen": "tinh_trang_kiem_chung",
+    "quy_tac_cao_do_lap_dat": "tinh_trang_kiem_chung",  # F010
 }
 
 # Hậu tố đơn vị (§0.2). `_ma` = mA; cột khóa ngoại kiểu "..._ma" (mã) bị loại riêng.
@@ -64,6 +65,7 @@ ASSUMPTION_KEYS: dict[str, str] = {
     "thiet_bi_dong_cat": "ma_thiet_bi",
     "tu_phan_phoi": "ma_tu",
     "danh_muc_day_cap": "ma_cap",
+    "quy_tac_cao_do_lap_dat": "ma_quy_tac",
 }
 
 # Số dòng sinh từ dữ liệu cũ (migration 20261111000001): thiết bị 79 + mô đun 55 − 48 cặp gộp.
@@ -294,7 +296,7 @@ def test_assumed_values_are_flagged(db):
             in_db.add((table, key))
 
     documented = _doc_assumptions()
-    assert len(in_db) == 73
+    assert len(in_db) == 83  # 73 (F006) + 10 cao độ theo thiết bị (F010)
     assert in_db == documented, {
         "thiếu trong docs": sorted(in_db - documented),
         "thừa trong docs": sorted(documented - in_db),

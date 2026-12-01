@@ -1,5 +1,78 @@
 # Session handoff
 
+## Sprint 2 — F010 + F011, kết thúc sprint — 2026-12-01
+
+### Đã hoàn thành
+- **F010 `pass`**: đặt thiết bị mô hình mới — `contracts/placement.py`, engine `engines/validation/placements.py`, `engines/load/preliminary.py`,
+  `tools/phase1/{playbook_tools,placement_context,placement_drafts}.py`; draft ghi thẳng `design_revisions` (schema v2), khóa trường khi kỹ sư sửa
+  (`POST /projects/{id}/review/operations`), `TOOLSETS[devices]` dùng tên `placement_*`; `agent/runtime.py` viết lại (DevicesRunner/Editor/Applier).
+- **Cao độ lắp đặt theo loại thiết bị** (quyết định người dùng hôm nay): bảng `quy_tac_cao_do_lap_dat` (migration `20261202000003`, 10 dòng
+  giả định MVP trong `docs/playbook-assumptions.md`), tool `playbook_get_mounting_rule`.
+- **F011 `pass`**: `ifc_engine/{ids,layers,merger,validator}.py`, `ifc_engine/writers/{common,devices}.py`, tool system `placement_apply`;
+  e2e đầu tiên `tests/e2e/test_phase1_flow.py`; checklist thủ công `tests/acceptance/revit.md`.
+- Xóa code Phase 1 cũ: `tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py`, cầu nối `phien_ban_phuong_an_bo_tri`.
+
+### Kiểm chứng (theo thứ tự)
+- Mức 1 `uv run pytest tests/unit`: **208 passed**.
+- `bash scripts/test-db.sh reset`: 12 migration từ DB trống. Mức 2 `uv run pytest tests/integration --run-cloud`: **53 passed** (~364 s).
+- Mức 3 `uv run pytest tests/e2e`: **1 passed** (`test_phase1_flow`, fake store + LLM giả lập).
+- `check.sh`, `check-architecture.sh` (baseline **1 dòng**: `database/panel_store.py`), `init.sh` đạt; `cleanup_test_cloud.py --check` sạch.
+
+### Đánh giá sprint theo `sprint-contract.md`
+| Mục | Kết quả |
+|---|---|
+| F006–F011 | 6/6 `pass` (evidence đạt `validate_feature_list.py`) |
+| Chung 1: baseline ≤ 1 dòng | Đạt (`database/panel_store.py`) |
+| Chung 2: không hard-code giá trị điện trong `engines/`, `tools/phase0/`, `tools/phase1/`, `ifc_engine/` | Đạt: cao độ, dung sai, kích thước khối, Ik, điện áp… đều từ playbook. Còn hằng **dung sai hình học** (0,05 m, 1e-4) và ánh xạ lớp IFC/PredefinedType — không phải giá trị kỹ thuật điện |
+| `uv run pytest tests/e2e` chạy `test_phase1_flow.py` | Đạt |
+
+### Rubric F010 / F011 (tự đánh giá; cần người dùng/Agent độc lập xác nhận)
+| # | F010 | F011 | Bằng chứng |
+|---|---|---|---|
+| R1 | 2 | 2 | unit 208, integration 53, e2e 1 |
+| R2 | 2 | 2 | AC → test trong `evidence` (LOCK_CONFLICT, xóa = diff, toolset; SHA-256 gộp, GlobalId base, validate, e2e) |
+| R3 | 2 | 2 | check-architecture đạt; engine chỉ import `contracts` |
+| R4 | 2 | 2 | lệch/bổ sung contract ghi §8.5, §10.4, §6.4, §14.3 |
+| R5–R6 | 2 | 2 | validate_feature_list đạt; test cho LOCK_CONFLICT, VERSION_CONFLICT, PLAYBOOK_MISSING_DATA, PLACEMENT_INVALID, IFC_VALIDATION_FAILED đường lỗi |
+| R7 | 2 | 2 | request_id idempotent; apply chạy lại sau crash (`test_placement_apply_rerun_same_artifacts`) |
+| R8–R9 | 2 | 2 | quy tắc từ snapshot; layer/merge tất định (so hash) |
+| R10–R12 | 2 | 2 | check.sh đạt; clean-state đạt |
+
+### Quyết định (kèm lý do)
+- **F010 và F011 commit chung một commit**: đường duyệt của F010 cần applier của F011 (writer cũ đã bị thay); tách đôi sẽ để lại commit trung gian
+  làm hỏng test luồng duyệt.
+- Mã lỗi mới `PLACEMENT_INVALID`, `REQUIREMENT_UNPLACED` (§8.5) — §8.5 chưa có mã cho lỗi đặt thiết bị.
+- **Sửa lỗi F007**: `PlaybookRepository.read_tables` đọc song song dùng chung client supabase (httpx HTTP/2) giữa các thread → `LocalProtocolError`
+  chập chờn trên cloud. Đổi mặc định sang đọc tuần tự (~4 s/snapshot với 23 bảng).
+- **Đổi test cũ có lý do**: `test_devices_toolset_keeps_phase1_tools_until_f010` → `test_devices_toolset_uses_placement_names` (F010 bỏ tên cũ);
+  `test_phase1_flow_fake_llm` dùng `placement_save_draft`, kiểm `layer_devices`/`working_model`; `test_playbook_migration` đếm 83 dòng giả định
+  (thêm 10 dòng cao độ) và khai báo bảng mới. `tools/registry.py`: schema `proposals` chỉ ghi đè cho tool cũ khai báo `list[dict]`.
+- e2e dùng fake Supabase để `uv run pytest tests/e2e` chạy không cần `--run-cloud`; cùng luồng trên cloud ở `tests/integration/agent`.
+
+### Việc còn lại / rủi ro
+- **Chưa áp migration lên project chính** (5 migration Sprint 2: `20261202000000`–`20261202000003` + grants). Code nhánh khác dùng bảng cũ sẽ vỡ.
+- Snapshot playbook đọc tuần tự ~4 s; mỗi API bảng hỏi/upload gọi `snapshot()` → chậm. Nên cache theo TTL hoặc client riêng mỗi thread (Sprint 3).
+- Frontend demo `electrical_design/web` và CLI `electrical_design/export_tools.py` dùng API/runtime cũ → hỏng tới F031/F032.
+- Code Phase 2/3 cũ còn: `tools/ifc_read.py`, `tools/calc_preliminary_load.py`, `ifc_engine/writer.py`, `tools/routing.py`, `tools/panel_*`; đọc
+  `tu_phan_phoi`/`thiet_bi_dong_cat` theo cột cũ → không chạy với playbook mới (F012–F017).
+- Tool chung `pipeline_get_status`, `pipeline_propose_change` chưa hiện thực.
+- Kiểm tra mở bằng Revit (`tests/acceptance/revit.md`) chưa chạy — cần người dùng.
+- Fixture chỉ có 1 tầng có phòng, không có hộp kỹ thuật (U4): cần fixture nhiều tầng trước Sprint 3.
+
+### File đã sửa
+- Mới: `contracts/{placement,artifacts}.py`, `engines/{__init__,validation/__init__,validation/placements,load/__init__,load/preliminary}.py`,
+  `ifc_engine/{ids,layers}.py`, `ifc_engine/writers/{__init__,common,devices}.py`, `tools/phase1/{__init__,playbook_tools,placement_context,placement_drafts,placement_apply}.py`,
+  `supabase/migrations/20261202000003_mounting_heights.sql`, `tests/unit/{engines,phase1,ifc_engine}/*`, `tests/integration/{phase1,ifc_engine}/*`,
+  `tests/e2e/test_phase1_flow.py`, `tests/acceptance/revit.md`.
+- Sửa: `agent/{runtime,pipeline}.py`, `agent/prompts/phase_devices.py`, `api/{app}.py`, `api/routes/review.py`, `contracts/{common,playbook}.py`,
+  `database/playbook_store.py`, `ifc_engine/{reader,merger,validator}.py`, `tools/registry.py`, `docs/{architecture,playbook-assumptions}.md`,
+  `tests/unit/agent/test_toolsets.py`, `tests/integration/{agent/test_phase1_flow_fake_llm,playbook/test_playbook_migration}.py`,
+  `tests/support/playbook_fixture.py`, `feature_list.json`, `session-handoff.md`.
+- Xóa: `tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py`.
+
+### Benchmark
+- Sinh layer devices (3 thiết bị) ~0,7 s; gộp với base 2,2 MB ~1,5 s; validate ~2,4 s. Unit 208 test ~18 s; e2e ~14 s; integration cloud ~6 phút.
+
 ## Sprint 2 — F009 Bảng hỏi trên playbook Supabase — 2026-12-01
 
 ### Đã hoàn thành

@@ -10,7 +10,7 @@ from postgrest.exceptions import APIError
 from storage3.exceptions import StorageException
 
 from agent.orchestrator import Orchestrator
-from agent.runtime import DevicesApplier, DevicesRunner, PlacementBackend
+from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
 from api.frontend import attach_frontend
 from api.routes.agent import create_agent_router
 from api.routes.project import create_project_router
@@ -27,7 +27,6 @@ from database.questionnaire_store import QuestionnaireStore
 from database.revision_store import RevisionStore
 from database.supabase_client import get_supabase_client
 from ifc_engine.reader import BuildingReader
-from tools.ifc_write import PlacementConflict, PlacementDatabaseError
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +62,7 @@ def create_app(
         proposals=ProposalStore(backend.client),
         runners={Stage.DEVICES: DevicesRunner(backend)},
         appliers={Stage.DEVICES: devices_applier},
+        editors={Stage.DEVICES: DevicesEditor(backend)},
         questionnaire_source=devices_applier.questionnaire_revision,
         playbook_source=None
         if getattr(backend, "playbook", None) is None
@@ -94,13 +94,9 @@ def create_app(
 
     @app.exception_handler(ValueError)
     async def invalid(request, error):
-        status = 409 if isinstance(error, PlacementConflict) else 422
-        return JSONResponse({"detail": str(error)}, status_code=status)
-
-    @app.exception_handler(PlacementDatabaseError)
-    async def storage_failure(request, error):
         return JSONResponse(
-            {"detail": "Project storage unavailable; inspect backend logs"}, status_code=503
+            {"error": {"code": "INVALID_TOOL_CALL", "message": str(error)}, "detail": str(error)},
+            status_code=422,
         )
 
     @app.exception_handler(APIError)

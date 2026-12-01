@@ -28,6 +28,7 @@ from contracts.playbook import (
     CircuitRule,
     DesignParameter,
     LoadClass,
+    MountingHeightRule,
     ObjectRule,
     PanelEnvelope,
     PanelLocationRule,
@@ -77,6 +78,7 @@ SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
     "mang_cap": ("ma_mang",),
     "phu_kien_tuyen": ("ma_phu_kien",),
     "dau_noi_dien": ("ten_dau_noi",),
+    "quy_tac_cao_do_lap_dat": ("ma_quy_tac",),
 }
 CUSTOM_TABLE = "project_custom_devices"
 
@@ -264,6 +266,20 @@ def _panel_envelope(row: Row) -> PanelEnvelope:
     )
 
 
+def _mounting_rule(row: Row) -> MountingHeightRule:
+    return MountingHeightRule(
+        rule_id=row["ma_quy_tac"],
+        device_type=row["loai_thiet_bi"],
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        space_type=row.get("loai_khong_gian"),
+        mounting=row["vi_tri_lap"],
+        height_m=row.get("cao_do_lap_dat_m"),
+        tolerance_m=row["dung_sai_m"],
+        size_m=Dimensions(width_m=row["rong_m"], height_m=row["cao_m"], depth_m=row["sau_m"]),
+        **_meta(row),
+    )
+
+
 # Catalog: bảng nguồn → (category, cột khóa, cột tên hiển thị, {spec tiếng Anh: cột nguồn}).
 CATALOG_SOURCES: dict[str, tuple[CatalogCategory, str, str, dict[str, str]]] = {
     "danh_muc_day_cap": (
@@ -438,6 +454,7 @@ def build_snapshot(
         grouping_factors=_raw(rows["he_so_nhom_mach"]),
         routing_rules=_raw(rows["quy_tac_tuyen_day"]),
         catalog=catalog,
+        mounting_rules=[_mounting_rule(r) for r in rows["quy_tac_cao_do_lap_dat"]],
     )
     return snapshot.model_copy(
         update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}
@@ -454,7 +471,7 @@ def snapshot_revision(snapshot: PlaybookSnapshot) -> str:
 class PlaybookRepository:
     """Đọc playbook từ Supabase và quản lý snapshot đã ghim (§14.7)."""
 
-    def __init__(self, client: Any, *, cache_size: int = 16, max_workers: int = 8):
+    def __init__(self, client: Any, *, cache_size: int = 16, max_workers: int = 1):
         self.client = client
         self.cache_size = cache_size
         self.max_workers = max_workers
@@ -495,7 +512,10 @@ class PlaybookRepository:
             offset += PAGE_SIZE
 
     def read_tables(self) -> dict[str, list[dict[str, Any]]]:
-        """Đọc mọi bảng lớp tính toán (song song; kết quả không phụ thuộc thứ tự hoàn thành)."""
+        """Đọc mọi bảng lớp tính toán. Mặc định tuần tự: client supabase (httpx HTTP/2) dùng chung
+        giữa nhiều thread gây ``LocalProtocolError``; chỉ đặt ``max_workers > 1`` với client an toàn luồng."""
+        if self.max_workers <= 1:
+            return {name: self._read_table(name, keys) for name, keys in SNAPSHOT_TABLES.items()}
         with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
             futures = {
                 name: pool.submit(self._read_table, name, keys)

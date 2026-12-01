@@ -148,7 +148,12 @@ class ToolRegistry:
             "description": description,
             "parameters": arguments.model_json_schema(),
         }
-        if "proposals" in fields:
+        proposal_items = (
+            schema["parameters"]["properties"].get("proposals", {}).get("items", {})
+            if "proposals" in fields
+            else {"$ref": ""}
+        )
+        if "$ref" not in proposal_items:  # tool cũ khai báo proposals: list[dict]
             schema["parameters"]["properties"]["proposals"]["items"] = {
                 "type": "object",
                 "additionalProperties": True,

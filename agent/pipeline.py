@@ -61,19 +61,9 @@ PLAYBOOK_PHASE1_TOOLS = frozenset(
         "playbook_get_load_class",
         "playbook_get_terminal_class",
         "playbook_get_object_rules",
+        "playbook_get_mounting_rule",  # F010: cao độ lắp đặt theo loại thiết bị
     }
 )
-# Tên tool Phase 1 cũ còn dùng tới khi đổi tên. TODO(F010): xóa nhóm này.
-LEGACY_DEVICE_TOOLS = frozenset(
-    {
-        "engine_validate_placements",
-        "draft_save_placements",
-        "draft_get_placements",
-        "ifc_modify_device",
-        "ifc_remove_device",
-    }
-)
-
 # Tool chưa được đăng ký (feature sau) vẫn có tên ở đây; ToolRegistry.subset() bỏ qua tên
 # chưa có trong registry.
 TOOLSETS: Mapping[Stage, frozenset[str]] = {
@@ -81,7 +71,6 @@ TOOLSETS: Mapping[Stage, frozenset[str]] = {
     Stage.DEVICES: IFC_READ_TOOLS
     | PLAYBOOK_PHASE1_TOOLS
     | COMMON_TOOLS
-    | LEGACY_DEVICE_TOOLS
     | {
         "questionnaire_get_load_context",
         "ifc_get_placement_context",

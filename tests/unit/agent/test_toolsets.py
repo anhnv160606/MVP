@@ -48,20 +48,48 @@ def test_reconcile_panels_cannot_save_new_draft():
     assert "panel_save_draft" not in reconcile and "panel_modify_draft" in reconcile
 
 
-def test_devices_toolset_keeps_phase1_tools_until_f010():
+def test_devices_toolset_uses_placement_names():
+    """F010: TOOLSETS[devices] dùng tên placement_* (bỏ tên cũ) và khớp tool runtime đăng ký."""
+    from pathlib import Path
+
+    from agent.pipeline import COMMON_TOOLS
     from agent.runtime import PlacementBackend
     from config.settings import Settings
+    from database.playbook_store import PlaybookRepository
+    from database.questionnaire_store import QuestionnaireStore
+    from tests.support.playbook_fixture import fake_playbook_client
+    from tools.registry import is_forbidden_agent_tool
 
-    backend = PlacementBackend(Settings(_env_file=None), None, None)
+    legacy = {
+        "engine_validate_placements",
+        "draft_save_placements",
+        "draft_get_placements",
+        "ifc_modify_device",
+        "ifc_remove_device",
+    }
+    assert not legacy & TOOLSETS[Stage.DEVICES]
+    client = fake_playbook_client()
+    revision = PlaybookRepository(client).snapshot("schema-only").playbook_revision
+    backend = PlacementBackend(Settings(_env_file=None), client, QuestionnaireStore(client))
+    fixture = Path(__file__).resolve().parents[2] / "fixtures" / "Ifc4_SampleHouse.ifc"
     registry = backend.registry(
         {
             "project_id": "schema-only",
-            "ifc_path": "tests/fixtures/Ifc4_SampleHouse.ifc",
-            "source_file_id": "s",
-            "plan": None,
-        },
-        {"questionnaire_revision": 1},
+            "architecture_path": str(fixture),
+            "architecture_file_id": "f",
+            "model_revision": "m",
+            "playbook_revision": revision,
+            "questionnaire_revision": None,
+        }
     )
     exposed = {schema["name"] for schema in registry.subset(TOOLSETS[Stage.DEVICES]).schemas()}
-    assert exposed == set(registry.tools)  # không mất tool Phase 1 nào
-    assert "draft_save_placements" in exposed
+    # Tool chung (pipeline_*) chưa hiện thực (F019/F030): mọi tên còn lại phải được đăng ký.
+    assert exposed == TOOLSETS[Stage.DEVICES] - COMMON_TOOLS
+    assert {
+        "placement_validate",
+        "placement_save_draft",
+        "placement_get_draft",
+        "placement_modify_draft",
+        "playbook_get_mounting_rule",
+    } <= exposed
+    assert not any(is_forbidden_agent_tool(name) for name in registry.tools)
