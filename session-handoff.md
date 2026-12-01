@@ -1,5 +1,38 @@
 # Session handoff
 
+## Sprint 3 — F015 Validate, draft, sửa Phase 2 — 2026-12-01
+
+### Đã hoàn thành
+- **F015 `in_progress`** (code + unit đạt, chưa có integration): contract `PanelPlanPayload` (§11.3), mã `PANEL_PLAN_INVALID`;
+  engine `validate_panel_plan()` (`engines/validation/panels.py`, 8 nhóm theo bảng §11.4), `verify_location()` (`engines/location/panel_location.py`);
+  service `PanelDraftService` (`tools/phase2/panel_drafts.py`): `panel_validate`, `panel_save_draft`, `panel_get_draft`, `panel_modify_draft`, `modify(actor="engineer")`.
+
+### Kiểm chứng
+- `tests/unit/engines/test_panel_validation.py` **15 passed** (mỗi nhóm kiểm tra có test); `tests/unit/tools/test_panel_drafts.py` **6 passed** (fake `RevisionStore`).
+- `check.sh` đạt (**284 unit passed**); `check-architecture.sh` đạt (baseline 1 dòng, 0 mới); `validate_feature_list.py` đạt.
+- **Chưa viết/chạy** `tests/integration/phase2/test_panel_drafts.py` (người dùng yêu cầu không chạy integration) → giữ `in_progress`.
+
+### Quyết định (kèm lý do)
+- Thêm mã `PANEL_PLAN_INVALID` + `data.check` (§8.5): bảng §11.4 có nhóm Topology/RCD/Dòng nhưng §8.5 không có mã tương ứng; theo mẫu `PLACEMENT_INVALID`.
+- Thiết bị thuộc > 1 mạch dùng `DEVICE_UNASSIGNED` (`check=multiple_circuits`) vì bảng §11.4 gắn nhóm "Gán thiết bị" với mã này.
+- `panel_save_draft` chỉ tính lại 2.5 (đúng §11.4); `modify` tính lại 2.5–2.7 cho tủ bị ảnh hưởng: 2.6 mở rộng tới tủ cấp trên (tải feeder đổi), mạch ngoài phạm vi khóa tạm `phases`; 2.7 chỉ tủ có thay đổi, giữ nhóm RCD có khóa.
+- Agent lưu/sửa trường khóa → raise `LOCK_CONFLICT` (như Phase 1); `panel_validate` chỉ báo issue.
+- `move_to` circuit → `panel_id` đặt `number` = max + 1 của tủ đích và gỡ khỏi nhóm RCD cũ.
+- Chi tiết ở §11.4 đoạn "Hiện thực F015".
+
+### Việc còn lại / rủi ro
+- Viết + chạy integration F015 (và F014) rồi chuyển `pass`.
+- Chưa nối `PanelDraftService` vào `TOOLSETS[panels]`/API; code cũ `tools/panel_validation.py` vẫn còn.
+- SLD (F016) chưa có: `render_sld` là callable tiêm vào.
+- Thực thể chỉ đổi do tính lại (Ib…) nhận `origin` của actor sửa — có thể cần `origin="rule"` riêng.
+
+### File đã sửa
+- Mới: `engines/validation/panels.py`, `tools/phase2/panel_drafts.py`, `tests/unit/engines/test_panel_validation.py`, `tests/unit/tools/test_panel_drafts.py`.
+- Sửa: `contracts/panels.py`, `contracts/common.py`, `engines/location/panel_location.py`, `docs/architecture.md` (§8.5, §11.4), `feature_list.json`, `session-handoff.md`.
+
+### Benchmark
+- 21 test F015 ~3 s.
+
 ## Sprint 3 — F014 Vị trí tủ (`panel_suggest_location`) — 2026-12-01
 
 ### Đã hoàn thành

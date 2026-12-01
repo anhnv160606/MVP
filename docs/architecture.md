@@ -1057,6 +1057,7 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `CIRCUIT_OVERLOADED` | error | Mạch vượt giới hạn điểm/công suất trong `quy_tac_phan_mach` |
 | `PHASE_UNBALANCED` | warning | Lệch pha vượt ngưỡng |
 | `PANEL_LOCATION_INVALID` | error | Vị trí tủ va chạm/vi phạm quy tắc |
+| `PANEL_PLAN_INVALID` | error | Phương án tủ/mạch sai cấu trúc: cây tủ, tham chiếu, pha, RCD, dòng chưa tính đủ, vượt công suất nguồn (F015; `data.check` nêu phép kiểm tra) |
 | `NO_ROUTE` | error | Không tìm được đường đi |
 | `ROUTE_THROUGH_FORBIDDEN_ZONE` | error | Tuyến đi qua vùng cấm |
 | `VOLTAGE_DROP_EXCEEDED` | error | ΔU vượt giới hạn |
@@ -2039,6 +2040,17 @@ Input: `payload: PanelPlanPayload`, `request_id: str`. Output: `SaveDraftOutput`
 #### `panel_get_draft` / `panel_modify_draft` — agent + API
 
 Theo §8.3–8.4. `section` ∈ `panels`, `feeders`, `circuits`, `rcd_groups`, `phase_loads`. Sau mỗi `modify`, backend tự chạy lại 2.5–2.7 cho phần bị ảnh hưởng (không đụng trường khóa), validation và render SLD.
+
+**Hiện thực F015.** Engine `validate_panel_plan()` (`engines/validation/panels.py`), service `PanelDraftService` (`tools/phase2/panel_drafts.py`), contract `PanelPlanPayload` (`contracts/panels.py`, `schema_version=3`).
+
+- Lỗi cấu trúc dùng mã mới `PANEL_PLAN_INVALID` (§8.5) với `data.check`: `single_main`, `feeder_reference`, `source_feeder_not_main`, `main_has_parent`, `panel_feed_count`, `panel_disconnected`, `circuit_reference`, `duplicate_id`, `unknown_device`, `spare_not_empty`, `phase_mismatch`, `rcd_reference`, `rcd_panel_mismatch`, `rcbo_shared`, `rccb_too_many_circuits`, `rcd_multi_group`, `rcd_required`, `rcd_insufficient`, `currents_incomplete`, `supply_exceeded`. `context_id`/`supply_profile_id` khác ngữ cảnh ghim → `STALE_SOURCE`.
+- Gán thiết bị: thiếu hoặc thuộc > 1 mạch → `DEVICE_UNASSIGNED` (`data.check` = `unassigned` / `multiple_circuits`). Quy tắc mạch → `CIRCUIT_OVERLOADED` (`max_points`, `max_p_w`, `mixed_groups` theo `mixable_with`, `dedicated_shared`); nhóm không có `CircuitRule` → `PLAYBOOK_MISSING_DATA`.
+- Pha: `PHASE_UNBALANCED` (warning) chỉ xét tủ 3 pha, tính lại bằng `feeder_loads()`; thiếu `LECH_PHA_MAX_PCT` → `PLAYBOOK_MISSING_DATA`.
+- Dòng: tổng Ptt so với `supply.max_demand_kw` lấy từ feeder nguồn (`upstream_panel_id=None`).
+- Hình học: `verify_location()` (`engines/location/panel_location.py`) kiểm lại phòng cấm, tường chủ thuộc phòng, độ dày tường (tủ âm), tủ nằm trọn trên tường, va chạm cửa/cửa sổ/vùng mở cánh/thiết bị — cùng phép kiểm của F014. Không có hình học tầng → `GEOMETRY_MISSING` (warning).
+- Khóa: so với payload revision trước (`lock_conflicts()`); `panel_validate` báo `LOCK_CONFLICT`, còn `panel_save_draft`/`panel_modify_draft` của Agent raise `LOCK_CONFLICT` và không lưu.
+- `panel_save_draft` chỉ tính lại 2.5 (Ptt/Ib mạch + feeder + `phase_loads`, `unassigned_device_ids`) rồi validation; SLD gọi qua renderer tiêm vào (F016), lỗi render trả `ArtifactRef(status="failed")`, revision vẫn còn.
+- `modify` — "phần bị ảnh hưởng" = tủ có mạch/tủ/feeder/nhóm RCD thay đổi. 2.5 chỉ chạy cho mạch của các tủ đó; 2.6 cân pha cho các tủ đó **cộng tủ cấp trên** (mạch/feeder ngoài phạm vi được khóa tạm `phases`); 2.7 gom lại RCD chỉ cho tủ bị ảnh hưởng, giữ nhóm có trường khóa. Thao tác: `set`, `add`, `remove` (xóa mạch thì gỡ khỏi nhóm RCD), `move_to` (device → `circuit_id`; circuit → `panel_id`, số mạch = max + 1), `lock`/`unlock` (chỉ kỹ sư). Kỹ sư `set` → tự khóa `path`.
 
 #### `panel_render_sld` — system · `sld/renderer.py`
 

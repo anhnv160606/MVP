@@ -14,7 +14,15 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from contracts.common import ErrorCode, Issue, MissingData, Point3, Severity, canonical_hash
+from contracts.common import (
+    Dimensions,
+    ErrorCode,
+    Issue,
+    MissingData,
+    Point3,
+    Severity,
+    canonical_hash,
+)
 from contracts.panels import (
     LocationCandidate,
     PanelDesignContext,
@@ -31,6 +39,9 @@ BOTTOM_HEIGHT = "CAO_DO_DAY_TU_M"
 SCAN_STEP = "BUOC_QUET_VI_TRI_TU_M"
 MIN_PLASTER = "LOP_TRAT_TOI_THIEU_M"
 GEOMETRY_TOL_M = 0.05
+FACE_SIDE_SAMPLES = (
+    16  # số điểm thăm dò chọn mặt tường nhìn vào phòng (không phải giá trị kỹ thuật)
+)
 
 Vec = tuple[float, float]
 
@@ -485,4 +496,91 @@ def _candidate(
         score=score,
         score_breakdown=breakdown,
         issues=issues,
+    )
+
+
+# --- kiểm tra lại vị trí đã chọn (panel_validate, F015) --------------------------------------
+
+
+def verify_location(
+    context: PanelDesignContext,
+    panel_id: str,
+    panel_role: str,
+    storey_id: str,
+    envelope: Dimensions,
+    location: PanelLocation,
+    geometry: StoreyGeometry,
+) -> str | None:
+    """Kiểm lại một vị trí tủ với hình học working model hiện tại; trả lý do vi phạm hoặc None.
+
+    Lý do: ``space_not_on_storey``, ``geometry_missing``, ``forbidden_space``,
+    ``host_not_space_wall``, ``wall_too_thin``, ``outside_wall``, ``door_collision``,
+    ``window_collision``, ``door_swing``, ``device_collision``. Raise ``PlaybookBlocked`` khi tủ âm
+    tường mà thiếu ``LOP_TRAT_TOI_THIEU_M``.
+    """
+    space = next(
+        (s for s in geometry.spaces if s.space_id == location.space_id),
+        None,
+    )
+    if space is None or space.storey_id != storey_id:
+        return "space_not_on_storey"
+    space_geometry = geometry.geometries.get(space.space_id)
+    if space_geometry is None or len(space_geometry.footprint) < 3:
+        return "geometry_missing"
+    rules = _rules_for(context.panel_location_rules, panel_role, space.space_type)
+    if any(not r.allowed for r in rules):
+        return "forbidden_space"
+    wall = next((w for w in space_geometry.walls if w.wall_id == location.host_id), None)
+    polygon = [(p.x, p.y) for p in space_geometry.footprint]
+    face = None
+    if wall is not None:
+        face = _face(wall, polygon, FACE_SIDE_SAMPLES)
+    if wall is None or face is None:
+        return "host_not_space_wall"
+    if location.mounting == "recessed":
+        plaster = num_parameter(context.parameters, MIN_PLASTER)
+        if plaster is None:
+            raise PlaybookBlocked(
+                [missing_parameter(MIN_PLASTER, "Thiếu lớp trát tối thiểu cho tủ âm tường")]
+            )
+        if wall.thickness_m < envelope.depth_m + plaster:
+            return "wall_too_thin"
+    p = location.position_m
+    s, _ = _project(face, p.x, p.y)
+    half_w = envelope.width_m / 2
+    if s - half_w < -GEOMETRY_TOL_M or s + half_w > face.length + GEOMETRY_TOL_M:
+        return "outside_wall"
+    clearance = max(
+        (r.min_door_clearance_m for r in rules if r.min_door_clearance_m is not None),
+        default=0.0,
+    )
+    all_openings = {o.element_id: o for ops in geometry.openings.values() for o in ops}
+    wall_openings = sorted(
+        (o for o in all_openings.values() if o.host_wall_id == wall.wall_id),
+        key=lambda o: o.element_id,
+    )
+    other_doors = [
+        o
+        for o in geometry.openings.get(space.space_id, ())
+        if o.kind == "door" and o.host_wall_id != wall.wall_id
+    ]
+    request = SuggestLocationInput(
+        panel_id=panel_id,
+        panel_role=panel_role,
+        storey_id=storey_id,
+        load_center_m=p,
+        envelope_m=envelope,
+        mounting=location.mounting,
+    )
+    return _collision(
+        face,
+        s,
+        half_w,
+        p.z - envelope.height_m / 2,
+        p.z + envelope.height_m / 2,
+        request,
+        wall_openings,
+        other_doors,
+        geometry.devices,
+        clearance,
     )

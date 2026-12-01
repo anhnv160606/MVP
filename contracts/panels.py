@@ -291,3 +291,22 @@ class LocationCandidate(Contract):
 class SuggestLocationOutput(Contract):
     candidates: list[LocationCandidate]
     geometry_revision: str
+
+
+# --- §11.3 Payload draft Phase 2 (F015) ------------------------------------------------------
+
+
+class PanelPlanPayload(Contract):
+    schema_version: Literal[3] = 3
+    context_id: str
+    topology_mode: Literal["centralized", "per_storey", "service_groups"]
+    supply_profile_id: str
+    panels: list[Panel] = Field(min_length=1, max_length=50)
+    feeders: list[Feeder] = Field(max_length=50)
+    circuits: list[Circuit] = Field(max_length=500)
+    rcd_groups: list[RcdGroup] = Field(max_length=200)
+    phase_loads: list[PhaseLoad]
+    unassigned_device_ids: list[str] = Field(default_factory=list)
+
+
+PANEL_DRAFT_SECTIONS = ("panels", "feeders", "circuits", "rcd_groups", "phase_loads")
