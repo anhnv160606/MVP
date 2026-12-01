@@ -2067,6 +2067,8 @@ class RenderSldOutput(Contract):
 
 Nội dung SLD sơ bộ được quy định ở [§15.2](#152-sld).
 
+**Hiện thực F016 (SLD sơ bộ).** `render_preliminary_sld(payload, unverified=...)` (`sld/renderer.py`) trả `list[SldPage]` (bổ sung `contracts/sld.py`: `page_id`, `panel_id`, `page_no`, `page_count`, `svg`): trang `tree` rồi các tủ theo tên; tủ vượt `MAX_CIRCUITS_PER_PAGE` mạch → `page_id="{panel_id}-p{n}"`; nhóm RCD gom liền nhau, không bị cắt nếu vừa một trang (lớn hơn thì cắt, ghi "(tiếp)"). `PanelSldRenderer` (`tools/phase2/panel_sld.py`) là `render_sld` tiêm vào `PanelDraftService`: mỗi trang một object `artifacts/{project_id}/panels/{plan_id}-v{version}/sld/{page_id}.svg`, một dòng `project_files` (`sld_svg`, `file_id` uuid5 tất định) và một dòng `artifacts` (`sld_preliminary`) qua RPC `artifact_set`; chạy lại không tạo dòng trùng; lỗi → dòng `failed` có `error`. `stage="sizing"` → `INVALID_TOOL_CALL` (Phase 3).
+
 #### `panel_apply` — system
 
 Sinh `layer_panels`: mỗi panel một `IfcElectricDistributionBoard` hình hộp theo `envelope_m` tại `location`, `Pset_MVP_Design.Status="preliminary"`. Không có `IfcProtectiveDevice` ở bước này. Output: `ApplyOutput`.

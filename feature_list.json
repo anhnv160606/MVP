@@ -492,9 +492,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Unit đạt: tests/unit/sld/test_renderer.py 9 passed (render_preliminary_sld() trong sld/renderer.py: cùng payload/đảo thứ tự list → cùng byte; >MAX_CIRCUITS_PER_PAGE mạch → P-p1..p3; nhóm RCD không bị cắt / cắt có '(tiếp)'), tests/unit/tools/test_panel_sld.py 4 passed (PanelSldRenderer trong tools/phase2/panel_sld.py: bucket artifacts, project_files sld_svg, artifacts sld_preliminary qua RPC artifact_set, idempotent, revision thiếu → artifact failed). Chưa chạy integration tests/integration/phase2/test_sld_artifact.py --run-cloud (theo yêu cầu người dùng) nên chưa pass."
     },
     {
       "id": "F017",

@@ -1,5 +1,29 @@
 # Session handoff
 
+## Sprint 3 — F016 SLD sơ bộ (`in_progress`) — 2026-12-01
+
+### Đã hoàn thành
+- `sld/renderer.py`: `render_preliminary_sld()` sinh SVG A3 ngang tất định — trang cây tủ (nguồn → tủ tổng → tủ tầng, nhãn feeder Ptt/Ib/pha) + mỗi tủ một trang (thanh cái, mạch dọc, bảng số/tên/pha/Pb/Ptt/Ib, nhóm RCD là thanh cái phụ trong khung nét đứt, chú thích `PLAYBOOK_UNVERIFIED`). Chia trang theo `MAX_CIRCUITS_PER_PAGE` (16), nhóm RCD không bị cắt nếu vừa một trang.
+- `contracts/sld.py`: `RenderSldInput`, `RenderSldOutput` (§11.4) + `SldPage` (bổ sung, ghi ở §11.4).
+- `tools/phase2/panel_sld.py`: `PanelSldRenderer` (callable `render_sld` cho `PanelDraftService`, tool system `panel_render_sld`): Storage bucket `artifacts` theo đường dẫn §4.4, `project_files` `sld_svg`, `artifacts` `sld_preliminary` qua RPC `artifact_set`; idempotent; lỗi → artifact `failed`.
+- Viết `tests/integration/phase2/test_sld_artifact.py` (marker `cloud`) — **chưa chạy**.
+
+### Kiểm chứng
+- `uv run pytest tests/unit/sld tests/unit/tools/test_panel_sld.py`: 13 passed. `check.sh` (297 unit passed), `check-architecture.sh`, `validate_feature_list.py` đạt.
+
+### Quyết định (kèm lý do)
+- Người dùng yêu cầu không chạy integration test trong phiên này → F016 giữ `in_progress` (DoD cần mức 2).
+- `stage="sizing"` trả `INVALID_TOOL_CALL` — SLD hoàn chỉnh thuộc Phase 3.
+- Hằng số bố cục (mm) để trong renderer: là kích thước bản vẽ, không phải giá trị kỹ thuật điện.
+
+### Việc còn lại / rủi ro
+- Chạy `uv run pytest tests/integration/phase2/test_sld_artifact.py --run-cloud`; đạt thì đặt F016 `pass` kèm evidence.
+- Nối `PanelSldRenderer` vào `PanelDraftService` ở nơi dựng toolset/API (chưa có wiring `TOOLSETS[panels]`), endpoint `POST /projects/{id}/artifacts/{artifact_id}/retry`.
+- Đổi renderer làm SVG khác byte cho cùng revision → upload `upsert=false` báo `VERSION_CONFLICT` (artifact `failed` qua `PanelDraftService`).
+
+### File đã sửa
+- Mới: `contracts/sld.py`, `sld/__init__.py`, `sld/renderer.py`, `tools/phase2/panel_sld.py`, `tests/unit/sld/__init__.py`, `tests/unit/sld/test_renderer.py`, `tests/unit/tools/test_panel_sld.py`, `tests/integration/phase2/test_sld_artifact.py`. Sửa: `docs/architecture.md` (§11.4), `feature_list.json`, `session-handoff.md`.
+
 ## Sprint 3 — F014 integration → F014, F015 `pass` — 2026-12-01
 
 ### Đã hoàn thành
