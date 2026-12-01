@@ -1,5 +1,25 @@
 # Session handoff
 
+## Sprint 3 — F014 integration → F014, F015 `pass` — 2026-12-01
+
+### Đã hoàn thành
+- Viết `tests/integration/phase2/test_location_on_fixture.py` (marker `cloud`): playbook thật của project test + `Ifc4_SampleHouse.ifc`. **F014 → `pass`, F015 → `pass`** (F015 chờ phụ thuộc F014).
+
+### Kiểm chứng
+- `uv run pytest tests/integration/phase2 --run-cloud`: **4 passed** (~43 s): 3 test F014 + 1 test F015. Chỉ chạy thư mục phase2.
+- `check.sh`, `check-architecture.sh`, `validate_feature_list.py` đạt.
+
+### Quyết định (kèm lý do)
+- Playbook test chưa seed `BUOC_QUET_VI_TRI_TU_M`, `LOP_TRAT_TOI_THIEU_M` và `quy_tac_vi_tri_tu` → test kiểm `PLAYBOOK_MISSING_DATA` với playbook thật, rồi bổ sung giá trị **chỉ trong ngữ cảnh test** (không ghi vào playbook) để kiểm AC.
+- IFC mẫu đặt tên phòng tiếng Anh, playbook nhận diện theo từ khóa tiếng Việt → `space_type=None`; test thêm `ObjectRule` nhận diện phòng (chỉ trong test).
+
+### Việc còn lại / rủi ro
+- Seed tham số/quy tắc vị trí tủ vào playbook (dữ liệu kỹ sư duyệt) — chưa có thì tool thật trả `blocked`.
+- Nối `panel_suggest_location` và `PanelDraftService` vào `TOOLSETS[panels]`/API.
+
+### File đã sửa
+- Mới: `tests/integration/phase2/test_location_on_fixture.py`. Sửa: `feature_list.json`, `session-handoff.md`.
+
 ## Sprint 3 — F015 integration test — 2026-12-01
 
 ### Đã hoàn thành
