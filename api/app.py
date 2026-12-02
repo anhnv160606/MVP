@@ -11,6 +11,7 @@ from storage3.exceptions import StorageException
 
 from agent.orchestrator import Orchestrator
 from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
+from agent.runtime_export import ProjectExporter
 from agent.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
 from agent.runtime_routing import RoutingBackend, RoutingEditor, RoutingRunner
 from agent.runtime_sizing import SizingApplier, SizingBackend, SizingEditor, SizingRunner
@@ -88,6 +89,7 @@ def create_app(
             Stage.ROUTING: RoutingEditor(routing),
             Stage.SIZING: SizingEditor(sizing),
         },
+        exporter=ProjectExporter(sizing),  # export_build (§12.6)
         questionnaire_source=devices_applier.questionnaire_revision,
         playbook_source=None
         if getattr(backend, "playbook", None) is None

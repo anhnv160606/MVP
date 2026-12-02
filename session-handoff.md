@@ -1,5 +1,33 @@
 # Session handoff
 
+## F029 — Export: IFC gộp, cable_schedule.csv, boq.csv → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `contracts/exports.py` (mới): `ExportManifest` (§12.6).
+- `exports/` (mới): `csv_format.py` (`write_csv` UTF-8 BOM, `fmt`, `ExportDataError`), `cable_schedule.py` (`build_cable_schedule`, cột §15.3), `boq.py` (`build_boq`, cột §15.4, tổng theo tầng, góc/nhánh ống/máng BEND/TEE/CROSS, định mức `phu_kien_tuyen`).
+- `ifc_engine/export_model.py` (mới): `stamp_layer()` thêm trường `Pset_MVP_Design` §15.1 vào bản sao layer trước khi gộp.
+- `tools/phase3/export_build.py` (mới): `export_build()`, `export_id_for()` (UUIDv5 theo nguồn), upload tất định + `artifacts` stage `export`.
+- `agent/runtime_export.py` (mới): `ProjectExporter` (nguồn ghim, layer từ apply, SLD final, lưu revision `export`); `api/app.py` cắm `exporter`; `api/routes/project.py` thêm `POST /projects/{id}/export`; `Orchestrator.export()` trả state + `export`.
+- Test: unit `tests/unit/exports/` 11 (toàn unit 482 passed); integration `tests/integration/exports/test_export_build.py` 3 passed (fake Supabase, không cần cloud); e2e `tests/e2e/test_full_pipeline.py` 1 (toàn e2e 6 passed). check.sh, check-architecture.sh đạt.
+
+### Quyết định
+- Manifest lưu thành revision stage `export` (`created_by="system"`, `request_id="export:{export_id}"`); xuất lại cùng nguồn giữ `created_at` cũ → RPC trả bản đã có (idempotent, không version mới). Stage vẫn chuyển APPROVED bằng `set_stage_status` (không qua RPC duyệt) theo §3.4.
+- §15.1 yêu cầu `ExportId` trong Pset của từng phần tử → đóng dấu bản sao layer (chỉ thêm thuộc tính, không đổi GlobalId), không sửa file layer đã apply.
+- `phu_kien_tuyen` chưa có dữ liệu → phụ kiện góc/nhánh ghi dòng không mã + cảnh báo `PLAYBOOK_MISSING_DATA` (không chặn export). Thiếu `DU_PHONG_CHIEU_DAI_PCT` thì chặn export.
+- Cách hiểu cột/quy tắc chưa nêu rõ ở §15 (nhãn `from` feeder từ nguồn, `phases` nối `;`, khớp phụ kiện theo từ khóa `loai`) ghi vào §15.4 của `docs/architecture.md`.
+
+### Việc còn lại / rủi ro
+- Endpoint tải artifact `/projects/{id}/artifacts/{artifact_id}/download` (trong `download_url`) chưa có — F030.
+- Kiểm tra mở `model.ifc` trong Revit vẫn thủ công (`tests/acceptance/revit.md`).
+- Migration F019 vẫn chưa áp lên project chính. Ổ C: hiện còn ~25 GB, e2e chạy được không cần đổi TMP.
+
+### File đã sửa
+- Mới: `contracts/exports.py`, `exports/__init__.py`, `exports/csv_format.py`, `exports/cable_schedule.py`, `exports/boq.py`, `ifc_engine/export_model.py`, `tools/phase3/export_build.py`, `agent/runtime_export.py`, `tests/unit/exports/{__init__,test_cable_schedule,test_boq}.py`, `tests/integration/exports/{__init__,test_export_build}.py`, `tests/e2e/test_full_pipeline.py`.
+- Sửa: `agent/orchestrator.py`, `api/app.py`, `api/routes/project.py`, `docs/architecture.md` (§12.6, §15.4), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- `export_build` trên IFC mẫu (đóng dấu 3 layer + gộp + validate + 2 CSV) ~8–10 s; integration `test_export_build.py` ~36 s; e2e `test_full_pipeline` ~42 s.
+
 ## F028 — design_apply: layer_routing và layer_panels cuối → `pass` — 2026-12-02
 
 ### Đã hoàn thành

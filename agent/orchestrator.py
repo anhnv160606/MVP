@@ -86,7 +86,8 @@ class DraftEditor(Protocol):
     ) -> dict[str, Any]: ...
 
 
-Exporter = Callable[[str], Sequence[Mapping[str, Any]]]
+# (project_id) -> ExportManifest dạng JSON (F029 ``ProjectExporter``); kết quả khác dict bị bỏ qua.
+Exporter = Callable[[str], Any]
 
 
 def _now() -> str:
@@ -545,7 +546,8 @@ class Orchestrator:
             return self.proposals.decide(project_id, proposal_id, "rejected", _now())
 
     async def export(self, project_id: str) -> dict[str, Any]:
-        """``export`` → RUNNING → APPROVED khi ``sizing`` đã duyệt. TODO(F029): nội dung export."""
+        """``export`` → RUNNING → APPROVED khi ``sizing`` đã duyệt (§3.4); exporter (``export_build``)
+        lỗi → FAILED + ``last_error``. Trả state view kèm ``export`` (manifest) nếu exporter trả dict."""
         async with self._lock(project_id):
             states = self._states(project_id)
             check_transition(Action.EXPORT, Stage.EXPORT, states)
@@ -556,7 +558,7 @@ class Orchestrator:
             )
             self._sync_phase(project_id, last_error=None)
             try:
-                await asyncio.to_thread(self.exporter, project_id)
+                result = await asyncio.to_thread(self.exporter, project_id)
             except Exception as error:
                 self.revisions.set_stage_status(
                     project_id, Stage.EXPORT, StageStatus.FAILED, expected=StageStatus.RUNNING
@@ -569,7 +571,10 @@ class Orchestrator:
                 project_id, Stage.EXPORT, StageStatus.APPROVED, expected=StageStatus.RUNNING
             )
             self._sync_phase(project_id)
-            return self.state_view(project_id)
+            view = self.state_view(project_id)
+            if isinstance(result, Mapping):
+                view = {**view, "export": dict(result)}
+            return view
 
 
 def proposal_feedback(feedback: str, accepted: Sequence[Mapping[str, Any]]) -> str:

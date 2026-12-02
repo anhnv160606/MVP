@@ -2687,6 +2687,13 @@ class ExportManifest(Contract):
 
 Thực hiện `merge_layers(base, [layer_devices, layer_panels, layer_routing])`, kiểm tra IFC, sinh CSV (§15), lưu manifest làm payload của stage `export`.
 
+Chi tiết F029 (`contracts/exports.py::ExportManifest`, `tools/phase3/export_build.py::export_build`, `exports/cable_schedule.py`, `exports/boq.py`, `ifc_engine/export_model.py::stamp_layer`; exporter `agent/runtime_export.py::ProjectExporter`, API `POST /projects/{id}/export`):
+
+- Nguồn: revision `sizing` đã duyệt + revision `panels`/`routing` nó ghim + revision `devices` mà panels ghim; layer là file do apply sinh (`layer_devices` của devices, `layer_panels`/`layer_routing` `sizing-{plan}-v{ver}`). Layer chưa có (apply chưa xong) → `TransitionError`.
+- `export_id` = UUIDv5(project, 4 `RevisionRef` nguồn, `playbook_revision`); file `ifc-files/{project}/exports/{export_id}/model.ifc` (`file_kind=export_ifc`), `artifacts/{project}/exports/{export_id}/cable_schedule.csv|boq.csv` (`cable_schedule_csv`/`boq_csv`), `artifacts` (stage `export`, kind `ifc_export`/`cable_schedule`/`boq`). `manifest.sld` = artifact `sld_final` của revision sizing đã duyệt (thiếu thì render lại).
+- Trước khi gộp, bản sao từng layer được đóng dấu `Pset_MVP_Design` §15.1 (chỉ thêm, không ghi đè): `ProjectId`, `ExportId`, `Stage` (`devices` cho layer thiết bị, `sizing` cho layer tủ/tuyến cuối), `EntityId`, và theo `OwnerId` → `DeviceId` → `PanelId`: `CircuitId`, `PanelName`, `CircuitName`, `Ib_A`, `In_A`, `Iz_A`, `CableDesignation`, `Length_m`, `VoltageDrop_pct`, `VerificationStatus`. Model lỗi ở phần tử hệ thống → `IFC_VALIDATION_FAILED`, không upload, export `FAILED`.
+- Manifest lưu thành revision `export` (`created_by="system"`, `request_id="export:{export_id}"`, `validation.issues` = cảnh báo BOQ + cảnh báo base). Xuất lại cùng nguồn: cùng `export_id`, cùng byte, giữ `created_at` cũ → RPC trả revision đã có (không version mới, không file/artifact mới). Orchestrator trả state kèm `export` (manifest + `plan_id`/`version`/`issues`).
+
 ---
 
 ## 13. Quy tắc tính toán kỹ thuật
@@ -3285,6 +3292,8 @@ Cùng định dạng CSV như trên. Một dòng cho mỗi `(category, catalog_i
 | `verification_status` | Trạng thái dữ liệu catalog |
 
 Quy tắc tính: cáp = Σ `length_total_m` (theo mã cáp; dây đơn nhân số ruột pha + N + PE); ống/máng = Σ chiều dài `path` (+ `DU_PHONG_CHIEU_DAI_PCT`); phụ kiện = số góc/nhánh của path + định mức `phu_kien_tuyen.dinh_muc_so`; thiết bị đóng cắt, tủ, thiết bị đầu cuối = đếm.
+
+Hiện thực F029 (`exports/boq.py::build_boq`, `exports/cable_schedule.py::build_cable_schedule`): số làm tròn 3 chữ số, bỏ số 0 thừa; dòng sắp tất định. Cáp chia tầng theo tỉ lệ chiều dài đoạn tuyến; `quantity_by_storey` dùng tên `IfcBuildingStorey`. Thiết bị đầu cuối gom theo `terminal_class_id` (không có thì `device_type`). CB đầu feeder từ điểm đấu nối nguồn tính ở tầng tủ phía dưới (như `design_apply`). Góc/nhánh ống/máng dùng cùng thuật toán BEND/TEE/CROSS của `layer_routing`, kích thước tham chiếu = ống/máng có mã nhỏ nhất tại điểm đó; khớp mục `phu_kien_tuyen` theo `applies_to` = loại ống/máng, `loai` chứa từ khóa (co/cút/bend, tê/tee, thập/cross) và `kich_thuoc_tham_chieu` = mã hoặc nhãn kích thước ống/máng; không khớp → dòng `fitting` không mã (`verification_status=missing`) + issue `PLAYBOOK_MISSING_DATA` (warning). Mục `phu_kien_tuyen` khác có `dinh_muc_so` = định mức × lượng (m ống/máng/cáp hoặc số thiết bị) của vật tư có mã `kich_thuoc_tham_chieu`, đơn vị đếm làm tròn lên theo tầng. Thiếu `DU_PHONG_CHIEU_DAI_PCT` → `PLAYBOOK_MISSING_DATA`, không xuất. `cable_schedule.csv`: `from` của feeder từ nguồn ghi "Điểm đấu nối nguồn"; `to` của mạch = `proposed_id` thiết bị cuối; `phases` nối bằng `;`; `verification_status=verified` khi cáp và thiết bị bảo vệ đều "Đã phê duyệt".
 
 ---
 

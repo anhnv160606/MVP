@@ -68,6 +68,11 @@ def create_project_router() -> APIRouter:
     def get_state(project_id: str, request: Request):
         return request.app.state.orchestrator.state_view(project_id)
 
+    @router.post("/projects/{project_id}/export")
+    async def export(project_id: str, request: Request):
+        """``export`` (§16.1): ``export_build`` sau khi duyệt sizing; trả state + ``ExportManifest``."""
+        return await request.app.state.orchestrator.export(project_id)
+
     @router.get("/projects/{project_id}/ifc")
     def download(project_id: str, request: Request):
         state = request.app.state.backend.runtime_state(project_id)
