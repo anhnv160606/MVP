@@ -185,6 +185,7 @@ class PanelBackend:
             *service.tools(),
         ):
             registry.add(tool)
+        self.base.add_pipeline_tools(registry, state["project_id"], Stage.PANELS)
         return registry
 
     def state_for_revision(self, project_id: str, revision: dict[str, Any]) -> dict[str, Any]:

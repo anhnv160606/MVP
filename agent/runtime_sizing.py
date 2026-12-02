@@ -146,6 +146,7 @@ class SizingBackend:
         llm = base.llm_factory(system_prompt=prompt, settings=base.settings)
         try:
             registry = self.registry(service)
+            base.add_pipeline_tools(registry, project_id, Stage.SIZING)
             history = await asyncio.to_thread(base.events.turns, project_id, Stage.SIZING)
             llm.load_history(history)
             base.events.append_turn(project_id, Stage.SIZING, "user", message)

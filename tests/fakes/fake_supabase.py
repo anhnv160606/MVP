@@ -40,7 +40,12 @@ ID_TABLES = {
 
 # Giá trị mặc định cột (DEFAULT trong migration).
 DEFAULTS: dict[str, dict[str, Any]] = {
-    "change_proposals": {"status": "pending", "decided_at": None},
+    "change_proposals": {
+        "status": "pending",
+        "decided_at": None,
+        "consumed_run_id": None,
+        "consumed_at": None,
+    },
     "artifacts": {"status": "pending", "file_id": None, "content_hash": None, "error": None},
     "project_files": {"status": "pending", "bucket": "ifc-files"},
 }
@@ -286,6 +291,13 @@ class FakeSupabase:
         return copy.deepcopy(row)
 
     def check_update(self, table: str, row: dict[str, Any], values: dict[str, Any]) -> None:
+        if table == "change_proposals":  # trigger change_proposals_guard
+            if row["status"] != "pending" and values.get("status", row["status"]) != row["status"]:
+                raise FakeAPIError("P0001", f"proposal đã {row['status']} không thể đổi trạng thái")
+            if row.get("consumed_at") is not None and "consumed_at" in values:
+                raise FakeAPIError("P0001", "feedback của proposal đã được dùng")
+            if values.get("consumed_at") is not None and row["status"] != "accepted":
+                raise FakeAPIError("23514", "chỉ proposal accepted mới được đánh dấu đã dùng")
         if table == "design_revisions":
             allowed = {"review_status", "reviewed_by", "reviewed_at", "applied_at"}
             if set(values) - allowed:

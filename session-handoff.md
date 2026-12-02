@@ -1,5 +1,33 @@
 # Session handoff
 
+## F019 — Agent đề xuất thay đổi → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `contracts/pipeline.py` (mới): `ProposeChangeInput/Output`, `PipelineStatusOutput`, `StageStateView` (§8.6).
+- `tools/common/pipeline_tools.py` (mới): `PipelineTools` — tool chung `pipeline_get_status`, `pipeline_propose_change`; đăng ký cho devices/panels/routing/sizing qua `PlacementBackend.add_pipeline_tools()`.
+- `database/proposal_store.py`: `list`, `pending_feedback`, `mark_consumed`; `decide` trả `StoreConflict(INVALID_TRANSITION, reason=proposal_not_pending)`.
+- `agent/orchestrator.py`: `accept_proposal` (reopen + accepted), `reject_proposal` (mới), `run_stage` ghép feedback từ proposal accepted chưa dùng (`proposal_feedback`) và đánh dấu đã dùng khi lượt chạy lưu được draft.
+- `api/routes/proposals.py` (mới): `GET /projects/{id}/proposals?status=`, `POST .../{pid}/accept|reject`.
+- Migration `20261202000004_change_proposal_feedback.sql`: cột `consumed_run_id`, `consumed_at`, check constraint, `change_proposals_guard` thay bằng bản chặn sửa consumed. Đã `bash scripts/test-db.sh push` lên project test.
+- Test: unit `tests/unit/tools/test_propose_change.py` 14 (toàn unit 463 passed); integration `tests/integration/agent/test_proposals.py` 2 + `tests/integration/database/test_proposal_store_cloud.py` 1 (cùng `tests/integration/agent`, `tests/integration/database`: 32 passed, --run-cloud); e2e 5 passed. check.sh, check-architecture.sh đạt.
+
+### Quyết định
+- Feedback "cho lượt chạy tiếp theo" (§3.4) lưu bền vững trong `change_proposals` (cột mới) thay vì bộ nhớ process; chỉ coi là đã dùng khi lượt chạy lưu được draft mới (lượt lỗi/không có draft thì lượt sau vẫn nhận).
+- `pipeline_propose_change` từ chối (`INVALID_TOOL_CALL`) target chưa từng duyệt hoặc questionnaire/export (accept sẽ không reopen được); gọi lại cùng lý do khi proposal còn pending → trả proposal cũ.
+- Đổi test cũ có lý do: `tests/unit/agent/test_toolsets.py::test_devices_toolset_uses_placement_names` — trước đây loại trừ tool chung vì chưa hiện thực; nay yêu cầu đủ toolset.
+- Sửa ngoài phạm vi (hẹp): `tests/fakes/fake_supabase.py` (mặc định cột mới + mô phỏng trigger `change_proposals_guard`).
+
+### Việc còn lại / rủi ro
+- **Migration mới chưa áp lên project chính** — cần người dùng cho phép rõ ràng trước khi push (nếu không, `run_stage` lỗi do thiếu cột `consumed_at` trên project chính).
+- Chưa phát sự kiện WebSocket `type="proposal"`; frontend chưa có hộp Chấp nhận/Từ chối (F030/F031).
+
+### File đã sửa
+- Mới: `contracts/pipeline.py`, `tools/common/pipeline_tools.py`, `api/routes/proposals.py`, `supabase/migrations/20261202000004_change_proposal_feedback.sql`, `tests/unit/tools/test_propose_change.py`, `tests/integration/agent/test_proposals.py`, `tests/integration/database/test_proposal_store_cloud.py`.
+- Sửa: `database/proposal_store.py`, `agent/orchestrator.py`, `agent/runtime.py`, `agent/runtime_panels.py`, `agent/runtime_routing.py`, `agent/runtime_sizing.py`, `api/app.py`, `tests/fakes/fake_supabase.py`, `tests/unit/agent/test_toolsets.py`, `docs/architecture.md` (§4.2, §5.5), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- Integration `test_proposals.py` ~20 s (chủ yếu Phase 0–1 trên IFC mẫu).
+
 ## F027 — Stage sizing: validate, draft, giải thích, SLD hoàn chỉnh → `pass` — 2026-12-02
 
 ### Đã hoàn thành

@@ -83,8 +83,9 @@ def test_devices_toolset_uses_placement_names():
         }
     )
     exposed = {schema["name"] for schema in registry.subset(TOOLSETS[Stage.DEVICES]).schemas()}
-    # Tool chung (pipeline_*) chưa hiện thực (F019/F030): mọi tên còn lại phải được đăng ký.
-    assert exposed == TOOLSETS[Stage.DEVICES] - COMMON_TOOLS
+    # F019: tool chung (pipeline_*) đã hiện thực → mọi tên trong toolset đều được đăng ký.
+    assert exposed == TOOLSETS[Stage.DEVICES]
+    assert COMMON_TOOLS <= exposed
     assert {
         "placement_validate",
         "placement_save_draft",

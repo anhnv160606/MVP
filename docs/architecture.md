@@ -521,7 +521,9 @@ change_proposals(
   source_stage text, target_stage text,
   reason text, evidence jsonb, suggested_actions jsonb,
   status text,                             -- 'pending' | 'accepted' | 'rejected'
-  decided_at timestamptz null, created_at)
+  decided_at timestamptz null,
+  consumed_run_id uuid null, consumed_at timestamptz null,  -- F019: lượt chạy đã dùng feedback
+  created_at)
 
 pipeline_events(project_id uuid, run_id uuid, seq bigint, type text, payload jsonb, created_at,
   primary key (project_id, run_id, seq))
@@ -668,6 +670,14 @@ Kỹ sư cũng có thể chọn **"Chạy lại toàn bộ"** cho stage (bỏ qu
 ### 5.5 Agent đề xuất rollback
 
 Agent dùng tool `pipeline_propose_change` (xem [§8.6](#86-tool-dùng-chung)) khi gặp tình huống không giải được trong stage hiện tại (ví dụ `VOLTAGE_DROP_UNRESOLVABLE`, tủ không có vị trí hợp lệ). Proposal chỉ được thực hiện khi kỹ sư bấm **Chấp nhận**. Một proposal đã `accepted` hoặc `rejected` không thể đổi trạng thái lại.
+
+**Hiện thực (F019)**
+
+- Contract `contracts/pipeline.py` (`ProposeChangeInput/Output`, `PipelineStatusOutput`, `StageStateView`). Tool chung `tools/common/pipeline_tools.py` (`PipelineTools`: `pipeline_get_status`, `pipeline_propose_change`), đăng ký cho mọi stage qua `PlacementBackend.add_pipeline_tools`.
+- `pipeline_propose_change`: `target_stage` ∈ {devices, panels, routing, sizing}, đứng trước hoặc bằng stage đang chạy và **đã từng được duyệt** (nếu không → `INVALID_TOOL_CALL`, vì `accept` sẽ không reopen được). Gọi lại cùng `(source_stage, target_stage, reason)` khi proposal cũ còn `pending` → trả proposal cũ (idempotent).
+- `Orchestrator.accept_proposal`: kiểm transition → RPC `stage_reopen(target, reason="proposal:<id>")` → `accepted`. `Orchestrator.reject_proposal`: chỉ proposal `pending`. Quyết định lần hai → `409 INVALID_TRANSITION` (store có điều kiện `status=pending` + trigger `change_proposals_guard`).
+- Feedback: `run_stage(S)` đọc proposal `accepted` nhắm S có `consumed_at is null` (`ProposalStore.pending_feedback`), ghép `reason` + `suggested_actions` vào `RunContext.feedback` (`proposal_feedback`); chỉ khi lượt chạy lưu được draft mới thì đánh dấu `consumed_run_id/consumed_at` (migration `20261202000004_change_proposal_feedback.sql`; đặt một lần, trigger chặn sửa).
+- API: `GET /projects/{id}/proposals?status=`, `POST /projects/{id}/proposals/{pid}/accept` (trả `{state, proposal}`), `POST .../reject` (`api/routes/proposals.py`). Chưa phát sự kiện WebSocket `type="proposal"` (F030/F031).
 
 ### 5.6 Hiện thực (F018)
 

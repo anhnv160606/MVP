@@ -23,10 +23,12 @@ from database.event_store import EventStore
 from database.ifc_storage import download_ifc
 from database.playbook_store import PlaybookRepository
 from database.project_store import ProjectStore, get_file_record
+from database.proposal_store import ProposalStore
 from database.questionnaire_store import QuestionnaireStore
 from database.revision_store import RevisionStore
 from ifc_engine.reader import BuildingReader
 from llm.factory import create_llm
+from tools.common.pipeline_tools import PipelineTools, register_pipeline_tools
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase0.questionnaire_get_load_context import questionnaire_get_load_context
@@ -50,6 +52,7 @@ class PlacementBackend:
         revisions: RevisionStore | None = None,
         events: EventStore | None = None,
         playbook: PlaybookRepository | None = None,
+        proposals: ProposalStore | None = None,
         llm_factory: Any = create_llm,
     ):
         self.settings, self.client, self.questionnaires = settings, client, questionnaire_store
@@ -57,7 +60,23 @@ class PlacementBackend:
         self.revisions = revisions or (RevisionStore(client) if client is not None else None)
         self.events = events or (EventStore(client) if client is not None else None)
         self.playbook = playbook or (PlaybookRepository(client) if client is not None else None)
+        self.proposals = proposals or (ProposalStore(client) if client is not None else None)
         self.llm_factory = llm_factory
+
+    def add_pipeline_tools(self, registry: ToolRegistry, project_id: str, stage: Stage) -> None:
+        """Tool chung §8.6 (``pipeline_get_status``, ``pipeline_propose_change``) cho mọi stage."""
+        if self.proposals is None or self.projects is None or self.revisions is None:
+            return
+        register_pipeline_tools(
+            registry,
+            PipelineTools(
+                project_id,
+                stage,
+                projects=self.projects,
+                revisions=self.revisions,
+                proposals=self.proposals,
+            ),
+        )
 
     # --- trạng thái suy ra từ Supabase --------------------------------------------------
 
@@ -183,6 +202,7 @@ class PlacementBackend:
             return questionnaire_get_load_context(project_id, space_id, revision, store=store)
 
         registry.add(questionnaire_load_context, name="questionnaire_get_load_context")
+        self.add_pipeline_tools(registry, project_id, Stage.DEVICES)
         return registry
 
     async def run_agent(self, state, context, message, *, feedback="", on_event=None):  # noqa: ANN001, ANN201

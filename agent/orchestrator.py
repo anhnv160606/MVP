@@ -242,6 +242,8 @@ class Orchestrator:
                 runner = self.runners.get(stage)
                 if runner is None:
                     raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+                accepted = self._accepted_feedback(project_id, stage)
+                context.feedback = proposal_feedback(feedback, accepted)
                 if self.playbook_source is not None:
                     # Ghim snapshot playbook trước khi chạy: mọi tool trong lượt đọc cùng revision.
                     context.playbook_revision = await asyncio.to_thread(
@@ -279,6 +281,7 @@ class Orchestrator:
                     self.running.pop(project_id, None)
                     self._cancel_requested.discard(project_id)
                 status = self._finish_run(project_id, stage, previous, None)
+                self._consume_feedback(project_id, stage, previous, accepted, run_id)
                 log.info(
                     "stage run finished",
                     extra={"duration_ms": round((time.perf_counter() - started) * 1000)},
@@ -479,8 +482,35 @@ class Orchestrator:
         (panels: ``PanelsRunner.reconcile`` → ``engines/reconcile/merge.py``)."""
         return await self.run_stage(project_id, stage, reconcile=True, **kwargs)
 
+    # --- change proposals (§5.5) -------------------------------------------------
+
+    def _accepted_feedback(self, project_id: str, stage: Stage) -> list[dict[str, Any]]:
+        if self.proposals is None:
+            return []
+        return self.proposals.pending_feedback(project_id, stage)
+
+    def _consume_feedback(
+        self,
+        project_id: str,
+        stage: Stage,
+        previous: StageStateRecord,
+        accepted: Sequence[Mapping[str, Any]],
+        run_id: str,
+    ) -> None:
+        """Feedback của proposal chỉ coi là đã dùng khi lượt chạy lưu được draft mới."""
+        if not accepted or self.proposals is None:
+            return
+        current = self.revisions.stage_state(project_id, stage)
+        if (current.draft_version or 0) <= (previous.draft_version or 0):
+            return
+        self.proposals.mark_consumed(project_id, [str(p["id"]) for p in accepted], run_id, _now())
+
     async def accept_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:
-        """Kiểm transition + reopen stage đích. TODO(F019): gắn suggested_actions làm feedback."""
+        """§3.4 ``accept_proposal(P)``: P ``pending`` → reopen ``P.target_stage`` → ``accepted``.
+
+        ``P.suggested_actions`` thành feedback cho lượt ``run_stage(P.target_stage)`` kế tiếp
+        (``proposal_feedback``), đánh dấu đã dùng khi lượt đó lưu được draft.
+        """
         if self.proposals is None:
             raise TransitionError("Chưa cấu hình ProposalStore", reason="no_proposal_store")
         async with self._lock(project_id):
@@ -494,7 +524,25 @@ class Orchestrator:
             )
             view = self._reopen_locked(project_id, target, None, f"proposal:{proposal_id}")
             self.proposals.decide(project_id, proposal_id, "accepted", _now())
+            log.info(
+                "proposal accepted",
+                extra={"project_id": project_id, "proposal_id": proposal_id, "stage": str(target)},
+            )
             return view
+
+    async def reject_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:
+        """Kỹ sư từ chối proposal ``pending``; không đổi ``stage_states``."""
+        if self.proposals is None:
+            raise TransitionError("Chưa cấu hình ProposalStore", reason="no_proposal_store")
+        async with self._lock(project_id):
+            proposal = self.proposals.get(project_id, proposal_id)
+            if proposal["status"] != "pending":
+                raise TransitionError(
+                    "Chỉ từ chối được proposal đang chờ",
+                    reason="proposal_not_pending",
+                    status=proposal["status"],
+                )
+            return self.proposals.decide(project_id, proposal_id, "rejected", _now())
 
     async def export(self, project_id: str) -> dict[str, Any]:
         """``export`` → RUNNING → APPROVED khi ``sizing`` đã duyệt. TODO(F029): nội dung export."""
@@ -522,6 +570,18 @@ class Orchestrator:
             )
             self._sync_phase(project_id)
             return self.state_view(project_id)
+
+
+def proposal_feedback(feedback: str, accepted: Sequence[Mapping[str, Any]]) -> str:
+    """Ghép feedback của kỹ sư với ``suggested_actions`` của proposal đã chấp nhận (§3.4)."""
+    parts = [feedback] if feedback else []
+    for proposal in accepted:
+        actions = "\n".join(f"- {action}" for action in proposal.get("suggested_actions") or [])
+        parts.append(
+            f"Đề xuất {proposal['id']} (từ stage {proposal['source_stage']}) đã được kỹ sư chấp "
+            f"nhận. Lý do: {proposal['reason']}\nHành động cần làm:\n{actions}"
+        )
+    return "\n\n".join(parts)
 
 
 def _error_code(error: BaseException) -> str:

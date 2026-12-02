@@ -17,6 +17,7 @@ from agent.runtime_sizing import SizingBackend, SizingEditor, SizingRunner
 from api.frontend import attach_frontend
 from api.routes.agent import create_agent_router
 from api.routes.project import create_project_router
+from api.routes.proposals import create_proposal_router
 from api.routes.questionnaire import create_questionnaire_router
 from api.routes.review import create_review_router
 from api.websocket import create_websocket_router
@@ -68,7 +69,7 @@ def create_app(
         backend.projects,
         backend.revisions,
         events=backend.events,
-        proposals=ProposalStore(backend.client),
+        proposals=getattr(backend, "proposals", None) or ProposalStore(backend.client),
         runners={
             Stage.DEVICES: DevicesRunner(backend),
             Stage.PANELS: PanelsRunner(panels),
@@ -183,6 +184,7 @@ def create_app(
     app.include_router(create_project_router())
     app.include_router(create_agent_router())
     app.include_router(create_review_router())
+    app.include_router(create_proposal_router())
     panel_service_factory = panel_service_factory or getattr(backend, "panel_service_factory", None)
     app.state.panel_service_factory = panel_service_factory
     if panel_service_factory is not None:

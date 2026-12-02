@@ -162,6 +162,7 @@ class RoutingBackend:
         try:
             tools, service = await asyncio.to_thread(self.build, state, rows)
             registry = self.registry(tools, service)
+            base.add_pipeline_tools(registry, project_id, Stage.ROUTING)
             history = await asyncio.to_thread(base.events.turns, project_id, Stage.ROUTING)
             llm.load_history(history)
             base.events.append_turn(project_id, Stage.ROUTING, "user", message)
