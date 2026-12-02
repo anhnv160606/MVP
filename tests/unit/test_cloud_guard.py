@@ -64,6 +64,32 @@ def test_rejects_ref_equal_to_main_env(tmp_path):
     assert SECRET not in str(info.value)
 
 
+def test_allows_app_env_on_test_project_with_opt_in(tmp_path):
+    write_env_test(tmp_path, SUPABASE_TEST_ALLOW_APP_ENV="1")
+    (tmp_path / ".env").write_text(
+        f"SUPABASE_URL=https://{TEST_REF}.supabase.co\nSUPABASE_KEY={SECRET}\n", encoding="utf-8"
+    )
+    assert load_test_cloud_config(tmp_path).project_ref == TEST_REF
+
+
+@pytest.mark.parametrize("flag", ["0", "true", "yes", ""])
+def test_opt_in_requires_exact_value(tmp_path, flag):
+    write_env_test(tmp_path, SUPABASE_TEST_ALLOW_APP_ENV=flag)
+    (tmp_path / ".env").write_text(f"SUPABASE_URL=https://{TEST_REF}.supabase.co\n")
+    with pytest.raises(CloudGuardError, match="trùng project chính"):
+        load_test_cloud_config(tmp_path)
+
+
+def test_opt_in_never_allows_linked_project(tmp_path):
+    write_env_test(tmp_path, SUPABASE_TEST_ALLOW_APP_ENV="1")
+    (tmp_path / ".env").write_text(f"SUPABASE_URL=https://{TEST_REF}.supabase.co\n")
+    temp = tmp_path / "supabase" / ".temp"
+    temp.mkdir(parents=True)
+    (temp / "project-ref").write_text(TEST_REF)
+    with pytest.raises(CloudGuardError, match="project-ref"):
+        load_test_cloud_config(tmp_path)
+
+
 def test_rejects_ref_equal_to_linked_project(tmp_path):
     write_env_test(tmp_path)
     (tmp_path / ".env").write_text(f"SUPABASE_URL=https://{MAIN_REF}.supabase.co\n")

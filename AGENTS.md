@@ -97,6 +97,7 @@ Ràng buộc bắt buộc:
 - Cấu hình nằm trong `.env.test` (gitignored, mẫu `.env.test.example`). Test cloud **KHÔNG ĐƯỢC** đọc `SUPABASE_URL`/`SUPABASE_KEY` của `.env`.
 - Test chạm cloud mang marker `cloud`; chỉ chạy với cờ `--run-cloud`. Có cờ mà thiếu `.env.test` → test **lỗi** (không được skip ngầm).
 - Guard `tests/support/cloud_guard.py` và `scripts/test-db.sh` **PHẢI** từ chối chạy khi ref của project test trùng ref trong `supabase/.temp/project-ref` hoặc trong `SUPABASE_URL` của `.env`.
+  Ngoại lệ (quyết định người dùng 2026-12-02): khi `.env.test` đặt `SUPABASE_TEST_ALLOW_APP_ENV=1`, `SUPABASE_URL` của `.env` được phép trỏ vào chính project test (app dev chạy trên project test). Ref trùng `supabase/.temp/project-ref` luôn bị từ chối, kể cả khi có cờ.
 - **KHÔNG ĐƯỢC** dùng `supabase db reset --remote` / `db push --remote` không kèm URL (sẽ nhắm vào project chính đang link). Chỉ gọi qua `scripts/test-db.sh`.
 - **KHÔNG ĐƯỢC** chạy `supabase link` (ghi đè liên kết của project chính).
 - Mỗi test tạo dữ liệu dưới project có tên tiền tố `pytest-<run_id>` và tự dọn trong fixture; `scripts/cleanup_test_cloud.py` dọn phần sót.

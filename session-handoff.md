@@ -1,5 +1,21 @@
 # Session handoff
 
+## Guard test cloud: cho phép `.env` trỏ vào project test — 2026-12-02
+
+### Đã hoàn thành
+- Kiểm tra (chỉ đọc) lịch sử migration project chính `tqbdvluuhzssinokysxd`: đã áp `20261111000000`, `20261111000001`; **chưa áp 11 migration** `20261114000000` → `20261202000004`. Remote có 3 bản ghi không khớp file local (`20261116171417`, `20261116171426`, `20261116171433`, nhiều khả năng là bản áp tay của project_schema/phase1_questionnaire) → cần đối chiếu rồi `supabase migration repair` trước khi push (cần người dùng cho phép, §9).
+- `load_test_cloud_config()` (`tests/support/cloud_guard.py`): tách `_linked_project_ref()` và `_app_env_ref()`; cờ tùy chọn `SUPABASE_TEST_ALLOW_APP_ENV=1` trong `.env.test` cho phép `SUPABASE_URL` của `.env` trùng ref project test. Ref trùng `supabase/.temp/project-ref` luôn bị từ chối.
+- Test mới trong `tests/unit/test_cloud_guard.py`: `test_allows_app_env_on_test_project_with_opt_in`, `test_opt_in_requires_exact_value` (0/true/yes/rỗng vẫn bị từ chối), `test_opt_in_never_allows_linked_project`. 17 passed.
+
+### Quyết định / thay đổi quy tắc kiểm chứng
+- **Nới guard theo yêu cầu người dùng**: người dùng muốn `.env` chính dùng project test. Mặc định không đổi (không có cờ → vẫn từ chối); chỉ bật bằng cờ tường minh. AGENTS.md §4.1 cập nhật ngoại lệ.
+
+### Rủi ro
+- Khi `.env` trỏ vào project test, `bash scripts/test-db.sh reset` xóa luôn dữ liệu app dev trên project đó.
+
+### File đã sửa
+- `tests/support/cloud_guard.py`, `tests/unit/test_cloud_guard.py`, `.env.test.example`, `AGENTS.md`, `session-handoff.md`.
+
 ## F032 — Dọn code cũ §17.1/§17.2 → `pass` — 2026-12-02
 
 ### Đã hoàn thành

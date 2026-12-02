@@ -2,6 +2,11 @@
 
 ``load_test_cloud_config()`` đọc ``.env.test``. Nó không bao giờ dùng ``SUPABASE_URL``/``SUPABASE_KEY``
 của ``.env`` để kết nối; ``.env`` chỉ được đọc để so sánh ref và từ chối nếu trùng project chính.
+
+Ngoại lệ có chủ đích (quyết định người dùng 2026-12-02): nếu ``.env.test`` đặt
+``SUPABASE_TEST_ALLOW_APP_ENV=1`` thì ``SUPABASE_URL`` của ``.env`` được phép trỏ vào chính project
+test (app dev chạy trên project test). Ref trùng ``supabase/.temp/project-ref`` (project chính đang
+link) vẫn luôn bị từ chối.
 Mọi thông báo lỗi không chứa giá trị secret.
 
 Chạy trực tiếp:
@@ -29,6 +34,7 @@ REQUIRED = (
 )
 REF_PATTERN = re.compile(r"^[a-z0-9]{20}$")
 URL_REF_PATTERN = re.compile(r"^https://([a-z0-9]+)\.supabase\.co/?$")
+ALLOW_APP_ENV_FLAG = "SUPABASE_TEST_ALLOW_APP_ENV"
 
 
 class CloudGuardError(RuntimeError):
@@ -56,20 +62,22 @@ def _is_server_key(key: str) -> bool:
     return False
 
 
-def _main_project_refs(root: Path) -> set[str]:
-    refs: set[str] = set()
+def _linked_project_ref(root: Path) -> str | None:
     linked = root / "supabase" / ".temp" / "project-ref"
     if linked.is_file():
         value = linked.read_text(encoding="utf-8").strip()
-        if value:
-            refs.add(value)
+        return value or None
+    return None
+
+
+def _app_env_ref(root: Path) -> str | None:
     env_file = root / ".env"
     if env_file.is_file():
         main_url = (dotenv_values(env_file).get("SUPABASE_URL") or "").strip()
         match = URL_REF_PATTERN.match(main_url)
         if match:
-            refs.add(match.group(1))
-    return refs
+            return match.group(1)
+    return None
 
 
 def load_test_cloud_config(root: Path | None = None) -> TestCloudConfig:
@@ -104,10 +112,15 @@ def load_test_cloud_config(root: Path | None = None) -> TestCloudConfig:
         raise CloudGuardError(
             "SUPABASE_TEST_KEY phải là server key (sb_secret_* hoặc JWT role=service_role)."
         )
-    if ref in _main_project_refs(root):
+    if ref == _linked_project_ref(root):
         raise CloudGuardError(
-            "Ref của project test trùng project chính (supabase/.temp/project-ref hoặc "
-            "SUPABASE_URL trong .env). Từ chối chạy."
+            "Ref của project test trùng project chính (supabase/.temp/project-ref). Từ chối chạy."
+        )
+    allow_app_env = values.get(ALLOW_APP_ENV_FLAG, "") == "1"
+    if ref == _app_env_ref(root) and not allow_app_env:
+        raise CloudGuardError(
+            "Ref của project test trùng project chính (SUPABASE_URL trong .env). Từ chối chạy. "
+            f"Nếu .env cố ý trỏ vào project test, đặt {ALLOW_APP_ENV_FLAG}=1 trong .env.test."
         )
     return TestCloudConfig(project_ref=ref, url=url, key=key, db_url=db_url)
 
