@@ -687,7 +687,7 @@ Agent dùng tool `pipeline_propose_change` (xem [§8.6](#86-tool-dùng-chung)) k
 - `PanelDraftService.save_reconciled` lưu draft `created_by="system"`; tính lại dòng/cân pha/RCD chỉ cho tủ bị ảnh hưởng, thực thể `unchanged` được ghim tạm để không đổi; issue `LOCK_CONFLICT` của đối soát gộp vào validation (chặn duyệt); `diff.removed` có `reason`.
 - Vị trí tủ có tâm tải đổi: giữ vị trí cũ + issue `STALE_SOURCE` mức `warning` (chưa tự tính lại vị trí — cần hình học tầng).
 - `Orchestrator.approve(X)` tự gọi `reconcile` cho stage ngay sau nếu stage đó `STALE` và có runner (trừ `routing` → `sizing` giữ §3.4); lỗi đối soát không hủy việc duyệt.
-- API tạm (F030 làm API stage đầy đủ): `POST /projects/{id}/review/reopen?stage=devices|panels` body `{from_version?, reason}` → RPC `stage_reopen`; `POST /projects/{id}/agent/run` nhận `reconcile: true`.
+- API: `POST /projects/{id}/stages/{stage}/reopen` body `{from_version?, reason}` → RPC `stage_reopen`; đối soát qua `POST /projects/{id}/stages/{stage}/reconcile` (§16.1).
 - `stage_reopen` chỉ đánh dấu `stale` các stage sau **đã từng duyệt**; stage chưa từng duyệt giữ nguyên.
 
 ---
@@ -1657,7 +1657,7 @@ class ApplyOutput(Contract):
 - Contract `contracts/placement.py`: bổ sung so với §10.2 — `Orientation.yaw_deg` mặc định 0; `PlacementContext.ceiling_host_ids` (trần/sàn trên làm host cho thiết bị gắn trần); `ListedDevice{source, device}` cho `ifc_list_placed_devices`; `DEVICE_IFC_CLASS`, `EDITABLE_DEVICE_FIELDS`.
 - Tool: `tools/phase1/playbook_tools.py` (`PlaybookPhase1Tools`), `placement_context.py`, `placement_drafts.py` (`PlacementService`: `placement_validate`, `placement_save_draft(proposals, request_id)`, `placement_get_draft`, `placement_modify_draft`, `calc_preliminary_load`), `placement_apply.py` (system). Engine thuần `engines/validation/placements.py`, `engines/load/preliminary.py`.
 - `device_id = uuid5(project_id, "devices", proposed_id)` (ổn định giữa các lần lưu); `ifc_global_id = deterministic_global_id(project_id, "devices", device_id, "element")`. `p_w`, `power_factor`, `phases_required` lấy từ yêu cầu bảng hỏi (`requirement_id`), không có thì từ `LoadClass`.
-- Khóa trường: kỹ sư `set` qua `POST /projects/{id}/review/operations` (§8.3) → `meta.locked_fields += path`, `origin="engineer"`; Agent `set`/`remove`/lưu toàn bộ làm đổi trường khóa hoặc xóa thiết bị có trường khóa → `LOCK_CONFLICT`; `lock`/`unlock` chỉ kỹ sư.
+- Khóa trường: kỹ sư `set` qua `POST /projects/{id}/stages/{stage}/draft/operations` (§8.3) → `meta.locked_fields += path`, `origin="engineer"`; Agent `set`/`remove`/lưu toàn bộ làm đổi trường khóa hoặc xóa thiết bị có trường khóa → `LOCK_CONFLICT`; `lock`/`unlock` chỉ kỹ sư.
 - Kiểm tra (`placement_validate` và mỗi lần lưu): trong phòng (dung sai hình học 0,05 m), host là tường bao (điểm trong bề dày tường) hoặc trần/sàn trên, cao độ ± dung sai quy tắc, không trùng hộp bao cửa đi/cửa sổ, công tắc chỉ điều khiển đèn, `requirement_id` tồn tại → `PLACEMENT_INVALID` (error); khoảng cách tối thiểu (khi có `rules.min_separation_m`) → `PLACEMENT_INVALID` (warning); yêu cầu chưa đủ thiết bị → `REQUIREMENT_UNPLACED` (warning); quy tắc playbook chưa phê duyệt → `PLAYBOOK_UNVERIFIED`; thiếu quy tắc → `PLAYBOOK_MISSING_DATA`.
 - Apply (`DevicesApplier` → `placement_apply`): `ifc_engine/layers.py::build_layer` → `ifc-files/{project_id}/layers/devices/{plan_id}-v{version}.ifc` (`project_files.file_kind = layer_devices`), `ifc_engine/merger.py::merge_layers` → working model `{project_id}/working/devices-{plan_id}-v{version}.ifc` (`working_model`), `ifc_engine/validator.py::validate_model`; `file_id = uuid5(project, kind, plan, version)`; RPC `stage_mark_applied` nhận artifact `ifc_layer`. `GET /projects/{id}/ifc` trả working model mới nhất.
 - Đã xóa code Phase 1 cũ: `tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py`, cầu nối `phien_ban_phuong_an_bo_tri`/`legacy_plan_id`. Còn lại vì code Phase 2/3 cũ import: `tools/ifc_read.py` (bởi `tools/panel_calc.py`), `tools/calc_preliminary_load.py` (bởi `tools/panel_*`), `ifc_engine/writer.py` (bởi `tools/routing.py`) — dọn ở F017/F032.
@@ -2100,7 +2100,7 @@ Sinh `layer_panels`: mỗi panel một `IfcElectricDistributionBoard` hình hộ
 - Context §11.2: `tools/phase2/panel_context.py::build_panel_design_context()` (hàm thuần) từ approved `devices`, tầng/loại phòng của IFC kiến trúc, `project_state.supply_profile_id` và snapshot playbook; `source_refs.upstream` = revision `devices` đã duyệt; `context_id = "ctx-panels-" + canonical_hash(nội dung)[:32]`; ghim qua RPC `context_register` (`ContextStore.register`, thêm `ContextStore.get` theo `context_id`). `circuit_group` = `lop_dau_cuoi.nhom_mach` của `terminal_class_id`; không có thì lấy lớp đầu cuối **duy nhất** của `load_class_id`; không xác định → `missing_data(field="circuit_group", source="playbook")`. Không có nguồn cấp trong snapshot → `PLAYBOOK_MISSING_DATA` (409).
 - Runtime `agent/runtime_panels.py`: `PanelBackend` (dùng chung store của `PlacementBackend`), `PanelsRunner` (ghim context → Agent với `TOOLSETS[panels]`, prompt `agent/prompts/phase_panels.py` + `context_builder.build_panel_prompt`), `PanelsEditor` (sửa draft với context ghim theo `payload.context_id`), `PanelsApplier`. `panel_save_draft` render SLD sơ bộ qua `PanelSldRenderer`.
 - `tools/phase2/panel_apply.py::panel_apply()`: tủ chưa có `location` → `PANEL_LOCATION_INVALID`; `ifc_engine/writers/panels.py::write_panels()` — `position_m` là tâm mặt sau, `yaw_deg` là pháp tuyến ra phòng, hộp đùn theo chiều cao; `PredefinedType` `SWITCHBOARD` (main) / `DISTRIBUTIONBOARD`; `Pset_MVP_Link`, `Pset_MVP_Design`; GlobalId `deterministic_global_id("{project_id}:panels", panel_id, "element")`. Layer → `ifc-files/{project_id}/layers/panels/{plan_id}-v{version}.ifc` (`layer_panels`); working model = base + `layer_devices` đã duyệt + `layer_panels` → `{project_id}/working/panels-{plan_id}-v{version}.ifc`; `stage_mark_applied` nhận artifact `ifc_layer`. Idempotent như `placement_apply`.
-- API tạm (API stage đầy đủ thuộc F030): `POST /projects/{id}/agent/run` nhận `stage ∈ {devices, panels}`; `GET /projects/{id}/review`, `POST .../review/operations`, `POST .../review/approve` nhận `?stage=panels`.
+- API: `/projects/{id}/stages/panels/run|draft|draft/operations|approve` (§16.1).
 
 ---
 
@@ -2649,7 +2649,7 @@ Chi tiết F027 (`engines/validation/sizing.py`, `engines/sizing/explain.py`, `t
 - Sửa tay: `set` line `cable.catalog_id` (cáp cùng cách điện với điều kiện lắp đặt) / `protection.catalog_id` (thiết bị thuộc `protection_candidates` của tuyến), panel `cabinet_catalog_id`, containment `catalog_id` (bí danh `containment.catalog_id`). Trường sửa **luôn tự khóa** (cả Agent, để engine giữ khi kiểm tra lại); Agent chỉ bị chặn (`LOCK_CONFLICT`) với trường khóa của thực thể `origin="engineer"`; lock/unlock chỉ kỹ sư. Sau sửa chạy `run_sizing(mode="affected_only")` cho tuyến bị sửa với `locked_cabinets`/`locked_containments`: vỏ tủ/ống đã khóa được giữ và kiểm tra lại; không đạt → `CABINET_NOT_FOUND`/`CONTAINMENT_OVERFILL` (error) nhưng vẫn giữ lựa chọn đã khóa; mục khóa không có trong catalog → `PLAYBOOK_MISSING_DATA`.
 - `sizing_rerun(owner_ids, mode)` luôn lưu revision mới (`created_by="agent"`). `sizing_explain_entity` chỉ đọc draft mới nhất.
 - SLD hoàn chỉnh: `render_final_sld` (`sld/renderer.py`), artifact `sld_final`, đường dẫn `{project}/sizing/{plan_id}-v{version}/sld/{page}.svg` (`PanelSldRenderer(stage="sizing")`).
-- API: `/projects/{id}/review?stage=sizing` (đọc, `/operations`, `/approve`); duyệt sizing chưa có applier (F028).
+- API: `/projects/{id}/stages/sizing/draft|draft/operations|approve` (§16.1); applier `SizingApplier` (F028).
 
 #### `design_apply` (3.10) — system
 
@@ -3367,7 +3367,7 @@ class PipelineEvent(Contract):
 - Lỗi request (Pydantic/FastAPI) → `400 INVALID_INPUT` với `issues[].path`; `KeyError`/`LookupError` → `404 NOT_FOUND`; `StoreConflict` (gồm `TransitionError`) → `409` với `code` §8.5 + `details`; `ValueError` khác → `422`; lỗi Supabase/mạng/khác → `500` (mã `SUPABASE_DATABASE_ERROR`, `SUPABASE_STORAGE_UNAVAILABLE`, `BACKEND_NETWORK_ERROR`, `INTERNAL_ERROR`), không lộ thông điệp nội bộ.
 - `POST .../artifacts/{id}/retry` chỉ cho SLD `failed` (khác → `409`); hàng lỗi cũ được ghi `error.replaced_by` và bị ẩn khỏi danh sách mặc định.
 - `settings.local_reviewer_id` (env `LOCAL_REVIEWER_ID`, mặc định `00000000-0000-4000-8000-000000000001`).
-- Đường cũ (`/projects/{id}/review`, `/agent/run`, `/agent/ws`, `/panels`) vẫn giữ cho test/luồng cũ; client mới dùng `/stages`.
+- Đường cũ (`/projects/{id}/review`, `/agent/run`, `/agent/ws`, `/panels`) đã xóa ở F032 (§17.2); mọi client/test dùng `/stages` + WebSocket `/events`. Helper test: `tests/support/stage_api.py` (chạy nền rồi chờ `Orchestrator.background`).
 
 ### 16.2 Frontend
 
@@ -3427,6 +3427,10 @@ Không có trình xem IFC 3D; questionnaire dùng form sinh từ `QuestionnaireT
 | `ifc_engine/writer.py` | `ifc_engine/writers/devices.py` + `writers/common.py` |
 | `ifc_engine/merger.py` | Viết lại theo §6.4 |
 | `api/routes/agent.py`, `review.py`, `panels.py` | `api/routes/stages.py` |
+
+### 17.2a Trạng thái (F032, 2026-12-02)
+
+§17.1 và §17.2 đã hoàn tất; `scripts/architecture-baseline.txt` rỗng. Ngoại lệ có chủ đích trong `docs/` (mâu thuẫn tài liệu, giữ lại chờ người dùng quyết): `PRODUCT.md`, `RELIABILITY.md` (AGENTS.md §1 bắt buộc đọc), `playbook-assumptions.md` (migration playbook và `tests/integration/playbook/test_playbook_migration.py` đối chiếu). Extra `ifcmcp` và `Settings.enable_ifcmcp` đã gỡ.
 
 ### 17.3 Thứ tự thực hiện đề xuất
 

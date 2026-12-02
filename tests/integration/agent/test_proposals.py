@@ -20,6 +20,7 @@ from tests.e2e.test_phase2_flow import approve_devices, device_proposals, stages
 from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import run_stage
 
 ACTION = "Dời đèn sảnh về giữa phòng để rút ngắn mạch"
 ISSUE = {
@@ -95,10 +96,7 @@ def test_agent_proposal_accept_reopens_and_feeds_next_run(app):
     api, client, llm_factory = app
     project_id = approve_devices(api)
 
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
+    run = run_stage(api, project_id, "panels", "Phân tủ")
     llm = llm_factory.created[-1]
     assert {"pipeline_get_status", "pipeline_propose_change"} <= llm.tool_names
     results = dict(llm.tool_results)
@@ -106,7 +104,7 @@ def test_agent_proposal_accept_reopens_and_feeds_next_run(app):
     first = results["p-1"]["data"]["proposal_id"]
     second = results["p-2"]["data"]["proposal_id"]
     # Đề xuất không đổi state: devices vẫn approved.
-    assert stages(run.json()["state"])["devices"]["status"] == "approved"
+    assert stages(run["state"])["devices"]["status"] == "approved"
 
     pending = proposals(api, project_id, status="pending")
     assert [p["id"] for p in pending] == [first, second]
@@ -132,11 +130,10 @@ def test_agent_proposal_accept_reopens_and_feeds_next_run(app):
     assert proposals(api, project_id, status="pending") == []
 
     # Lượt chạy devices kế tiếp nhận suggested_actions làm feedback rồi đánh dấu đã dùng.
-    rerun = api.post(f"/projects/{project_id}/agent/run", json={"message": "Sửa theo đề xuất"})
-    assert rerun.status_code == 200, rerun.text
-    assert stages(rerun.json()["state"])["devices"]["status"] == "in_review"
+    rerun = run_stage(api, project_id, "devices", "Sửa theo đề xuất")
+    assert stages(rerun["state"])["devices"]["status"] == "in_review"
     row = next(p for p in proposals(api, project_id) if p["id"] == first)
-    assert row["consumed_run_id"] == rerun.json()["run_id"] and row["consumed_at"]
+    assert row["consumed_run_id"] == rerun["run_id"] and row["consumed_at"]
 
 
 def test_unknown_or_malformed_proposal_id(app):

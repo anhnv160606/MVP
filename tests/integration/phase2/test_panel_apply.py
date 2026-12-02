@@ -8,8 +8,6 @@ ghi vào playbook của project test) qua ``StaticPlaybook`` để không phụ 
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -25,6 +23,7 @@ from tests.fakes.scripted_llm import call, factory, say
 from tests.support.cloud_cleanup import delete_projects
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import approve, draft, run_stage
 
 pytestmark = pytest.mark.cloud
 
@@ -93,24 +92,14 @@ def test_panel_apply_writes_layer_panels(flow):
     project_id = approve_devices(api)
     created.append(project_id)
 
-    idle = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert idle.status_code == 200, idle.text
-    assert stages(idle.json()["state"])["panels"]["status"] == "not_started"
-    assert idle.json()["state"]["phase"] != "REVIEW_PANELS"
+    idle = run_stage(api, project_id, "panels", "Phân tủ")["state"]
+    assert stages(idle)["panels"]["status"] == "not_started"
+    assert idle["phase"] != "REVIEW_PANELS"
 
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
-    assert run.json()["state"]["phase"] == "REVIEW_PANELS"
-    review = api.get(f"/projects/{project_id}/review", params={"stage": "panels"}).json()["plan"]
-    approved = api.post(
-        f"/projects/{project_id}/review/approve",
-        params={"stage": "panels"},
-        json={"plan_id": review["plan_id"], "version": 1, "reviewer_id": str(uuid.uuid4())},
-    )
+    run = run_stage(api, project_id, "panels", "Phân tủ")["state"]
+    assert run["phase"] == "REVIEW_PANELS"
+    review = draft(api, project_id, "panels")
+    approved = approve(api, project_id, "panels", review["plan_id"], 1)
     assert approved.status_code == 200, approved.text
     assert approved.json()["phase"] == "PANELS_APPROVED"
 

@@ -8,8 +8,6 @@ Store: fake Supabase với playbook giả (giá trị chỉ dùng trong test), c
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -33,6 +31,8 @@ from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.routing_playbook import add_routing_playbook
 from tests.support.sizing_playbook import add_sizing_playbook
+from tests.support.stage_api import approve as approve  # noqa: PLC0414 — tái xuất cho test khác
+from tests.support.stage_api import draft, operate, run_stage
 from tools.phase2.panel_sld import sld_object_path
 
 RCD = "RCD-1"
@@ -127,40 +127,24 @@ def app(tmp_path):
         yield api, client, llm_factory
 
 
-def approve(api, project_id: str, stage: str, plan_id: str, version: int):
-    return api.post(
-        f"/projects/{project_id}/review/approve",
-        params={"stage": stage},
-        json={"plan_id": plan_id, "version": version, "reviewer_id": str(uuid.uuid4())},
-    )
-
-
 def review(api, project_id: str, stage: str) -> dict:
-    return api.get(f"/projects/{project_id}/review", params={"stage": stage}).json()["plan"]
+    plan = draft(api, project_id, stage)
+    assert plan is not None, f"{stage}: chưa có draft"
+    return plan
 
 
-def edit(api, project_id: str, plan_id: str, version: int, operations: list[dict]):
-    return api.post(
-        f"/projects/{project_id}/review/operations",
-        params={"stage": "sizing"},
-        json={"plan_id": plan_id, "expected_version": version, "operations": operations},
-    )
+def edit(api, project_id: str, version: int, operations: list[dict]):
+    return operate(api, project_id, "sizing", version, operations)
 
 
 def test_sizing_flow(app):
     api, client, llm_factory = app
     project_id = approve_devices(api)
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
+    run_stage(api, project_id, "panels", "Phân tủ")
     panels = review(api, project_id, "panels")
     assert panels["validation"]["valid"], panels["validation"]["issues"]
     assert approve(api, project_id, "panels", panels["plan_id"], 1).status_code == 200
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Đi tuyến", "stage": "routing"}
-    )
-    assert run.status_code == 200, run.text
+    run_stage(api, project_id, "routing", "Đi tuyến")
     routing = review(api, project_id, "routing")
 
     # Duyệt routing → Orchestrator tự chạy sizing (engine lưu draft v1, Agent rà soát 3.9).
@@ -221,7 +205,7 @@ def test_sizing_flow(app):
         "value": "CU-PVC-1C-10",
         "reason": "Kỹ sư chọn cáp 10 mm²",
     }
-    edited = edit(api, project_id, sizing["plan_id"], 1, [op])
+    edited = edit(api, project_id, 1, [op])
     assert edited.status_code == 200, edited.text
     assert edited.json()["version"] == 2 and edited.json()["validation"]["valid"]
     after = review(api, project_id, "sizing")
@@ -235,8 +219,8 @@ def test_sizing_flow(app):
     assert v2 and {r["kind"] for r in v2} == {"sld_final"}
 
     # Edge: sửa trên bản cũ → 409; catalog không tồn tại → 422; duyệt bản cũ → 409.
-    assert edit(api, project_id, sizing["plan_id"], 1, [op]).status_code == 409
-    bad = edit(api, project_id, sizing["plan_id"], 2, [{**op, "value": "KHONG-CO"}])
+    assert edit(api, project_id, 1, [op]).status_code == 409
+    bad = edit(api, project_id, 2, [{**op, "value": "KHONG-CO"}])
     assert bad.status_code == 422
     assert approve(api, project_id, "sizing", sizing["plan_id"], 1).status_code == 409
     final = approve(api, project_id, "sizing", sizing["plan_id"], 2)

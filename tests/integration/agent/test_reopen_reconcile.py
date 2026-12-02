@@ -6,7 +6,6 @@ mạch bằng toolset đối soát (không có ``panel_save_draft``).
 from __future__ import annotations
 
 import re
-import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,6 +23,7 @@ from tests.e2e.test_phase2_flow import (
     stages,
 )
 from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
+from tests.support import stage_api
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 from tools.phase0.questionnaire_submit import requirement_id
@@ -79,48 +79,27 @@ def app(tmp_path):
 
 
 def review(api, project_id, stage):
-    return api.get(f"/projects/{project_id}/review", params={"stage": stage}).json()["plan"]
+    return stage_api.draft(api, project_id, stage)
 
 
 def approve(api, project_id, stage, plan):
-    return api.post(
-        f"/projects/{project_id}/review/approve",
-        params={"stage": stage},
-        json={
-            "plan_id": plan["plan_id"],
-            "version": plan["version"],
-            "reviewer_id": str(uuid.uuid4()),
-        },
-    )
+    return stage_api.approve(api, project_id, stage, plan["plan_id"], plan["version"])
 
 
 def operate(api, project_id, stage, plan, *operations):
-    response = api.post(
-        f"/projects/{project_id}/review/operations",
-        params={"stage": stage},
-        json={
-            "plan_id": plan["plan_id"],
-            "expected_version": plan["version"],
-            "operations": list(operations),
-        },
-    )
+    response = stage_api.operate(api, project_id, stage, plan["version"], list(operations))
     assert response.status_code == 200, response.text
     return review(api, project_id, stage)
 
 
 def panels_approved(api) -> tuple[str, dict]:
     project_id = approve_devices(api)
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
+    stage_api.run_stage(api, project_id, "panels", "Phân tủ")
     return project_id, review(api, project_id, "panels")
 
 
 def reopen_devices(api, project_id):
-    opened = api.post(
-        f"/projects/{project_id}/review/reopen", params={"stage": "devices"}, json={"reason": "x"}
-    )
+    opened = stage_api.reopen(api, project_id, "devices", reason="x")
     assert opened.status_code == 200, opened.text
     assert stages(opened.json())["panels"]["status"] == "stale"
     return review(api, project_id, "devices")

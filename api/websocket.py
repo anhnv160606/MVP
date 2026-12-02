@@ -7,9 +7,6 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from api.routes.agent import AgentRequest
-from contracts.common import Stage
-
 log = logging.getLogger(__name__)
 
 
@@ -106,51 +103,5 @@ def create_websocket_router():
             pass
         finally:
             bus.unsubscribe(project_id, queue)
-
-    @router.websocket("/projects/{project_id}/agent/ws")
-    async def stream(websocket: WebSocket, project_id: str):
-        """Đường cũ của Phase 1 (chạy ``devices`` qua WebSocket); API chuẩn là ``/stages`` + ``/events``."""
-        if not await _admit(websocket, project_id):
-            return
-        task = None
-
-        async def run(payload):
-            try:
-                request = AgentRequest.model_validate(payload)
-                result = await websocket.app.state.orchestrator.run_stage(
-                    project_id,
-                    Stage.DEVICES,
-                    request.message,
-                    feedback=request.feedback,
-                    on_event=websocket.send_json,
-                )
-                await websocket.send_json({"type": "done", **result})
-            except asyncio.CancelledError:
-                await websocket.send_json({"type": "cancelled"})
-                raise
-            except Exception as error:
-                log.exception("Agent WebSocket run failed")
-                await websocket.send_json({"type": "error", "code": type(error).__name__})
-
-        try:
-            while True:
-                payload = await websocket.receive_json()
-                if not isinstance(payload, dict):
-                    await websocket.send_json({"type": "error", "code": "INVALID_REQUEST"})
-                    continue
-                if payload.get("action") == "cancel":
-                    if task and not task.done():
-                        task.cancel()
-                        await asyncio.gather(task, return_exceptions=True)
-                elif task and not task.done():
-                    await websocket.send_json({"type": "error", "code": "AGENT_BUSY"})
-                else:
-                    task = asyncio.create_task(run(payload))
-        except WebSocketDisconnect:
-            pass
-        finally:
-            if task and not task.done():
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
 
     return router

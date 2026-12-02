@@ -22,18 +22,8 @@ dependencies = [
     "networkx>=3,<4",
 ]
 
-[project.optional-dependencies]
-ifcmcp = [
-    "ifcquery @ git+https://github.com/IfcOpenShell/IfcOpenShell.git@7ab6fca86733a5cda959114e56244eee0a4ec822#subdirectory=src/ifcquery",
-    "ifcedit @ git+https://github.com/IfcOpenShell/IfcOpenShell.git@7ab6fca86733a5cda959114e56244eee0a4ec822#subdirectory=src/ifcedit",
-    "ifcopenshell-mcp @ git+https://github.com/IfcOpenShell/IfcOpenShell.git@7ab6fca86733a5cda959114e56244eee0a4ec822#subdirectory=src/ifcmcp",
-]
-
-[project.scripts]
-electrical-design = "electrical_design.cli:main"
-
 [tool.hatch.build.targets.wheel]
-packages = ["electrical_design", "config", "contracts", "database", "agent", "api", "tools", "llm", "ifc_engine"]
+packages = ["config", "contracts", "database", "agent", "api", "tools", "llm", "ifc_engine", "engines", "sld", "exports"]
 
 [tool.hatch.metadata]
 allow-direct-references = true

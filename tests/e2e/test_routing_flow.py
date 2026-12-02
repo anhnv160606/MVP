@@ -8,7 +8,6 @@ Store: fake Supabase với playbook giả (giá trị chỉ dùng trong test), c
 from __future__ import annotations
 
 import copy
-import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -28,6 +27,8 @@ from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.routing_playbook import add_routing_playbook
+from tests.support.stage_api import approve as approve  # noqa: PLC0414 — tái xuất cho test khác
+from tests.support.stage_api import draft, operate, run_stage
 
 
 def routing_payload(llm: ScriptedLLM) -> dict:
@@ -76,32 +77,17 @@ def app(tmp_path):
         yield api, client, llm_factory
 
 
-def approve(api, project_id: str, stage: str, plan_id: str, version: int):
-    return api.post(
-        f"/projects/{project_id}/review/approve",
-        params={"stage": stage},
-        json={"plan_id": plan_id, "version": version, "reviewer_id": str(uuid.uuid4())},
-    )
-
-
 def test_routing_flow(app):
     api, client, llm_factory = app
     project_id = approve_devices(api)
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
-    panels = api.get(f"/projects/{project_id}/review", params={"stage": "panels"}).json()["plan"]
+    run_stage(api, project_id, "panels", "Phân tủ")
+    panels = draft(api, project_id, "panels")
     approved = approve(api, project_id, "panels", panels["plan_id"], 1)
     assert approved.status_code == 200, approved.text
     assert approved.json()["phase"] == "PANELS_APPROVED"
     files_before = len(client.tables["project_files"])
 
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Đi tuyến", "stage": "routing"}
-    )
-    assert run.status_code == 200, run.text
-    state = run.json()["state"]
+    state = run_stage(api, project_id, "routing", "Đi tuyến")["state"]
     assert stages(state)["routing"]["status"] == "in_review"
     assert state["phase"] == "REVIEW_ROUTING"
     llm = llm_factory.created[-1]
@@ -127,7 +113,7 @@ def test_routing_flow(app):
 
     saved = result_of(llm, "routing_save_draft")
     assert saved["status"] == "ok" and saved["data"]["version"] == 1
-    review = api.get(f"/projects/{project_id}/review", params={"stage": "routing"}).json()["plan"]
+    review = draft(api, project_id, "routing")
     assert review["validation"]["valid"]
     assert (
         review["source_refs"]["routing_graph_revision"]
@@ -147,30 +133,28 @@ def test_routing_flow(app):
         for s in r["segments"]
         if s["zone"] == "ceiling" and (s["end"]["x"], s["end"]["y"], s["end"]["z"]) not in own
     )
-    edited = api.post(
-        f"/projects/{project_id}/review/operations",
-        params={"stage": "routing"},
-        json={
-            "plan_id": plan_id,
-            "expected_version": 1,
-            "operations": [
-                {
-                    "op": "set",
-                    "entity_type": "route",
-                    "entity_id": target["route_id"],
-                    "path": "via_points",
-                    "value": [via],
-                    "reason": "Đi theo hành lang",
-                }
-            ],
-        },
+    edited = operate(
+        api,
+        project_id,
+        "routing",
+        1,
+        [
+            {
+                "op": "set",
+                "entity_type": "route",
+                "entity_id": target["route_id"],
+                "path": "via_points",
+                "value": [via],
+                "reason": "Đi theo hành lang",
+            }
+        ],
     )
     assert edited.status_code == 200, edited.text
     assert edited.json()["version"] == 2 and edited.json()["validation"]["valid"]
     assert {(c["entity_type"], c["entity_id"]) for c in edited.json()["diff"]["changes"]} >= {
         ("route", target["route_id"])
     }
-    review = api.get(f"/projects/{project_id}/review", params={"stage": "routing"}).json()["plan"]
+    review = draft(api, project_id, "routing")
     after = next(r for r in review["payload"]["routes"] if r["route_id"] == target["route_id"])
     assert after["via_points"] == [via]
     assert after["meta"]["locked_fields"] == ["via_points"]

@@ -3,7 +3,6 @@ test, IFC mẫu ``tests/fixtures/Ifc4_SampleHouse.ifc`` và LLM giả lập (mar
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 import pytest
@@ -15,6 +14,7 @@ from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.fakes.scripted_llm import call, factory, say
 from tests.support.cloud_cleanup import delete_projects
+from tests.support.stage_api import approve, draft, run_stage
 
 pytestmark = pytest.mark.cloud
 
@@ -102,14 +102,14 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
     assert {s["status"] for s in state["stages"]} == {"not_started"}
 
     # Chưa nộp bảng hỏi → questionnaire chưa approved → 409 INVALID_TRANSITION (§3.4).
-    blocked = client.post(f"/projects/{project_id}/agent/run", json={"message": "Đặt thiết bị"})
+    blocked = client.post(
+        f"/projects/{project_id}/stages/devices/run", json={"message": "Đặt thiết bị"}
+    )
     assert blocked.status_code == 409
     assert blocked.json()["error"]["code"] == "INVALID_TRANSITION"
 
     submit_questionnaire(client, project_id)
-    run = client.post(f"/projects/{project_id}/agent/run", json={"message": "Đặt thiết bị"})
-    assert run.status_code == 200, run.text
-    after_run = run.json()["state"]
+    after_run = run_stage(client, project_id, "devices", "Đặt thiết bị")["state"]
     assert after_run["phase"] == "REVIEW_DEVICES"
     assert stages(after_run)["devices"]["status"] == "in_review"
     assert stages(after_run)["devices"]["draft_version"] == 1
@@ -134,24 +134,15 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
         {"stage": "devices", "role": "assistant"},
     ]
 
-    review = client.get(f"/projects/{project_id}/review")
-    assert review.status_code == 200, review.text
-    plan = review.json()["plan"]
+    plan = draft(client, project_id, "devices")
     assert plan["payload"]["devices"][0]["proposed_id"] == "outlet-hall-1"
     assert plan["review_status"] == "pending_review"
 
-    reviewer = str(uuid.uuid4())
-    stale = client.post(
-        f"/projects/{project_id}/review/approve",
-        json={"plan_id": plan["plan_id"], "version": 2, "reviewer_id": reviewer},
-    )
+    stale = approve(client, project_id, "devices", plan["plan_id"], 2)
     assert stale.status_code == 409
     assert stale.json()["error"]["code"] == "VERSION_CONFLICT"
 
-    approved = client.post(
-        f"/projects/{project_id}/review/approve",
-        json={"plan_id": plan["plan_id"], "version": 1, "reviewer_id": reviewer},
-    )
+    approved = approve(client, project_id, "devices", plan["plan_id"], 1)
     assert approved.status_code == 200, approved.text
     final = approved.json()
     assert final["phase"] == "DEVICES_APPROVED"
@@ -193,7 +184,7 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
     ]
 
     # Đã duyệt → chạy lại devices bị từ chối (phải reopen trước).
-    again = client.post(f"/projects/{project_id}/agent/run", json={"message": "Chạy lại"})
+    again = client.post(f"/projects/{project_id}/stages/devices/run", json={"message": "Chạy lại"})
     assert again.status_code == 409
 
 
@@ -203,11 +194,8 @@ def test_run_without_saved_draft_keeps_stage(phase1_app, cloud_run_id):
     project_id = upload(client, created, cloud_run_id)["project_id"]
     submit_questionnaire(client, project_id)
     # Lượt 1 lưu draft (kịch bản 1); lượt 2 LLM chỉ trả lời, không lưu (kịch bản 2).
-    first = client.post(f"/projects/{project_id}/agent/run", json={"message": "x"})
-    assert first.status_code == 200
-    assert stages(first.json()["state"])["devices"]["draft_version"] == 1
-    second = client.post(f"/projects/{project_id}/agent/run", json={"message": "y"})
-    assert second.status_code == 200
-    state = second.json()["state"]
+    first = run_stage(client, project_id, "devices", "x")
+    assert stages(first["state"])["devices"]["draft_version"] == 1
+    state = run_stage(client, project_id, "devices", "y")["state"]
     assert stages(state)["devices"]["status"] == "in_review"  # draft từ lượt 1 vẫn còn
     assert state["last_error"] == {"code": "NO_DRAFT_SAVED", "stage": "devices"}

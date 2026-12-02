@@ -15,12 +15,10 @@ from agent.runtime_sizing import SizingApplier, SizingBackend, SizingEditor, Siz
 from api.errors import error_response, install_error_handlers
 from api.events import EventBus
 from api.frontend import attach_frontend
-from api.routes.agent import create_agent_router
 from api.routes.artifacts import create_artifact_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
 from api.routes.questionnaire import create_questionnaire_router
-from api.routes.review import create_review_router
 from api.routes.stages import create_stage_router
 from api.websocket import create_websocket_router
 from config.settings import Settings
@@ -39,9 +37,7 @@ PUBLIC_PATHS = {"/", "/health", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/static/",)
 
 
-def create_app(
-    settings: Settings | None = None, *, backend=None, panel_service_factory=None
-) -> FastAPI:
+def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     settings = settings or Settings()
     if settings.app_env == "prod" and settings.api_token is None:
         raise ValueError("API_TOKEN is required in production")
@@ -145,15 +141,7 @@ def create_app(
     app.include_router(create_project_router())
     app.include_router(create_stage_router())
     app.include_router(create_artifact_router())
-    app.include_router(create_agent_router())
-    app.include_router(create_review_router())
     app.include_router(create_proposal_router())
-    panel_service_factory = panel_service_factory or getattr(backend, "panel_service_factory", None)
-    app.state.panel_service_factory = panel_service_factory
-    if panel_service_factory is not None:
-        from api.routes.panels import create_panel_router
-
-        app.include_router(create_panel_router(panel_service_factory))
     app.include_router(create_websocket_router())
     if hasattr(backend, "questionnaires"):
         app.include_router(

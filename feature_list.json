@@ -975,9 +975,9 @@
           "tests/e2e/test_full_pipeline.py"
         ]
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "Xóa theo §17.1/§17.2: tools/{panel_calc,panel_contracts,panel_get_load_summary,panel_suggest_topology,panel_suggest_location,panel_validation,panel_write,sld_generator,routing,ifc_read,calc_preliminary_load}.py, database/panel_store.py, ifc_engine/writer.py, electrical_design/, api/routes/{agent,review,panels}.py, route WebSocket /projects/{id}/agent/ws (api/websocket.py), Settings.enable_ifcmcp + extra ifcmcp (pyproject.toml, uv.lock), 12 file lỗi thời trong docs/. create_app() (api/app.py) chỉ mount API chuẩn §16.1: POST /projects/{id}/stages/{stage}/run|reconcile (202, chạy nền qua Orchestrator.start_stage()), GET .../draft, POST .../draft/operations, POST .../approve, POST .../reopen, GET .../revisions. Test chuyển từ /agent/run, /review/* sang helper tests/support/stage_api.py (run_stage() chờ Orchestrator.background, draft(), approve(), operate(), reopen()). scripts/architecture-baseline.txt rỗng: bash scripts/check-architecture.sh → 0 vi phạm, 0 trong baseline; uv run ruff format --check . → mọi file đã format. Test: tests/unit/api/test_legacy_cleanup.py 27 passed (test_removed_module_is_gone x24 qua importlib.util.find_spec, test_settings_have_no_legacy_fields, test_architecture_baseline_is_empty; edge test_legacy_routes_are_not_mounted: POST /projects/{id}/agent/run và /review/approve → 404/405, WebSocket /agent/ws bị đóng, /stages/{stage}/run có trong OpenAPI); unit toàn bộ pass; integration (--run-cloud) test_phase1_flow_fake_llm.py (design_revisions approved + layer_devices/working_model trên Supabase project test, edge 409 VERSION_CONFLICT khi duyệt version 2 không tồn tại), test_panel_apply.py, test_proposals.py (consumed_run_id = run_id của POST .../stages/devices/run), test_reopen_reconcile.py (LOCK_CONFLICT chặn duyệt), tests/integration/api: 11 passed; e2e tests/e2e 7 passed gồm tests/e2e/test_full_pipeline.py::test_full_pipeline_exports_ifc_csv_and_sld (export IFC gộp + cable_schedule.csv + boq.csv, xuất lại idempotent) chạy qua /stages.",
+      "notes": "Giữ docs/PRODUCT.md, docs/RELIABILITY.md (AGENTS.md §1 bắt buộc đọc) và docs/playbook-assumptions.md (migration + test_playbook_migration.py đối chiếu) dù §17.1 ghi xóa mọi file docs/ trừ architecture.md — mâu thuẫn tài liệu, chờ người dùng quyết (ghi ở §17.2a)."
     }
   ]
 }

@@ -7,8 +7,6 @@ Store: fake Supabase; LLM giả lập theo kịch bản (dùng lại helper củ
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,6 +16,7 @@ from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.e2e.test_phase2_flow import approve_devices, device_proposals, panel_script, stages
 from tests.fakes.scripted_llm import call, factory, say
+from tests.support import stage_api
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 
@@ -43,32 +42,21 @@ def app(tmp_path):
 
 
 def review(api, project_id, stage):
-    return api.get(f"/projects/{project_id}/review", params={"stage": stage}).json()["plan"]
+    return stage_api.draft(api, project_id, stage)
 
 
 def approve(api, project_id, stage, plan):
-    return api.post(
-        f"/projects/{project_id}/review/approve",
-        params={"stage": stage},
-        json={
-            "plan_id": plan["plan_id"],
-            "version": plan["version"],
-            "reviewer_id": str(uuid.uuid4()),
-        },
-    )
+    return stage_api.approve(api, project_id, stage, plan["plan_id"], plan["version"])
 
 
 def reopen(api, project_id, stage, **body):
-    return api.post(f"/projects/{project_id}/review/reopen", params={"stage": stage}, json=body)
+    return stage_api.reopen(api, project_id, stage, **body)
 
 
 def test_rollback_flow(app):
     api, client, llm_factory = app
     project_id = approve_devices(api)
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
+    stage_api.run_stage(api, project_id, "panels", "Phân tủ")
     panels_v1 = review(api, project_id, "panels")
     assert approve(api, project_id, "panels", panels_v1).status_code == 200
     llms_before = len(llm_factory.created)
@@ -84,22 +72,21 @@ def test_rollback_flow(app):
     devices = review(api, project_id, "devices")
     assert devices["version"] == 2
     light = next(d for d in devices["payload"]["devices"] if d["device_type"] == "light")
-    edited = api.post(
-        f"/projects/{project_id}/review/operations",
-        json={
-            "plan_id": devices["plan_id"],
-            "expected_version": 2,
-            "operations": [
-                {
-                    "op": "set",
-                    "entity_type": "device",
-                    "entity_id": light["device_id"],
-                    "path": "position_m",
-                    "value": {"x": 3.5, "y": -0.1, "z": 2.2},
-                    "reason": "Dời đèn ra giữa sảnh",
-                }
-            ],
-        },
+    edited = stage_api.operate(
+        api,
+        project_id,
+        "devices",
+        2,
+        [
+            {
+                "op": "set",
+                "entity_type": "device",
+                "entity_id": light["device_id"],
+                "path": "position_m",
+                "value": {"x": 3.5, "y": -0.1, "z": 2.2},
+                "reason": "Dời đèn ra giữa sảnh",
+            }
+        ],
     )
     assert edited.status_code == 200, edited.text
     devices = review(api, project_id, "devices")

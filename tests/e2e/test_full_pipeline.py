@@ -12,6 +12,7 @@ import io
 
 from tests.e2e.test_phase2_flow import approve_devices, stages
 from tests.e2e.test_sizing_flow import app, approve, review  # noqa: F401 — fixture ``app``
+from tests.support.stage_api import run_stage
 from tools.phase3.export_build import export_object_path
 
 
@@ -22,10 +23,7 @@ def export(api, project_id: str):  # noqa: ANN001, ANN201
 def test_full_pipeline_exports_ifc_csv_and_sld(app):  # noqa: F811
     api, client, _ = app
     project_id = approve_devices(api)
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
+    run_stage(api, project_id, "panels", "Phân tủ")
     panels = review(api, project_id, "panels")
     assert approve(api, project_id, "panels", panels["plan_id"], 1).status_code == 200
 
@@ -34,10 +32,7 @@ def test_full_pipeline_exports_ifc_csv_and_sld(app):  # noqa: F811
     assert early.status_code == 409, early.text
     assert stages(api.get(f"/projects/{project_id}").json())["export"]["status"] == "not_started"
 
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Đi tuyến", "stage": "routing"}
-    )
-    assert run.status_code == 200, run.text
+    run_stage(api, project_id, "routing", "Đi tuyến")
     routing = review(api, project_id, "routing")
     assert approve(api, project_id, "routing", routing["plan_id"], 1).status_code == 200
     sizing = review(api, project_id, "sizing")

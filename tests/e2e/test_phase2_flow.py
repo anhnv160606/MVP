@@ -8,7 +8,6 @@ test: ``tests/integration/phase2/test_panel_apply.py`` (marker cloud).
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 import ifcopenshell
@@ -24,6 +23,7 @@ from database.questionnaire_store import QuestionnaireStore
 from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import approve, draft, operate, run_stage
 from tools.phase0.questionnaire_submit import requirement_id
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "Ifc4_SampleHouse.ifc"
@@ -198,14 +198,10 @@ def approve_devices(api) -> str:
         },
     )
     assert submitted.status_code == 200, submitted.text
-    run = api.post(f"/projects/{project_id}/agent/run", json={"message": "Đặt thiết bị"})
-    assert run.status_code == 200, run.text
-    plan_ = api.get(f"/projects/{project_id}/review").json()["plan"]
+    run_stage(api, project_id, "devices", "Đặt thiết bị")
+    plan_ = draft(api, project_id, "devices")
     assert plan_["validation"]["valid"], plan_["validation"]
-    approved = api.post(
-        f"/projects/{project_id}/review/approve",
-        json={"plan_id": plan_["plan_id"], "version": 1, "reviewer_id": str(uuid.uuid4())},
-    )
+    approved = approve(api, project_id, "devices", plan_["plan_id"], 1)
     assert approved.status_code == 200, approved.text
     assert approved.json()["phase"] == "DEVICES_APPROVED"
     return project_id
@@ -216,20 +212,12 @@ def test_phase2_flow(app, tmp_path):
     project_id = approve_devices(api)
 
     # AC1: Agent không lưu draft → stage panels không sang in_review / REVIEW_PANELS.
-    idle = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert idle.status_code == 200, idle.text
-    state = idle.json()["state"]
+    state = run_stage(api, project_id, "panels", "Phân tủ")["state"]
     assert stages(state)["panels"]["status"] == "not_started"
     assert state["phase"] != "REVIEW_PANELS"
     assert state["last_error"] == {"code": "NO_DRAFT_SAVED", "stage": "panels"}
 
-    run = api.post(
-        f"/projects/{project_id}/agent/run", json={"message": "Phân tủ", "stage": "panels"}
-    )
-    assert run.status_code == 200, run.text
-    state = run.json()["state"]
+    state = run_stage(api, project_id, "panels", "Phân tủ")["state"]
     assert stages(state)["panels"]["status"] == "in_review"
     assert state["phase"] == "REVIEW_PANELS"
     llm = llm_factory.created[-1]
@@ -246,43 +234,32 @@ def test_phase2_flow(app, tmp_path):
     (context,) = [r for r in client.tables["design_contexts"] if r["stage"] == "panels"]
     assert context["is_current"] and context["source_refs"]["upstream"][0]["stage"] == "devices"
 
-    review = api.get(f"/projects/{project_id}/review", params={"stage": "panels"}).json()["plan"]
+    review = draft(api, project_id, "panels")
     plan_id = review["plan_id"]
     panel = review["payload"]["panels"][0]
     assert panel["role"] == "main" and panel["location"] is not None
-    edited = api.post(
-        f"/projects/{project_id}/review/operations",
-        params={"stage": "panels"},
-        json={
-            "plan_id": plan_id,
-            "expected_version": 1,
-            "operations": [
-                {
-                    "op": "set",
-                    "entity_type": "panel",
-                    "entity_id": panel["panel_id"],
-                    "path": "name",
-                    "value": "TĐ-TỔNG",
-                    "reason": "Đặt tên theo hồ sơ",
-                }
-            ],
-        },
+    edited = operate(
+        api,
+        project_id,
+        "panels",
+        1,
+        [
+            {
+                "op": "set",
+                "entity_type": "panel",
+                "entity_id": panel["panel_id"],
+                "path": "name",
+                "value": "TĐ-TỔNG",
+                "reason": "Đặt tên theo hồ sơ",
+            }
+        ],
     )
     assert edited.status_code == 200, edited.text
     assert edited.json()["version"] == 2 and edited.json()["validation"]["valid"]
 
-    reviewer = str(uuid.uuid4())
-    stale = api.post(
-        f"/projects/{project_id}/review/approve",
-        params={"stage": "panels"},
-        json={"plan_id": plan_id, "version": 1, "reviewer_id": reviewer},
-    )
+    stale = approve(api, project_id, "panels", plan_id, 1)
     assert stale.status_code == 409
-    approved = api.post(
-        f"/projects/{project_id}/review/approve",
-        params={"stage": "panels"},
-        json={"plan_id": plan_id, "version": 2, "reviewer_id": reviewer},
-    )
+    approved = approve(api, project_id, "panels", plan_id, 2)
     assert approved.status_code == 200, approved.text
     assert stages(approved.json())["panels"]["status"] == "approved"
     assert approved.json()["phase"] == "PANELS_APPROVED"
@@ -312,7 +289,7 @@ def test_phase2_flow(app, tmp_path):
     application = api.application
     revision = application.state.backend.revisions.get(project_id, Stage.PANELS, 2)
     again = application.state.orchestrator.appliers[Stage.PANELS].apply(
-        project_id, Stage.PANELS, revision, reviewer
+        project_id, Stage.PANELS, revision, str(application.state.settings.local_reviewer_id)
     )
     (layer,) = [r for r in client.tables["project_files"] if r["file_kind"] == "layer_panels"]
     assert [f["file_id"] for f in again] == [layer["id"]]

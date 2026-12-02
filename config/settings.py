@@ -33,7 +33,6 @@ class Settings(BaseSettings):
     api_token: SecretStr | None = None
     # Người duyệt của API local (§16.1): ghi vào design_revisions.reviewed_by khi kỹ sư bấm Duyệt.
     local_reviewer_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
-    enable_ifcmcp: bool = False
 
     @property
     def supabase_configured(self) -> bool:

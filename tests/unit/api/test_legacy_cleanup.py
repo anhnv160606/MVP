@@ -1,0 +1,87 @@
+"""F032 — dọn code cũ (docs/architecture.md §17.1, §17.2): module cũ không còn, route cũ không còn,
+baseline kiến trúc rỗng."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from api.app import create_app
+from config.settings import Settings
+from tests.support.playbook_fixture import fake_playbook_client
+
+ROOT = Path(__file__).resolve().parents[3]
+
+REMOVED_MODULES = [
+    "memory",
+    "electrical_design",
+    "database.panel_store",
+    "ifc_engine.writer",
+    "api.routes.agent",
+    "api.routes.review",
+    "api.routes.panels",
+    "tools.routing",
+    "tools.ifc_read",
+    "tools.ifc_write",
+    "tools.validation",
+    "tools.calculation",
+    "tools.playbook",
+    "tools.ifcmcp_read",
+    "tools.calc_preliminary_load",
+    "tools.ifc_inspect",
+    "tools.sld_generator",
+    "tools.panel_calc",
+    "tools.panel_contracts",
+    "tools.panel_get_load_summary",
+    "tools.panel_suggest_location",
+    "tools.panel_suggest_topology",
+    "tools.panel_validation",
+    "tools.panel_write",
+]
+
+
+@pytest.mark.parametrize("name", REMOVED_MODULES)
+def test_removed_module_is_gone(name):
+    assert importlib.util.find_spec(name) is None
+
+
+def test_settings_have_no_legacy_fields():
+    assert {"state_db", "playbook_path", "enable_ifcmcp"}.isdisjoint(Settings.model_fields)
+
+
+def test_architecture_baseline_is_empty():
+    lines = (
+        (ROOT / "scripts" / "architecture-baseline.txt").read_text(encoding="utf-8").splitlines()
+    )
+    assert [line for line in lines if line.strip() and not line.startswith("#")] == []
+
+
+def test_legacy_routes_are_not_mounted(tmp_path):
+    from agent.runtime import PlacementBackend
+    from database.questionnaire_store import QuestionnaireStore
+
+    client = fake_playbook_client()
+    settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"))
+    app = create_app(
+        settings, backend=PlacementBackend(settings, client, QuestionnaireStore(client))
+    )
+    paths = set(app.openapi()["paths"])
+    pid = "/projects/{project_id}"
+    assert {
+        f"{pid}/agent/run",
+        f"{pid}/review",
+        f"{pid}/review/approve",
+        f"{pid}/panels",
+    }.isdisjoint(paths)
+    assert f"{pid}/stages/{{stage}}/run" in paths
+    unknown = "/projects/00000000-0000-4000-8000-0000000000ff"
+    with TestClient(app) as api:
+        assert api.post(f"{unknown}/agent/run", json={}).status_code in (404, 405)
+        assert api.post(f"{unknown}/review/approve", json={}).status_code in (404, 405)
+        with pytest.raises(WebSocketDisconnect):  # /agent/ws đã xóa (§17.2)
+            with api.websocket_connect(f"{unknown}/agent/ws"):
+                pass

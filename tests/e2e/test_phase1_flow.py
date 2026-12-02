@@ -8,7 +8,6 @@ tests/e2e`` chạy không cần mạng; cùng luồng trên Supabase project tes
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 
 import ifcopenshell
@@ -21,6 +20,7 @@ from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.fakes.scripted_llm import call, factory, say
 from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import approve, draft, operate, run_stage
 from tools.phase0.questionnaire_submit import requirement_id
 from tools.phase1.placement_drafts import device_id_for
 
@@ -102,9 +102,8 @@ def test_phase1_flow(app, tmp_path):
     )
     assert submitted.status_code == 200, submitted.text
 
-    run = api.post(f"/projects/{project_id}/agent/run", json={"message": "Đặt thiết bị"})
-    assert run.status_code == 200, run.text
-    assert stages(run.json()["state"])["devices"]["status"] == "in_review"
+    run = run_stage(api, project_id, "devices", "Đặt thiết bị")
+    assert stages(run["state"])["devices"]["status"] == "in_review"
     llm = llm_factory.created[0]
     assert {
         "placement_save_draft",
@@ -115,7 +114,7 @@ def test_phase1_flow(app, tmp_path):
     assert validated["data"]["valid"] is True
     assert saved["status"] == "ok" and saved["data"]["version"] == 1
 
-    review = api.get(f"/projects/{project_id}/review").json()["plan"]
+    review = draft(api, project_id, "devices")
     plan_id = review["plan_id"]
     assert {d["proposed_id"] for d in review["payload"]["devices"]} == {
         "outlet-hall-1",
@@ -124,36 +123,28 @@ def test_phase1_flow(app, tmp_path):
     assert review["source_refs"]["questionnaire_revision"] == 1
 
     outlet = device_id_for(project_id, "outlet-hall-1")
-    edited = api.post(
-        f"/projects/{project_id}/review/operations",
-        json={
-            "plan_id": plan_id,
-            "expected_version": 1,
-            "operations": [
-                {
-                    "op": "set",
-                    "entity_type": "device",
-                    "entity_id": outlet,
-                    "path": "position_m",
-                    "value": {"x": 1.6677, "y": -0.9, "z": 0.4},
-                    "reason": "Dời xa cửa đi",
-                }
-            ],
-        },
+    edited = operate(
+        api,
+        project_id,
+        "devices",
+        1,
+        [
+            {
+                "op": "set",
+                "entity_type": "device",
+                "entity_id": outlet,
+                "path": "position_m",
+                "value": {"x": 1.6677, "y": -0.9, "z": 0.4},
+                "reason": "Dời xa cửa đi",
+            }
+        ],
     )
     assert edited.status_code == 200, edited.text
     assert edited.json()["version"] == 2 and edited.json()["validation"]["valid"]
 
-    reviewer = str(uuid.uuid4())
-    stale = api.post(
-        f"/projects/{project_id}/review/approve",
-        json={"plan_id": plan_id, "version": 1, "reviewer_id": reviewer},
-    )
+    stale = approve(api, project_id, "devices", plan_id, 1)
     assert stale.status_code == 409
-    approved = api.post(
-        f"/projects/{project_id}/review/approve",
-        json={"plan_id": plan_id, "version": 2, "reviewer_id": reviewer},
-    )
+    approved = approve(api, project_id, "devices", plan_id, 2)
     assert approved.status_code == 200, approved.text
     assert stages(approved.json())["devices"]["status"] == "approved"
     assert approved.json()["phase"] == "DEVICES_APPROVED"

@@ -1,5 +1,80 @@
 # Session handoff
 
+## F032 — Dọn code cũ §17.1/§17.2 → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- Xóa: tools cũ (`panel_calc`, `panel_contracts`, `panel_get_load_summary`, `panel_suggest_topology`, `panel_suggest_location`, `panel_validation`, `panel_write`, `sld_generator`, `routing`, `ifc_read`, `calc_preliminary_load`), `database/panel_store.py`, `ifc_engine/writer.py`, `electrical_design/`, `api/routes/{agent,review,panels}.py`, WebSocket `/agent/ws`, `Settings.enable_ifcmcp` + extra `ifcmcp` (`uv lock` gỡ 4 gói), 12 file lỗi thời trong `docs/`, `ENABLE_IFCMCP`/`STATE_DB` khỏi `.env.example`. README viết lại theo API §16.1.
+- Test dùng route cũ chuyển sang `/stages` qua helper mới `tests/support/stage_api.py` (`run_stage()` POST run 202 rồi chờ `Orchestrator.background` xong; `draft()` = draft + `revisions/{version}`; `approve/operate/reopen`).
+- `scripts/architecture-baseline.txt` rỗng; `ruff format --check .` đạt toàn repo.
+- Test: unit toàn bộ pass (thêm `tests/unit/api/test_legacy_cleanup.py` 27); integration chạy chọn lọc các file bị sửa (`--run-cloud`): 11 passed (~250 s); e2e 7 passed (~210 s).
+
+### Quyết định / thay đổi quy tắc kiểm chứng
+- **Đổi cách gọi API trong test** (không đổi assertion nghiệp vụ): `/agent/run` đồng bộ → `/stages/{stage}/run` nền + chờ; approve không còn gửi `reviewer_id` (người duyệt = `settings.local_reviewer_id`); sửa draft không gửi `plan_id` (route lấy draft mới nhất). `test_phase2_flow` gọi applier trực tiếp với `local_reviewer_id`.
+- **Mâu thuẫn tài liệu, chưa tự quyết**: §17.1 ghi xóa mọi file `docs/` trừ `architecture.md`, nhưng AGENTS.md §1 bắt buộc đọc `docs/PRODUCT.md`, `docs/RELIABILITY.md`; `docs/playbook-assumptions.md` được migration và `tests/integration/playbook/test_playbook_migration.py` đối chiếu → giữ 3 file này, ghi ở §17.2a. Cần người dùng quyết.
+- `scripts/check_architecture.py` vẫn liệt kê `memory`, `electrical_design` trong danh sách cấm — không sửa (quy tắc kiểm chứng; vô hại).
+
+### Việc còn lại / rủi ro
+- Không chạy toàn bộ `tests/integration --run-cloud` (chỉ các file bị sửa + `tests/integration/api`).
+- `.env` local còn khóa `ENABLE_IFCMCP`, `IFCMCP_*`, `STATE_DB` (Settings `extra="ignore"` nên vô hại); người dùng có thể tự xóa.
+- HEAD đang detached (như các phiên trước).
+
+### File đã sửa
+- `M .env.example`
+- `M README.md`
+- `M api/app.py`
+- `M api/frontend.py`
+- `D  api/routes/agent.py`
+- `D  api/routes/panels.py`
+- `D  api/routes/review.py`
+- `M api/websocket.py`
+- `M config/settings.py`
+- `D  database/panel_store.py`
+- `D  docs/architecture-consultation.md`
+- `M docs/architecture.md`
+- `D  docs/backend-pipeline.md`
+- `D  docs/frontend-demo.md`
+- `D  docs/note.md`
+- `D  docs/phase2-contract-examples.json`
+- `D  docs/phase2-contracts.schema.json`
+- `D  docs/phase2-dev-c-tools.md`
+- `D  docs/phase2_tools.md`
+- `D  docs/questionnaire_checklist_api.md`
+- `D  docs/tool-schemas.json`
+- `D  docs/tools_list.md`
+- `D  docs/verification-report.md`
+- `D  electrical_design/__init__.py`
+- `D  electrical_design/__main__.py`
+- `D  electrical_design/cli.py`
+- `D  electrical_design/export_tools.py`
+- `M feature_list.json`
+- `D  ifc_engine/writer.py`
+- `M pyproject.toml`
+- `M scripts/architecture-baseline.txt`
+- `M tests/e2e/test_full_pipeline.py`
+- `M tests/e2e/test_phase1_flow.py`
+- `M tests/e2e/test_phase2_flow.py`
+- `M tests/e2e/test_rollback_flow.py`
+- `M tests/e2e/test_routing_flow.py`
+- `M tests/e2e/test_sizing_flow.py`
+- `M tests/integration/agent/test_phase1_flow_fake_llm.py`
+- `M tests/integration/agent/test_proposals.py`
+- `M tests/integration/agent/test_reopen_reconcile.py`
+- `M tests/integration/phase2/test_panel_apply.py`
+- `D  tools/calc_preliminary_load.py`
+- `D  tools/ifc_read.py`
+- `D  tools/panel_calc.py`
+- `D  tools/panel_contracts.py`
+- `D  tools/panel_get_load_summary.py`
+- `D  tools/panel_suggest_location.py`
+- `D  tools/panel_suggest_topology.py`
+- `D  tools/panel_validation.py`
+- `D  tools/panel_write.py`
+- `D  tools/routing.py`
+- `D  tools/sld_generator.py`
+- `M uv.lock`
+- `?? tests/support/stage_api.py`
+- `?? tests/unit/api/test_legacy_cleanup.py`
+
 ## F030 — API local §16.1 + sự kiện WebSocket; F031 — Frontend tối giản §16.2 → `pass` — 2026-12-02
 
 ### Đã hoàn thành
