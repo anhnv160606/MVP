@@ -1,5 +1,35 @@
 # Session handoff
 
+## F028 — design_apply: layer_routing và layer_panels cuối → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- `ifc_engine/writers/routing.py` (mới): `write_routing()` — `IfcCableSegment` mỗi `RouteSegment` (profile tròn theo `cable.outer_diameter_mm`, cáp chung ống/máng xếp cạnh nhau), `IfcCableFitting(JUNCTION)` tại điểm đổi hướng, `IfcCableCarrierSegment` theo `ContainmentRun.path` (ống `IfcCircleHollowProfileDef`, máng/trunking `IfcRectangleProfileDef`), `IfcCableCarrierFitting` BEND/TEE/CROSS (`IfcTriangulatedFaceSet`), `IfcDistributionCircuit` + `IfcRelAssignsToGroup` + `IfcRelServicesBuildings`, `IfcDistributionSystem`, `IfcRelConnectsPorts` CB → cáp → thiết bị/CB tổng tủ dưới.
+- `ifc_engine/writers/panels.py`: `write_panels(selections, devices)` bản final (kích thước tủ thật, `Status="final"`, `IfcProtectiveDevice` aggregate vào tủ, port in/out); bản sơ bộ giữ nguyên hành vi.
+- `ifc_engine/writers/common.py`: helper `point/direction/body_shape/nest_ports/external_ref` (`EXTERNAL_REF`).
+- `ifc_engine/merger.py`: ánh xạ cuống tham chiếu chéo layer, sao chép thêm `IfcRelAggregates` (trừ khung), `IfcRelAssignsToGroup`, `IfcRelConnectsPorts`, `IfcRelServicesBuildings`; kiểm port nối phải thuộc phần tử.
+- `ifc_engine/layers.py`: `build_design_layers()`, `panel_devices()`, `device_refs()`.
+- `tools/phase3/design_apply.py` (mới): `design_apply()`, `carrier_sections()`; `agent/runtime_sizing.py::SizingApplier`; `api/app.py` đăng ký applier `Stage.SIZING`.
+- Test: unit `tests/unit/ifc_engine/test_routing_writer.py` 8 (toàn unit 471 passed); integration `tests/integration/ifc_engine/test_design_apply.py` 2 (cùng `tests/integration/ifc_engine` 8 passed, `tests/integration/phase2/test_panel_apply.py --run-cloud` 1 passed vì merger đổi); e2e 5 passed (`test_sizing_flow` thêm assert layer cuối). check.sh, check-architecture.sh đạt.
+
+### Quyết định
+- Quan hệ chéo layer (mạch ↔ CB ở layer_panels ↔ thiết bị ở layer_devices) không tham chiếu chéo file được → layer ghi "cuống" (`Description="MVP_EXTERNAL_REF"`, cùng GlobalId, không hình học), merger ánh xạ sang thực thể thật; layer link riêng trong Revit vẫn mở được (cuống không có hình học). Ghi vào §6.4.
+- §6.2 cho phép thiết bị trong tủ "khối hộp theo module hoặc không hình học", nhưng validator đòi mọi phần tử hệ thống có Body và đúng một tầng → CB có hình học là lát cắt hộp tủ theo tỉ lệ `modules` (không hard-code bề rộng mô đun 17,5 mm) và được chứa trực tiếp trong tầng của tủ (ngoài `IfcRelAggregates`). Không đổi quy tắc validator.
+- CB của feeder từ điểm đấu nối nguồn (`upstream_panel_id=None`) đặt trong tủ phía dưới (tủ tổng) vì MVP chưa có thực thể "điểm đấu nối".
+- Port IFC nối 1–1 → chỉ thiết bị cuối `stops` được nối port với cáp; thiết bị dừng giữa tuyến chỉ được gán vào mạch.
+- Không dùng pset chuẩn `Pset_CableSegmentTypeCableSegment`… (helper `property_set` chỉ ghi IfcLabel/IfcReal, sai kiểu đo của template); dữ liệu nằm trong `Pset_MVP_Design`. Cần bổ sung nếu kiểm tra Revit yêu cầu.
+
+### Việc còn lại / rủi ro
+- Kiểm tra mở `model.ifc` trong Revit là thủ công (`tests/acceptance/revit.md`), chưa làm.
+- **Ổ C: đầy (`3 MB trống)**: upload multipart trong e2e lỗi "error parsing the body" vì file tạm ghi vào C:. Lần chạy này đặt `TMP/TEMP` và `--basetemp` sang `D:/AI AGENT/MVP/.tmp-tests` (ngoài repo, xóa được). Cần giải phóng ổ C:.
+- Migration F019 vẫn chưa áp lên project chính (từ phiên trước).
+
+### File đã sửa
+- Mới: `ifc_engine/writers/routing.py`, `tools/phase3/design_apply.py`, `tests/unit/ifc_engine/test_routing_writer.py`, `tests/integration/ifc_engine/test_design_apply.py`.
+- Sửa: `ifc_engine/writers/common.py`, `ifc_engine/writers/panels.py`, `ifc_engine/merger.py`, `ifc_engine/layers.py`, `agent/runtime_sizing.py`, `api/app.py`, `tests/e2e/test_sizing_flow.py`, `docs/architecture.md` (§6.4, §12.6), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- `design_apply` trên IFC mẫu (sinh 2 layer + gộp + validate) `6–8 s; integration `test_design_apply.py` `16 s.
+
 ## F019 — Agent đề xuất thay đổi → `pass` — 2026-12-02
 
 ### Đã hoàn thành

@@ -4,7 +4,13 @@
 2. Mỗi layer: ánh xạ ``IfcProject/IfcSite/IfcBuilding/IfcBuildingStorey`` theo GlobalId và context
    ``Model``/``Body`` sang thực thể của base; sao chép sâu phần tử, port, pset, quan hệ.
 3. Dựng lại ``IfcRelReferencedInSpatialStructure`` tới ``IfcSpace`` của base từ ``Pset_MVP_Link``.
-4. Kiểm tra: mọi GlobalId của base còn nguyên, không trùng GlobalId.
+4. Kiểm tra: mọi GlobalId của base còn nguyên, không trùng GlobalId, mọi port được nối thuộc một
+   phần tử (``IfcRelNests``).
+
+Tham chiếu chéo layer (F028): thực thể có ``Description == EXTERNAL_REF`` là "cuống" của phần tử/port
+đã gộp từ layer trước (cùng GlobalId) → ánh xạ sang thực thể đó, không sao chép; thiếu → ``MergeError``.
+Quan hệ sao chép thêm: ``IfcRelAggregates`` (trừ khung không gian), ``IfcRelAssignsToGroup``,
+``IfcRelConnectsPorts``, ``IfcRelServicesBuildings``.
 GlobalId tất định + thứ tự sao chép cố định → gộp lại cho cùng SHA-256.
 """
 
@@ -19,9 +25,18 @@ import ifcopenshell.util.element
 
 from contracts.artifacts import MergeReport
 from ifc_engine.ids import deterministic_global_id
+from ifc_engine.writers.common import EXTERNAL_REF
 
 SPATIAL_SKELETON = ("IfcProject", "IfcSite", "IfcBuilding", "IfcBuildingStorey")
-COPIED_RELATIONS = ("IfcRelNests", "IfcRelDefinesByProperties", "IfcRelContainedInSpatialStructure")
+COPIED_RELATIONS = (
+    "IfcRelNests",
+    "IfcRelDefinesByProperties",
+    "IfcRelContainedInSpatialStructure",
+    "IfcRelAggregates",
+    "IfcRelAssignsToGroup",
+    "IfcRelConnectsPorts",
+    "IfcRelServicesBuildings",
+)
 
 
 class MergeError(ValueError):
@@ -106,13 +121,39 @@ def merge_layers(base_path: Path, layer_paths: list[Path], output_path: Path) ->
         memo.update(_context_map(base, layer))
         for unit in layer.by_type("IfcUnitAssignment"):
             memo[unit.id()] = base.by_type("IfcProject")[0].UnitsInContext
+        external: set[int] = set()
+        for stub in layer.by_type("IfcRoot"):
+            if getattr(stub, "Description", None) != EXTERNAL_REF:
+                continue
+            try:
+                target = base.by_guid(stub.GlobalId)
+            except RuntimeError as error:
+                raise MergeError(
+                    f"{stub.is_a()} {stub.GlobalId} tham chiếu chéo layer nhưng chưa có trong model "
+                    "gộp (gộp thiếu layer hoặc sai thứ tự)"
+                ) from error
+            if stub.GlobalId in base_ids:
+                raise MergeError(
+                    f"Layer tham chiếu phần tử base {stub.GlobalId} như phần tử hệ thống"
+                )
+            memo[stub.id()] = target
+            external.add(stub.id())
         copier = _Copier(base, memo)
         relations = sorted(
-            (r for kind in COPIED_RELATIONS for r in layer.by_type(kind)), key=lambda r: r.GlobalId
+            (
+                r
+                for kind in COPIED_RELATIONS
+                for r in layer.by_type(kind)
+                if not (r.is_a("IfcRelAggregates") and r.RelatingObject.is_a() in SPATIAL_SKELETON)
+            ),
+            key=lambda r: r.GlobalId,
         )
         for relation in relations:
             copier.copy(relation)
-        added = sorted((e for e in layer.by_type("IfcElement")), key=lambda e: e.GlobalId)
+        added = sorted(
+            (e for e in layer.by_type("IfcElement") if e.id() not in external),
+            key=lambda e: e.GlobalId,
+        )
         for element in added:
             if element.GlobalId in base_ids:
                 raise MergeError(f"GlobalId {element.GlobalId} của layer trùng phần tử base")
@@ -143,6 +184,10 @@ def merge_layers(base_path: Path, layer_paths: list[Path], output_path: Path) ->
         raise MergeError("Model gộp có GlobalId trùng")
     if base_ids - set(merged_ids):
         raise MergeError("Model gộp làm mất GlobalId của base")
+    for connection in base.by_type("IfcRelConnectsPorts"):
+        for port in (connection.RelatingPort, connection.RelatedPort):
+            if not port.Nests:
+                raise MergeError(f"Port {port.GlobalId} được nối nhưng không thuộc phần tử nào")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     base.write(str(output_path))
     digest = hashlib.sha256(output_path.read_bytes()).hexdigest()

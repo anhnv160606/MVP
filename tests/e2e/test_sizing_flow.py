@@ -242,3 +242,22 @@ def test_sizing_flow(app):
     final = approve(api, project_id, "sizing", sizing["plan_id"], 2)
     assert final.status_code == 200, final.text
     assert stages(final.json())["sizing"]["status"] == "approved"
+
+    # F028: duyệt sizing → design_apply ghi layer_panels cuối + layer_routing (artifact ifc_layer).
+    files = {
+        r["file_kind"]: r
+        for r in client.tables["project_files"]
+        if r["object_path"].endswith(f"sizing-{sizing['plan_id']}-v2.ifc")
+    }
+    assert set(files) == {"layer_panels", "layer_routing", "working_model"}
+    layer = client.storage.from_("ifc-files").download(files["layer_routing"]["object_path"])
+    assert b"IFCCABLESEGMENT" in layer and b"IFCDISTRIBUTIONCIRCUIT" in layer
+    panels_layer = client.storage.from_("ifc-files").download(files["layer_panels"]["object_path"])
+    assert b"IFCPROTECTIVEDEVICE" in panels_layer
+    applied = [
+        r for r in client.tables["artifacts"] if r["stage"] == "sizing" and r["kind"] == "ifc_layer"
+    ]
+    assert {r["file_id"] for r in applied} == {
+        files["layer_panels"]["id"],
+        files["layer_routing"]["id"],
+    }

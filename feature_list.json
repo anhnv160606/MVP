@@ -860,8 +860,8 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
+      "status": "pass",
+      "evidence": "design_apply() trong tools/phase3/design_apply.py (applier SizingApplier.apply() ở agent/runtime_sizing.py, đăng ký Stage.SIZING trong api/app.py) gọi build_design_layers() (ifc_engine/layers.py): write_panels() bản final (ifc_engine/writers/panels.py) sinh IfcElectricDistributionBoard theo PanelSelection.cabinet_dimensions_m + IfcProtectiveDevice (CB tổng/mạch/feeder, RCCB, RCBO) aggregate vào tủ, port in/out; write_routing() (ifc_engine/writers/routing.py) sinh IfcCableSegment, IfcCableFitting(JUNCTION), IfcCableCarrierSegment (CONDUIT/CABLETRAY/CABLETRUNKING), IfcCableCarrierFitting (BEND/TEE), IfcDistributionCircuit + IfcRelAssignsToGroup/IfcRelServicesBuildings, IfcRelConnectsPorts CB→cáp→thiết bị/tủ dưới; merge_layers() (ifc_engine/merger.py) ánh xạ cuống tham chiếu chéo layer (MVP_EXTERNAL_REF). Khi POST /projects/{id}/review/approve?stage=sizing: file layer_panels + layer_routing + working_model lên bucket ifc-files (bảng project_files, đường dẫn {project}/layers/routing/sizing-{plan}-v{ver}.ifc), RPC stage_mark_applied ghi hai artifacts kind=ifc_layer (tests/e2e/test_sizing_flow.py::test_sizing_flow). Chỉ IfcExtrudedAreaSolid/IfcTriangulatedFaceSet, Body/MODEL_VIEW (tests/unit/ifc_engine/test_routing_writer.py::test_only_extruded_solids_and_triangulated_face_sets); model gộp qua ifcopenshell.validate không lỗi hệ thống và apply lại sau crash giữa upload cho cùng file_id/SHA-256 (tests/integration/ifc_engine/test_design_apply.py::test_design_apply_validates_and_is_idempotent). Edge: gộp layer_routing thiếu layer_panels → MergeError (test_merge_without_referenced_layer_is_rejected); catalog máng thiếu width_mm → PLAYBOOK_MISSING_DATA (test_carrier_sections_require_catalog_dimensions); tủ thiếu PanelSelection → CABINET_NOT_FOUND, không ghi file (test_design_apply_rejects_panel_without_cabinet).",
       "notes": "Tiêu chí mở trong Revit là kiểm tra thủ công (tests/acceptance/revit.md)."
     },
     {

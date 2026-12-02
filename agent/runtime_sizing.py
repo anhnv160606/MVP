@@ -6,7 +6,8 @@
   liệu → ``SizingBlocked`` (``code=PLAYBOOK_MISSING_DATA``), không lưu draft.
 - Editor: kỹ sư sửa catalog (``cable.catalog_id``, ``protection.catalog_id``, ``cabinet_catalog_id``,
   ``catalog_id`` của ống/máng) với đúng nguồn đã ghim của draft (``source_refs.upstream``).
-- Duyệt sizing: chưa có applier (layer IFC cuối thuộc F028).
+- Applier (F028): ``design_apply`` sinh ``layer_panels`` cuối + ``layer_routing`` từ revision sizing đã
+  duyệt và đúng revision panels/routing/devices mà nó ghim (``source_refs.upstream``).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from agent.agent import Agent
@@ -22,10 +24,14 @@ from agent.pipeline import TransitionError, toolset_for
 from agent.runtime import PlacementBackend
 from contracts.common import RevisionRef, SourceRefs, Stage
 from contracts.panels import PanelPlanPayload
+from contracts.placement import PlacementPayload
 from contracts.routing import RoutingPayload
 from contracts.sizing import SizingWorkspace
+from database.project_store import get_file_record
 from tools.common.playbook_tools import register_playbook_tools
+from tools.phase1.placement_apply import _file_id
 from tools.phase2.panel_sld import PanelSldRenderer
+from tools.phase3.design_apply import design_apply
 from tools.phase3.sizing_drafts import SizingDraftService
 from tools.registry import ToolRegistry
 
@@ -195,3 +201,60 @@ class SizingEditor:
         service = backend.build(state, rows)
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
+
+
+class SizingApplier:
+    """StageApplier cho ``sizing`` (§12.6 bước 3.10): ``design_apply`` sinh layer cuối (idempotent)."""
+
+    def __init__(self, backend: SizingBackend):
+        self.backend = backend
+
+    def devices_row(self, project_id: str, panels_row: Mapping[str, Any]) -> dict[str, Any]:
+        """Revision ``devices`` mà bản panels đã ghim; thiếu tham chiếu → bản devices đã duyệt."""
+        revisions = self.backend.base.revisions
+        ref = next(
+            (
+                r
+                for r in (panels_row.get("source_refs") or {}).get("upstream") or []
+                if r.get("stage") == Stage.DEVICES
+            ),
+            None,
+        )
+        version = (
+            int(ref["version"])
+            if ref is not None
+            else revisions.stage_state(project_id, Stage.DEVICES).approved_version
+        )
+        row = None if version is None else revisions.get(project_id, Stage.DEVICES, version)
+        if row is None:
+            raise TransitionError("Chưa có bố trí thiết bị đã duyệt", reason="no_devices")
+        return row
+
+    def apply(self, project_id, stage, revision, reviewer):  # noqa: ANN001, ANN201
+        backend = self.backend
+        base = backend.base
+        state = base.state_for_revision(project_id, revision)
+        rows = backend.pinned_rows(project_id, revision["source_refs"])
+        devices = self.devices_row(project_id, rows[Stage.PANELS])
+        layer_id = _file_id(
+            project_id, "layer_devices", str(devices["plan_id"]), int(devices["version"])
+        )
+        devices_layer = base._cached_file(
+            project_id, get_file_record(base.client, project_id, layer_id)
+        )
+        if base.playbook is None:
+            raise ValueError("Chưa cấu hình playbook cho design_apply")
+        result, files = design_apply(
+            project_id,
+            revision,
+            client=base.client,
+            base_path=Path(state["architecture_path"]),
+            devices_layer=devices_layer,
+            placement=PlacementPayload.model_validate(devices["payload"]),
+            panels=PanelPlanPayload.model_validate(rows[Stage.PANELS]["payload"]),
+            routing=RoutingPayload.model_validate(rows[Stage.ROUTING]["payload"]),
+            snapshot=base.playbook.load(state["playbook_revision"]),
+            workdir=Path(base.settings.workspace_dir).resolve() / project_id / "apply",
+        )
+        log.info("sizing applied", extra={"project_id": project_id, "status": result.status})
+        return files

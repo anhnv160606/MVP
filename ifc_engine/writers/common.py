@@ -7,7 +7,7 @@ hệ thống sinh và header là tất định → cùng đầu vào cho cùng f
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import ifcopenshell
@@ -27,6 +27,7 @@ class LayerFile:
     body_context: Any
     storeys: dict[str, Any]  # GlobalId → IfcBuildingStorey của layer
     key: str  # tiền tố định danh tất định (project_id + stage)
+    refs: dict[str, Any] = field(default_factory=dict)  # cuống tham chiếu chéo layer theo GlobalId
 
     def gid(self, *parts: str) -> str:
         return deterministic_global_id(self.key, *parts)
@@ -120,6 +121,73 @@ def new_layer(base: Any, key: str, name: str) -> LayerFile:
         )
     scale = ifcopenshell.util.unit.calculate_unit_scale(base)
     return LayerFile(layer, scale, body, storeys, key)
+
+
+# Phần tử/port thuộc layer khác (tham chiếu chéo layer, §6.4): layer chỉ ghi "cuống" cùng GlobalId,
+# không hình học; merger ánh xạ cuống sang thực thể đã gộp từ layer trước, không sao chép.
+EXTERNAL_REF = "MVP_EXTERNAL_REF"
+
+
+def point(model: Any, coords: Any) -> Any:
+    return model.create_entity("IfcCartesianPoint", Coordinates=[float(c) for c in coords])
+
+
+def direction(model: Any, ratios: Any) -> Any:
+    return model.create_entity("IfcDirection", DirectionRatios=[float(r) for r in ratios])
+
+
+def external_ref(layer: LayerFile, ifc_class: str, global_id: str) -> Any:
+    """Cuống tham chiếu phần tử/port của layer khác (cùng GlobalId, ``Description=EXTERNAL_REF``)."""
+    if global_id not in layer.refs:
+        layer.refs[global_id] = layer.file.create_entity(
+            ifc_class, GlobalId=global_id, Description=EXTERNAL_REF
+        )
+    return layer.refs[global_id]
+
+
+def body_shape(layer: LayerFile, items: list[Any], representation_type: str) -> Any:
+    """``IfcProductDefinitionShape`` với một biểu diễn ``Body`` (context Model/Body/MODEL_VIEW)."""
+    model = layer.file
+    representation = model.create_entity(
+        "IfcShapeRepresentation",
+        ContextOfItems=layer.body_context,
+        RepresentationIdentifier="Body",
+        RepresentationType=representation_type,
+        Items=items,
+    )
+    return model.create_entity("IfcProductDefinitionShape", Representations=[representation])
+
+
+def nest_ports(
+    layer: LayerFile, owner: Any, owner_key: str, ports: list[tuple[str, str]], placement: Any
+) -> list[Any]:
+    """``IfcDistributionPort`` (CABLE/ELECTRICAL) nest vào ``owner``; ``ports`` = (tên, FlowDirection)."""
+    model = layer.file
+    created = [
+        model.create_entity(
+            "IfcDistributionPort",
+            GlobalId=layer.gid(owner_key, "port", name),
+            Name=name,
+            ObjectPlacement=model.create_entity(
+                "IfcLocalPlacement",
+                PlacementRelTo=placement,
+                RelativePlacement=model.create_entity(
+                    "IfcAxis2Placement3D", Location=point(model, (0.0, 0.0, 0.0))
+                ),
+            ),
+            FlowDirection=flow,
+            PredefinedType="CABLE",
+            SystemType="ELECTRICAL",
+        )
+        for name, flow in ports
+    ]
+    model.create_entity(
+        "IfcRelNests",
+        GlobalId=layer.gid(owner_key, "nests"),
+        RelatingObject=owner,
+        RelatedObjects=created,
+    )
+    return created
 
 
 def property_set(layer: LayerFile, element: Any, name: str, values: dict[str, Any]) -> None:
