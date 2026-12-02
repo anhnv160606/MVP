@@ -1,0 +1,63 @@
+:root {
+  --bg: #f6f7f9; --panel: #fff; --line: #d9dde3; --text: #1d2330; --muted: #6b7280;
+  --gray: #9ca3af; --blue: #2563eb; --amber: #d97706; --green: #16a34a; --purple: #7c3aed; --red: #dc2626;
+  font: 14px/1.45 system-ui, "Segoe UI", sans-serif; color: var(--text); background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.topbar { display: flex; gap: 12px; align-items: center; padding: 8px 16px; background: #111827; color: #fff; }
+.topbar input { width: 160px; }
+.spacer { flex: 1; }
+.muted { color: var(--muted); }
+.topbar .muted { color: #cbd5e1; }
+.pill { padding: 2px 8px; border-radius: 999px; background: #374151; font-size: 12px; }
+.pill.on { background: var(--green); }
+.layout { display: grid; grid-template-columns: 260px 1fr 320px; gap: 12px; padding: 12px; align-items: start; }
+.main-col { display: grid; gap: 12px; min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+.panel h2 { margin: 0 0 8px; font-size: 16px; }
+.panel h3 { margin: 16px 0 6px; font-size: 14px; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+#project-list li { cursor: pointer; }
+#project-list li.active { background: #eef2ff; }
+#create-form { display: grid; gap: 6px; margin-bottom: 8px; }
+.stage-bar { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; list-style: none; padding: 0; margin: 0 0 8px; }
+.stage-bar li { border-radius: 6px; padding: 6px; color: #fff; cursor: pointer; font-size: 12px; outline-offset: 2px; }
+.stage-bar li.selected { outline: 3px solid #111827; }
+.status-not-started { background: var(--gray); }
+.status-running { background: var(--blue); }
+.status-in-review { background: var(--amber); }
+.status-approved { background: var(--green); }
+.status-stale { background: var(--purple); }
+.status-failed { background: var(--red); }
+.banner { padding: 6px 8px; border-radius: 6px; margin: 6px 0; }
+.banner.warn { background: #f3e8ff; color: #581c87; }
+.banner.error { background: #fee2e2; color: #7f1d1d; }
+.actions { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+button.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.tabs { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
+.tabs button.active { background: #111827; color: #fff; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th, td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th:nth-child(1) { width: 26%; } th:nth-child(2) { width: 12%; } th:nth-child(3) { width: 8%; }
+td code { font-size: 12px; }
+.change { padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+.change-new { background: #dcfce7; } .change-affected { background: #fef3c7; }
+.change-removed { background: #e5e7eb; text-decoration: line-through; }
+.change-lock_conflict { background: #fee2e2; color: #991b1b; font-weight: 600; }
+tr.row-lock_conflict { background: #fff1f2; }
+.pager { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.sev-error { color: var(--red); } .sev-warning { color: var(--amber); } .sev-info { color: var(--muted); }
+.sld { display: grid; gap: 8px; }
+.sld img { max-width: 100%; border: 1px solid var(--line); background: #fff; }
+.edit-form { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr auto; gap: 6px; }
+.log { list-style: none; padding: 0; margin: 0 0 8px; max-height: 60vh; overflow: auto; font-size: 12px; }
+.log li { padding: 2px 0; border-bottom: 1px dashed var(--line); }
+.log li.ev-error { color: var(--red); }
+#feedback-form { display: grid; gap: 6px; }
+#questionnaire-form { display: grid; gap: 6px; }
+#questionnaire-form label { display: grid; grid-template-columns: 1fr 200px; gap: 8px; align-items: center; }
+@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }

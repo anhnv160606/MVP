@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from contracts.project import IfcUploadInput
 from database.project_store import create_project, mark_ifc_loaded
+from database.readiness import check_backend
 from tools.phase0.ifc_upload import check_ifc_file, ifc_upload_architecture
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,15 @@ def create_project_router() -> APIRouter:
             mark_ifc_loaded(backend.client, project_id)
             view = request.app.state.orchestrator.state_view(project_id)
             return {**view, "upload": result.model_dump(mode="json")["data"]}
+
+    @router.get("/projects")
+    def list_projects(request: Request):
+        return {"items": request.app.state.projects.list_projects()}
+
+    @router.get("/readiness")
+    def readiness(request: Request):
+        """Kiểm tra chỉ đọc: bảng runtime và bucket Supabase (§16.1)."""
+        return check_backend(request.app.state.settings, client=request.app.state.backend.client)
 
     @router.get("/projects/{project_id}")
     def get_state(project_id: str, request: Request):

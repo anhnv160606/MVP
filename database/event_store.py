@@ -48,6 +48,31 @@ class EventStore:
             or []
         )
 
+    def replay(
+        self,
+        project_id: str,
+        *,
+        run_id: str | None = None,
+        after_seq: int = -1,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        """Đọc lại sự kiện sau reload (§16.1): một run (seq > ``after_seq``) hoặc các sự kiện gần
+        nhất của project, thứ tự cũ → mới."""
+        query = self.client.table("pipeline_events").select("*").eq("project_id", project_id)
+        if run_id is not None:
+            rows = (
+                query.eq("run_id", run_id)
+                .filter("seq", "gt", after_seq)
+                .order("seq")
+                .limit(limit)
+                .execute()
+                .data
+                or []
+            )
+            return [row for row in rows if int(row["seq"]) > after_seq]
+        rows = query.order("created_at", desc=True).order("seq", desc=True).limit(limit).execute()
+        return list(reversed(rows.data or []))
+
     # --- agent_turns -------------------------------------------------------
 
     def append_turn(self, project_id: str, stage: Stage, role: str, content: str) -> None:

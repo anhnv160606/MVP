@@ -143,5 +143,6 @@ def test_unknown_or_malformed_proposal_id(app):
     api, client, llm_factory = app
     project_id = approve_devices(api)
     assert decide(api, project_id, str(uuid.uuid4()), "accept").status_code == 404
-    assert decide(api, project_id, "not-a-uuid", "reject").status_code == 422
+    # §16.1 (F030): input sai (path không phải UUID) → 400 INVALID_INPUT.
+    assert decide(api, project_id, "not-a-uuid", "reject").status_code == 400
     assert api.get(f"/projects/{uuid.uuid4()}/proposals").status_code == 404

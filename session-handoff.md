@@ -1,5 +1,33 @@
 # Session handoff
 
+## F030 — API local §16.1 + sự kiện WebSocket; F031 — Frontend tối giản §16.2 → `pass` — 2026-12-02
+
+### Đã hoàn thành
+- F030: `api/routes/stages.py` (run/cancel/draft/draft/operations/approve/reopen/reconcile/revisions), `api/routes/artifacts.py` (list/download/retry), `GET /projects`, `GET /readiness`, WS `/projects/{id}/events` (replay `pipeline_events` + live). `api/errors.py` ánh xạ lỗi §16.1, `api/events.py` (`EventBus`), `contracts/events.py` (`PipelineEvent`). Orchestrator: `start_stage()` chạy nền, `run_stage(run_id=...)`, mọi sự kiện Agent đi qua `_event()` (lưu trước, phát sau, seq tăng dần/run), `event_sink` cho cả lượt tự kích hoạt. Store: `EventStore.replay`, `ProjectStore.list_projects`, `ArtifactStore.get/read`, `RevisionStore.history`. `agent/runtime_artifacts.py` (`ArtifactRetrier`). Auth `Authorization: Bearer` (giữ `X-API-Key`). `Settings.local_reviewer_id`.
+- F031: `api/static/` (index.html, app.js, ui.js, styles.css); `electrical_design/web/` bị xóa; `/demo-assets` → `/static`.
+- Test: unit `tests/unit/api/test_error_mapping.py` 12 (toàn unit 494 passed); integration `tests/integration/api/test_stage_routes.py` 4 passed (fake Supabase); e2e `tests/e2e/test_frontend_smoke.py` 1 (toàn e2e 7 passed). check.sh, check-architecture.sh đạt.
+
+### Quyết định / thay đổi quy tắc kiểm chứng
+- **Đổi assertion**: `tests/integration/agent/test_proposals.py::test_unknown_or_malformed_proposal_id` từ 422 → 400 cho id không phải UUID, vì §16.1 quy định input sai = 400 (tài liệu thắng). Lỗi Supabase/mạng trước trả 503, nay 500 theo §16.1.
+- Thân lỗi thống nhất `{"error": {"code","message","issues"}}`; bỏ khóa `detail` cũ.
+- `run`/`reconcile` trả 202 + `run_id`; transition sai báo 409 ngay. Một project chỉ một lượt chạy nền (`busy` → 409).
+- Route cũ (`/review`, `/agent/run`, `/agent/ws`, `/panels`) giữ để không phá test/luồng hiện có; nên dọn trong một feature riêng.
+- Trạng thái thay đổi trong bảng review suy từ `diff.changes` + issue `LOCK_CONFLICT` (ReconcileReport không được lưu trong draft). Chi tiết ghi vào §16.1/§16.2 của `docs/architecture.md`.
+
+### Việc còn lại / rủi ro
+- Chưa chạy `--run-cloud`: `EventStore.replay` (`.filter("seq","gt",...)`) mới chỉ chạy trên fake Supabase.
+- Frontend chưa thử trên trình duyệt thật (không có Playwright); e2e cần `node` trên máy.
+- `tests/integration/exports/test_export_build.py::test_export_build_writes_valid_model_and_csv_idempotently` lỗi một lần khi chạy cả `tests/integration` (thiếu `PanelName` trong Pset), chạy riêng thì 3 passed → có thể phụ thuộc thứ tự/trạng thái, chưa điều tra (không thuộc F030/F031).
+- Migration F019 vẫn chưa áp lên project chính.
+
+### File đã sửa
+- Mới: `api/errors.py`, `api/events.py`, `api/routes/stages.py`, `api/routes/artifacts.py`, `api/static/{index.html,app.js,ui.js,styles.css,package.json}`, `agent/runtime_artifacts.py`, `contracts/events.py`, `tests/unit/api/{__init__,test_error_mapping}.py`, `tests/integration/api/{__init__,test_stage_routes}.py`, `tests/e2e/test_frontend_smoke.py`.
+- Sửa: `agent/orchestrator.py`, `api/app.py`, `api/frontend.py`, `api/websocket.py`, `api/routes/project.py`, `config/settings.py`, `database/{artifact_store,event_store,project_store,readiness,revision_store}.py`, `.env.example`, `tests/integration/agent/test_proposals.py`, `docs/architecture.md` (§16.1, §16.2), `feature_list.json`, `session-handoff.md`.
+- Xóa: `electrical_design/web/*`.
+
+### Hiệu năng
+- `test_stage_routes.py` ~24 s (4 test); `test_frontend_smoke` ~22 s; toàn e2e ~150 s.
+
 ## F029 — Export: IFC gộp, cable_schedule.csv, boq.csv → `pass` — 2026-12-02
 
 ### Đã hoàn thành

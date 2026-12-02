@@ -70,6 +70,42 @@ class ArtifactStore:
             "Cập nhật artifact",
         )
 
+    def get(self, project_id: str, artifact_id: str) -> dict[str, Any]:
+        """Một artifact của project; không có → ``KeyError`` (API 404)."""
+        rows = (
+            self.client.table("artifacts")
+            .select("*")
+            .eq("project_id", project_id)
+            .eq("id", artifact_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not rows:
+            raise KeyError(artifact_id)
+        return rows[0]
+
+    def read(self, project_id: str, artifact: Mapping[str, Any]) -> tuple[bytes, str]:
+        """Nội dung file của artifact ``ready`` + tên gốc (``project_files``). Chưa có file →
+        ``KeyError``."""
+        file_id = artifact.get("file_id")
+        if artifact.get("status") != "ready" or not file_id:
+            raise KeyError(str(artifact.get("id")))
+        rows = (
+            self.client.table("project_files")
+            .select("bucket,object_path,original_name")
+            .eq("project_id", project_id)
+            .eq("id", file_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        if not rows:
+            raise KeyError(str(file_id))
+        row = rows[0]
+        data = self.client.storage.from_(row["bucket"]).download(row["object_path"])
+        return data, str(row.get("original_name") or row["object_path"].rsplit("/", 1)[-1])
+
     def list(
         self, project_id: str, *, stage: str | None = None, kind: str | None = None
     ) -> list[dict[str, Any]]:

@@ -3358,6 +3358,17 @@ class PipelineEvent(Contract):
 
 `tool_result` chỉ gửi bản tóm tắt (`status`, số issue, kích thước), không gửi toàn bộ dữ liệu.
 
+**Chi tiết triển khai (F030):**
+
+- `POST .../run` và `.../reconcile` trả `202 {run_id}` sau khi kiểm tra chuyển trạng thái (lỗi → `409` ngay); lượt chạy chạy nền (`Orchestrator.start_stage`). `reconcile` `mode="partial"` = đối soát §5.4, `"full"` = chạy lại stage.
+- `seq` tăng dần trong **một** `run_id` (bắt đầu từ 0), mọi sự kiện của lượt chạy (kể cả `message`/`tool_*` của Agent và lượt tự kích hoạt như sizing sau duyệt routing) đi qua `Orchestrator._event`: lưu `pipeline_events` trước, rồi phát qua `event_sink` (bus trong tiến trình) tới WebSocket.
+- WS `/projects/{id}/events?run_id=&after_seq=`: khi kết nối gửi lại sự kiện đã lưu (`replayed: true`; không có `run_id` → tối đa 500 sự kiện gần nhất của project), rồi đẩy sự kiện mới, bỏ trùng theo `(run_id, seq)`. Client gửi `"ping"` → `{"type": "pong"}`. Token: `Authorization: Bearer` hoặc subprotocol `volt-token.<base64url(token)>` (trình duyệt).
+- `GET .../draft`: không có `section` → metadata + `sections` (số phần tử mỗi danh sách trong payload) + phần payload không phải danh sách; có `section` → `items` phân trang `offset`/`limit` (`section` không tồn tại → `400`). `draft/operations` nhận `ModifyDraftInput` và sửa draft mới nhất.
+- Lỗi request (Pydantic/FastAPI) → `400 INVALID_INPUT` với `issues[].path`; `KeyError`/`LookupError` → `404 NOT_FOUND`; `StoreConflict` (gồm `TransitionError`) → `409` với `code` §8.5 + `details`; `ValueError` khác → `422`; lỗi Supabase/mạng/khác → `500` (mã `SUPABASE_DATABASE_ERROR`, `SUPABASE_STORAGE_UNAVAILABLE`, `BACKEND_NETWORK_ERROR`, `INTERNAL_ERROR`), không lộ thông điệp nội bộ.
+- `POST .../artifacts/{id}/retry` chỉ cho SLD `failed` (khác → `409`); hàng lỗi cũ được ghi `error.replaced_by` và bị ẩn khỏi danh sách mặc định.
+- `settings.local_reviewer_id` (env `LOCAL_REVIEWER_ID`, mặc định `00000000-0000-4000-8000-000000000001`).
+- Đường cũ (`/projects/{id}/review`, `/agent/run`, `/agent/ws`, `/panels`) vẫn giữ cho test/luồng cũ; client mới dùng `/stages`.
+
 ### 16.2 Frontend
 
 HTML + JS thuần, không build, phục vụ tĩnh từ `api/static/` (chuyển từ `electrical_design/web/`). Một trang, 4 khu vực:
@@ -3375,6 +3386,8 @@ HTML + JS thuần, không build, phục vụ tĩnh từ `api/static/` (chuyển 
    - Tải xuống artifact (SVG, CSV, IFC).
 
 Không có trình xem IFC 3D; questionnaire dùng form sinh từ `QuestionnaireTemplate`.
+
+**Triển khai (F031):** `api/static/index.html`, `app.js` (DOM + gọi API), `ui.js` (logic thuần, kiểm bằng node trong `tests/e2e/test_frontend_smoke.py`), `styles.css`; phục vụ tại `/` và `/static/*` (không cần token, dữ liệu vẫn cần). Cột trạng thái thay đổi suy từ `diff.changes` (`added`→`new`, `modified`→`affected`, `removed`→`removed`) và issue `LOCK_CONFLICT` (ưu tiên, → `lock_conflict`); khóa = `meta.locked_fields`. Form sửa liệt kê trường của thực thể (trừ `meta`, id), backend quyết định trường nào được sửa. SVG SLD hiển thị bằng `<img>` từ blob (không chèn markup). `electrical_design/web/` đã bị bỏ.
 
 ---
 

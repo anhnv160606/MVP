@@ -1,4 +1,4 @@
-"""Serve the local demo UI and project-scoped, read-only display endpoints."""
+"""Frontend tối giản (§16.2) phục vụ tĩnh từ ``api/static/`` + endpoint hiển thị chỉ đọc."""
 
 from pathlib import Path
 
@@ -9,12 +9,12 @@ from fastapi.staticfiles import StaticFiles
 from database.readiness import check_backend
 from ifc_engine.reader import IfcReader
 
-WEB_ROOT = Path(__file__).resolve().parents[1] / "electrical_design" / "web"
+WEB_ROOT = Path(__file__).resolve().parent / "static"
 
 
 def attach_frontend(app: FastAPI, *, preview_only: bool = False):
     """Assets are public; project data and diagnostics retain API authentication."""
-    app.mount("/demo-assets", StaticFiles(directory=WEB_ROOT), name="demo-assets")
+    app.mount("/static", StaticFiles(directory=WEB_ROOT), name="static")
 
     @app.get("/", include_in_schema=False)
     def index():

@@ -1,0 +1,510 @@
+// Frontend tối giản (§16.2): một trang, gọi API §16.1, nhận sự kiện qua WebSocket.
+import {
+  STAGES,
+  STAGE_LABELS,
+  STATUS_LABELS,
+  approveState,
+  changeStatusMap,
+  describeEvent,
+  editableFields,
+  entityOf,
+  groupIssues,
+  parseValue,
+  rowView,
+  staleNotice,
+  statusClass,
+  summarize,
+  tokenProtocol,
+} from "./ui.js";
+
+const PAGE = 50;
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  for (const child of children) node.append(child);
+  return node;
+};
+
+const state = {
+  projectId: null,
+  view: null,
+  stage: "devices",
+  draft: null,
+  section: null,
+  offset: 0,
+  items: [],
+  socket: null,
+  lastSeq: {},
+};
+
+// --- HTTP ------------------------------------------------------------------------------------
+
+function token() {
+  return $("token").value.trim();
+}
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (token()) headers.Authorization = `Bearer ${token()}`;
+  if (options.json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(options.json);
+  }
+  const response = await fetch(path, { ...options, headers });
+  if (options.raw) return response;
+  const body = response.status === 204 ? null : await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = (body && body.error) || { code: `HTTP_${response.status}`, message: "" };
+    const err = new Error(`${error.code}: ${error.message}`);
+    err.status = response.status;
+    err.code = error.code;
+    throw err;
+  }
+  return body;
+}
+
+function report(error) {
+  log({ type: "error", payload: { code: error.message } });
+}
+
+// --- 1. Project ------------------------------------------------------------------------------
+
+async function loadProjects() {
+  const list = $("project-list");
+  list.replaceChildren();
+  const { items } = await api("/projects");
+  for (const project of items) {
+    const li = el("li", { textContent: `${project.name} · ${project.phase || ""}` });
+    if (project.project_id === state.projectId) li.classList.add("active");
+    li.addEventListener("click", () => selectProject(project.project_id).catch(report));
+    list.append(li);
+  }
+}
+
+$("create-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  try {
+    const created = await api("/projects", { method: "POST", body: form });
+    event.target.reset();
+    await loadProjects();
+    await selectProject(created.project_id);
+  } catch (error) {
+    report(error);
+  }
+});
+
+async function selectProject(projectId) {
+  state.projectId = projectId;
+  state.lastSeq = {};
+  $("event-log").replaceChildren();
+  connectEvents();
+  await refresh();
+  await loadProjects();
+}
+
+// --- 2. Tiến trình ---------------------------------------------------------------------------
+
+function stageInfo(stage) {
+  return state.view && state.view.stages.find((s) => s.stage === stage);
+}
+
+async function refresh() {
+  if (!state.projectId) return;
+  state.view = await api(`/projects/${state.projectId}`);
+  $("project-title").textContent = `${state.view.name} · ${state.view.phase}`;
+  renderStageBar();
+  await renderQuestionnaire();
+  await loadDraft();
+  await loadProposals();
+  await loadArtifacts();
+}
+
+function renderStageBar() {
+  const bar = $("stage-bar");
+  bar.replaceChildren();
+  const notices = [];
+  for (const stage of STAGES) {
+    const info = stageInfo(stage) || { status: "not_started" };
+    const version = info.approved_version ? ` · v${info.approved_version}` : "";
+    const li = el("li", {
+      className: `${statusClass(info.status)}${stage === state.stage ? " selected" : ""}`,
+      textContent: `${STAGE_LABELS[stage]} — ${STATUS_LABELS[info.status] || info.status}${version}`,
+      tabIndex: 0,
+    });
+    li.dataset.stage = stage;
+    li.dataset.status = info.status;
+    li.addEventListener("click", () => {
+      state.stage = stage;
+      state.section = null;
+      state.offset = 0;
+      refresh().catch(report);
+    });
+    bar.append(li);
+    const notice = staleNotice({ ...info, stage });
+    if (notice) notices.push(notice);
+  }
+  $("stale-banner").hidden = notices.length === 0;
+  $("stale-banner").textContent = notices.join(" ");
+  const lastError = state.view.last_error;
+  $("last-error").hidden = !lastError;
+  $("last-error").textContent = lastError ? `Lỗi gần nhất: ${lastError.code} (${lastError.stage || ""})` : "";
+}
+
+async function stageAction(action, body = {}) {
+  if (!state.projectId) return;
+  const result = await api(`/projects/${state.projectId}/stages/${state.stage}/${action}`, {
+    method: "POST",
+    json: body,
+  });
+  if (result && result.run_id) log({ type: "message", payload: { text: `Bắt đầu lượt chạy ${result.run_id}` } });
+  await refresh();
+}
+
+$("btn-run").addEventListener("click", () => stageAction("run", { message: `Chạy stage ${state.stage}` }).catch(report));
+$("btn-reopen").addEventListener("click", () => {
+  const reason = prompt("Lý do mở lại?") || "";
+  stageAction("reopen", { reason }).catch(report);
+});
+$("btn-reconcile").addEventListener("click", () => stageAction("reconcile", { mode: "partial" }).catch(report));
+$("btn-cancel").addEventListener("click", () => stageAction("cancel").catch(report));
+$("btn-export").addEventListener("click", async () => {
+  try {
+    await api(`/projects/${state.projectId}/export`, { method: "POST" });
+    state.stage = "export";
+    await refresh();
+  } catch (error) {
+    report(error);
+  }
+});
+
+// --- Bảng hỏi --------------------------------------------------------------------------------
+
+async function renderQuestionnaire() {
+  const panel = $("questionnaire");
+  panel.hidden = state.stage !== "questionnaire";
+  if (panel.hidden) return;
+  const form = $("questionnaire-form");
+  form.replaceChildren();
+  const { data: template } = await api(`/projects/${state.projectId}/questionnaire/template`);
+  const scopes = {
+    building: [null],
+    room_group: template.room_groups.map((g) => g.group_id),
+    room: template.room_groups.flatMap((g) => g.space_ids),
+  };
+  for (const question of template.questions) {
+    for (const scopeId of scopes[question.scope] || [null]) {
+      const name = JSON.stringify([question.question_id, scopeId]);
+      let input;
+      if (question.options.length) {
+        input = el("select", { name }, el("option", { value: "", textContent: "—" }));
+        for (const option of question.options) input.append(el("option", { value: option, textContent: option }));
+      } else {
+        input = el("input", {
+          name,
+          placeholder: question.question_id.startsWith("load.") ? '{"count": 1, "p_w": 100}' : question.answer_type,
+        });
+      }
+      const label = `${question.text}${scopeId ? ` [${scopeId}]` : ""}${question.required ? " *" : ""}`;
+      form.append(el("label", {}, label, input));
+    }
+  }
+  form.append(el("button", { type: "submit", textContent: "Nộp bảng hỏi" }));
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const answers = [];
+    for (const [key, raw] of new FormData(form).entries()) {
+      if (String(raw).trim() === "") continue;
+      const [questionId, scopeId] = JSON.parse(key);
+      answers.push({ question_id: questionId, scope_id: scopeId, value: parseValue(raw) });
+    }
+    try {
+      await api(`/projects/${state.projectId}/questionnaire/submit`, {
+        method: "POST",
+        json: {
+          model_revision: template.model_revision,
+          expected_revision: template.current_revision || null,
+          answers,
+        },
+      });
+      await refresh();
+    } catch (error) {
+      report(error);
+    }
+  };
+}
+
+// --- 4. Review -------------------------------------------------------------------------------
+
+async function loadDraft() {
+  $("review-stage").textContent = STAGE_LABELS[state.stage];
+  state.draft = null;
+  try {
+    state.draft = await api(`/projects/${state.projectId}/stages/${state.stage}/draft`);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  const draft = state.draft;
+  $("draft-meta").textContent = draft
+    ? `plan ${draft.plan_id} · v${draft.version} · ${draft.review_status} · ${draft.created_by}`
+    : "Chưa có bản nháp";
+  const tabs = $("section-tabs");
+  tabs.replaceChildren();
+  const sections = draft ? Object.keys(draft.sections) : [];
+  if (!state.section || !sections.includes(state.section)) {
+    state.section = sections[0] || null;
+    state.offset = 0;
+  }
+  for (const section of sections) {
+    const button = el("button", { textContent: `${section} (${draft.sections[section]})` });
+    if (section === state.section) button.classList.add("active");
+    button.addEventListener("click", () => {
+      state.section = section;
+      state.offset = 0;
+      loadDraft().catch(report);
+    });
+    tabs.append(button);
+  }
+  await loadSection();
+  renderIssues();
+  renderApprove();
+}
+
+async function loadSection() {
+  const body = $("draft-table").querySelector("tbody");
+  body.replaceChildren();
+  state.items = [];
+  if (!state.draft || !state.section) return renderEditForm();
+  const page = await api(
+    `/projects/${state.projectId}/stages/${state.stage}/draft?section=${encodeURIComponent(state.section)}&offset=${state.offset}&limit=${PAGE}`,
+  );
+  state.items = page.items;
+  const changes = changeStatusMap(state.draft);
+  for (const item of page.items) {
+    const row = rowView(state.section, item, changes);
+    const tr = el(
+      "tr",
+      { className: row.status ? `row-${row.status}` : "" },
+      el("td", {}, el("code", { textContent: row.entity_id })),
+      el("td", {}, row.status ? el("span", { className: `change change-${row.status}`, textContent: row.status }) : ""),
+      el("td", { title: row.lockedFields.join(", "), textContent: row.locked ? "🔒" : "" }),
+      el("td", {}, el("code", { textContent: summarize(item) })),
+    );
+    tr.dataset.status = row.status;
+    body.append(tr);
+  }
+  $("page-info").textContent = `${page.total ? state.offset + 1 : 0}–${Math.min(state.offset + PAGE, page.total)} / ${page.total}`;
+  $("page-prev").disabled = state.offset === 0;
+  $("page-next").disabled = state.offset + PAGE >= page.total;
+  renderEditForm();
+}
+
+$("page-prev").addEventListener("click", () => {
+  state.offset = Math.max(0, state.offset - PAGE);
+  loadSection().catch(report);
+});
+$("page-next").addEventListener("click", () => {
+  state.offset += PAGE;
+  loadSection().catch(report);
+});
+
+function renderIssues() {
+  const list = $("issue-list");
+  list.replaceChildren();
+  const groups = groupIssues(state.draft && state.draft.validation ? state.draft.validation.issues : []);
+  for (const severity of ["error", "warning", "info"]) {
+    for (const issue of groups[severity]) {
+      const target = issue.entity_id ? ` [${issue.entity_type || ""} ${issue.entity_id}]` : "";
+      list.append(el("li", { className: `sev-${severity}`, textContent: `${severity.toUpperCase()} ${issue.code}${target}: ${issue.message}` }));
+    }
+  }
+}
+
+function renderApprove() {
+  const { disabled, reason } = approveState(state.draft, (stageInfo(state.stage) || {}).status);
+  $("btn-approve").disabled = disabled;
+  $("approve-reason").textContent = reason;
+}
+
+$("btn-approve").addEventListener("click", async () => {
+  const draft = state.draft;
+  if (!draft || approveState(draft, (stageInfo(state.stage) || {}).status).disabled) return;
+  try {
+    await api(`/projects/${state.projectId}/stages/${state.stage}/approve`, {
+      method: "POST",
+      json: { plan_id: draft.plan_id, version: draft.version },
+    });
+    await refresh();
+  } catch (error) {
+    report(error);
+  }
+});
+
+function renderEditForm() {
+  const form = $("edit-form");
+  const entity = form.elements.entity;
+  const path = form.elements.path;
+  entity.replaceChildren();
+  state.items.forEach((item, index) => {
+    entity.append(el("option", { value: String(index), textContent: entityOf(state.section, item).entity_id }));
+  });
+  const fillFields = () => {
+    path.replaceChildren();
+    const item = state.items[Number(entity.value)];
+    for (const field of editableFields(state.section, item)) path.append(el("option", { value: field, textContent: field }));
+  };
+  entity.onchange = fillFields;
+  fillFields();
+}
+
+$("edit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const item = state.items[Number(form.elements.entity.value)];
+  if (!item || !state.draft) return;
+  const { entity_type, entity_id } = entityOf(state.section, item);
+  try {
+    await api(`/projects/${state.projectId}/stages/${state.stage}/draft/operations`, {
+      method: "POST",
+      json: {
+        expected_version: state.draft.version,
+        operations: [
+          {
+            op: "set",
+            entity_type,
+            entity_id,
+            path: form.elements.path.value,
+            value: parseValue(form.elements.value.value),
+            reason: form.elements.reason.value,
+          },
+        ],
+      },
+    });
+    form.elements.value.value = "";
+    form.elements.reason.value = "";
+    await refresh();
+  } catch (error) {
+    report(error);
+  }
+});
+
+// Đề xuất của Agent (change proposals)
+async function loadProposals() {
+  const list = $("proposal-list");
+  list.replaceChildren();
+  const { items } = await api(`/projects/${state.projectId}/proposals?status=pending`);
+  for (const proposal of items) {
+    const decide = (action) => async () => {
+      try {
+        await api(`/projects/${state.projectId}/proposals/${proposal.id}/${action}`, { method: "POST" });
+        await refresh();
+      } catch (error) {
+        report(error);
+      }
+    };
+    const accept = el("button", { textContent: "Chấp nhận" });
+    accept.addEventListener("click", decide("accept"));
+    const reject = el("button", { textContent: "Từ chối" });
+    reject.addEventListener("click", decide("reject"));
+    list.append(el("li", {}, `[${proposal.source_stage} → ${proposal.target_stage}] ${proposal.reason} `, accept, " ", reject));
+  }
+}
+
+// Artifact: tải xuống + SLD viewer (ảnh SVG qua blob, không chèn markup vào DOM)
+async function fetchBlobUrl(url) {
+  const response = await api(url, { raw: true });
+  if (!response.ok) throw new Error(`HTTP_${response.status}`);
+  return URL.createObjectURL(await response.blob());
+}
+
+async function loadArtifacts() {
+  const list = $("artifact-list");
+  const viewer = $("sld-viewer");
+  list.replaceChildren();
+  viewer.replaceChildren();
+  const { items } = await api(`/projects/${state.projectId}/artifacts?stage=${state.stage}`);
+  const version = state.draft ? state.draft.version : null;
+  for (const artifact of items) {
+    const label = `${artifact.kind} v${artifact.version} · ${artifact.status}`;
+    const li = el("li", {}, label, " ");
+    if (artifact.download_url) {
+      const link = el("button", { textContent: "Tải" });
+      link.addEventListener("click", async () => {
+        const url = await fetchBlobUrl(artifact.download_url);
+        const a = el("a", { href: url, download: `${artifact.kind}-${artifact.id}` });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      });
+      li.append(link);
+      if (artifact.kind.startsWith("sld_") && artifact.version === version) {
+        fetchBlobUrl(artifact.download_url)
+          .then((url) => viewer.append(el("img", { src: url, alt: label })))
+          .catch(report);
+      }
+    } else if (artifact.status === "failed" && artifact.kind.startsWith("sld_")) {
+      const retry = el("button", { textContent: "Render lại" });
+      retry.addEventListener("click", async () => {
+        try {
+          await api(`/projects/${state.projectId}/artifacts/${artifact.id}/retry`, { method: "POST" });
+          await loadArtifacts();
+        } catch (error) {
+          report(error);
+        }
+      });
+      li.append(retry);
+    }
+    list.append(li);
+  }
+}
+
+// --- 3. Nhật ký (WebSocket) ------------------------------------------------------------------
+
+function log(event) {
+  const li = el("li", { textContent: describeEvent(event) });
+  if (event.type === "error") li.classList.add("ev-error");
+  $("event-log").append(li);
+  li.scrollIntoView({ block: "nearest" });
+}
+
+function connectEvents() {
+  if (state.socket) state.socket.close();
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const protocols = token() ? [tokenProtocol(token())] : [];
+  const socket = new WebSocket(`${scheme}://${location.host}/projects/${state.projectId}/events`, protocols);
+  state.socket = socket;
+  socket.onopen = () => {
+    $("ws-status").textContent = "WS: kết nối";
+    $("ws-status").classList.add("on");
+  };
+  socket.onclose = () => {
+    $("ws-status").textContent = "WS: ngắt";
+    $("ws-status").classList.remove("on");
+  };
+  socket.onmessage = (message) => {
+    const event = JSON.parse(message.data);
+    if (event.type === "pong") return;
+    const last = state.lastSeq[event.run_id];
+    if (last !== undefined && event.seq <= last) return; // đã hiển thị
+    state.lastSeq[event.run_id] = event.seq;
+    log(event);
+    if (!event.replayed && ["done", "error", "stage_status"].includes(event.type)) refresh().catch(report);
+  };
+}
+
+$("feedback-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const feedback = event.target.elements.feedback.value.trim();
+  if (!feedback) return;
+  stageAction("run", { message: `Sửa theo yêu cầu của kỹ sư (stage ${state.stage})`, feedback })
+    .then(() => (event.target.elements.feedback.value = ""))
+    .catch(report);
+});
+
+$("token").value = localStorage.getItem("api_token") || "";
+$("token").addEventListener("change", () => {
+  localStorage.setItem("api_token", token());
+  loadProjects().catch(report);
+});
+
+loadProjects().catch(report);

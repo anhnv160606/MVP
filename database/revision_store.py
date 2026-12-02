@@ -102,6 +102,42 @@ class RevisionStore:
         )
         return rows[0] if rows else None
 
+    def history(self, project_id: str, stage: Stage) -> list[dict[str, Any]]:
+        """Lịch sử revision của stage (§16.1), mới nhất trước, không kèm payload."""
+        rows = (
+            self.client.table("design_revisions")
+            .select(
+                "plan_id,version,parent_version,restored_from,review_status,created_by,created_at,"
+                "reviewed_by,reviewed_at,applied_at,validation,diff"
+            )
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .order("version", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        keys = (
+            "plan_id",
+            "version",
+            "parent_version",
+            "restored_from",
+            "review_status",
+            "created_by",
+            "created_at",
+            "reviewed_by",
+            "reviewed_at",
+            "applied_at",
+        )
+        return [
+            {
+                **{key: row.get(key) for key in keys},
+                "valid": (row.get("validation") or {}).get("valid"),
+                "changes": len((row.get("diff") or {}).get("changes") or []),
+            }
+            for row in rows
+        ]
+
     def latest(self, project_id: str, stage: Stage) -> dict[str, Any] | None:
         rows = (
             self.client.table("design_revisions")

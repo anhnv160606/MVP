@@ -98,6 +98,42 @@ class ProjectStore:
             raise KeyError(project_id)
         return rows[0]
 
+    def list_projects(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Danh sách project (§16.1 ``GET /projects``), mới nhất trước, kèm ``phase``."""
+        projects = (
+            self.client.table("projects")
+            .select("id,name,created_at")
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute()
+            .data
+            or []
+        )
+        ids = [row["id"] for row in projects]
+        states = (
+            {
+                str(row["project_id"]): row
+                for row in self.client.table("project_state")
+                .select("project_id,phase,last_error")
+                .in_("project_id", ids)
+                .execute()
+                .data
+                or []
+            }
+            if ids
+            else {}
+        )
+        return [
+            {
+                "project_id": str(row["id"]),
+                "name": row["name"],
+                "created_at": row.get("created_at"),
+                "phase": states.get(str(row["id"]), {}).get("phase"),
+                "last_error": states.get(str(row["id"]), {}).get("last_error"),
+            }
+            for row in projects
+        ]
+
     def get_state(self, project_id: str) -> ProjectStateRecord:
         rows = (
             self.client.table("project_state")

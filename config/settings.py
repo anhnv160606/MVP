@@ -3,6 +3,7 @@
 import base64
 import json
 from typing import Literal
+from uuid import UUID
 
 from pydantic import Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -30,6 +31,8 @@ class Settings(BaseSettings):
     workspace_dir: str = "data/projects"
     max_agent_rounds: int = Field(default=24, ge=1, le=100)
     api_token: SecretStr | None = None
+    # Người duyệt của API local (§16.1): ghi vào design_revisions.reviewed_by khi kỹ sư bấm Duyệt.
+    local_reviewer_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
     enable_ifcmcp: bool = False
 
     @property

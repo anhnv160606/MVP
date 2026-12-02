@@ -32,6 +32,7 @@ from agent.pipeline import (
 )
 from config.logging import log_context
 from contracts.common import ErrorCode, Stage
+from contracts.events import PipelineEvent
 from database.errors import VersionConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
@@ -121,6 +122,9 @@ class Orchestrator:
         self.locks: dict[str, asyncio.Lock] = {}
         self.running: dict[str, asyncio.Task[RunOutcome]] = {}
         self._cancel_requested: set[str] = set()
+        # Nhận mọi PipelineEvent (JSON) của mọi lượt chạy, kể cả lượt tự kích hoạt (API: WebSocket).
+        self.event_sink: EventCallback = None
+        self.background: dict[str, asyncio.Task[Any]] = {}
 
     # --- trạng thái -------------------------------------------------------------
 
@@ -178,17 +182,38 @@ class Orchestrator:
             ],
         }
 
-    async def _event(self, context: RunContext, seq: list[int], event: dict[str, Any]) -> None:
-        await emit(context.on_event, event)
+    async def _event(
+        self,
+        context: RunContext,
+        seq: list[int],
+        event: Mapping[str, Any],
+        listener: EventCallback = None,
+    ) -> None:
+        """Lưu ``pipeline_events`` (seq tăng dần trong một run) rồi phát ``PipelineEvent`` (§16.1).
+
+        Payload chỉ là bản tóm tắt (``tool_result`` không mang toàn bộ dữ liệu)."""
+        payload = _summary({k: v for k, v in event.items() if k != "type"})
+        envelope = PipelineEvent(
+            project_id=context.project_id,
+            run_id=context.run_id,
+            seq=seq[0],
+            type=event["type"],
+            payload=payload,
+            created_at=_now(),
+        ).model_dump(mode="json")
+        seq[0] += 1
         if self.events is not None:
-            payload = {k: v for k, v in event.items() if k != "type"}
             try:
                 self.events.append(
-                    context.project_id, context.run_id, seq[0], event["type"], _summary(payload)
+                    context.project_id, context.run_id, envelope["seq"], event["type"], payload
                 )
             except Exception:
                 log.warning("pipeline event not persisted", exc_info=True)
-            seq[0] += 1
+        for callback in (listener, self.event_sink):
+            try:
+                await emit(callback, envelope)
+            except Exception:  # noqa: BLE001 — client WebSocket rớt không được làm hỏng lượt chạy
+                log.warning("pipeline event not delivered", exc_info=True)
 
     # --- questionnaire (stage của kỹ sư) ----------------------------------------
 
@@ -232,9 +257,18 @@ class Orchestrator:
         feedback: str = "",
         on_event: EventCallback = None,
         reconcile: bool = False,
+        run_id: str | None = None,
     ) -> dict[str, Any]:
-        run_id = str(uuid.uuid4())
-        context = RunContext(project_id, stage, run_id, message, feedback, reconcile, on_event)
+        """``on_event`` nhận ``PipelineEvent`` (JSON) của lượt này; sự kiện của Agent (tool/tin
+        nhắn) cũng đi qua ``_event`` nên được lưu ``pipeline_events`` với seq tăng dần."""
+        run_id = run_id or str(uuid.uuid4())
+        seq = [0]
+        context = RunContext(project_id, stage, run_id, message, feedback, reconcile)
+
+        async def forward(event: dict[str, Any]) -> None:
+            await self._event(context, seq, event, on_event)
+
+        context.on_event = forward
         with log_context(project_id=project_id, run_id=run_id, stage=str(stage)):
             async with self._lock(project_id):
                 states = self._states(project_id)
@@ -259,8 +293,7 @@ class Orchestrator:
                     project_id, stage, StageStatus.RUNNING, expected=previous.status
                 )
                 self._sync_phase(project_id, last_error=None)
-                seq = [0]
-                await self._event(context, seq, {"type": "stage_status", "status": "running"})
+                await forward({"type": "stage_status", "stage": str(stage), "status": "running"})
                 started = time.perf_counter()
                 task = asyncio.create_task(runner.run(context))
                 self.running[project_id] = task
@@ -269,7 +302,7 @@ class Orchestrator:
                 except BaseException as error:
                     cancelled = project_id in self._cancel_requested
                     self._finish_run(project_id, stage, previous, error)
-                    await self._event(context, seq, {"type": "error", "code": _error_code(error)})
+                    await forward({"type": "error", "code": _error_code(error)})
                     if cancelled and isinstance(error, asyncio.CancelledError):
                         return {
                             "state": self.state_view(project_id),
@@ -287,9 +320,47 @@ class Orchestrator:
                     "stage run finished",
                     extra={"duration_ms": round((time.perf_counter() - started) * 1000)},
                 )
-                await self._event(context, seq, {"type": "done", "status": str(status)})
+                await forward({"type": "done", "stage": str(stage), "status": str(status)})
                 view = self.state_view(project_id)
         return {"state": view, "text": outcome.text, "run_id": run_id, "data": outcome.data}
+
+    def start_stage(
+        self,
+        project_id: str,
+        stage: Stage,
+        message: str = "",
+        *,
+        feedback: str = "",
+        reconcile: bool = False,
+    ) -> str:
+        """Chạy nền (§16.1 ``POST .../run``): kiểm tra chuyển trạng thái ngay (lỗi → 409), trả
+        ``run_id``; tiến trình phát qua ``event_sink`` và lưu ``pipeline_events``."""
+        states = self._states(project_id)
+        check_transition(Action.RECONCILE if reconcile else Action.RUN_STAGE, stage, states)
+        if stage not in self.runners:
+            raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+        current = self.background.get(project_id)
+        if current is not None and not current.done():
+            raise TransitionError("Project đang có lượt chạy khác", reason="busy")
+        run_id = str(uuid.uuid4())
+
+        async def runner() -> None:
+            try:
+                await self.run_stage(
+                    project_id,
+                    stage,
+                    message,
+                    feedback=feedback,
+                    reconcile=reconcile,
+                    run_id=run_id,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 — lỗi đã ghi last_error + sự kiện error
+                log.warning("background stage run failed", exc_info=True)
+
+        self.background[project_id] = asyncio.create_task(runner())
+        return run_id
 
     def _finish_run(
         self,
@@ -601,6 +672,8 @@ def _error_code(error: BaseException) -> str:
 def _summary(payload: dict[str, Any]) -> dict[str, Any]:
     """Không lưu toàn bộ dữ liệu tool vào pipeline_events (§16.1): chỉ tóm tắt."""
     result = payload.get("result")
+    if hasattr(result, "model_dump"):
+        result = result.model_dump(mode="json")
     if isinstance(result, dict):
         payload = {
             **payload,

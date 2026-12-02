@@ -921,9 +921,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "Router `create_stage_router()` (`api/routes/stages.py`) cài đủ §16.1: `POST /projects/{id}/stages/{stage}/run` trả 202 + `run_id` qua `Orchestrator.start_stage()` (`agent/orchestrator.py`, chạy nền), `/cancel`, `GET .../draft?section&offset&limit`, `POST .../draft/operations` (`ModifyDraftInput`), `/approve` (người duyệt `settings.local_reviewer_id`), `/reopen`, `/reconcile`, `/revisions`, `/revisions/{version}` (`RevisionStore.history()`); `create_artifact_router()` (`api/routes/artifacts.py`): list, `/download` (`ArtifactStore.read()` stream từ Storage), `/retry` (`ArtifactRetrier.retry()` trong `agent/runtime_artifacts.py`); `GET /projects` (`ProjectStore.list_projects()`), `GET /readiness`. `install_error_handlers()` (`api/errors.py`) trả `{error:{code,message,issues}}`: 400/404/409/422/500 (test `tests/unit/api/test_error_mapping.py::test_error_status_and_body`, `test_request_validation_is_400_with_issues`). Sự kiện: `Orchestrator._event()` dựng `PipelineEvent` (`contracts/events.py`), ghi bảng `pipeline_events` rồi phát qua `EventBus` (`api/events.py`) tới WS `/projects/{id}/events` (`api/websocket.py`), đọc lại bằng `EventStore.replay()`. Test `tests/integration/api/test_stage_routes.py::test_stage_run_events_draft_and_approve`: seq 0..n cùng `run_id`, `tool_result` chỉ tóm tắt, kết nối lại với `run_id`/`after_seq=2` nhận lại đúng seq; layer `ifc_layer` tải về bắt đầu `ISO-10303-21`. Edge: sửa bản cũ → `409 VERSION_CONFLICT`, duyệt lại → `409 INVALID_TRANSITION`, chạy trước khi nộp bảng hỏi → 409, project lạ → 404, stage/body sai → 400 (`test_stage_route_errors`), thiếu/sai Bearer → 401 (`test_bearer_token_required_when_configured`), retry artifact không phải SLD lỗi → 409.",
+      "notes": "Request validation đổi 422 → 400 theo §16.1 (sửa assertion `tests/integration/agent/test_proposals.py::test_unknown_or_malformed_proposal_id`). Lỗi Supabase/mạng 503 → 500. Route cũ /review, /agent/run, /agent/ws, /panels giữ nguyên. Test cloud không chạy lại (thay đổi DB chỉ là đọc + insert pipeline_events đã có)."
     },
     {
       "id": "F031",
@@ -947,9 +947,9 @@
           "tests/e2e/test_frontend_smoke.py"
         ]
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "Trang một màn hình `api/static/index.html` + `app.js` + `ui.js` + `styles.css`, phục vụ bởi `attach_frontend()` (`api/frontend.py`) tại `/` và `/static/*` (thay `electrical_design/web/`): danh sách/tạo project (`POST /projects`), thanh 6 stage với nút Chạy/Mở lại/Đối soát/Huỷ/Xuất (`/stages/{stage}/run|reopen|reconcile|cancel`, `POST /projects/{id}/export`), nhật ký từ WS `/projects/{id}/events` (subprotocol `volt-token.*`) + feedback, khu review (bảng draft phân trang theo `section`, issue theo mức độ, SLD `<img>` từ `/artifacts/{id}/download`, form `draft/operations`, Duyệt, proposals accept/reject, tải artifact). Logic trong `ui.js`: `approveState()`, `staleNotice()`, `changeStatusMap()`, `rowView()`. Test `tests/e2e/test_frontend_smoke.py::test_frontend_smoke`: trang công khai có đủ khu vực, `/projects` vẫn 401 khi thiếu token; chạy devices qua API, sửa (v2), duyệt, nộp lại bảng hỏi → `stage_states(devices)` = `stale`; node chạy `ui.js` trên dữ liệu thật: `approveState` khóa khi `validation.valid=false` / stage không `in_review` / không có draft, `staleNotice` báo stale do Bảng hỏi, dòng thiết bị kỹ sư sửa là `affected` + khóa `position_m`, issue `LOCK_CONFLICT` → `lock_conflict`.",
+      "notes": "Không có test trình duyệt thật (không có Playwright); DOM trong app.js chỉ kiểm qua `node --check` + smoke API. Cần node trên máy chạy e2e (thiếu → test skip có lý do)."
     },
     {
       "id": "F032",

@@ -4,12 +4,17 @@ from config.settings import Settings
 from database.supabase_client import get_supabase_client
 
 REQUIRED_TABLES = {
-    "projects": "id,name,phase",
-    "project_files": "id,project_id,file_kind,original_name,bucket,object_path,size_bytes,sha256,ifc_schema,status",
+    "projects": "id,name",
+    "project_files": "id,project_id,file_kind,bucket,object_path,sha256,status",
+    "project_state": "project_id,phase,state_revision",
+    "stage_states": "project_id,stage,status,draft_version,approved_version",
+    "design_revisions": "project_id,stage,plan_id,version,review_status",
+    "artifacts": "id,project_id,stage,kind,status,file_id",
+    "pipeline_events": "project_id,run_id,seq,type,payload",
+    "change_proposals": "id,project_id,status",
     "questionnaire_revisions": "project_id,revision,snapshot",
-    "project_custom_devices": "project_id,request_id,load_class_id,payload,item",
-    "phien_ban_phuong_an_bo_tri": "id,project_id,plan_id,version,source_file_id,output_file_id,proposals,validation_result,review_status,reviewed_by,reviewed_at,applied_at,diff_summary,removal_details,created_at",
 }
+REQUIRED_BUCKETS = ("ifc-files", "artifacts")
 
 
 def check_backend(settings: Settings, *, client=None) -> dict:
@@ -43,18 +48,19 @@ def check_backend(settings: Settings, *, client=None) -> dict:
                     "message": "Verify migrations, schema cache and service_role grants.",
                 }
             )
-    try:
-        client.storage.get_bucket("ifc-files")
-        checks.append({"resource": "ifc-files", "status": "ok"})
-    except Exception as error:
-        checks.append(
-            {
-                "resource": "ifc-files",
-                "status": "failed",
-                "error_code": getattr(error, "code", type(error).__name__),
-                "message": "Verify the private bucket exists and the server key can access it.",
-            }
-        )
+    for bucket in REQUIRED_BUCKETS:
+        try:
+            client.storage.from_(bucket).list("")
+            checks.append({"resource": bucket, "status": "ok"})
+        except Exception as error:
+            checks.append(
+                {
+                    "resource": bucket,
+                    "status": "failed",
+                    "error_code": getattr(error, "code", type(error).__name__),
+                    "message": "Verify the private bucket exists and the server key can access it.",
+                }
+            )
     return {
         "status": "ok" if all(c["status"] == "ok" for c in checks) else "incomplete",
         "scope": "read_only; database writes and upload are not tested",
