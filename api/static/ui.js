@@ -151,10 +151,23 @@ export function tokenProtocol(token) {
   return `volt-token.${btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
-/** Tóm tắt ngắn một thực thể cho cột "Nội dung". */
-export function summarize(item, limit = 160) {
-  const copy = { ...(item || {}) };
-  delete copy.meta;
-  const text = JSON.stringify(copy);
-  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+// Trường hiển thị trước trong cột "Nội dung" (nếu có); các trường còn lại theo thứ tự gốc.
+const PRIORITY_FIELDS = ["ifc_class", "name", "kind", "device_type", "load_class", "p_w", "space_id", "host_id"];
+
+/** Danh sách [trường, giá trị dạng chuỗi] cho cột "Nội dung": bỏ meta và id thực thể, trường quan trọng lên đầu. */
+export function contentFields(section, item) {
+  if (!item) return [];
+  const { entity_id } = entityOf(section, item);
+  const keys = Object.keys(item).filter(
+    (k) => k !== "meta" && !(k.endsWith("_id") && String(item[k]) === entity_id),
+  );
+  const rank = (k) => {
+    const i = PRIORITY_FIELDS.indexOf(k);
+    return i === -1 ? PRIORITY_FIELDS.length : i;
+  };
+  keys.sort((a, b) => rank(a) - rank(b));
+  return keys.map((k) => {
+    const v = item[k];
+    return [k, typeof v === "string" ? v : JSON.stringify(v)];
+  });
 }

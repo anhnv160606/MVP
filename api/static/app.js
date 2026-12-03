@@ -5,6 +5,7 @@ import {
   STATUS_LABELS,
   approveState,
   changeStatusMap,
+  contentFields,
   describeEvent,
   editableFields,
   entityOf,
@@ -13,7 +14,6 @@ import {
   rowView,
   staleNotice,
   statusClass,
-  summarize,
   tokenProtocol,
 } from "./ui.js";
 
@@ -271,6 +271,21 @@ async function loadDraft() {
   renderApprove();
 }
 
+/** Cột "Nội dung": từng trường một dòng (ifc_class lên đầu) + JSON đầy đủ có thể mở. */
+function contentCell(section, item) {
+  const list = el("dl", { className: "fields" });
+  for (const [key, value] of contentFields(section, item)) {
+    list.append(el("dt", { textContent: key }), el("dd", {}, el("code", { textContent: value })));
+  }
+  const raw = el(
+    "details",
+    {},
+    el("summary", { textContent: "JSON" }),
+    el("pre", { textContent: JSON.stringify(item, null, 2) }),
+  );
+  return el("div", {}, list, raw);
+}
+
 async function loadSection() {
   const body = $("draft-table").querySelector("tbody");
   body.replaceChildren();
@@ -289,7 +304,7 @@ async function loadSection() {
       el("td", {}, el("code", { textContent: row.entity_id })),
       el("td", {}, row.status ? el("span", { className: `change change-${row.status}`, textContent: row.status }) : ""),
       el("td", { title: row.lockedFields.join(", "), textContent: row.locked ? "🔒" : "" }),
-      el("td", {}, el("code", { textContent: summarize(item) })),
+      el("td", {}, contentCell(state.section, item)),
     );
     tr.dataset.status = row.status;
     body.append(tr);

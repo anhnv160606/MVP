@@ -24,6 +24,11 @@ console.log(JSON.stringify({
   entity: ui.entityOf(null, undefined),
   known: ui.entityOf("devices", { device_id: "d1" }),
   unknown: ui.entityOf("widgets", { widget_id: "w1" }),
+  content: ui.contentFields("devices", {
+    p_w: null, host_id: "h1", rule_ids: [], device_id: "d1",
+    ifc_class: "IfcLightFixture", meta: { locked_fields: [] },
+  }),
+  contentEmpty: ui.contentFields(null, undefined),
 }));
 """
 
@@ -40,3 +45,21 @@ def test_ui_helpers_tolerate_missing_draft(tmp_path):
     assert out["entity"] == {"entity_type": "", "entity_id": ""}
     assert out["known"] == {"entity_type": "device", "entity_id": "d1"}
     assert out["unknown"] == {"entity_type": "widget", "entity_id": "w1"}
+    assert out["contentEmpty"] == []
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_content_fields_show_ifc_class_first_untruncated(tmp_path):
+    """Cột "Nội dung" không cắt JSON: ifc_class lên đầu, bỏ meta và id thực thể."""
+    runner = tmp_path / "runner.mjs"
+    runner.write_text(RUNNER, encoding="utf-8")
+    result = subprocess.run(
+        [NODE, str(runner), str(UI)], capture_output=True, text=True, timeout=60, check=True
+    )
+    out = json.loads(result.stdout)
+    assert out["content"] == [
+        ["ifc_class", "IfcLightFixture"],
+        ["p_w", "null"],
+        ["host_id", "h1"],
+        ["rule_ids", "[]"],
+    ]
