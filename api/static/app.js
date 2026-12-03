@@ -352,6 +352,7 @@ function renderEditForm() {
   const fillFields = () => {
     path.replaceChildren();
     const item = state.items[Number(entity.value)];
+    if (!item) return;
     for (const field of editableFields(state.section, item)) path.append(el("option", { value: field, textContent: field }));
   };
   entity.onchange = fillFields;

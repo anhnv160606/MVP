@@ -1,5 +1,20 @@
 # Session handoff
 
+## Sửa bug frontend "Cannot read properties of null (reading 'replace')" — 2026-12-03
+
+### Đã hoàn thành
+- Nguyên nhân: stage chưa có draft → `loadSection()` gọi `renderEditForm()` với `state.section = null`, `state.items = []`; `fillFields()` gọi `editableFields(null, undefined)` → `entityOf()` chạy `section.replace` trên `null`.
+- Sửa: `entityOf()` (`api/static/ui.js`) dùng `String(section || "")`; `editableFields()` trả `[]` khi không có item; `fillFields()` trong `renderEditForm()` (`api/static/app.js`) thoát sớm khi không có item.
+- Test hồi quy `tests/unit/api/test_frontend_ui.py::test_ui_helpers_tolerate_missing_draft` (chạy `ui.js` bằng node; fail trước khi sửa, pass sau). `check.sh` đạt (528 unit), `check-architecture.sh` đạt, `tests/e2e/test_frontend_smoke.py` pass.
+
+### Ghi chú vận hành (không sửa code)
+- `Lỗi: 503` trong Nhật ký khi chạy devices = OpenRouter trả HTTP 503 (model `:free` quá tải); Orchestrator ghi `code` của exception. Chạy lại hoặc đổi `LLM_MODEL`.
+- `SUPABASE_DATABASE_ERROR` (`PGRST205`) khi mở frontend: server của người dùng đã kết nối nhầm vào project chính (thiếu bảng `project_state`), trong khi `.env` trỏ project test; nghi do biến môi trường đặt trong phiên terminal. Khởi động lại server ở terminal mới.
+- Phiên này tạo project `pytest-debug-create` trên project test khi tái hiện lỗi; `scripts/cleanup_test_cloud.py` dọn được.
+
+### File đã sửa
+- `api/static/ui.js`, `api/static/app.js`, `tests/unit/api/test_frontend_ui.py` (mới), `session-handoff.md`.
+
 ## Guard test cloud: cho phép `.env` trỏ vào project test — 2026-12-02
 
 ### Đã hoàn thành

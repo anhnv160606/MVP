@@ -63,7 +63,7 @@ const SECTION_ENTITY = {
 
 /** (entity_type, entity_id) của một dòng trong section draft. */
 export function entityOf(section, item) {
-  const [type, key] = SECTION_ENTITY[section] || [section.replace(/s$/, ""), null];
+  const [type, key] = SECTION_ENTITY[section] || [String(section || "").replace(/s$/, ""), null];
   let id = key && item ? item[key] : undefined;
   if (id === undefined && item) {
     const idKey = Object.keys(item).find((k) => k.endsWith("_id"));
@@ -99,6 +99,7 @@ export function rowView(section, item, changes) {
 
 /** Trường cho chọn trong form sửa: khóa của thực thể trừ meta và id (backend kiểm tra quyền sửa). */
 export function editableFields(section, item) {
+  if (!item) return [];
   const { entity_id } = entityOf(section, item);
   return Object.keys(item || {}).filter(
     (k) => k !== "meta" && !(k.endsWith("_id") && String(item[k]) === entity_id),

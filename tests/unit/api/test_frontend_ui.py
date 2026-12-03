@@ -1,0 +1,42 @@
+"""Logic thuần ``api/static/ui.js`` khi stage chưa có bản nháp (section null, không có item).
+
+Hồi quy: ``renderEditForm()`` gọi ``editableFields(null, undefined)`` → ``entityOf`` chạy
+``section.replace`` trên ``null`` và frontend báo "Cannot read properties of null (reading 'replace')".
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+UI = Path(__file__).resolve().parents[3] / "api" / "static" / "ui.js"
+NODE = shutil.which("node")
+
+RUNNER = """
+import { pathToFileURL } from "node:url";
+const ui = await import(pathToFileURL(process.argv[2]).href);
+console.log(JSON.stringify({
+  fields: ui.editableFields(null, undefined),
+  entity: ui.entityOf(null, undefined),
+  known: ui.entityOf("devices", { device_id: "d1" }),
+  unknown: ui.entityOf("widgets", { widget_id: "w1" }),
+}));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_ui_helpers_tolerate_missing_draft(tmp_path):
+    runner = tmp_path / "runner.mjs"
+    runner.write_text(RUNNER, encoding="utf-8")
+    result = subprocess.run(
+        [NODE, str(runner), str(UI)], capture_output=True, text=True, timeout=60, check=True
+    )
+    out = json.loads(result.stdout)
+    assert out["fields"] == []
+    assert out["entity"] == {"entity_type": "", "entity_id": ""}
+    assert out["known"] == {"entity_type": "device", "entity_id": "d1"}
+    assert out["unknown"] == {"entity_type": "widget", "entity_id": "w1"}
