@@ -35,7 +35,6 @@ ID_TABLES = {
     "design_revisions",
     "artifacts",
     "change_proposals",
-    "phien_ban_phuong_an_bo_tri",
 }
 
 # Giá trị mặc định cột (DEFAULT trong migration).

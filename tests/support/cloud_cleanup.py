@@ -36,9 +36,6 @@ CHILD_TABLES: tuple[str, ...] = (
     "project_custom_devices",
     "phase1_questionnaire_revisions",
     "phase1_custom_devices",
-    "phien_ban_phuong_an_tu_dien",
-    "panel_design_contexts",
-    "phien_ban_phuong_an_bo_tri",
     "project_files",
 )
 BUCKETS: tuple[str, ...] = ("ifc-files", "artifacts", "playbook-snapshots")

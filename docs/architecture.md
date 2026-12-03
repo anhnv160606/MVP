@@ -3432,6 +3432,8 @@ Không có trình xem IFC 3D; questionnaire dùng form sinh từ `QuestionnaireT
 
 §17.1 và §17.2 đã hoàn tất; `scripts/architecture-baseline.txt` rỗng. Ngoại lệ có chủ đích trong `docs/` (mâu thuẫn tài liệu, giữ lại chờ người dùng quyết): `PRODUCT.md`, `RELIABILITY.md` (AGENTS.md §1 bắt buộc đọc), `playbook-assumptions.md` (migration playbook và `tests/integration/playbook/test_playbook_migration.py` đối chiếu). Extra `ifcmcp` và `Settings.enable_ifcmcp` đã gỡ.
 
+Bảng cũ `phien_ban_phuong_an_bo_tri`, `phien_ban_phuong_an_tu_dien`, `panel_design_contexts` cùng RPC `panel_*` và trigger `guard_placement_revision` bị xóa bởi migration `20261203000000_drop_legacy_plan_tables.sql` (2026-12-03, theo yêu cầu người dùng). Phương án các stage chỉ còn nằm trong `design_revisions`.
+
 ### 17.3 Thứ tự thực hiện đề xuất
 
 1. Migration Supabase runtime (§4) + bỏ SQLite; orchestrator dùng `stage_states`.

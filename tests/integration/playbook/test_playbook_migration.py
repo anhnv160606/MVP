@@ -66,12 +66,29 @@ ASSUMPTION_KEYS: dict[str, str] = {
     "tu_phan_phoi": "ma_tu",
     "danh_muc_day_cap": "ma_cap",
     "quy_tac_cao_do_lap_dat": "ma_quy_tac",
+    # Bảng Phase 2/3 seed giả định ở 20261203000001 (khóa ghép nối bằng '/').
+    "quy_tac_phan_mach": "nhom_mach",
+    "quy_tac_bao_ve_dong_ro": "ma_quy_tac",
+    "quy_tac_vi_tri_tu": "ma_quy_tac",
+    "kich_thuoc_tu_du_kien": "vai_tro_tu || '/' || so_pha || '/' || kieu_lap_dat",
+    "quy_tac_tuyen_day": "vung",
+    "phuong_phap_lap_dat": "ma_phuong_phap",
+    "kha_nang_mang_dong_cap": (
+        "vat_lieu || '/' || cach_dien || '/' || so_loi_mang_tai || '/' || ma_phuong_phap "
+        "|| '/' || tiet_dien_mm2"
+    ),
+    "he_so_hieu_chinh_nhiet_do": "cach_dien || '/' || moi_truong || '/' || nhiet_do_c",
+    "he_so_nhom_mach": "kieu_bo_tri || '/' || so_mach",
+    "ong_luon_day": "ma_ong",
+    "mang_cap": "ma_mang",
+    "phu_kien_tuyen": "ma_phu_kien",
 }
 
 # Số dòng sinh từ dữ liệu cũ (migration 20261111000001): thiết bị 79 + mô đun 55 − 48 cặp gộp.
+# tu_phan_phoi: 42 dòng cũ + 54 dòng thêm ở 20261203000001 (bản lắp nổi, tủ phụ, tủ tổng 48 ô).
 EXPECTED_ROWS = {
     "thiet_bi_dong_cat": 86,
-    "tu_phan_phoi": 42,
+    "tu_phan_phoi": 96,
     "danh_muc_day_cap": 40,
     "dau_noi_dien": 24,
 }
@@ -186,7 +203,9 @@ def test_legacy_rows_migrated_with_status(db):
             f"select count(*), count(*) filter (where tinh_trang_kiem_chung <> 'Cần xác minh') "
             f"from {table} where {where}",
         )[0]
-        assert missing > 0, table
+        # 20261203000001 điền đủ số giả định cho thiết bị/tủ/cáp; chỉ dau_noi_dien còn thiếu.
+        if table == "dau_noi_dien":
+            assert missing > 0, table
         assert bad == 0, f"{table}: {bad} dòng thiếu số nhưng không 'Cần xác minh'"
 
     # Giá trị số chuyển được vẫn giữ; text gốc lưu trong ghi_chu.
@@ -222,13 +241,22 @@ def test_module_table_removed_and_merged(db):
         )
     )
     # MCB 1 cực 18 mm → 1 mô đun; RCCB 80 A chỉ có trong bảng mô đun; MCB 4P 6 A chỉ có ở bảng thiết bị.
+    # SPD-2P, MCB-4P-6A không có số mô đun từ dữ liệu cũ; 20261203000001 giả định = số cực.
     assert got == {
         "MCB-1P-16A": 1.0,
         "MCB-4P-63A": 4.0,
         "RCCB-4P-80A": 4.0,
-        "SPD-2P": None,
-        "MCB-4P-6A": None,
+        "SPD-2P": 2.0,
+        "MCB-4P-6A": 4.0,
     }
+    assert (
+        _rows(
+            db,
+            "select count(*) from thiet_bi_dong_cat where ma_thiet_bi in ('SPD-2P', 'MCB-4P-6A') "
+            "and ghi_chu_gia_dinh like 'Giả định MVP:%'",
+        )[0][0]
+        == 2
+    )
 
 
 def test_status_domain_rejects_unknown_value(db):
@@ -296,7 +324,8 @@ def test_assumed_values_are_flagged(db):
             in_db.add((table, key))
 
     documented = _doc_assumptions()
-    assert len(in_db) == 83  # 73 (F006) + 10 cao độ theo thiết bị (F010)
+    # 73 (F006) + 10 cao độ theo thiết bị (F010) + 456 dữ liệu test pipeline (20261203000001)
+    assert len(in_db) == 539
     assert in_db == documented, {
         "thiếu trong docs": sorted(in_db - documented),
         "thừa trong docs": sorted(documented - in_db),
@@ -335,10 +364,13 @@ def test_phase01_seed_available(db):
         "where ma_quy_tac in ('NHẬN-016', 'NHẬN-017') order by ma_quy_tac",
     )
     assert shaft == [(None, "Hộp kỹ thuật"), (None, "Cầu thang")]
-    # Tham số "kỹ sư nhập" không được seed (engine phải báo PLAYBOOK_MISSING_DATA).
+    # Hệ số đồng thời "kỹ sư nhập": người dùng cho giả định (2026-12-03, 20261203000001) — phải
+    # mang cờ giả định để engine phát PLAYBOOK_UNVERIFIED.
     assert (
         _rows(
-            db, "select count(*) from tham_so_thiet_ke where ma_tham_so like 'HE_SO_DONG_THOI_%'"
+            db,
+            "select count(*) from tham_so_thiet_ke where ma_tham_so like 'HE_SO_DONG_THOI_%' "
+            "and tinh_trang_kiem_chung = 'Cần xác minh' and ghi_chu_gia_dinh like 'Giả định MVP:%'",
         )[0][0]
-        == 0
+        == 3
     )

@@ -1,5 +1,43 @@
 # Session handoff
 
+## Playbook: dữ liệu giả định để chạy thử full pipeline — 2026-12-03
+
+### Đã hoàn thành
+- Người dùng (2026-12-03) cho phép Agent giả định số liệu playbook (bản test, chưa cần chính xác) để chạy full pipeline. Migration mới `supabase/migrations/20261203000001_playbook_mvp_test_data.sql`:
+  - seed 12 bảng Phase 2/3 còn trống (`quy_tac_phan_mach` 12 nhóm mạch khớp `lop_dau_cuoi.nhom_mach`, `quy_tac_bao_ve_dong_ro` 13, `quy_tac_vi_tri_tu` 11, `kich_thuoc_tu_du_kien` 12, `quy_tac_tuyen_day` 9, `phuong_phap_lap_dat` B1/E, `kha_nang_mang_dong_cap` 80 (Cu, PVC/XLPE, 2/3 lõi, B1/E, 1,5–70 mm²), `he_so_hieu_chinh_nhiet_do` 22, `he_so_nhom_mach` 21, `ong_luon_day` 6, `mang_cap` 6, `phu_kien_tuyen` 36);
+  - thêm tham số `HE_SO_DONG_THOI_TU_TANG/_TU_TONG/_NHOM_RCD`, `DIEN_TRO_NOI_DAT_RA_OHM`; `lop_phu_tai.he_so_nhu_cau`;
+  - điền ô NULL của `danh_muc_day_cap`, `thiet_bi_dong_cat`, `tu_phan_phoi` (không ghi đè ô đã có); thêm 54 tủ (bản lắp nổi, tủ phụ, tủ tổng 48 ô).
+  - Mọi dòng `'Cần xác minh'` + `ghi_chu_gia_dinh 'Giả định MVP: …'` (456 dòng mới, tổng 539) — liệt kê ở `docs/playbook-assumptions.md` (sinh từ DB project test).
+- Đã áp lên **project test** (`bash scripts/test-db.sh push`). Snapshot dựng được: 42 tham số, catalog 300 mục.
+- Kiểm chứng: unit 529 passed; integration `--run-cloud` 83 passed, 1 skipped (`test_graph_on_fixture.py::test_real_playbook_has_routing_parameters_and_blocks_on_missing_zone_costs` tự skip khi playbook đã có vùng `ceiling` — đúng thiết kế); e2e 7 passed; `check.sh`, `check-architecture.sh` đạt.
+- Chạy kịch bản `tests/e2e/test_full_pipeline.py` với **playbook thật đọc từ project test** (fake store + LLM giả lập, script ở scratchpad, không commit): pass tới xuất IFC/CSV/SLD. `test_sizing_flow` chỉ lệch 1 khẳng định chuỗi tên cáp trong SVG (tên hiển thị catalog thật khác fixture) — không phải thiếu dữ liệu.
+
+### Quyết định / thay đổi quy tắc kiểm chứng (theo yêu cầu người dùng)
+- Trước đây 3 hệ số đồng thời cố ý không seed ("kỹ sư nhập"); nay giả định 0,8 / 0,7 / 0,7.
+- Test sửa vì khóa trạng thái trước migration này (không đổi bất biến cờ giả định): `tests/integration/playbook/test_playbook_migration.py` (thêm `ASSUMPTION_KEYS` cho 12 bảng mới với khóa ghép `/`; `tu_phan_phoi` 96 dòng; `missing > 0` chỉ còn với `dau_noi_dien`; `SPD-2P`/`MCB-4P-6A` có số mô đun giả định; tổng 539; `HE_SO_DONG_THOI_*` = 3 dòng có cờ giả định), `tests/integration/playbook/test_repository.py` (42 tham số, số catalog mới; edge case thiếu tham số dùng mã không tồn tại).
+
+### Việc còn lại / rủi ro
+- **Chưa áp lên project chính** (cần người dùng cho phép, §9); project chính còn thiếu 11 migration trước đó (xem mục 2026-12-02).
+- Số liệu là giả định thử nghiệm (IEC làm tròn, không theo hãng): sạc xe dùng RCD loại A (thực tế cần B/F), chỉ có phương pháp B1/E, `duong_cong` thiết bị để NULL.
+- Chưa chạy pipeline với LLM thật trên IFC thật (cần người dùng cho phép).
+
+### File đã sửa
+- `supabase/migrations/20261203000001_playbook_mvp_test_data.sql` (mới), `docs/playbook-assumptions.md`, `tests/integration/playbook/test_playbook_migration.py`, `tests/integration/playbook/test_repository.py`, `session-handoff.md`.
+
+## Xóa bảng phương án cũ + cột "Nội dung" review — 2026-12-03
+
+### Đã hoàn thành
+- UI review (commit `6752483`): `summarize()` cắt JSON 160 ký tự làm mất `ifc_class`; thay bằng `contentFields()` (`api/static/ui.js`) + `contentCell()` (`api/static/app.js`): mỗi trường một dòng, `ifc_class` lên đầu, JSON đầy đủ trong `<details>`. Test `tests/unit/api/test_frontend_ui.py::test_content_fields_show_ifc_class_first_untruncated`.
+- Người dùng hỏi vì sao `phien_ban_phuong_an_bo_tri` trống sau khi duyệt: bảng cũ, không còn code ghi (phương án nằm ở `design_revisions` stage `devices`). Theo yêu cầu người dùng, thêm migration `supabase/migrations/20261203000000_drop_legacy_plan_tables.sql` xóa `phien_ban_phuong_an_bo_tri`, `phien_ban_phuong_an_tu_dien`, `panel_design_contexts`, RPC `panel_assert_source/register_context/load_context/save_revision/set_render`, hàm `panel_sld_has_content`, trigger `guard_placement_revision`. Không có caller trong code.
+- Đã áp lên **project test** (`bash scripts/test-db.sh push`). Bỏ tên bảng khỏi `tests/fakes/fake_supabase.py` và `tests/support/cloud_cleanup.py`; ghi chú ở `docs/architecture.md` §17.2a.
+
+### Việc còn lại
+- **Chưa áp lên project chính** (cần người dùng cho phép, AGENTS.md §9). Migration xóa luôn dữ liệu còn trong các bảng cũ.
+- `phase1_questionnaire_revisions`, `phase1_custom_devices` cũng là bảng cũ (§17.2) nhưng chưa xóa — ngoài phạm vi yêu cầu.
+
+### File đã sửa
+- `supabase/migrations/20261203000000_drop_legacy_plan_tables.sql` (mới), `tests/fakes/fake_supabase.py`, `tests/support/cloud_cleanup.py`, `docs/architecture.md`, `session-handoff.md`.
+
 ## Sửa bug frontend "Cannot read properties of null (reading 'replace')" — 2026-12-03
 
 ### Đã hoàn thành

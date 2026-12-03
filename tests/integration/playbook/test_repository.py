@@ -37,23 +37,30 @@ def test_snapshot_twice_same_revision_cloud(cloud_client, cloud_project):
 def test_snapshot_reads_migrated_playbook(cloud_client, cloud_project):
     snap = PlaybookRepository(cloud_client).snapshot(cloud_project["id"])
     assert len(snap.supply_profiles) == 4
-    assert len(snap.parameters) == 38
+    # 38 (F006) + 3 hệ số đồng thời + DIEN_TRO_NOI_DAT_RA_OHM (20261203000001)
+    assert len(snap.parameters) == 42
     assert len(snap.load_classes) == 21
     counts = {}
     for item in snap.catalog:
         counts[item.specs["source_table"]] = counts.get(item.specs["source_table"], 0) + 1
     assert counts == {
         "thiet_bi_dong_cat": 86,
-        "tu_phan_phoi": 42,
+        "tu_phan_phoi": 96,
         "danh_muc_day_cap": 40,
         "dau_noi_dien": 24,
+        "ong_luon_day": 6,
+        "mang_cap": 6,
+        "phu_kien_tuyen": 36,
     }
     assert {r.rule_id for r in snap.object_rules} >= {"NHẬN-016", "NHẬN-017"}
 
     params = playbook_get_parameters(snap, codes=["SUT_AP_MAX_CHIEU_SANG_PCT"])
     assert params.status == "ok"
     assert params.issues[0].code == ErrorCode.PLAYBOOK_UNVERIFIED  # giả định MVP, 'Cần xác minh'
-    missing = playbook_get_parameters(snap, codes=["HE_SO_DONG_THOI_TU_TANG"])
+    simultaneity = playbook_get_parameters(snap, codes=["HE_SO_DONG_THOI_TU_TANG"])
+    assert simultaneity.status == "ok"
+    assert simultaneity.issues[0].code == ErrorCode.PLAYBOOK_UNVERIFIED
+    missing = playbook_get_parameters(snap, codes=["PYTEST_THAM_SO_KHONG_CO"])
     assert missing.status == "partial"
     assert missing.issues[0].code == ErrorCode.PLAYBOOK_MISSING_DATA
 
