@@ -18,6 +18,7 @@ from ifc_engine.layers import build_layer
 from ifc_engine.validator import validate_model
 from tests.fakes.fake_supabase import FakeSupabase
 from tests.integration.ifc_engine.test_layers_merge import CrashOnce
+from tests.support.storage_read import stored_ifc
 from tests.unit.ifc_engine.test_layers_devices import FIXTURE
 from tests.unit.ifc_engine.test_routing_writer import scenario
 from tools.phase3.design_apply import design_apply
@@ -78,7 +79,7 @@ def test_design_apply_validates_and_is_idempotent(setup, tmp_path):
     assert first.data.layer_file_id == rows["layer_routing"]["id"]
 
     # model gộp: ifcopenshell.validate không lỗi ở phần tử hệ thống sinh
-    working = bucket.download(rows["working_model"]["object_path"])
+    working = stored_ifc(bucket, rows["working_model"]["object_path"])
     path = tmp_path / "working.ifc"
     path.write_bytes(working)
     model = ifcopenshell.open(str(path))
@@ -99,7 +100,7 @@ def test_design_apply_validates_and_is_idempotent(setup, tmp_path):
     assert files_again == files and second.data == first.data
     assert len(client.tables["project_files"]) == 3
     assert (
-        hashlib.sha256(bucket.download(rows["layer_routing"]["object_path"])).hexdigest()
+        hashlib.sha256(stored_ifc(bucket, rows["layer_routing"]["object_path"])).hexdigest()
         == (files[1]["content_hash"])
     )
 

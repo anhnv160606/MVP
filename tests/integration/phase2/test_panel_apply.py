@@ -24,6 +24,7 @@ from tests.support.cloud_cleanup import delete_projects
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.stage_api import approve, draft, run_stage
+from tests.support.storage_read import stored_ifc
 
 pytestmark = pytest.mark.cloud
 
@@ -106,7 +107,7 @@ def test_panel_apply_writes_layer_panels(flow):
     (layer,) = files_of(client, project_id, "layer_panels")
     assert layer["status"] == "ready"
     assert layer["object_path"] == (f"{project_id}/layers/panels/{review['plan_id']}-v1.ifc")
-    data = client.storage.from_(layer["bucket"]).download(layer["object_path"])
+    data = stored_ifc(client.storage.from_(layer["bucket"]), layer["object_path"])
     assert b"IFCELECTRICDISTRIBUTIONBOARD" in data
     artifacts = (
         client.table("artifacts")

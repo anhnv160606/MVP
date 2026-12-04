@@ -239,6 +239,7 @@ database/
   context_store.py          # design_contexts
   playbook_store.py         # PlaybookRepository + snapshot
   artifact_store.py         # artifacts + Storage
+  storage_codec.py          # nén gzip trong suốt cho bucket ifc-files (§4.4)
   event_store.py            # pipeline_events, agent_turns
   questionnaire_store.py
 engines/
@@ -567,6 +568,8 @@ Chi tiết hiện thực (migration `20261201000000_runtime_schema.sql`, F001):
 | `playbook-snapshots` | `{playbook_revision}.json` | Snapshot playbook đã ghim (dùng chung mọi project) |
 
 Bucket đều private. Đường dẫn tất định để apply idempotent (`upsert=false`; nếu object đã tồn tại với cùng SHA-256 thì coi là thành công).
+
+**Nén object IFC** (quyết định người dùng 2026-12-04, để dùng gói Supabase Free giới hạn 50 MB/object): mọi object trong `ifc-files` được ghi dạng gzip (`mtime=0`, byte tất định) qua `database/storage_codec.py` (`encode_object`/`decode_object`), **giữ nguyên đường dẫn `.ifc`** ở bảng trên. Chỉ tầng `database/` (`ArtifactStore.upload/download`, `ifc_storage.upload_ifc/download_ifc`) biết về nén; tầng khác luôn nhận nội dung gốc. `project_files.sha256`, `size_bytes`, `model_revision` và so sánh SHA-256 khi upload lại đều tính trên nội dung gốc. Đọc: object có magic gzip (`1f 8b`) thì giải nén, không thì trả nguyên (object cũ chưa nén vẫn đọc được). IFC ~4 lần nhỏ hơn khi nén → file gốc tới ~190 MB vừa giới hạn. Bucket `artifacts`, `playbook-snapshots` không nén.
 
 ### 4.5 Cache cục bộ
 
@@ -3364,7 +3367,7 @@ class PipelineEvent(Contract):
 - `seq` tăng dần trong **một** `run_id` (bắt đầu từ 0), mọi sự kiện của lượt chạy (kể cả `message`/`tool_*` của Agent và lượt tự kích hoạt như sizing sau duyệt routing) đi qua `Orchestrator._event`: lưu `pipeline_events` trước, rồi phát qua `event_sink` (bus trong tiến trình) tới WebSocket.
 - WS `/projects/{id}/events?run_id=&after_seq=`: khi kết nối gửi lại sự kiện đã lưu (`replayed: true`; không có `run_id` → tối đa 500 sự kiện gần nhất của project), rồi đẩy sự kiện mới, bỏ trùng theo `(run_id, seq)`. Client gửi `"ping"` → `{"type": "pong"}`. Token: `Authorization: Bearer` hoặc subprotocol `volt-token.<base64url(token)>` (trình duyệt).
 - `GET .../draft`: không có `section` → metadata + `sections` (số phần tử mỗi danh sách trong payload) + phần payload không phải danh sách; có `section` → `items` phân trang `offset`/`limit` (`section` không tồn tại → `400`). `draft/operations` nhận `ModifyDraftInput` và sửa draft mới nhất.
-- Lỗi request (Pydantic/FastAPI) → `400 INVALID_INPUT` với `issues[].path`; `KeyError`/`LookupError` → `404 NOT_FOUND`; `StoreConflict` (gồm `TransitionError`) → `409` với `code` §8.5 + `details`; `ValueError` khác → `422`; lỗi Supabase/mạng/khác → `500` (mã `SUPABASE_DATABASE_ERROR`, `SUPABASE_STORAGE_UNAVAILABLE`, `BACKEND_NETWORK_ERROR`, `INTERNAL_ERROR`), không lộ thông điệp nội bộ.
+- Lỗi request (Pydantic/FastAPI) → `400 INVALID_INPUT` với `issues[].path`; `KeyError`/`LookupError` → `404 NOT_FOUND`; `StoreConflict` (gồm `TransitionError`) → `409` với `code` §8.5 + `details`; `ValueError` khác → `422`; Storage từ chối object vì quá lớn (HTTP 413) → `413 STORAGE_OBJECT_TOO_LARGE`; lỗi Supabase/mạng/khác → `500` (mã `SUPABASE_DATABASE_ERROR`, `SUPABASE_STORAGE_UNAVAILABLE`, `BACKEND_NETWORK_ERROR`, `INTERNAL_ERROR`), không lộ thông điệp nội bộ.
 - `POST .../artifacts/{id}/retry` chỉ cho SLD `failed` (khác → `409`); hàng lỗi cũ được ghi `error.replaced_by` và bị ẩn khỏi danh sách mặc định.
 - `settings.local_reviewer_id` (env `LOCAL_REVIEWER_ID`, mặc định `00000000-0000-4000-8000-000000000001`).
 - Đường cũ (`/projects/{id}/review`, `/agent/run`, `/agent/ws`, `/panels`) đã xóa ở F032 (§17.2); mọi client/test dùng `/stages` + WebSocket `/events`. Helper test: `tests/support/stage_api.py` (chạy nền rồi chờ `Orchestrator.background`).

@@ -33,6 +33,7 @@ from tests.support.routing_playbook import add_routing_playbook
 from tests.support.sizing_playbook import add_sizing_playbook
 from tests.support.stage_api import approve as approve  # noqa: PLC0414 — tái xuất cho test khác
 from tests.support.stage_api import draft, operate, run_stage
+from tests.support.storage_read import stored_ifc
 from tools.phase2.panel_sld import sld_object_path
 
 RCD = "RCD-1"
@@ -234,9 +235,11 @@ def test_sizing_flow(app):
         if r["object_path"].endswith(f"sizing-{sizing['plan_id']}-v2.ifc")
     }
     assert set(files) == {"layer_panels", "layer_routing", "working_model"}
-    layer = client.storage.from_("ifc-files").download(files["layer_routing"]["object_path"])
+    layer = stored_ifc(client.storage.from_("ifc-files"), files["layer_routing"]["object_path"])
     assert b"IFCCABLESEGMENT" in layer and b"IFCDISTRIBUTIONCIRCUIT" in layer
-    panels_layer = client.storage.from_("ifc-files").download(files["layer_panels"]["object_path"])
+    panels_layer = stored_ifc(
+        client.storage.from_("ifc-files"), files["layer_panels"]["object_path"]
+    )
     assert b"IFCPROTECTIVEDEVICE" in panels_layer
     applied = [
         r for r in client.tables["artifacts"] if r["stage"] == "sizing" and r["kind"] == "ifc_layer"

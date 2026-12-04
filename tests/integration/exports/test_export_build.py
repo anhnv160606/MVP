@@ -23,6 +23,7 @@ from exports.cable_schedule import CABLE_SCHEDULE_COLUMNS
 from ifc_engine.layers import build_layer
 from ifc_engine.validator import validate_model
 from tests.fakes.fake_supabase import FakeSupabase
+from tests.support.storage_read import stored_ifc
 from tests.unit.exports.test_boq import allowance
 from tests.unit.ifc_engine.test_layers_devices import FIXTURE
 from tests.unit.ifc_engine.test_routing_writer import scenario
@@ -72,7 +73,7 @@ def inputs(tmp_path):  # noqa: ANN201
     for row in client.tables["project_files"]:
         if row["file_kind"] in ("layer_panels", "layer_routing"):
             path = tmp_path / f"{row['file_kind']}.ifc"
-            path.write_bytes(bucket.download(row["object_path"]))
+            path.write_bytes(stored_ifc(bucket, row["object_path"]))
             layers[row["file_kind"]] = path
     storeys = [
         Storey(storey_id=panels.panels[0].storey_id, name="Tầng 1", elevation_m=0.0, height_m=3.0)
@@ -125,7 +126,7 @@ def test_export_build_writes_valid_model_and_csv_idempotently(inputs):
     assert [s.stage for s in manifest.sources] == ["devices", "panels", "routing", "sizing"]
 
     # model.ifc gộp: hợp lệ, đủ hệ điện, Pset_MVP_Design §15.1
-    model_bytes = client.storage.from_("ifc-files").download(files["export_ifc"]["object_path"])
+    model_bytes = stored_ifc(client.storage.from_("ifc-files"), files["export_ifc"]["object_path"])
     assert manifest.ifc_validation.validated_payload_hash == hashlib.sha256(model_bytes).hexdigest()
     path = tmp_path / "model.ifc"
     path.write_bytes(model_bytes)
@@ -178,7 +179,7 @@ def test_export_build_writes_valid_model_and_csv_idempotently(inputs):
     assert len(export_files(client)) == 3
     assert len([r for r in client.tables["artifacts"] if r["stage"] == "export"]) == 3
     assert (
-        client.storage.from_("ifc-files").download(files["export_ifc"]["object_path"])
+        stored_ifc(client.storage.from_("ifc-files"), files["export_ifc"]["object_path"])
         == model_bytes
     )
 

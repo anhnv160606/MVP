@@ -29,6 +29,7 @@ INTERNAL_ERROR = "INTERNAL_ERROR"
 DATABASE_ERROR = "SUPABASE_DATABASE_ERROR"
 STORAGE_ERROR = "SUPABASE_STORAGE_UNAVAILABLE"
 NETWORK_ERROR = "BACKEND_NETWORK_ERROR"
+STORAGE_TOO_LARGE = "STORAGE_OBJECT_TOO_LARGE"
 
 # Mã HTTPException không có mã nghiệp vụ riêng → mã chung theo status.
 _HTTP_CODES = {
@@ -116,7 +117,14 @@ def install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(StorageException)
     async def storage_error(request: Request, error: StorageException):
-        log.error("Supabase storage request failed: %s", type(error).__name__)
+        status = str(getattr(error, "status", ""))
+        log.error("Supabase storage request failed: %s status=%s", type(error).__name__, status)
+        if status == "413":
+            return error_response(
+                413,
+                STORAGE_TOO_LARGE,
+                "File vượt giới hạn kích thước object của Supabase Storage (tính sau khi nén)",
+            )
         return error_response(500, STORAGE_ERROR, "Không truy cập được Supabase Storage")
 
     @app.exception_handler(HTTPError)

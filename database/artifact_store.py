@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import JsonValue
 
 from database.errors import VersionConflict, raise_for_conflict
+from database.storage_codec import decode_object, encode_object
 
 log = logging.getLogger(__name__)
 
@@ -43,20 +44,29 @@ class ArtifactStore:
     ) -> UploadResult:
         digest = hashlib.sha256(data).hexdigest()
         storage = self.client.storage.from_(bucket)
+        stored = encode_object(bucket, data)
         try:
-            storage.upload(path, data, {"content-type": content_type, "upsert": "false"})
+            storage.upload(path, stored, {"content-type": content_type, "upsert": "false"})
             status = "uploaded"
         except Exception as error:
             if not is_duplicate_error(error):
                 raise
-            existing = storage.download(path)
+            existing = decode_object(bucket, storage.download(path))
             if hashlib.sha256(existing).hexdigest() != digest:
                 raise VersionConflict(
                     "Object đã tồn tại với nội dung khác (SHA-256 lệch)",
                     {"bucket": bucket, "path": path},
                 ) from error
             status = "already_exists"
-        log.info("artifact upload", extra={"bucket": bucket, "size": len(data), "status": status})
+        log.info(
+            "artifact upload",
+            extra={
+                "bucket": bucket,
+                "size": len(data),
+                "stored_size": len(stored),
+                "status": status,
+            },
+        )
         return UploadResult(bucket, path, digest, len(data), status)
 
     def set(self, project_id: str, artifact: Mapping[str, JsonValue]) -> dict[str, Any]:
@@ -103,7 +113,9 @@ class ArtifactStore:
         if not rows:
             raise KeyError(str(file_id))
         row = rows[0]
-        data = self.client.storage.from_(row["bucket"]).download(row["object_path"])
+        data = decode_object(
+            row["bucket"], self.client.storage.from_(row["bucket"]).download(row["object_path"])
+        )
         return data, str(row.get("original_name") or row["object_path"].rsplit("/", 1)[-1])
 
     def list(

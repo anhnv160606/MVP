@@ -2,7 +2,7 @@
   "$schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py",
   "project": "MVP thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/architecture.md",
-  "updated_at": "2026-12-02",
+  "updated_at": "2026-12-04",
   "features": [
     {
       "id": "F000",
@@ -978,6 +978,41 @@
       "status": "pass",
       "evidence": "Xóa theo §17.1/§17.2: tools/{panel_calc,panel_contracts,panel_get_load_summary,panel_suggest_topology,panel_suggest_location,panel_validation,panel_write,sld_generator,routing,ifc_read,calc_preliminary_load}.py, database/panel_store.py, ifc_engine/writer.py, electrical_design/, api/routes/{agent,review,panels}.py, route WebSocket /projects/{id}/agent/ws (api/websocket.py), Settings.enable_ifcmcp + extra ifcmcp (pyproject.toml, uv.lock), 12 file lỗi thời trong docs/. create_app() (api/app.py) chỉ mount API chuẩn §16.1: POST /projects/{id}/stages/{stage}/run|reconcile (202, chạy nền qua Orchestrator.start_stage()), GET .../draft, POST .../draft/operations, POST .../approve, POST .../reopen, GET .../revisions. Test chuyển từ /agent/run, /review/* sang helper tests/support/stage_api.py (run_stage() chờ Orchestrator.background, draft(), approve(), operate(), reopen()). scripts/architecture-baseline.txt rỗng: bash scripts/check-architecture.sh → 0 vi phạm, 0 trong baseline; uv run ruff format --check . → mọi file đã format. Test: tests/unit/api/test_legacy_cleanup.py 27 passed (test_removed_module_is_gone x24 qua importlib.util.find_spec, test_settings_have_no_legacy_fields, test_architecture_baseline_is_empty; edge test_legacy_routes_are_not_mounted: POST /projects/{id}/agent/run và /review/approve → 404/405, WebSocket /agent/ws bị đóng, /stages/{stage}/run có trong OpenAPI); unit toàn bộ pass; integration (--run-cloud) test_phase1_flow_fake_llm.py (design_revisions approved + layer_devices/working_model trên Supabase project test, edge 409 VERSION_CONFLICT khi duyệt version 2 không tồn tại), test_panel_apply.py, test_proposals.py (consumed_run_id = run_id của POST .../stages/devices/run), test_reopen_reconcile.py (LOCK_CONFLICT chặn duyệt), tests/integration/api: 11 passed; e2e tests/e2e 7 passed gồm tests/e2e/test_full_pipeline.py::test_full_pipeline_exports_ifc_csv_and_sld (export IFC gộp + cable_schedule.csv + boq.csv, xuất lại idempotent) chạy qua /stages.",
       "notes": "Giữ docs/PRODUCT.md, docs/RELIABILITY.md (AGENTS.md §1 bắt buộc đọc) và docs/playbook-assumptions.md (migration + test_playbook_migration.py đối chiếu) dù §17.1 ghi xóa mọi file docs/ trừ architecture.md — mâu thuẫn tài liệu, chờ người dùng quyết (ghi ở §17.2a)."
+    },
+    {
+      "id": "F033",
+      "title": "Nén gzip IFC trên Storage (giới hạn 50 MB gói Free)",
+      "phase": "infra",
+      "arch_refs": [
+        "§4.4",
+        "§16.1"
+      ],
+      "depends_on": [
+        "F008",
+        "F032"
+      ],
+      "description": "Object trong bucket ifc-files lưu dạng gzip tất định, giữ đường dẫn .ifc; SHA-256/size_bytes/model_revision theo nội dung gốc; Storage 413 → API 413 STORAGE_OBJECT_TOO_LARGE.",
+      "acceptance_criteria": [
+        "Upload IFC > 50 MB (tests/fixtures/ctr.ifc 55.9 MB) qua POST /projects thành công trên Supabase project test",
+        "GET /projects/{id}/ifc trả nội dung gốc (SHA-256 khớp project_files.sha256)",
+        "Upload lại idempotent; object cũ chưa nén vẫn đọc được",
+        "Storage 413 → HTTP 413 STORAGE_OBJECT_TOO_LARGE"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_storage_codec.py",
+          "tests/unit/api/test_error_mapping.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_upload.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "encode_object()/decode_object() trong database/storage_codec.py (gzip mtime=0, chỉ bucket ifc-files, đọc theo magic 1f 8b) được gọi từ ArtifactStore.upload()/download() (database/artifact_store.py) và upload_ifc()/download_ifc() (database/ifc_storage.py); install_error_handlers() (api/errors.py) ánh xạ StorageApiError status 413 → HTTP 413 STORAGE_OBJECT_TOO_LARGE. Quan sát trên Supabase project test: tests/integration/phase0/test_upload.py::test_upload_large_ifc_is_stored_gzip_under_object_limit — POST /projects với ctr.ifc 55.9 MB trả 201 (trước đây 500 SUPABASE_STORAGE_UNAVAILABLE do Storage 413), object ifc-files/{project_id}/architecture/{file_id}.ifc bắt đầu bằng magic gzip và < 50 MB (~14.3 MB), bảng project_files ghi size_bytes/sha256 của nội dung gốc, GET /projects/{id}/ifc trả đúng SHA-256 gốc. Edge case (tests/unit/database/test_storage_codec.py): upload lại cùng nội dung → status already_exists, nội dung khác → VERSION_CONFLICT (test_artifact_store_rerun_is_idempotent_and_conflicts_on_other_content); object cũ chưa nén vẫn đọc/so khớp được (test_rerun_over_legacy_uncompressed_object_is_idempotent); bucket artifacts không bị nén. test_error_mapping.py::test_error_status_and_body[too_large] → 413 STORAGE_OBJECT_TOO_LARGE. Unit 538 passed; integration --run-cloud 84 passed, 1 skipped (skip có sẵn trong test_graph_on_fixture.py); e2e 7 passed gồm test_full_pipeline.py (export IFC gộp đọc qua tests/support/storage_read.py::stored_ifc()).",
+      "notes": "Test đọc thẳng object ifc-files chuyển sang helper stored_ifc() để giải nén; assertion nghiệp vụ không đổi."
     }
   ]
 }

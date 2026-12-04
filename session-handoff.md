@@ -1,5 +1,28 @@
 # Session handoff
 
+## F033 — Nén gzip IFC trên Storage → `pass` — 2026-12-04
+
+### Đã hoàn thành
+- Nguyên nhân lỗi upload: Supabase Free giới hạn 50 MB/object; `ctr.ifc` 55.9 MB bị Storage trả 413, API báo 500 `SUPABASE_STORAGE_UNAVAILABLE`.
+- `database/storage_codec.py` (`encode_object`/`decode_object`): gzip `mtime=0` cho bucket `ifc-files`, giữ đường dẫn `.ifc`; đọc theo magic gzip nên object cũ chưa nén vẫn dùng được. Nối vào `ArtifactStore.upload/download`, `ifc_storage.upload_ifc/download_ifc`. `ctr.ifc` 55.9 MB → ~14.3 MB lưu trữ (file gốc tới ~190 MB vừa giới hạn).
+- `api/errors.py`: Storage 413 → HTTP 413 `STORAGE_OBJECT_TOO_LARGE`.
+- Test: `tests/unit/database/test_storage_codec.py` (mới), 2 case mới trong `test_error_mapping.py`, `test_upload_large_ifc_is_stored_gzip_under_object_limit` (cloud). Unit 538 passed; integration --run-cloud 84 passed, 1 skipped (có sẵn); e2e 7 passed.
+
+### Quyết định / thay đổi quy tắc kiểm chứng
+- Người dùng chọn nén thay vì lên gói Pro (2026-12-04). `docs/architecture.md` §4.4 ghi quy tắc nén, §16.1 ghi mã 413.
+- Test đọc thẳng object `ifc-files` (e2e full_pipeline/sizing_flow, integration export_build/design_apply/panel_apply) chuyển sang helper `tests/support/storage_read.py::stored_ifc()` để giải nén; assertion nghiệp vụ không đổi.
+
+### Việc còn lại / rủi ro
+- Project chính vẫn thiếu 11 migration (xem mục 2026-12-02); object IFC cũ trên project chính chưa nén vẫn đọc được, không cần chuyển đổi.
+- IFC gốc > ~190 MB (sau nén > 50 MB) vẫn bị từ chối, nay với mã 413 rõ ràng.
+
+### File đã sửa
+- Mới: `database/storage_codec.py`, `tests/support/storage_read.py`, `tests/unit/database/test_storage_codec.py`.
+- Sửa: `database/artifact_store.py`, `database/ifc_storage.py`, `api/errors.py`, `docs/architecture.md`, `feature_list.json`, `session-handoff.md`, `tests/unit/api/test_error_mapping.py`, `tests/integration/phase0/test_upload.py`, `tests/integration/{exports/test_export_build,ifc_engine/test_design_apply,phase2/test_panel_apply}.py`, `tests/e2e/{test_full_pipeline,test_sizing_flow}.py`.
+
+### Hiệu năng
+- gzip-6 `ctr.ifc`: nén ~2 s, giải nén ~0.2 s. Integration cloud toàn bộ ~13.7 phút; e2e ~2.4 phút.
+
 ## Playbook: dữ liệu giả định để chạy thử full pipeline — 2026-12-03
 
 ### Đã hoàn thành

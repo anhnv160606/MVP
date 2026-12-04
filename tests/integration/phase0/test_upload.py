@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,9 @@ from config.settings import Settings
 from contracts.common import ErrorCode
 from contracts.project import IfcUploadInput
 from database.playbook_store import PlaybookRepository
+from database.storage_codec import GZIP_MAGIC
 from tests.support.cloud_cleanup import delete_projects
+from tests.support.storage_read import stored_ifc
 from tests.unit.phase0.test_ifc_inspect_contracts import write_ifc2x3, write_without
 from tools.phase0.ifc_upload import ifc_upload_architecture
 
@@ -94,3 +97,42 @@ def test_upload_same_file_twice_same_revision(cloud_client, cloud_project):
     assert state == [
         {"architecture_file_id": first.data.file_id, "model_revision": first.data.sha256}
     ]
+
+
+LARGE_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "ctr.ifc"
+FREE_PLAN_OBJECT_LIMIT_BYTES = 50 * 1000 * 1000
+
+
+def test_upload_large_ifc_is_stored_gzip_under_object_limit(api, cloud_client, cloud_run_id):
+    """IFC 55.9 MB > giới hạn object 50 MB của gói Free: Storage lưu gzip, API trả nội dung gốc."""
+    raw = LARGE_FIXTURE.read_bytes()
+    assert len(raw) > FREE_PLAN_OBJECT_LIMIT_BYTES  # tiền đề: file thật sự vượt giới hạn
+    digest = hashlib.sha256(raw).hexdigest()
+    client, created = api
+    response = post(client, f"pytest-{cloud_run_id}-large", LARGE_FIXTURE)
+    assert response.status_code == 201, response.text
+    project_id = response.json()["project_id"]
+    created.append(project_id)
+
+    row = (
+        cloud_client.table("project_files")
+        .select("bucket,object_path,size_bytes,sha256")
+        .eq("project_id", project_id)
+        .eq("file_kind", "architecture")
+        .execute()
+        .data[0]
+    )
+    assert (row["size_bytes"], row["sha256"]) == (len(raw), digest)  # metadata theo nội dung gốc
+    assert row["object_path"].endswith(".ifc")  # đường dẫn §4.4 giữ nguyên
+    stored = cloud_client.storage.from_(row["bucket"]).download(row["object_path"])
+    assert stored[:2] == GZIP_MAGIC and len(stored) < FREE_PLAN_OBJECT_LIMIT_BYTES
+    assert (
+        hashlib.sha256(
+            stored_ifc(cloud_client.storage.from_("ifc-files"), row["object_path"])
+        ).hexdigest()
+        == digest
+    )
+
+    download = client.get(f"/projects/{project_id}/ifc")
+    assert download.status_code == 200
+    assert hashlib.sha256(download.content).hexdigest() == digest

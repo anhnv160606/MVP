@@ -13,6 +13,7 @@ import io
 from tests.e2e.test_phase2_flow import approve_devices, stages
 from tests.e2e.test_sizing_flow import app, approve, review  # noqa: F401 — fixture ``app``
 from tests.support.stage_api import run_stage
+from tests.support.storage_read import stored_ifc
 from tools.phase3.export_build import export_object_path
 
 
@@ -54,8 +55,8 @@ def test_full_pipeline_exports_ifc_csv_and_sld(app):  # noqa: F811
     assert manifest["sld"] and {a["kind"] for a in manifest["sld"]} == {"sld_final"}
     for key, kind in (("ifc", "ifc_export"), ("cable_schedule", "cable_schedule"), ("boq", "boq")):
         assert manifest[key]["kind"] == kind and manifest[key]["status"] == "ready"
-    model = client.storage.from_("ifc-files").download(
-        export_object_path(project_id, export_id, "model.ifc")
+    model = stored_ifc(
+        client.storage.from_("ifc-files"), export_object_path(project_id, export_id, "model.ifc")
     )
     assert b"IFCCABLESEGMENT" in model and b"IFCPROTECTIVEDEVICE" in model
     assert export_id.encode() in model  # Pset_MVP_Design.ExportId

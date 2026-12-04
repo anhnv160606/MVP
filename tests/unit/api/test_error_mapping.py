@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 from pydantic import BaseModel
+from storage3.exceptions import StorageApiError
 
 from agent.pipeline import TransitionError
 from api.errors import install_error_handlers
@@ -34,6 +35,8 @@ def make_app() -> TestClient:
         "http404": HTTPException(404, "không có"),
         "db": APIError({"code": "42P01", "message": "relation missing", "details": "secret-ish"}),
         "boom": RuntimeError("stack trace nội bộ"),
+        "too_large": StorageApiError("The object exceeded the maximum allowed size", "x", 413),
+        "storage": StorageApiError("internal storage detail", "x", 500),
     }
 
     @app.get("/raise/{name}")
@@ -58,6 +61,8 @@ def make_app() -> TestClient:
         ("http404", 404, "NOT_FOUND"),
         ("db", 500, "SUPABASE_DATABASE_ERROR"),
         ("boom", 500, "INTERNAL_ERROR"),
+        ("too_large", 413, "STORAGE_OBJECT_TOO_LARGE"),
+        ("storage", 500, "SUPABASE_STORAGE_UNAVAILABLE"),
     ],
 )
 def test_error_status_and_body(name, status, code):
