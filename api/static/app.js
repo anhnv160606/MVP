@@ -188,6 +188,20 @@ async function renderQuestionnaire() {
   const form = $("questionnaire-form");
   form.replaceChildren();
   const { data: template } = await api(`/projects/${state.projectId}/questionnaire/template`);
+  const rooms = new Map();
+  try {
+    for (const room of await api(`/projects/${state.projectId}/rooms`)) rooms.set(room.space_id, room);
+  } catch (error) {
+    console.warn("Không tải được tên phòng", error);
+  }
+  const groupOf = new Map(template.room_groups.flatMap((g) => g.space_ids.map((id) => [id, g.space_type])));
+  const scopeLabel = (scopeId) => {
+    const room = rooms.get(scopeId);
+    if (!room) return scopeId;
+    const name = room.long_name && room.long_name !== room.name ? `${room.name} – ${room.long_name}` : room.name;
+    const type = groupOf.get(scopeId);
+    return [room.storey_name, name, type && `(${type})`].filter(Boolean).join(" · ");
+  };
   const scopes = {
     building: [null],
     room_group: template.room_groups.map((g) => g.group_id),
@@ -206,7 +220,7 @@ async function renderQuestionnaire() {
           placeholder: question.question_id.startsWith("load.") ? '{"count": 1, "p_w": 100}' : question.answer_type,
         });
       }
-      const label = `${question.text}${scopeId ? ` [${scopeId}]` : ""}${question.required ? " *" : ""}`;
+      const label = `${question.text}${scopeId ? ` — ${scopeLabel(scopeId)}` : ""}${question.required ? " *" : ""}`;
       form.append(el("label", {}, label, input));
     }
   }

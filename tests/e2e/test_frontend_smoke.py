@@ -132,6 +132,13 @@ def test_frontend_smoke(tmp_path):
         # 2. Luồng thật tới draft devices.
         api.headers.update(auth)
         project_id = create_project(api)
+        # Nhãn bảng hỏi theo phòng: mỗi space_id của template có tên phòng + tầng.
+        rooms = {r["space_id"]: r for r in api.get(f"/projects/{project_id}/rooms").json()}
+        template = api.get(f"/projects/{project_id}/questionnaire/template").json()["data"]
+        for group in template["room_groups"]:
+            for space_id in group["space_ids"]:
+                assert rooms[space_id]["name"] and rooms[space_id]["storey_name"]
+        assert api.get("/projects/khong-co/rooms").status_code == 404
         submit_questionnaire(api, project_id)
         run = api.post(f"/projects/{project_id}/stages/devices/run", json={})
         assert run.status_code == 202, run.text

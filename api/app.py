@@ -3,7 +3,7 @@
 import hmac
 import logging
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 
 from agent.orchestrator import Orchestrator
 from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
@@ -137,6 +137,25 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
         rules = playbook.snapshot(project_id).object_rules if playbook is not None else []
         reader = BuildingReader(state["architecture_path"], state["model_revision"], rules)
         return reader.spaces(), state["model_revision"]
+
+    @app.get("/projects/{project_id}/rooms", tags=["demo"])
+    def rooms(project_id: str):
+        """Chỉ đọc, phục vụ hiển thị: tên phòng + tầng của IFC kiến trúc theo ``space_id``."""
+        try:
+            state = backend.runtime_state(project_id)
+        except KeyError as exc:
+            raise HTTPException(404, f"Unknown project_id: {project_id}") from exc
+        reader = BuildingReader(state["architecture_path"], state["model_revision"], [])
+        storeys = {s.storey_id: s.name for s in reader.storeys()}
+        return [
+            {
+                "space_id": space.space_id,
+                "name": space.name,
+                "long_name": space.long_name,
+                "storey_name": storeys.get(space.storey_id),
+            }
+            for space in reader.spaces()
+        ]
 
     app.include_router(create_project_router())
     app.include_router(create_stage_router())
