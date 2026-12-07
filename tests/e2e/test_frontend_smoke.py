@@ -117,9 +117,13 @@ def test_frontend_smoke(tmp_path):
             'id="proposal-list"',
             'id="artifact-list"',
             'id="stale-banner"',
+            'id="plan"',  # mặt bằng 2D theo tầng
+            'id="storey-tabs"',
+            'id="edit-mode"',
+            'id="info"',
         ):
             assert marker in page.text, marker
-        for name in ("app.js", "ui.js", "styles.css"):
+        for name in ("app.js", "ui.js", "plan.js", "styles.css"):
             asset = api.get(f"/static/{name}")
             assert asset.status_code == 200, name
         assert "javascript" in api.get("/static/ui.js").headers["content-type"]
@@ -127,6 +131,9 @@ def test_frontend_smoke(tmp_path):
         # app.js nối các endpoint §16.1 và dùng logic đã kiểm ở ui.js.
         for snippet in ("/stages/", "/draft/operations", "/approve", "/events", "approveState("):
             assert snippet in app_js, snippet
+        plan_js = api.get("/static/plan.js").text
+        for snippet in ("/floor-plan", "/draft/operations", "dragOperation(", "planOverlay("):
+            assert snippet in plan_js, snippet
         assert api.get("/projects").status_code == 401  # dữ liệu vẫn cần token
 
         # 2. Luồng thật tới draft devices.

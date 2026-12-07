@@ -9,99 +9,139 @@
   </head>
   <body>
     <header class="topbar">
-      <strong>Thiết kế điện từ IFC</strong>
+      <span class="brand"><span class="logo" aria-hidden="true">⚡</span><strong>Thiết kế điện từ IFC</strong></span>
       <span id="project-title" class="muted">Chưa chọn project</span>
       <span class="spacer"></span>
-      <label>API token <input id="token" type="password" autocomplete="off" placeholder="(tùy chọn)" /></label>
+      <label class="token">API token <input id="token" type="password" autocomplete="off" placeholder="(tùy chọn)" /></label>
       <span id="ws-status" class="pill">WS: ngắt</span>
     </header>
 
     <main class="layout">
-      <!-- 1. Danh sách project / tạo project -->
-      <section id="projects" class="panel" aria-labelledby="projects-h">
-        <h2 id="projects-h">Project</h2>
-        <form id="create-form">
-          <input name="name" placeholder="Tên project" required />
-          <input name="file" type="file" accept=".ifc" required />
-          <button type="submit">Tạo</button>
-        </form>
-        <ul id="project-list" class="list"></ul>
-      </section>
+      <aside class="sidebar left">
+        <!-- 1. Danh sách project / tạo project -->
+        <section id="projects" class="panel" aria-labelledby="projects-h">
+          <h2 id="projects-h">Project</h2>
+          <form id="create-form" class="stack">
+            <input name="name" placeholder="Tên project" required />
+            <input name="file" type="file" accept=".ifc" required />
+            <button type="submit" class="primary">Tạo project</button>
+          </form>
+          <ul id="project-list" class="list selectable"></ul>
+        </section>
 
-      <div class="main-col">
         <!-- 2. Thanh tiến trình pipeline -->
         <section id="pipeline" class="panel" aria-labelledby="pipeline-h">
           <h2 id="pipeline-h">Tiến trình</h2>
           <ol id="stage-bar" class="stage-bar"></ol>
           <div id="stale-banner" class="banner warn" hidden></div>
           <div id="last-error" class="banner error" hidden></div>
-          <div class="actions">
-            <button id="btn-run">Chạy</button>
+          <div class="actions grid">
+            <button id="btn-run" class="primary">▶ Chạy</button>
             <button id="btn-reopen">Mở lại</button>
             <button id="btn-reconcile">Đối soát</button>
-            <button id="btn-cancel">Huỷ</button>
+            <button id="btn-cancel">Hủy</button>
             <button id="btn-export">Xuất</button>
           </div>
         </section>
+      </aside>
 
-        <!-- Bảng hỏi: form sinh từ QuestionnaireTemplate -->
-        <section id="questionnaire" class="panel" hidden aria-labelledby="questionnaire-h">
-          <h2 id="questionnaire-h">Bảng hỏi</h2>
-          <form id="questionnaire-form"></form>
+      <div class="center">
+        <nav class="view-tabs" role="tablist">
+          <button type="button" class="on" data-view="plan-view">Mặt bằng</button>
+          <button type="button" data-view="review-view">Review &amp; duyệt <span id="review-stage-tab" class="muted"></span></button>
+        </nav>
+
+        <!-- 5. Mặt bằng 2D theo tầng -->
+        <section id="plan-view" class="view plan-view" aria-label="Mặt bằng 2D">
+          <div class="plan-toolbar">
+            <div id="storey-tabs" class="seg"></div>
+            <span class="spacer"></span>
+            <label class="switch" title="Kéo thiết bị/tủ để dời vị trí, kéo tuyến mạch nhánh để thêm điểm đi qua">
+              <input type="checkbox" id="edit-mode" /><span class="slider"></span>Kéo thả
+            </label>
+            <button id="plan-fit" type="button">Vừa khung</button>
+          </div>
+          <div id="plan-layers" class="chips"></div>
+          <div id="plan-stage" class="plan-stage">
+            <svg id="plan" xmlns="http://www.w3.org/2000/svg"></svg>
+            <div id="plan-empty" class="plan-empty"></div>
+            <div class="plan-foot">
+              <span id="plan-counts" class="muted"></span>
+              <span id="plan-status" class="warn-text"></span>
+            </div>
+          </div>
+          <div id="plan-legend" class="legend"></div>
         </section>
 
-        <!-- 4. Khu review -->
-        <section id="review" class="panel" aria-labelledby="review-h">
-          <h2 id="review-h">Review <span id="review-stage" class="muted"></span></h2>
-          <div id="draft-meta" class="muted"></div>
-          <nav id="section-tabs" class="tabs"></nav>
-          <table id="draft-table">
-            <thead>
-              <tr><th>Thực thể</th><th>Thay đổi</th><th>Khóa</th><th>Nội dung</th></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-          <div class="pager">
-            <button id="page-prev">‹</button><span id="page-info"></span><button id="page-next">›</button>
-          </div>
+        <div id="review-view" class="view" hidden>
+          <!-- Bảng hỏi: form sinh từ QuestionnaireTemplate -->
+          <section id="questionnaire" class="panel" hidden aria-labelledby="questionnaire-h">
+            <h2 id="questionnaire-h">Bảng hỏi</h2>
+            <form id="questionnaire-form"></form>
+          </section>
 
-          <h3>Issue</h3>
-          <ul id="issue-list" class="list"></ul>
+          <!-- 4. Khu review -->
+          <section id="review" class="panel" aria-labelledby="review-h">
+            <h2 id="review-h">Review <span id="review-stage" class="muted"></span></h2>
+            <div id="draft-meta" class="muted"></div>
+            <nav id="section-tabs" class="tabs"></nav>
+            <div class="table-wrap">
+              <table id="draft-table">
+                <thead>
+                  <tr><th>Thực thể</th><th>Thay đổi</th><th>Khóa</th><th>Nội dung</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <button id="page-prev">‹</button><span id="page-info"></span><button id="page-next">›</button>
+            </div>
 
-          <h3>SLD</h3>
-          <div id="sld-viewer" class="sld"></div>
+            <h3>Issue</h3>
+            <ul id="issue-list" class="list"></ul>
 
-          <h3>Sửa draft</h3>
-          <form id="edit-form" class="edit-form">
-            <select name="entity" required></select>
-            <select name="path" required></select>
-            <input name="value" placeholder='Giá trị (JSON hoặc chữ)' required />
-            <input name="reason" placeholder="Lý do" required />
-            <button type="submit">Gửi sửa</button>
-          </form>
+            <h3>SLD</h3>
+            <div id="sld-viewer" class="sld"></div>
 
-          <div class="actions">
-            <button id="btn-approve" class="primary" disabled>Duyệt</button>
-            <span id="approve-reason" class="muted"></span>
-          </div>
+            <h3>Sửa draft</h3>
+            <form id="edit-form" class="edit-form">
+              <select name="entity" required></select>
+              <select name="path" required></select>
+              <input name="value" placeholder='Giá trị (JSON hoặc chữ)' required />
+              <input name="reason" placeholder="Lý do" required />
+              <button type="submit">Gửi sửa</button>
+            </form>
 
-          <h3>Đề xuất của Agent</h3>
-          <ul id="proposal-list" class="list"></ul>
+            <div class="actions">
+              <button id="btn-approve" class="primary" disabled>Duyệt</button>
+              <span id="approve-reason" class="muted"></span>
+            </div>
 
-          <h3>Tải xuống</h3>
-          <ul id="artifact-list" class="list"></ul>
-        </section>
+            <h3>Đề xuất của Agent</h3>
+            <ul id="proposal-list" class="list"></ul>
+
+            <h3>Tải xuống</h3>
+            <ul id="artifact-list" class="list"></ul>
+          </section>
+        </div>
       </div>
 
-      <!-- 3. Nhật ký chạy -->
-      <section id="event-log-panel" class="panel" aria-labelledby="log-h">
-        <h2 id="log-h">Nhật ký</h2>
-        <ol id="event-log" class="log"></ol>
-        <form id="feedback-form">
-          <textarea name="feedback" rows="3" placeholder="Feedback cho Agent"></textarea>
-          <button type="submit">Yêu cầu sửa</button>
-        </form>
-      </section>
+      <aside class="sidebar right">
+        <section id="inspector" class="panel inspector" aria-label="Thông tin phần tử">
+          <div id="info"></div>
+        </section>
+
+        <!-- 3. Nhật ký chạy -->
+        <section id="event-log-panel" class="panel log-panel" aria-labelledby="log-h">
+          <h2 id="log-h">Nhật ký</h2>
+          <ol id="event-log" class="log"></ol>
+          <form id="feedback-form" class="stack">
+            <textarea name="feedback" rows="3" placeholder="Feedback cho Agent"></textarea>
+            <button type="submit">Yêu cầu sửa</button>
+          </form>
+        </section>
+      </aside>
     </main>
+    <div id="tip" class="tip"></div>
   </body>
 </html>

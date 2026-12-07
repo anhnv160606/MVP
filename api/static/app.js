@@ -10,12 +10,14 @@ import {
   editableFields,
   entityOf,
   groupIssues,
+  isOverlayEvent,
   parseValue,
   rowView,
   staleNotice,
   statusClass,
   tokenProtocol,
 } from "./ui.js";
+import { createPlan } from "./plan.js";
 
 const PAGE = 50;
 const $ = (id) => document.getElementById(id);
@@ -68,6 +70,22 @@ function report(error) {
   log({ type: "error", payload: { code: error.message } });
 }
 
+// --- 5. Mặt bằng 2D + tab giữa ---------------------------------------------------------------
+
+const plan = createPlan({ api, report, onEdited: () => refresh() });
+
+function showView(id) {
+  for (const button of document.querySelectorAll(".view-tabs button")) {
+    const on = button.dataset.view === id;
+    button.classList.toggle("on", on);
+    $(button.dataset.view).hidden = !on;
+  }
+  if (id === "plan-view") plan.fit();
+}
+for (const button of document.querySelectorAll(".view-tabs button")) {
+  button.addEventListener("click", () => showView(button.dataset.view));
+}
+
 // --- 1. Project ------------------------------------------------------------------------------
 
 async function loadProjects() {
@@ -100,6 +118,7 @@ async function selectProject(projectId) {
   state.lastSeq = {};
   $("event-log").replaceChildren();
   connectEvents();
+  plan.load(projectId).catch(report);
   await refresh();
   await loadProjects();
 }
@@ -119,6 +138,7 @@ async function refresh() {
   await loadDraft();
   await loadProposals();
   await loadArtifacts();
+  plan.scheduleReload();
 }
 
 function renderStageBar() {
@@ -136,6 +156,7 @@ function renderStageBar() {
     li.dataset.stage = stage;
     li.dataset.status = info.status;
     li.addEventListener("click", () => {
+      if (stage === "questionnaire") showView("review-view");
       state.stage = stage;
       state.section = null;
       state.offset = 0;
@@ -253,6 +274,7 @@ async function renderQuestionnaire() {
 
 async function loadDraft() {
   $("review-stage").textContent = STAGE_LABELS[state.stage];
+  $("review-stage-tab").textContent = `· ${STAGE_LABELS[state.stage]}`;
   state.draft = null;
   try {
     state.draft = await api(`/projects/${state.projectId}/stages/${state.stage}/draft`);
@@ -518,6 +540,7 @@ function connectEvents() {
     if (last !== undefined && event.seq <= last) return; // đã hiển thị
     state.lastSeq[event.run_id] = event.seq;
     log(event);
+    if (isOverlayEvent(event)) plan.scheduleReload();
     if (!event.replayed && ["done", "error", "stage_status"].includes(event.type)) refresh().catch(report);
   };
 }

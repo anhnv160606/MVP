@@ -1,0 +1,826 @@
+// Mặt bằng 2D theo tầng (logic vẽ/zoom/kéo từ viewer.html): kiến trúc + thiết bị điện có trong IFC
+// + overlay draft (thiết bị, tủ điện, tuyến cáp) + kéo thả để sửa vị trí qua `draft/operations`.
+import {
+  DRAG_STAGE,
+  STAGE_LABELS,
+  SYMBOL_LABELS,
+  changeStatusMap,
+  circuitOfDevice,
+  contentFields,
+  dragOperation,
+  fmtPoint,
+  planOverlay,
+  symbolKind,
+} from "./ui.js";
+
+const NS = "http://www.w3.org/2000/svg";
+const LAYERS = [
+  ["space", "Phòng"],
+  ["wall", "Tường"],
+  ["window", "Cửa sổ"],
+  ["door", "Cửa đi"],
+  ["stair", "Cầu thang"],
+  ["rail", "Lan can"],
+  ["label", "Nhãn"],
+  ["ifcelec", "Thiết bị IFC"],
+  ["devices", "Thiết bị (draft)"],
+  ["panels", "Tủ điện"],
+  ["routes", "Tuyến cáp"],
+  ["containments", "Ống / máng"],
+];
+const DRAW_ORDER = ["space", "wall", "window", "door", "stair", "rail", "ifcelec", "containments", "routes", "panels", "devices", "label", "ghost"];
+const CAT = {
+  IfcSpace: "space", IfcWall: "wall", IfcCurtainWall: "wall", IfcColumn: "wall", IfcWindow: "window",
+  IfcDoor: "door", IfcStair: "stair", IfcStairFlight: "stair", IfcRailing: "rail",
+};
+const CHANGE_LABELS = { new: "mới", affected: "đã sửa", removed: "đã xóa", lock_conflict: "xung đột khóa" };
+const ZONE_LABELS = {
+  ceiling: "trên trần", wall_chase: "âm tường (đứng)", wall_horizontal: "âm tường (ngang)",
+  floor_screed: "trong sàn", shaft: "hộp kỹ thuật", panel_entry: "vào tủ", device_entry: "vào thiết bị",
+};
+const SYMBOL_PX = 8; // bán kính ký hiệu trên màn hình (px), không đổi khi zoom
+
+const f = (n) => Math.round(n * 1000) / 1000;
+function S(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in props || {}) {
+    if (k === "class") e.className = props[k];
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), props[k]);
+    else e.setAttribute(k, props[k]);
+  }
+  for (const c of kids) if (c !== null && c !== undefined && c !== false) e.append(c);
+  return e;
+}
+const ringD = (r) => "M" + r.map((p) => f(p[0]) + " " + f(-p[1])).join("L") + "Z";
+const elD = (rec) => rec.geometry.map((p) => ringD(p.exterior) + p.holes.map(ringD).join("")).join("");
+function fmt(v) {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
+  if (typeof v === "boolean") return v ? "có" : "không";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+function table(rows) {
+  const t = h("table", { class: "kv" });
+  for (const [k, v] of rows) if (v !== undefined) t.append(h("tr", {}, h("td", {}, k), h("td", {}, v instanceof Node ? v : fmt(v))));
+  return t;
+}
+
+/** Ký hiệu đơn vị (bán kính 1), group được scale để luôn ~SYMBOL_PX px trên màn hình. */
+function drawSymbol(g, kind) {
+  switch (kind) {
+    case "outlet":
+      S("circle", { r: 1, class: "sym-body" }, g);
+      S("path", { d: "M-1 0A1 1 0 0 1 1 0Z", class: "sym-fill" }, g);
+      break;
+    case "light":
+      S("circle", { r: 1, class: "sym-body" }, g);
+      S("path", { d: "M-.7 -.7L.7 .7M.7 -.7L-.7 .7", class: "sym-line" }, g);
+      break;
+    case "switch":
+      S("circle", { r: 0.6, class: "sym-body" }, g);
+      S("path", { d: "M.42 -.42L1.3 -1.3L1.75 -.85", class: "sym-line" }, g);
+      break;
+    case "junction_box":
+      S("rect", { x: -0.85, y: -0.85, width: 1.7, height: 1.7, class: "sym-body" }, g);
+      break;
+    case "appliance":
+      S("path", { d: "M-1 0L-.5 -.87L.5 -.87L1 0L.5 .87L-.5 .87Z", class: "sym-body" }, g);
+      S("circle", { r: 0.3, class: "sym-fill" }, g);
+      break;
+    case "isolator":
+      S("rect", { x: -0.85, y: -0.85, width: 1.7, height: 1.7, class: "sym-body" }, g);
+      S("path", { d: "M-.85 .85L.85 -.85", class: "sym-line" }, g);
+      break;
+    case "panel":
+      S("rect", { x: -1.6, y: -1, width: 3.2, height: 2, class: "sym-body" }, g);
+      S("path", { d: "M-1.6 1L1.6 -1L1.6 1Z", class: "sym-fill" }, g);
+      break;
+    case "riser":
+      S("rect", { x: -0.9, y: -0.9, width: 1.8, height: 1.8, rx: 0.3, class: "sym-body" }, g);
+      S("text", { y: 0.45, "font-size": 1.2, class: "sym-text" }, g).textContent = "R";
+      break;
+    case "vertical":
+      S("circle", { r: 0.55, class: "sym-fill" }, g);
+      break;
+    case "via":
+      S("circle", { r: 0.7, class: "sym-body" }, g);
+      S("path", { d: "M-1.2 0H1.2M0 -1.2V1.2", class: "sym-line" }, g);
+      break;
+    default:
+      S("path", { d: "M0 -1L1 0L0 1L-1 0Z", class: "sym-body" }, g);
+  }
+  S("circle", { r: 1.9, class: "hit" }, g);
+}
+
+export function createPlan({ api, report, onEdited }) {
+  const $ = (id) => document.getElementById(id);
+  const svg = $("plan");
+  const info = $("info");
+  const tip = $("tip");
+  const st = {
+    projectId: null, data: null, cur: 0, base: null, vb: null, k: 0.1, seq: 0,
+    rooms: new Map(), storeyNames: new Map(), props: new Map(),
+    drafts: {}, overlay: {}, entries: new Map(), markers: [], sel: null,
+    editMode: false, pending: null, ptr: null, reloadTimer: null,
+  };
+
+  // --- Thanh công cụ, chú giải -----------------------------------------------------------------
+  const layersBox = $("plan-layers");
+  for (const [key, label] of LAYERS) {
+    const chip = h("button", { class: "chip on", type: "button", "data-layer": key }, label);
+    chip.addEventListener("click", () => {
+      const on = !chip.classList.contains("on");
+      chip.classList.toggle("on", on);
+      svg.classList.toggle("hide-" + key, !on);
+    });
+    layersBox.append(chip);
+  }
+  const legend = $("plan-legend");
+  for (const kind of ["outlet", "light", "switch", "junction_box", "appliance", "isolator", "panel", "other"]) {
+    const icon = S("svg", { viewBox: "-2.2 -2.2 4.4 4.4", width: 18, height: 18 });
+    const g = S("g", { class: `marker sym-${kind}` }, icon);
+    drawSymbol(g, kind);
+    legend.append(h("span", { class: "legend-item" }, icon, SYMBOL_LABELS[kind]));
+  }
+  legend.append(
+    h("span", { class: "legend-item" }, h("i", { class: "swatch route-circuit" }), "Tuyến mạch nhánh"),
+    h("span", { class: "legend-item" }, h("i", { class: "swatch route-feeder" }), "Cáp trục"),
+    h("span", { class: "legend-item" }, h("i", { class: "swatch ifc-dash" }), "Có sẵn trong IFC"),
+  );
+  $("edit-mode").addEventListener("change", (e) => {
+    st.editMode = e.target.checked;
+    svg.classList.toggle("editing", st.editMode);
+    if (!st.editMode) cancelPending();
+  });
+  $("plan-fit").addEventListener("click", fit);
+  svg.addEventListener("dblclick", fit);
+  window.addEventListener("resize", () => st.vb && applyVB());
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && st.pending) cancelPending();
+  });
+
+  const put = (...nodes) => info.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
+
+  function setStatus(text) {
+    $("plan-status").textContent = text || "";
+  }
+  function showEmpty(text) {
+    const box = $("plan-empty");
+    box.hidden = !text;
+    box.textContent = text || "";
+  }
+
+  // --- Tải dữ liệu -----------------------------------------------------------------------------
+  async function load(projectId) {
+    const same = projectId === st.projectId && st.data;
+    st.projectId = projectId;
+    if (same) return reloadOverlays();
+    const seq = ++st.seq;
+    st.data = null;
+    st.props.clear();
+    st.sel = null;
+    st.pending = null;
+    svg.replaceChildren();
+    $("storey-tabs").replaceChildren();
+    showEmpty("Đang trích mặt bằng từ IFC… (lần đầu có thể mất một lúc với file lớn)");
+    showHint();
+    try {
+      const [plan, rooms] = await Promise.all([
+        api(`/projects/${projectId}/floor-plan`),
+        api(`/projects/${projectId}/rooms`).catch(() => []),
+      ]);
+      if (seq !== st.seq) return;
+      st.data = plan;
+      st.rooms = new Map((rooms || []).map((r) => [r.space_id, r]));
+      st.storeyNames = new Map(plan.storeys.map((s) => [s.guid, s.name]));
+      let bad = 0;
+      for (const c of Object.values(plan.summary || {})) for (const [s, n] of Object.entries(c)) if (s !== "ok") bad += n;
+      setStatus(bad ? `⚠ ${bad} phần tử IFC không có hình 2D` : "");
+      showEmpty(plan.storeys.length ? "" : "IFC không có tầng nào");
+      await reloadOverlays(false);
+      if (seq !== st.seq) return;
+      render(0);
+    } catch (error) {
+      if (seq !== st.seq) return;
+      showEmpty(`Không tải được mặt bằng (${error.message})`);
+      report(error);
+    }
+  }
+
+  async function fetchStage(stage, sections) {
+    let draft = null;
+    try {
+      draft = await api(`/projects/${st.projectId}/stages/${stage}/draft`);
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+    const out = { draft, changes: draft ? changeStatusMap(draft) : new Map() };
+    await Promise.all(
+      sections.map(async (section) => {
+        const total = (draft && draft.sections[section]) || 0;
+        const items = [];
+        for (let offset = 0; offset < total; offset += 1000) {
+          const page = await api(
+            `/projects/${st.projectId}/stages/${stage}/draft?section=${section}&offset=${offset}&limit=1000`,
+          );
+          items.push(...page.items);
+        }
+        out[section] = items;
+      }),
+    );
+    return out;
+  }
+
+  async function reloadOverlays(rerender = true) {
+    if (!st.projectId) return;
+    const projectId = st.projectId;
+    const [dev, pan, rou] = await Promise.all([
+      fetchStage("devices", ["devices"]),
+      fetchStage("panels", ["panels", "circuits", "feeders"]),
+      fetchStage("routing", ["routes", "containments", "risers"]),
+    ]);
+    if (projectId !== st.projectId) return;
+    st.drafts = { devices: dev.draft, panels: pan.draft, routing: rou.draft };
+    st.overlay = {
+      devices: dev.devices, panels: pan.panels, circuits: pan.circuits, feeders: pan.feeders,
+      routes: rou.routes, containments: rou.containments, risers: rou.risers,
+      changes: { devices: dev.changes, panels: pan.changes, routing: rou.changes },
+    };
+    if (rerender && st.data && !st.pending) render(st.cur, true);
+  }
+
+  /** Agent lưu draft liên tục khi chạy: gom các sự kiện gần nhau thành một lần tải lại. */
+  function scheduleReload() {
+    clearTimeout(st.reloadTimer);
+    st.reloadTimer = setTimeout(() => reloadOverlays().catch(report), 300);
+  }
+
+  // --- Vẽ --------------------------------------------------------------------------------------
+  function renderTabs() {
+    const tabs = $("storey-tabs");
+    tabs.replaceChildren();
+    st.data.storeys.forEach((s, i) => {
+      const count = (st.overlay.devices || []).filter((d) => d.storey_id === s.guid).length;
+      const sign = s.elevation >= 0 ? "+" : "";
+      const b = h(
+        "button",
+        { type: "button", class: i === st.cur ? "on" : "", title: `Cao độ ${sign}${s.elevation.toFixed(2)} m` },
+        s.name || `Tầng ${i + 1}`,
+        h("small", {}, ` ${sign}${s.elevation.toFixed(2)}`),
+        count ? h("span", { class: "badge" }, String(count)) : null,
+      );
+      b.addEventListener("click", () => {
+        cancelPending();
+        render(i);
+      });
+      tabs.append(b);
+    });
+  }
+
+  function addEntry(key, entry, node) {
+    let e = st.entries.get(key);
+    if (!e) st.entries.set(key, (e = { ...entry, key, nodes: [] }));
+    if (node) {
+      node.setAttribute("data-key", key);
+      e.nodes.push(node);
+    }
+    return e;
+  }
+
+  function marker(parent, kind, x, y, cls) {
+    const g = S("g", { class: `marker sym-${kind} ${cls || ""}` }, parent);
+    g._x = x;
+    g._y = y;
+    drawSymbol(g, kind);
+    st.markers.push(g);
+    placeMarker(g);
+    return g;
+  }
+  function placeMarker(g) {
+    g.setAttribute("transform", `translate(${f(g._x)} ${f(-g._y)}) scale(${st.k})`);
+  }
+  function statusRing(g, status, locked) {
+    if (status) g.insertBefore(S("circle", { r: 1.55, class: `ring ring-${status}` }, g), g.firstChild);
+    if (locked) S("circle", { r: 0.32, cx: 1.25, cy: -1.25, class: "lock-dot" }, g);
+  }
+
+  function render(i, keepView = false) {
+    const storey = st.data.storeys[i];
+    if (!storey) return;
+    const sameStorey = keepView && i === st.cur && st.vb;
+    st.cur = i;
+    st.entries = new Map();
+    st.markers = [];
+    renderTabs();
+    svg.replaceChildren();
+    const g = {};
+    for (const k of DRAW_ORDER) g[k] = S("g", { class: "layer " + k }, svg);
+    const ov = planOverlay(storey.guid, st.overlay);
+    const xs = [];
+    const ys = [];
+    const grow = (x, y) => {
+      xs.push(x);
+      ys.push(y);
+    };
+
+    for (const rec of storey.elements) {
+      if (rec.electrical) {
+        if (ov.hiddenIfcGuids.has(rec.guid)) continue; // thiết bị do hệ thống sinh: vẽ từ draft
+        const key = "ifc:" + rec.guid;
+        if (rec.geometry.length) addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape elec-shape" }, g.ifcelec));
+        if (rec.point) {
+          const m = marker(g.ifcelec, symbolKind(rec), rec.point[0], rec.point[1], "from-ifc");
+          addEntry(key, { kind: "ifc", rec }, m);
+          grow(rec.point[0], rec.point[1]);
+        }
+        continue;
+      }
+      const layer = CAT[rec.category];
+      if (!layer || !rec.geometry.length) continue;
+      const key = "ifc:" + rec.guid;
+      addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape" }, g[layer]));
+      if ((layer === "door" || layer === "window") && rec.origin && rec.x_axis && rec.OverallWidth) {
+        const [ox, oy] = rec.origin;
+        const [ax, ay] = rec.x_axis;
+        const w = rec.OverallWidth;
+        addEntry(key, {}, S("line", { x1: f(ox), y1: f(-oy), x2: f(ox + ax * w), y2: f(-(oy + ay * w)), class: "hit" }, g[layer]));
+      }
+      if (layer === "space" && rec.label_point) {
+        const [lx, ly] = rec.label_point;
+        S("text", { x: f(lx), y: f(-ly), "font-size": 0.32 }, g.label).textContent = rec.long_name || rec.name || "";
+        if (rec.area_m2) S("text", { x: f(lx), y: f(-ly + 0.38), "font-size": 0.22, class: "a" }, g.label).textContent = rec.area_m2.toFixed(1) + " m²";
+      }
+    }
+
+    for (const c of ov.containments) {
+      const d = "M" + c.points.map(([x, y]) => f(x) + " " + f(-y)).join("L");
+      addEntry("containment:" + c.id, { kind: "containment", item: c.item }, S("path", { d, class: "containment" }, g.containments));
+    }
+    for (const r of ov.routes) {
+      const key = "route:" + r.id;
+      const cls = `route route-${r.owner_type}${r.status ? " change-" + r.status : ""}`;
+      const entry = addEntry(key, { kind: "route", item: r.item, status: r.status, drag: r.owner_type === "circuit" });
+      r.lines.forEach((ln, idx) => {
+        const attrs = { x1: f(ln.x1), y1: f(-ln.y1), x2: f(ln.x2), y2: f(-ln.y2) };
+        addEntry(key, entry, S("line", { ...attrs, class: cls }, g.routes));
+        const hit = S("line", { ...attrs, class: "hit hit-line", "data-seg": idx }, g.routes);
+        hit._segment = ln.segment;
+        addEntry(key, entry, hit);
+        grow(ln.x1, ln.y1);
+        grow(ln.x2, ln.y2);
+      });
+      for (const v of r.verticals) {
+        const m = marker(g.routes, "vertical", v.x, v.y, cls);
+        m._segment = v.segment;
+        addEntry(key, entry, m);
+      }
+      for (const p of r.item.via_points || []) {
+        if (r.lines.some((ln) => Math.abs((ln.segment.start.z + ln.segment.end.z) / 2 - p.z) < 0.5)) {
+          addEntry(key, entry, marker(g.routes, "via", p.x, p.y, "via-point"));
+        }
+      }
+    }
+    for (const r of ov.risers) {
+      addEntry("riser:" + r.id, { kind: "riser", item: r.item }, marker(g.routes, "riser", r.x, r.y, ""));
+      grow(r.x, r.y);
+    }
+    for (const p of ov.panels) {
+      const m = marker(g.panels, "panel", p.x, p.y, p.status ? "change-" + p.status : "");
+      statusRing(m, p.status, p.locked);
+      S("text", { y: 2.9, "font-size": 1.5, class: "sym-label" }, m).textContent = p.item.name || "";
+      addEntry("panel:" + p.id, { kind: "panel", item: p.item, status: p.status, drag: true }, m);
+      grow(p.x, p.y);
+    }
+    for (const d of ov.devices) {
+      const m = marker(g.devices, d.kind, d.x, d.y, d.status ? "change-" + d.status : "");
+      statusRing(m, d.status, d.locked);
+      addEntry("device:" + d.id, { kind: "device", item: d.item, status: d.status, drag: true }, m);
+      grow(d.x, d.y);
+    }
+
+    let b = storey.bounds;
+    if (b) {
+      grow(b[0], b[1]);
+      grow(b[2], b[3]);
+    }
+    b = xs.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : [0, 0, 10, 10];
+    const pad = 1;
+    st.base = { x: b[0] - pad, y: -b[3] - pad, w: b[2] - b[0] + 2 * pad, h: b[3] - b[1] + 2 * pad };
+    if (!sameStorey) st.vb = { ...st.base };
+    applyVB();
+    const counts = `${ov.devices.length} thiết bị · ${ov.panels.length} tủ · ${ov.routes.length} tuyến`;
+    $("plan-counts").textContent = counts;
+    if (st.sel && st.entries.has(st.sel)) select(st.sel);
+    else {
+      st.sel = null;
+      showHint();
+    }
+  }
+
+  function applyVB() {
+    const vb = st.vb;
+    svg.setAttribute("viewBox", [vb.x, vb.y, vb.w, vb.h].map(f).join(" "));
+    const w = svg.clientWidth || 800;
+    const hgt = svg.clientHeight || 600;
+    st.k = Math.max(vb.w / w, vb.h / hgt) * SYMBOL_PX;
+    for (const m of st.markers) placeMarker(m);
+  }
+  function fit() {
+    if (st.base) {
+      st.vb = { ...st.base };
+      applyVB();
+    }
+  }
+
+  // --- Zoom, kéo màn hình, kéo thả thiết bị ----------------------------------------------------
+  function toSvg(e) {
+    const p = svg.createSVGPoint();
+    p.x = e.clientX;
+    p.y = e.clientY;
+    return p.matrixTransform(svg.getScreenCTM().inverse());
+  }
+  svg.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      if (!st.vb) return;
+      const k = e.deltaY < 0 ? 0.85 : 1 / 0.85;
+      const p = toSvg(e);
+      const vb = st.vb;
+      st.vb = { x: p.x - (p.x - vb.x) * k, y: p.y - (p.y - vb.y) * k, w: vb.w * k, h: vb.h * k };
+      applyVB();
+    },
+    { passive: false },
+  );
+
+  svg.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !st.vb) return;
+    const node = e.target.closest && e.target.closest("[data-key]");
+    const key = node ? node.getAttribute("data-key") : null;
+    const entry = key ? st.entries.get(key) : null;
+    let drag = st.editMode && entry && entry.drag && !st.pending ? entry : null;
+    let z = null;
+    if (drag && drag.kind === "route") {
+      const seg = node._segment;
+      if (seg) z = (seg.start.z + seg.end.z) / 2;
+      else drag = null; // điểm via đã có: chỉ chọn, không kéo
+    }
+    st.ptr = { x: e.clientX, y: e.clientY, moved: false, key, drag, node, z };
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener("pointermove", (e) => {
+    const ptr = st.ptr;
+    if (!ptr) return hover(e);
+    const dx = e.clientX - ptr.x;
+    const dy = e.clientY - ptr.y;
+    if (!ptr.moved && Math.hypot(dx, dy) < 5) return;
+    ptr.moved = true;
+    tip.style.display = "none";
+    if (ptr.drag) {
+      const p = toSvg(e);
+      moveGhost(ptr, p.x, -p.y);
+      return;
+    }
+    svg.classList.add("drag");
+    const s = svg.getScreenCTM().a;
+    st.vb.x -= dx / s;
+    st.vb.y -= dy / s;
+    ptr.x = e.clientX;
+    ptr.y = e.clientY;
+    applyVB();
+  });
+  svg.addEventListener("pointerup", (e) => {
+    const ptr = st.ptr;
+    st.ptr = null;
+    svg.classList.remove("drag");
+    if (!ptr) return;
+    if (!ptr.moved) return select(ptr.key);
+    if (ptr.drag && ptr.ghost) {
+      const p = toSvg(e);
+      startPending(ptr.drag, { x: p.x, y: -p.y, z: ptr.z }, ptr.key);
+    }
+  });
+  svg.addEventListener("pointercancel", () => {
+    st.ptr = null;
+    svg.classList.remove("drag");
+  });
+  svg.addEventListener("mouseleave", () => (tip.style.display = "none"));
+
+  function moveGhost(ptr, x, y) {
+    if (ptr.drag.kind === "route") {
+      if (!ptr.ghost) ptr.ghost = marker(svg.querySelector(".layer.ghost"), "via", x, y, "ghost");
+      ptr.ghost._x = x;
+      ptr.ghost._y = y;
+      placeMarker(ptr.ghost);
+      return;
+    }
+    const node = ptr.drag.nodes[0];
+    ptr.ghost = node;
+    node.classList.add("dragging");
+    node._x = x;
+    node._y = y;
+    placeMarker(node);
+  }
+
+  function hover(e) {
+    const node = e.target.closest && e.target.closest("[data-key]");
+    const entry = node && st.entries.get(node.getAttribute("data-key"));
+    if (!entry) {
+      tip.style.display = "none";
+      return;
+    }
+    tip.textContent = titleOf(entry);
+    tip.style.display = "block";
+    tip.style.left = e.clientX + 14 + "px";
+    tip.style.top = e.clientY + 14 + "px";
+  }
+
+  // --- Chọn + bảng thông tin -------------------------------------------------------------------
+  const roomLabel = (spaceId) => {
+    const r = st.rooms.get(spaceId);
+    if (!r) return spaceId || "—";
+    return r.long_name && r.long_name !== r.name ? `${r.name} – ${r.long_name}` : r.name;
+  };
+  const panelName = (panelId) => {
+    const p = (st.overlay.panels || []).find((x) => x.panel_id === panelId);
+    return p ? p.name : panelId || "—";
+  };
+  function titleOf(entry) {
+    if (entry.kind === "ifc") return entry.rec.long_name || entry.rec.name || entry.rec.type;
+    if (entry.kind === "device") return `${SYMBOL_LABELS[symbolKind(entry.item)]} · ${roomLabel(entry.item.space_id)}`;
+    if (entry.kind === "panel") return `Tủ ${entry.item.name}`;
+    if (entry.kind === "route") return `Tuyến ${ownerName(entry.item)}`;
+    if (entry.kind === "containment") return `${entry.item.kind} ${entry.item.containment_id}`;
+    if (entry.kind === "riser") return `Trục đứng ${entry.item.riser_id}`;
+    return entry.key;
+  }
+  function ownerName(route) {
+    if (route.owner_type === "circuit") {
+      const c = (st.overlay.circuits || []).find((x) => x.circuit_id === route.owner_id);
+      return c ? c.name : route.owner_id;
+    }
+    const fd = (st.overlay.feeders || []).find((x) => x.feeder_id === route.owner_id);
+    return fd ? fd.name : route.owner_id;
+  }
+
+  function select(key) {
+    for (const e of st.entries.values()) for (const n of e.nodes) n.classList.remove("sel");
+    st.sel = key && st.entries.has(key) ? key : null;
+    if (!st.sel) return showHint();
+    const entry = st.entries.get(st.sel);
+    for (const n of entry.nodes) n.classList.add("sel");
+    showInfo(entry);
+  }
+
+  function showHint() {
+    const lines = [
+      "Bấm vào phòng, tường, cửa, thiết bị, tủ điện hoặc tuyến cáp để xem thông tin.",
+      "Cuộn chuột để zoom, kéo để di chuyển, bấm đúp để vừa khung.",
+      "Bật “Kéo thả” rồi kéo thiết bị/tủ để dời vị trí, hoặc kéo một tuyến mạch nhánh để thêm điểm đi qua. Mỗi lần thả cần xác nhận trước khi ghi vào draft.",
+    ];
+    put(h("h2", {}, "Thông tin"), ...lines.map((t) => h("p", { class: "sub" }, t)));
+  }
+
+  function header(title, source) {
+    return [h("h2", {}, title), h("div", { class: "sub" }, source)];
+  }
+  function draftBadge(stage) {
+    const d = st.drafts[stage];
+    return d ? `Draft ${STAGE_LABELS[stage]} v${d.version} · ${d.review_status}` : STAGE_LABELS[stage];
+  }
+  function changeCell(entry) {
+    if (!entry.status) return undefined;
+    return h("span", { class: `change change-${entry.status}` }, CHANGE_LABELS[entry.status] || entry.status);
+  }
+  function allFields(section, item) {
+    return h("details", {}, h("summary", {}, "Tất cả trường"), table(contentFields(section, item)));
+  }
+
+  function showInfo(entry) {
+    if (entry.kind === "ifc") return showIfc(entry.rec);
+    const item = entry.item;
+    const locked = (item.meta && item.meta.locked_fields) || [];
+    const lockRow = locked.length ? ["Trường đã khóa", locked.join(", ")] : [undefined, undefined];
+    if (entry.kind === "device") {
+      const circuit = circuitOfDevice(st.overlay.circuits, item.device_id);
+      put(
+        ...header(`${SYMBOL_LABELS[symbolKind(item)]}`, `${draftBadge("devices")} · ${st.storeyNames.get(item.storey_id) || ""}`),
+        table([
+          ["Lớp IFC", item.ifc_class],
+          ["Phòng", roomLabel(item.space_id)],
+          ["Vị trí (x, y, z)", fmtPoint(item.position_m)],
+          ["Cao độ lắp", item.mounting_height_m !== undefined ? `${fmt(item.mounting_height_m)} m` : undefined],
+          ["Công suất", item.p_w !== null && item.p_w !== undefined ? `${fmt(item.p_w)} W` : "—"],
+          ["Hệ số công suất", item.power_factor],
+          ["Số pha", item.phases_required],
+          ["Lớp phụ tải", item.load_class_id],
+          ["Mạch", circuit ? `${circuit.name} (${panelName(circuit.panel_id)})` : "chưa phân mạch"],
+          ["Điều khiển", (item.controls_device_ids || []).length ? `${item.controls_device_ids.length} đèn` : undefined],
+          ["Thay đổi", changeCell(entry)],
+          lockRow,
+          ["GlobalId", item.ifc_global_id],
+        ].filter(([k]) => k)),
+        allFields("devices", item),
+      );
+    } else if (entry.kind === "panel") {
+      const loc = item.location || {};
+      const env = item.envelope_m || {};
+      const circuits = (st.overlay.circuits || []).filter((c) => c.panel_id === item.panel_id);
+      put(
+        ...header(`Tủ điện ${item.name}`, `${draftBadge("panels")} · ${st.storeyNames.get(item.storey_id) || ""}`),
+        table([
+          ["Vai trò", { main: "tủ tổng", storey: "tủ tầng", sub: "tủ phụ" }[item.role] || item.role],
+          ["Pha", (item.phases || []).join(", ")],
+          ["Cấp điện cho tầng", (item.served_storey_ids || []).map((id) => st.storeyNames.get(id) || id).join(", ")],
+          ["Kích thước dự kiến", env.width_m ? `${fmt(env.width_m)} × ${fmt(env.height_m)} × ${fmt(env.depth_m)} m` : "—"],
+          ["Lắp đặt", loc.mounting === "recessed" ? "âm tường" : loc.mounting === "surface" ? "nổi" : "—"],
+          ["Phòng", roomLabel(loc.space_id)],
+          ["Vị trí (x, y, z)", fmtPoint(loc.position_m)],
+          ["Số mạch", circuits.length],
+          ["Thay đổi", changeCell(entry)],
+          lockRow,
+        ].filter(([k]) => k)),
+        allFields("panels", item),
+      );
+    } else if (entry.kind === "route") {
+      const rows = [
+        ["Loại", item.owner_type === "circuit" ? "Mạch nhánh" : "Cáp trục (feeder)"],
+        ["Thuộc", ownerName(item)],
+        ["Từ tủ", panelName(item.from_panel_id)],
+        ["Số điểm dừng", (item.stops || []).length],
+        ["Dài hình học", `${fmt(item.length_geometric_m)} m`],
+        ["Dự phòng", `${fmt(item.length_allowance_m)} m`],
+        ["Tổng chiều dài", `${fmt(item.length_total_m)} m`],
+        ["Trục đứng", item.riser_id || undefined],
+        ["Điểm đi qua", (item.via_points || []).length],
+        ["Thay đổi", changeCell(entry)],
+        lockRow,
+      ].filter(([k]) => k);
+      const segs = (item.segments || []).filter((s) => s.storey_id === st.data.storeys[st.cur].guid);
+      const segTable = table(segs.map((s) => [ZONE_LABELS[s.zone] || s.zone, `${fmt(s.length_m)} m · ${s.containment_id || "—"}`]));
+      const extra = [];
+      if (item.owner_type === "circuit" && (item.via_points || []).length) {
+        extra.push(
+          h("button", { type: "button", class: "ghost-btn", onclick: () => submitOps("routing", [
+            { op: "set", entity_type: "route", entity_id: item.route_id, path: "via_points", value: [], reason: "Xóa điểm đi qua trên mặt bằng" },
+          ], "route:" + item.route_id) }, "Xóa mọi điểm đi qua"),
+        );
+      }
+      put(
+        ...header(`Tuyến ${ownerName(item)}`, draftBadge("routing")),
+        table(rows),
+        h("details", { open: "" }, h("summary", {}, `Đoạn trên tầng này (${segs.length})`), segTable),
+        ...extra,
+        allFields("routes", item),
+      );
+    } else if (entry.kind === "containment") {
+      put(
+        ...header(`Ống / máng ${item.containment_id}`, draftBadge("routing")),
+        table([["Loại", item.kind], ["Lắp đặt", item.install], ["Số tuyến", (item.route_ids || []).length]]),
+      );
+    } else if (entry.kind === "riser") {
+      put(
+        ...header(`Trục đứng ${item.riser_id}`, draftBadge("routing")),
+        table([
+          ["Kiểu", item.kind],
+          ["Điểm trục", fmtPoint(item.axis_point_m)],
+          ["Qua tầng", (item.storey_ids || []).map((id) => st.storeyNames.get(id) || id).join(", ")],
+          ["Điểm số", item.score],
+        ]),
+      );
+    }
+  }
+
+  async function showIfc(rec) {
+    const guid = rec.guid;
+    const rows = [["Lớp IFC", rec.type]];
+    if (rec.type === "IfcSpace") {
+      rows.push(["Số phòng", rec.name]);
+      if (rec.area_m2) rows.push(["Diện tích (hình vẽ)", rec.area_m2 + " m²"]);
+    } else if (rec.name) rows.push(["Tên", rec.name]);
+    if (rec.electrical) {
+      rows.push(["Ký hiệu", SYMBOL_LABELS[symbolKind(rec)]]);
+      if (rec.predefined_type) rows.push(["PredefinedType", rec.predefined_type]);
+      if (rec.point) rows.push(["Vị trí (x, y)", rec.point.map((v) => v.toFixed(3)).join(", ") + " m"]);
+      if (rec.origin_z !== undefined) rows.push(["Cao độ gốc", rec.origin_z + " m"]);
+      if (rec.status !== "ok") rows.push(["Hình học", rec.status]);
+    }
+    if (rec.OverallWidth) rows.push(["Rộng × cao", rec.OverallWidth + " × " + rec.OverallHeight + " m"]);
+    if (rec.geometry_mode) rows.push(["Hình vẽ lấy từ", rec.geometry_mode === "section" ? "mặt cắt" : "dấu chân"]);
+    const source = `${rec.electrical ? "Thiết bị điện có sẵn trong IFC" : "IFC kiến trúc"} · ${st.data.storeys[st.cur].name}`;
+    const render = (props) => {
+      if (st.sel !== "ifc:" + guid) return;
+      const p = props || {};
+      const ps = p.psets || {};
+      const all = [...rows];
+      if (p.type_name) all.splice(1, 0, ["Kiểu", p.type_name]);
+      if (ps.BaseQuantities) for (const [k, v] of Object.entries(ps.BaseQuantities)) if (k !== "id") all.push([k, v]);
+      for (const [n, set] of Object.entries(ps)) {
+        if (/^Pset_.*Common$/.test(n)) for (const [k, v] of Object.entries(set)) if (k !== "id" && v !== "") all.push([k, v]);
+      }
+      all.push(["GlobalId", guid]);
+      put(...header(rec.long_name || rec.name || rec.type, source), table(all));
+      const names = Object.keys(ps);
+      if (names.length) {
+        const box = h("details", {}, h("summary", {}, `Tất cả thuộc tính (${names.length} nhóm)`));
+        for (const n of names) {
+          const items = Object.entries(ps[n]).filter(([k, v]) => k !== "id" && v !== "");
+          if (items.length) box.append(h("details", {}, h("summary", {}, `${n} (${items.length})`), table(items)));
+        }
+        info.append(box);
+      } else if (props === null) info.append(h("p", { class: "sub" }, "Đang tải thuộc tính…"));
+    };
+    if (st.props.has(guid)) return render(st.props.get(guid));
+    render(null);
+    try {
+      const props = await api(`/projects/${st.projectId}/floor-plan/properties/${encodeURIComponent(guid)}`);
+      st.props.set(guid, props);
+      render(props);
+    } catch (error) {
+      st.props.set(guid, {});
+      render({});
+    }
+  }
+
+  // --- Kéo thả: xác nhận rồi ghi draft/operations ----------------------------------------------
+  function startPending(entry, point, key) {
+    st.pending = { entry, point, key };
+    const stage = DRAG_STAGE[entry.kind];
+    const draft = st.drafts[stage];
+    const what = entry.kind === "route" ? `Thêm điểm đi qua cho tuyến ${ownerName(entry.item)}` : `Dời ${titleOf(entry)}`;
+    const reason = h("input", { value: "Kéo thả trên mặt bằng", maxlength: "500" });
+    const msg = h("p", { class: "sub" });
+    const save = h("button", { type: "button", class: "primary" }, "Lưu vào draft");
+    const cancel = h("button", { type: "button" }, "Hủy");
+    cancel.addEventListener("click", cancelPending);
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      try {
+        const op = dragOperation(entry.kind, entry.item, point, reason.value);
+        await submitOps(stage, [op], key);
+      } catch (error) {
+        msg.textContent = `Không lưu được: ${error.message}`;
+        msg.classList.add("error-text");
+        save.disabled = false;
+      }
+    });
+    put(
+      h("h2", {}, "Xác nhận thay đổi"),
+      h("div", { class: "sub" }, `${draftBadge(stage)}`),
+      table([
+        ["Thao tác", what],
+        ["Vị trí mới (x, y)", `${point.x.toFixed(3)}, ${point.y.toFixed(3)} m`],
+        ["Cao độ z", entry.kind === "route" ? `${point.z.toFixed(3)} m (theo đoạn tuyến)` : "giữ nguyên"],
+      ]),
+      h("label", { class: "field" }, "Lý do", reason),
+      h("div", { class: "actions" }, save, cancel),
+      draft ? null : h("p", { class: "sub error-text" }, "Stage chưa có draft để sửa."),
+      draft && draft.stage_status !== "in_review"
+        ? h("p", { class: "sub warn-text" }, `Stage ${STAGE_LABELS[stage]} đang ở trạng thái "${draft.stage_status}": thường phải bấm "Mở lại" stage này trước khi sửa.`)
+        : null,
+      msg,
+    );
+    reason.focus();
+  }
+
+  async function submitOps(stage, operations, key) {
+    const draft = st.drafts[stage];
+    if (!draft) throw new Error("Stage chưa có draft");
+    await api(`/projects/${st.projectId}/stages/${stage}/draft/operations`, {
+      method: "POST",
+      json: { expected_version: draft.version, operations },
+    });
+    st.pending = null;
+    st.sel = key;
+    await reloadOverlays();
+    if (onEdited) await onEdited(stage);
+  }
+
+  function cancelPending() {
+    if (!st.pending) return;
+    const key = st.pending.key;
+    st.pending = null;
+    st.sel = key;
+    render(st.cur, true);
+  }
+
+  function reset() {
+    st.seq++;
+    st.projectId = null;
+    st.data = null;
+    svg.replaceChildren();
+    $("storey-tabs").replaceChildren();
+    showEmpty("Chọn hoặc tạo project để xem mặt bằng.");
+    showHint();
+  }
+
+  reset();
+  return { load, reloadOverlays, scheduleReload, reset, fit: () => st.vb && applyVB() };
+}

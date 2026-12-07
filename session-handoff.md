@@ -1,5 +1,32 @@
 # Session handoff
 
+## F034 — Mặt bằng 2D theo tầng + overlay thiết bị/tủ/tuyến + kéo thả → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- `ifc_engine/floor_plan.py` (`extract_floor_plan()`): port logic `extract_storeys.py`, thêm mọi thiết bị điện IFC4 (`ELECTRICAL_TYPES`: IfcOutlet, IfcLightFixture, IfcSwitchingDevice, IfcElectricDistributionBoard, IfcJunctionBox, IfcCable*…) vẽ dấu chân + `point` (kể cả khi không có hình học).
+- `api/frontend.py`: `GET /projects/{id}/floor-plan`, `GET /projects/{id}/floor-plan/properties/{global_id}` (chỉ đọc), cache JSON cạnh IFC kiến trúc trong `workspace_dir` theo `model_revision`.
+- Frontend tone tối, bố cục 3 cột; `api/static/plan.js` (port `viewer.html`): tab tầng, lớp, chú giải, overlay draft devices/panels/routing (tự tải lại khi Agent lưu draft qua WebSocket), bấm mọi phần tử đều có thông tin, kéo thả thiết bị/tủ (`position_m`, `location.position_m`) và tuyến mạch nhánh (`via_points`) qua `draft/operations` có bước xác nhận + lý do. Logic thuần mới trong `ui.js`.
+- Test mới: `tests/unit/ifc_engine/test_floor_plan.py`, `tests/unit/api/test_plan_ui.py`, `tests/integration/api/test_floor_plan_routes.py`; `tests/e2e/test_frontend_smoke.py` thêm marker/asset plan.js.
+- Unit: 544 passed. Kiểm tra tay bằng Chrome headless trên server demo (fake store + LLM giả lập, script trong scratchpad, không commit): mặt bằng, thông tin thiết bị/tủ/tuyến, kéo tuyến mạch nhánh tạo routing v2 (via_points bị khóa); kéo thiết bị khi stage devices đã duyệt → backend trả INVALID_TRANSITION, UI hiển thị lỗi + cảnh báo trước.
+
+### Việc còn lại
+- Theo yêu cầu người dùng (2026-12-08) **chưa chạy** integration `--run-cloud` và e2e → F034 giữ `in_progress`. Cần chạy `tests/integration/api/test_floor_plan_routes.py` (đã chạy riêng 1 lần: pass), integration đầy đủ và `tests/e2e/test_frontend_smoke.py` rồi ghi evidence.
+- Chưa thử với IFC lớn (`ctr.ifc`): lần trích đầu có thể chậm (create_shape từng phần tử), sau đó đọc cache.
+
+### Quyết định
+- Người dùng (2026-12-07): mặt bằng 2D cho phép **kéo thả** sửa vị trí; chỉ dựa logic `extract_storeys.py` + `viewer.html`; làm cả tuyến cáp. `docs/architecture.md` §1.2, §16.1, §16.2 đã cập nhật theo quyết định này.
+- Tuyến cáp: chỉ thêm điểm đi qua cho mạch nhánh (backend không hỗ trợ via_points cho feeder, không sửa tọa độ đoạn).
+
+### Blocker / rủi ro
+- `scripts/check.sh` sẽ báo lỗi ruff (I001) và format ở `extract_storeys.py` (file gốc của người dùng ở thư mục gốc, untracked) — không sửa vì là file tham chiếu của người dùng. Chưa commit.
+
+### File đã sửa
+- Mới: `ifc_engine/floor_plan.py`, `api/static/plan.js`, `tests/unit/ifc_engine/test_floor_plan.py`, `tests/unit/api/test_plan_ui.py`, `tests/integration/api/test_floor_plan_routes.py`.
+- Sửa: `api/frontend.py`, `api/static/{index.html,app.js,ui.js,styles.css}`, `tests/e2e/test_frontend_smoke.py`, `docs/architecture.md`, `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- `Ifc4_SampleHouse.ifc`: trích mặt bằng ~2,2 s (lần đầu), sau đó đọc cache.
+
 ## F033 — Nén gzip IFC trên Storage → `pass` — 2026-12-04
 
 ### Đã hoàn thành

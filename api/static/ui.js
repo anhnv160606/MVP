@@ -171,3 +171,167 @@ export function contentFields(section, item) {
     return [k, typeof v === "string" ? v : JSON.stringify(v)];
   });
 }
+
+
+// --- Mặt bằng 2D theo tầng (logic thuần, dùng trong plan.js) ----------------------------------
+
+/** Nhãn ký hiệu thiết bị trên mặt bằng. */
+export const SYMBOL_LABELS = {
+  outlet: "Ổ cắm",
+  light: "Đèn",
+  switch: "Công tắc",
+  junction_box: "Hộp nối",
+  appliance: "Thiết bị tiêu thụ",
+  isolator: "Cầu dao cách ly",
+  panel: "Tủ điện",
+  cable: "Cáp / máng",
+  other: "Thiết bị điện",
+};
+
+const IFC_SYMBOL = [
+  ["IfcOutlet", "outlet"],
+  ["IfcLightFixture", "light"],
+  ["IfcLamp", "light"],
+  ["IfcSwitchingDevice", "switch"],
+  ["IfcElectricDistributionBoard", "panel"],
+  ["IfcJunctionBox", "junction_box"],
+  ["IfcElectricAppliance", "appliance"],
+  ["IfcProtectiveDevice", "isolator"],
+  ["IfcCableSegment", "cable"],
+  ["IfcCableFitting", "cable"],
+  ["IfcCableCarrierSegment", "cable"],
+  ["IfcCableCarrierFitting", "cable"],
+];
+
+/** Loại ký hiệu: ưu tiên device_type của draft, sau đó lớp IFC (cả lớp con như IfcLightFixtureType…). */
+export function symbolKind(source) {
+  const deviceType = source && source.device_type;
+  if (deviceType && SYMBOL_LABELS[deviceType]) return deviceType;
+  const ifcClass = String((source && (source.ifc_class || source.type || source.category)) || "");
+  const hit = IFC_SYMBOL.find(([cls]) => ifcClass === cls || ifcClass.startsWith(cls));
+  return hit ? hit[1] : "other";
+}
+
+/** Tool lưu/sửa draft của các stage có thể hiện trên mặt bằng. */
+export const OVERLAY_TOOLS = new Set([
+  "placement_save_draft",
+  "placement_modify_draft",
+  "panel_save_draft",
+  "panel_modify_draft",
+  "routing_save_draft",
+  "routing_modify_draft",
+]);
+
+/** Sự kiện WebSocket làm mặt bằng tải lại overlay (Agent vừa lưu draft, stage đổi trạng thái…). */
+export function isOverlayEvent(event) {
+  if (!event || event.replayed) return false;
+  if (event.type === "tool_result") return OVERLAY_TOOLS.has((event.payload || {}).name);
+  return ["done", "stage_status"].includes(event.type);
+}
+
+const EPS = 1e-6;
+const changeOf = (changes, type, id) =>
+  (changes && (changes.get(`*:${id}`) || changes.get(`${type}:${id}`))) || "";
+const lockedOf = (item) => ((item && item.meta && item.meta.locked_fields) || []).length > 0;
+
+/**
+ * Overlay của một tầng từ draft mới nhất: thiết bị (devices), tủ (panels), tuyến cáp (routing).
+ * `data` = {devices, panels, routes, containments, risers, changes: {devices, panels, routing}}.
+ * `hiddenIfcGuids`: GlobalId thiết bị draft (đã ghi vào IFC sau khi duyệt) → không vẽ trùng từ IFC.
+ */
+export function planOverlay(storeyId, data) {
+  const d = data || {};
+  const changes = d.changes || {};
+  const devices = (d.devices || [])
+    .filter((item) => item.storey_id === storeyId && item.position_m)
+    .map((item) => ({
+      id: item.device_id,
+      kind: symbolKind(item),
+      x: item.position_m.x,
+      y: item.position_m.y,
+      z: item.position_m.z,
+      status: changeOf(changes.devices, "device", item.device_id),
+      locked: lockedOf(item),
+      item,
+    }));
+  const panels = (d.panels || [])
+    .filter((item) => item.storey_id === storeyId && item.location && item.location.position_m)
+    .map((item) => ({
+      id: item.panel_id,
+      kind: "panel",
+      x: item.location.position_m.x,
+      y: item.location.position_m.y,
+      z: item.location.position_m.z,
+      yaw: (item.location.orientation && item.location.orientation.yaw_deg) || 0,
+      status: changeOf(changes.panels, "panel", item.panel_id),
+      locked: lockedOf(item),
+      item,
+    }));
+  const routes = [];
+  for (const route of d.routes || []) {
+    const lines = [];
+    const verticals = [];
+    for (const seg of route.segments || []) {
+      if (seg.storey_id !== storeyId) continue;
+      const { start: a, end: b } = seg;
+      if (Math.abs(a.x - b.x) < EPS && Math.abs(a.y - b.y) < EPS) verticals.push({ x: a.x, y: a.y, segment: seg });
+      else lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, segment: seg });
+    }
+    if (lines.length || verticals.length) {
+      routes.push({
+        id: route.route_id,
+        owner_type: route.owner_type,
+        lines,
+        verticals,
+        status: changeOf(changes.routing, "route", route.route_id),
+        locked: lockedOf(route),
+        item: route,
+      });
+    }
+  }
+  const containments = (d.containments || [])
+    .filter((c) => c.storey_id === storeyId && (c.path || []).length > 1)
+    .map((c) => ({ id: c.containment_id, points: c.path.map((p) => [p.x, p.y]), item: c }));
+  const risers = (d.risers || [])
+    .filter((r) => (r.storey_ids || []).includes(storeyId) && r.axis_point_m)
+    .map((r) => ({ id: r.riser_id, x: r.axis_point_m.x, y: r.axis_point_m.y, item: r }));
+  const hiddenIfcGuids = new Set((d.devices || []).map((item) => item.ifc_global_id).filter(Boolean));
+  return { devices, panels, routes, containments, risers, hiddenIfcGuids };
+}
+
+const round4 = (v) => Math.round(v * 10000) / 10000;
+
+/** Stage chứa thực thể kéo thả được trên mặt bằng. */
+export const DRAG_STAGE = { device: "devices", panel: "panels", route: "routing" };
+
+/**
+ * Thao tác `draft/operations` khi kỹ sư kéo thả: thiết bị → `position_m`, tủ → `location.position_m`
+ * (giữ cao độ z), tuyến mạch nhánh → thêm một điểm `via_points` (backend đi lại tuyến).
+ */
+export function dragOperation(kind, item, point, reason) {
+  const text = String(reason || "").trim() || "Kéo thả trên mặt bằng";
+  if (kind === "device") {
+    const z = item.position_m.z;
+    return { op: "set", entity_type: "device", entity_id: item.device_id, path: "position_m",
+      value: { x: round4(point.x), y: round4(point.y), z }, reason: text };
+  }
+  if (kind === "panel") {
+    const z = item.location.position_m.z;
+    return { op: "set", entity_type: "panel", entity_id: item.panel_id, path: "location.position_m",
+      value: { x: round4(point.x), y: round4(point.y), z }, reason: text };
+  }
+  if (kind === "route") {
+    if (item.owner_type !== "circuit") throw new Error("Chỉ tuyến mạch nhánh nhận điểm đi qua (via_points)");
+    const via = [...(item.via_points || []), { x: round4(point.x), y: round4(point.y), z: round4(point.z) }];
+    return { op: "set", entity_type: "route", entity_id: item.route_id, path: "via_points", value: via, reason: text };
+  }
+  throw new Error(`Không kéo thả được ${kind}`);
+}
+
+/** Mạch chứa một thiết bị (từ draft panels), null nếu chưa phân mạch. */
+export function circuitOfDevice(circuits, deviceId) {
+  return (circuits || []).find((c) => (c.device_ids || []).includes(deviceId)) || null;
+}
+
+export const fmtPoint = (p) =>
+  p ? [p.x, p.y, p.z].map((v) => (typeof v === "number" ? v.toFixed(3) : "?")).join(", ") + " m" : "—";

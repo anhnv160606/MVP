@@ -95,7 +95,7 @@ Agent (LLM) đề xuất. Engine rule-based tính toán. Kỹ sư duyệt từng
 | Chiếu sáng, ổ cắm, tải chuyên dụng (điều hòa, nóng lạnh, bơm, bếp…) | Điện nhẹ (mạng, camera, chuông), chống sét, nối đất chi tiết |
 | Đi tuyến 3D thật trên hình học IFC | Phối hợp va chạm với hệ MEP khác (nước, HVAC) |
 | Chạy local, một người dùng | Đăng nhập, phân quyền, nhiều người dùng, deploy cloud |
-| Frontend tối giản: tiến trình, SLD, duyệt/sửa | Trình xem IFC 3D, chỉnh hình học trên giao diện |
+| Frontend tối giản: tiến trình, SLD, duyệt/sửa; mặt bằng 2D theo tầng (xem + kéo thả vị trí thiết bị/tủ, điểm đi qua tuyến — quyết định người dùng 2026-12-07, §16.2) | Trình xem IFC 3D, vẽ/sửa hình học kiến trúc trên giao diện |
 | Xuất IFC4, SVG, CSV | Bản vẽ 2D (DWG/PDF), dự toán giá |
 
 ### 1.3 Nguyên tắc kiến trúc
@@ -3331,6 +3331,8 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | GET | `/projects/{id}/artifacts?stage&kind` | Danh sách artifact |
 | GET | `/projects/{id}/artifacts/{artifact_id}/download` | Tải (stream từ Storage) |
 | POST | `/projects/{id}/artifacts/{artifact_id}/retry` | Render lại SLD lỗi |
+| GET | `/projects/{id}/floor-plan` | Mặt bằng 2D theo tầng của IFC kiến trúc (chỉ đọc, §16.2) |
+| GET | `/projects/{id}/floor-plan/properties/{global_id}` | Property set một phần tử IFC (chỉ đọc) |
 | WS | `/projects/{id}/events` | Sự kiện thời gian thực |
 
 Mã lỗi HTTP: `400` input sai, `404` không có, `409` `VERSION_CONFLICT`/`STALE_SOURCE`/transition không hợp lệ, `422` validation, `500` lỗi hệ thống. Thân lỗi: `{"error": {"code", "message", "issues"}}`.
@@ -3388,7 +3390,15 @@ HTML + JS thuần, không build, phục vụ tĩnh từ `api/static/` (chuyển 
    - Hộp **Đề xuất của Agent** (change proposals) với nút Chấp nhận/Từ chối.
    - Tải xuống artifact (SVG, CSV, IFC).
 
+5. **Mặt bằng 2D theo tầng** (F034, quyết định người dùng 2026-12-07): tab tầng, bật/tắt lớp, zoom/kéo, chú giải ký hiệu.
+   - Nền: phòng, tường, cửa, cầu thang… và **mọi thiết bị điện có trong IFC** (`IfcOutlet`, `IfcLightFixture`, `IfcSwitchingDevice`, `IfcElectricDistributionBoard`, `IfcJunctionBox`, `IfcCable*`…; không có hình học vẫn vẽ ký hiệu tại gốc placement).
+   - Overlay từ draft mới nhất: thiết bị (`devices`), tủ (`panels`), tuyến cáp + ống/máng + trục đứng (`routing`) theo `storey_id`; tải lại khi WebSocket báo `tool_result` của `*_save_draft`/`*_modify_draft` hoặc `done`/`stage_status`. Thiết bị draft che thiết bị IFC trùng `ifc_global_id`.
+   - Bấm phần tử bất kỳ → bảng thông tin (pset IFC tải lười; thiết bị/tủ/tuyến: trường draft + phòng, mạch, chiều dài…).
+   - **Kéo thả** (bật công tắc "Kéo thả", luôn xác nhận + lý do trước khi ghi): thiết bị → `set position_m`, tủ → `set location.position_m` (giữ z), tuyến mạch nhánh → thêm một `via_points` (z theo đoạn bị kéo; backend đi lại tuyến). Tất cả qua `draft/operations` với `expected_version` của draft; backend quyết định trạng thái/khóa (`INVALID_TRANSITION`, `VERSION_CONFLICT`). Không sửa tọa độ đoạn tuyến trực tiếp, không sửa hình học kiến trúc.
+
 Không có trình xem IFC 3D; questionnaire dùng form sinh từ `QuestionnaireTemplate`.
+
+**Triển khai (F034):** `ifc_engine/floor_plan.py` (`extract_floor_plan()`, port `extract_storeys.py`: mặt cắt ngang ở cao độ tầng + 1,2 m — tham số hiển thị, không phải giá trị kỹ thuật điện; phòng/cầu thang/thiết bị điện vẽ dấu chân). `api/frontend.py` (`load_floor_plan()`) cache kết quả cạnh file IFC kiến trúc trong `workspace_dir` theo `model_revision` (xóa được, tái tạo được). Frontend: `api/static/plan.js` (vẽ SVG, port `viewer.html`), logic thuần `planOverlay()`/`dragOperation()`/`symbolKind()`/`isOverlayEvent()` trong `ui.js`; giao diện tone tối 3 cột (project + tiến trình | mặt bằng / review | thông tin + nhật ký).
 
 **Triển khai (F031):** `api/static/index.html`, `app.js` (DOM + gọi API), `ui.js` (logic thuần, kiểm bằng node trong `tests/e2e/test_frontend_smoke.py`), `styles.css`; phục vụ tại `/` và `/static/*` (không cần token, dữ liệu vẫn cần). Cột trạng thái thay đổi suy từ `diff.changes` (`added`→`new`, `modified`→`affected`, `removed`→`removed`) và issue `LOCK_CONFLICT` (ưu tiên, → `lock_conflict`); khóa = `meta.locked_fields`. Form sửa liệt kê trường của thực thể (trừ `meta`, id), backend quyết định trường nào được sửa. SVG SLD hiển thị bằng `<img>` từ blob (không chèn markup). `electrical_design/web/` đã bị bỏ.
 

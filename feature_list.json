@@ -1013,6 +1013,41 @@
       "status": "pass",
       "evidence": "encode_object()/decode_object() trong database/storage_codec.py (gzip mtime=0, chỉ bucket ifc-files, đọc theo magic 1f 8b) được gọi từ ArtifactStore.upload()/download() (database/artifact_store.py) và upload_ifc()/download_ifc() (database/ifc_storage.py); install_error_handlers() (api/errors.py) ánh xạ StorageApiError status 413 → HTTP 413 STORAGE_OBJECT_TOO_LARGE. Quan sát trên Supabase project test: tests/integration/phase0/test_upload.py::test_upload_large_ifc_is_stored_gzip_under_object_limit — POST /projects với ctr.ifc 55.9 MB trả 201 (trước đây 500 SUPABASE_STORAGE_UNAVAILABLE do Storage 413), object ifc-files/{project_id}/architecture/{file_id}.ifc bắt đầu bằng magic gzip và < 50 MB (~14.3 MB), bảng project_files ghi size_bytes/sha256 của nội dung gốc, GET /projects/{id}/ifc trả đúng SHA-256 gốc. Edge case (tests/unit/database/test_storage_codec.py): upload lại cùng nội dung → status already_exists, nội dung khác → VERSION_CONFLICT (test_artifact_store_rerun_is_idempotent_and_conflicts_on_other_content); object cũ chưa nén vẫn đọc/so khớp được (test_rerun_over_legacy_uncompressed_object_is_idempotent); bucket artifacts không bị nén. test_error_mapping.py::test_error_status_and_body[too_large] → 413 STORAGE_OBJECT_TOO_LARGE. Unit 538 passed; integration --run-cloud 84 passed, 1 skipped (skip có sẵn trong test_graph_on_fixture.py); e2e 7 passed gồm test_full_pipeline.py (export IFC gộp đọc qua tests/support/storage_read.py::stored_ifc()).",
       "notes": "Test đọc thẳng object ifc-files chuyển sang helper stored_ifc() để giải nén; assertion nghiệp vụ không đổi."
+    },
+    {
+      "id": "F034",
+      "title": "Mặt bằng 2D theo tầng: thiết bị điện IFC + overlay draft (thiết bị, tủ, tuyến cáp) + kéo thả",
+      "phase": "frontend",
+      "arch_refs": [
+        "§16.1",
+        "§16.2"
+      ],
+      "depends_on": [
+        "F030",
+        "F031"
+      ],
+      "description": "Trích mặt bằng 2D theo tầng từ IFC kiến trúc (port extract_storeys.py) gồm mọi thiết bị điện có trong IFC; frontend tone tối vẽ mặt bằng (port viewer.html), overlay draft devices/panels/routing tự tải lại khi Agent lưu draft, bấm phần tử nào cũng có thông tin, kéo thả thiết bị/tủ (position_m) và tuyến mạch nhánh (via_points) ghi qua draft/operations.",
+      "acceptance_criteria": [
+        "GET /projects/{id}/floor-plan trả mặt bằng theo tầng, gồm mọi phần tử IfcOutlet/IfcLightFixture/IfcElectricDistributionBoard/... (kể cả không có hình học: có point)",
+        "GET /projects/{id}/floor-plan/properties/{guid} trả property set; guid lạ → 404",
+        "Overlay thiết bị/tủ/tuyến theo storey_id hiện trên mặt bằng và tải lại khi có tool_result *_save_draft/*_modify_draft",
+        "Kéo thả → draft/operations (device position_m, panel location.position_m giữ z; route via_points chỉ cho mạch nhánh); version cũ → 409 VERSION_CONFLICT"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_floor_plan.py",
+          "tests/unit/api/test_plan_ui.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_floor_plan_routes.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-07: unit đạt (544 passed). Theo yêu cầu người dùng chưa chạy integration (--run-cloud) và e2e → chưa đủ Definition of Done, giữ in_progress. Đã kiểm tra tay bằng Chrome headless trên server demo (fake store, LLM giả lập): mặt bằng, bấm thông tin thiết bị/tủ/tuyến, kéo tuyến mạch nhánh tạo routing v2."
     }
   ]
 }
