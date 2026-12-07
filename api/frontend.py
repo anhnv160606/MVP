@@ -52,6 +52,11 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
     def index():
         return FileResponse(WEB_ROOT / "index.html")
 
+    @app.get("/dev", include_in_schema=False)
+    def dev_page():
+        """Trang dev kiểm soát Agent (F037); dữ liệu qua ``/dev/agent/*`` (cần API token nếu bật)."""
+        return FileResponse(WEB_ROOT / "dev.html")
+
     router = APIRouter(tags=["demo"])
 
     @router.get("/demo/status")

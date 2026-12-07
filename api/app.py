@@ -5,6 +5,7 @@ import logging
 
 from fastapi import FastAPI, HTTPException, Request
 
+from agent.dev_control import AgentDevControl
 from agent.orchestrator import Orchestrator
 from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
 from agent.runtime_artifacts import ArtifactRetrier
@@ -16,6 +17,7 @@ from api.errors import error_response, install_error_handlers
 from api.events import EventBus
 from api.frontend import attach_frontend
 from api.routes.artifacts import create_artifact_router
+from api.routes.dev_agent import create_dev_agent_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
 from api.routes.questionnaire import create_questionnaire_router
@@ -23,6 +25,7 @@ from api.routes.stages import create_stage_router
 from api.websocket import create_websocket_router
 from config.settings import Settings
 from contracts.common import Stage
+from database.agent_trace_store import AgentTraceStore
 from database.event_store import EventStore
 from database.project_store import ProjectStore
 from database.proposal_store import ProposalStore
@@ -34,7 +37,7 @@ from ifc_engine.reader import BuildingReader
 
 log = logging.getLogger(__name__)
 
-PUBLIC_PATHS = {"/", "/health", "/favicon.ico"}
+PUBLIC_PATHS = {"/", "/dev", "/health", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/static/",)
 
 
@@ -101,6 +104,8 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.state.event_bus = bus
     app.state.orchestrator.event_sink = bus.publish
     app.state.artifact_retrier = ArtifactRetrier(backend.client, backend.revisions)
+    traces = getattr(backend, "traces", None) or AgentTraceStore(backend.client)
+    app.state.agent_dev = AgentDevControl(traces)
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -179,6 +184,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.include_router(create_artifact_router())
     app.include_router(create_proposal_router())
     app.include_router(create_websocket_router())
+    app.include_router(create_dev_agent_router())
     if hasattr(backend, "questionnaires"):
         app.include_router(
             create_questionnaire_router(

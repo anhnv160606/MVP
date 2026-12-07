@@ -49,6 +49,7 @@ Ngữ cảnh `project_id`, `run_id`, `stage`, `tool` được gắn bằng `cont
 | `pipeline_events` (Supabase) + WebSocket | Sự kiện theo `run_id`, `seq` tăng dần: phase, tool_start/result (tóm tắt), draft_saved, artifact, issue, proposal, error, done | Frontend, kỹ sư |
 | `data/logs/app.jsonl` | Log kỹ thuật | Dev, coding Agent |
 | `design_revisions.validation` | Issue theo thực thể | Kỹ sư |
+| `agent_runs` / `agent_steps` (Supabase) + trang `/dev` | Trace đầy đủ mỗi lượt Agent: prompt, lịch sử, schema tool, phản hồi LLM (text, suy luận, usage token), tham số/kết quả tool (đã che secret). Quyết định người dùng 2026-12-08; nội dung này **không** ghi vào file log (§1.4) | Dev |
 | `GET /health` | Process sống | — |
 | `GET /readiness` | Đọc được bảng runtime, playbook, bucket; key là server key (không in giá trị) | Dev, `init.sh` |
 

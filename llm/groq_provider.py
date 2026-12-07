@@ -2,7 +2,7 @@ import json
 
 from groq import AsyncGroq
 
-from .base import BaseLLM, LLMResponse, ToolCall
+from .base import BaseLLM, LLMResponse, ToolCall, openai_usage
 
 
 class GroqProvider(BaseLLM):
@@ -77,7 +77,13 @@ class GroqProvider(BaseLLM):
 
         self.pending_calls = {call.id: call.name for call in calls}
 
-        return LLMResponse(text=assistant.content or "", tool_calls=calls)
+        return LLMResponse(
+            text=assistant.content or "",
+            tool_calls=calls,
+            usage=openai_usage(getattr(response, "usage", None)),
+            reasoning=getattr(assistant, "reasoning", None) or "",
+            model=getattr(response, "model", None) or self.model,
+        )
 
     def add_tool_results(self, results: list[tuple[str, dict]]) -> None:
 
@@ -90,17 +96,16 @@ class GroqProvider(BaseLLM):
                 f"Tool results mismatch: missing={missing_tools}, unexpected={received - expected}"
             )
 
+        self._sent_tool_chars = {}
         for call_id, result in results:
+            content = json.dumps(result, ensure_ascii=False, default=str)
+            self._sent_tool_chars[call_id] = len(content)
             self.messages.append(
                 {
                     "role": "tool",
                     "name": self.pending_calls[call_id],
                     "tool_call_id": call_id,
-                    "content": json.dumps(
-                        result,
-                        ensure_ascii=False,
-                        default=str,
-                    ),
+                    "content": content,
                 }
             )
 

@@ -134,6 +134,21 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
         {"stage": "devices", "role": "assistant"},
     ]
 
+    # F037: trace lượt Agent (agent_runs + agent_steps) đọc lại qua API dev.
+    runs = client.get("/dev/agent/runs", params={"project_id": project_id}).json()["items"]
+    assert [(r["stage"], r["status"], r["rounds"], r["tool_calls"]) for r in runs] == [
+        ("devices", "done", 2, 1)
+    ]
+    trace = client.get(f"/dev/agent/runs/{runs[0]['id']}").json()
+    assert trace["user_message"] == "Đặt thiết bị" and trace["system_prompt"]
+    assert "placement_save_draft" in trace["static_chars"]["tools"]
+    assert [(s["kind"], s["name"]) for s in trace["steps"]] == [
+        ("llm", None),
+        ("tool", "placement_save_draft"),
+        ("llm", None),
+    ]
+    assert trace["steps"][1]["content"]["arguments"]["request_id"] == "flow-1"
+
     plan = draft(client, project_id, "devices")
     assert plan["payload"]["devices"][0]["proposed_id"] == "outlet-hall-1"
     assert plan["review_status"] == "pending_review"

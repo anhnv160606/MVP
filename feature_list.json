@@ -1122,6 +1122,125 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-08: unit đạt (tests/unit 586 passed; mới: tests/unit/phase0/test_survey.py 30 passed — test_migration_asks_exactly_the_xlsx_items, test_inventory_and_prefill_on_ctr_ifc, test_submit_survey_maps_answers_to_load_requirements, test_not_applicable_item_skips_its_loads, test_snapshot_revision_unchanged_when_no_survey_rows; tests/unit/api/test_questionnaire_ui.py 7 passed). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Migration 20261208000000_questionnaire_survey.sql đã áp lên project test (scripts/test-db.sh push; đếm lại: muc_khao_sat 23, cau_hoi_khao_sat 47, lua_chon_khao_sat 132, quy_tac_dien_san 66, lop_phu_tai TẢI-022..029 = 8); CHƯA áp lên project chính: project mới đọc playbook trên project chính sẽ lỗi thiếu bảng cho tới khi áp. Kiểm tra trực quan form bằng Chrome headless trên template thật của ctr.ifc (HTML tĩnh trong scratchpad, không commit)."
+    },
+    {
+      "id": "F037",
+      "title": "Trace Agent (prompt, suy luận, tool, token) trên Supabase + chính sách tool/ngân sách token theo stage + trang dev /dev",
+      "phase": "agent",
+      "arch_refs": [
+        "§7.5",
+        "§8.5",
+        "§16.1",
+        "RELIABILITY §2"
+      ],
+      "depends_on": [
+        "F030"
+      ],
+      "description": "Mỗi lượt Agent ghi agent_runs (prompt hệ thống, tin nhắn, lịch sử, schema tool, chính sách, tổng vòng/tool call/lỗi/token/chi phí) và agent_steps (vòng LLM: text, suy luận, tool call, usage; tool: tham số, kết quả đầy đủ, ký tự kết quả/ký tự gửi LLM, mã lỗi). Usage đọc từ OpenRouter/OpenAI-compatible, Groq, Gemini. Chính sách dev trong agent_stage_policies: tắt tool, max_calls (TOOL_CALL_LIMIT), max_rounds, trần token (AGENT_BUDGET_EXCEEDED); chỉ thu hẹp TOOLSETS. API /dev/agent/*, trang /dev.",
+      "acceptance_criteria": [
+        "Mỗi lượt Agent tạo agent_runs + agent_steps đủ nội dung để xem lại luồng suy luận",
+        "Usage token đọc từ provider; không báo → null",
+        "Tool bị tắt không có trong schema; vượt max_calls → TOOL_CALL_LIMIT; vượt trần token → AGENT_BUDGET_EXCEEDED, draft giữ nguyên",
+        "Chính sách từ chối tool ngoài TOOLSETS[stage] (kể cả tool cấm)",
+        "Ghi trace lỗi không làm hỏng lượt chạy; secret bị che",
+        "Log INFO tóm tắt cuối lượt (vòng, tool call theo tên, lỗi, token, duration_ms)",
+        "Trang /dev: danh sách lượt, chi tiết từng vòng, phân rã chi phí cố định, sửa chính sách"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/agent/test_agent_trace.py",
+          "tests/unit/database/test_agent_trace_store.py",
+          "tests/unit/llm/test_usage.py",
+          "tests/unit/api/test_dev_agent_api.py",
+          "tests/unit/api/test_dev_ui.py"
+        ],
+        "integration": [
+          "tests/integration/database/test_agent_trace_cloud.py",
+          "tests/integration/agent/test_phase1_flow_fake_llm.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_agent_trace_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: unit đạt (tests/unit 611 passed; mới 25: test_trace_records_prompt_rounds_tools_and_usage, test_disabled_tool_hidden_from_schema_and_rejected, test_tool_call_limit_returns_error_without_running_tool, test_token_budget_stops_run_with_agent_budget_exceeded, test_trace_failure_does_not_break_run, test_trace_redacts_secrets, test_policy_rejects_tool_outside_toolset_and_forbidden_tools, test_openai_provider_returns_usage_reasoning_and_sent_chars, ...). Migration 20261209000000_agent_trace.sql đã áp lên project test (scripts/test-db.sh push), CHƯA áp lên project chính (trước khi áp, trace/chính sách trên project chính chỉ log WARNING, lượt chạy không lỗi). Integration --run-cloud: 84 passed, 3 failed, 1 skipped — test F037 (test_agent_trace_cloud.py 2 test, test_phase1_flow_fake_llm.py có kiểm tra trace) đạt; 3 lỗi thuộc F036 (test_questionnaire_api_flow chờ câu hỏi load.TẢI-001 dạng cũ, test_snapshot_reads_migrated_playbook chờ 21 lớp phụ tải nay 29, test_assumed_values_are_flagged thiếu muc_khao_sat trong CALC_TABLES). Theo AGENTS.md §4 mức 2 lỗi nên CHƯA chạy e2e (tests/e2e/test_agent_trace_flow.py đã viết, chưa chạy) → giữ in_progress. Replay lượt đã ghi chuyển sang F040 (sprint-contract.md)."
+    },
+    {
+      "id": "F038",
+      "title": "Tính toán chiếu sáng theo phương pháp quang thông (số liệu playbook giả định, Cần xác minh)",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10",
+        "§14"
+      ],
+      "depends_on": [
+        "F037"
+      ],
+      "description": "Bảng playbook mới (độ rọi theo loại phòng, hệ số sử dụng theo chỉ số phòng, hệ số suy giảm, catalog đèn, giới hạn LPD) qua migration mới; engines/lighting/ tính số đèn, lưới, E trung bình, W/m², cảnh báo LPD; tool Agent đọc kết quả.",
+      "acceptance_criteria": [
+        "Mọi số liệu đọc từ playbook; thiếu → PLAYBOOK_MISSING_DATA",
+        "Tính tất định (cùng đầu vào → cùng hash); có số đèn, lưới, E đạt được, W/m², cảnh báo vượt LPD"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F039",
+      "title": "Sinh điểm chờ cho mọi thiết bị cần cấp điện (có sẵn trong IFC kiến trúc và do Agent đặt)",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10",
+        "§14"
+      ],
+      "depends_on": [
+        "F038"
+      ],
+      "description": "Bộ sinh điểm chờ tất định: thiết bị có sẵn trong IFC (ghép quy_tac_doi_tuong) và thiết bị Agent đặt không có trong kiến trúc; tường host gần nhất, cao độ theo quy_tac_cao_do_lap_dat; kiểm tra mỗi thiết bị cần cấp điện có đúng một điểm chờ.",
+      "acceptance_criteria": [
+        "Thiết bị IFC có sẵn sinh điểm chờ đúng host/cao độ",
+        "Thiết bị Agent đặt cũng sinh điểm chờ; thiếu → issue error, không duyệt được"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "F040",
+      "title": "Tối ưu tool + prompt Phase 1: room brief, slot ứng viên, lưu từng phòng, toolset gọn, replay, so token với baseline",
+      "phase": "phase1",
+      "arch_refs": [
+        "§7",
+        "§10"
+      ],
+      "depends_on": [
+        "F039"
+      ],
+      "description": "devices_get_room_brief, proposal dạng gọn theo slot, placement_upsert_room (lưu từng phòng), thu gọn TOOLSETS[devices], prompt mới + agent/prompts/common.py, replay lượt đã ghi bằng LLM giả lập, báo cáo so token/vòng với baseline F037.",
+      "acceptance_criteria": [
+        "Toolset devices mới không chứa tool cấm; luồng Phase 1 LLM giả lập đạt e2e",
+        "Lưu từng phòng giữ thiết bị phòng khác; trường khóa vẫn LOCK_CONFLICT",
+        "Báo cáo so sánh token/vòng với baseline F037 trong session-handoff.md"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
     }
   ]
 }

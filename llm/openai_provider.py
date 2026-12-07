@@ -6,7 +6,7 @@ from typing import Any
 
 from openai import AsyncOpenAI
 
-from .base import BaseLLM, LLMResponse, ToolCall
+from .base import BaseLLM, LLMResponse, ToolCall, openai_usage
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +124,15 @@ class OpenAIProvider(BaseLLM):
 
         self.pending_calls = {c.id: c.name for c in calls}
 
-        return LLMResponse(text=assistant.content or "", tool_calls=calls)
+        extra = getattr(assistant, "model_extra", None) or {}
+        reasoning = getattr(assistant, "reasoning", None) or extra.get("reasoning") or ""
+        return LLMResponse(
+            text=assistant.content or "",
+            tool_calls=calls,
+            usage=openai_usage(getattr(response, "usage", None)),
+            reasoning=reasoning if isinstance(reasoning, str) else "",
+            model=getattr(response, "model", None) or self.model,
+        )
 
     def _clip(self, text: str) -> str:
         if len(text) <= self.max_tool_chars:
@@ -145,14 +153,16 @@ class OpenAIProvider(BaseLLM):
                 f"unexpected={received - expected}"
             )
 
+        self._sent_tool_chars = {}
         for call_id, result in results:
-            content = json.dumps(result, ensure_ascii=False, default=str)
+            content = self._clip(json.dumps(result, ensure_ascii=False, default=str))
+            self._sent_tool_chars[call_id] = len(content)
             self.messages.append(
                 {
                     "role": "tool",
                     "name": self.pending_calls[call_id],
                     "tool_call_id": call_id,
-                    "content": self._clip(content),
+                    "content": content,
                 }
             )
 

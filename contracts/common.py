@@ -96,6 +96,8 @@ class ErrorCode(StrEnum):
     CONTAINMENT_OVERFILL = "CONTAINMENT_OVERFILL"
     IFC_WRITE_FAILED = "IFC_WRITE_FAILED"
     IFC_VALIDATION_FAILED = "IFC_VALIDATION_FAILED"
+    TOOL_CALL_LIMIT = "TOOL_CALL_LIMIT"  # chính sách dev: tool vượt max_calls trong một lượt (F037)
+    AGENT_BUDGET_EXCEEDED = "AGENT_BUDGET_EXCEEDED"  # lượt Agent vượt trần token (F037)
 
 
 class Issue(Contract):

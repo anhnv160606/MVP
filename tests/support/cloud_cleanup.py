@@ -25,6 +25,8 @@ TEST_PROJECT_PREFIX = "pytest-"
 # Bảng con trước, bảng cha sau (thứ tự FK ngược). Bảng chưa tồn tại bị bỏ qua.
 CHILD_TABLES: tuple[str, ...] = (
     "artifacts",
+    "agent_steps",
+    "agent_runs",
     "pipeline_events",
     "agent_turns",
     "change_proposals",

@@ -15,7 +15,6 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from agent.agent import Agent
 from agent.context_builder import build_routing_prompt
 from agent.pipeline import TransitionError, toolset_for
 from agent.runtime import PlacementBackend
@@ -151,6 +150,7 @@ class RoutingBackend:
         *,
         feedback="",  # noqa: ANN001
         on_event=None,  # noqa: ANN001
+        run_id=None,  # noqa: ANN001
     ):
         base, project_id = self.base, state["project_id"]
         prompt = build_routing_prompt(
@@ -166,9 +166,17 @@ class RoutingBackend:
             history = await asyncio.to_thread(base.events.turns, project_id, Stage.ROUTING)
             llm.load_history(history)
             base.events.append_turn(project_id, Stage.ROUTING, "user", message)
-            toolset = registry.subset(toolset_for(Stage.ROUTING))
-            text = await Agent(llm, toolset, base.settings.max_agent_rounds).run(
-                message, on_event=on_event
+            text = await base.traced_agent(
+                llm,
+                registry,
+                toolset_for(Stage.ROUTING),
+                message,
+                project_id=project_id,
+                stage=Stage.ROUTING,
+                system_prompt=prompt,
+                history=history,
+                run_id=run_id,
+                on_event=on_event,
             )
             base.events.append_turn(project_id, Stage.ROUTING, "assistant", text)
             return {"text": text}
@@ -190,7 +198,12 @@ class RoutingRunner:
         state = {**state, "playbook_revision": context.playbook_revision}
         rows = await asyncio.to_thread(backend.approved_rows, context.project_id)
         result = await backend.run_agent(
-            state, rows, context.message, feedback=context.feedback, on_event=context.on_event
+            state,
+            rows,
+            context.message,
+            feedback=context.feedback,
+            on_event=context.on_event,
+            run_id=context.run_id,
         )
         return RunOutcome(text=result["text"])
 

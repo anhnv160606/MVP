@@ -1,5 +1,38 @@
 # Session handoff
 
+## F037 — Trace Agent + chính sách tool/ngân sách token + trang /dev → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- Sprint mới: `sprint-contract.md` = Sprint 3 (F037 → F040: trace/kiểm soát Agent, tính toán chiếu sáng, điểm chờ, tối ưu tool/prompt Phase 1), quyết định người dùng U1–U6. Thêm F037–F040 vào `feature_list.json` (F038–F040 `not_started`).
+- Migration `supabase/migrations/20261209000000_agent_trace.sql`: `agent_runs` (service_role chỉ UPDATE cột kết thúc, không DELETE), `agent_steps` (append-only, unique(agent_run_id, seq)), `agent_stage_policies` (một dòng/stage, upsert). **Đã áp lên project test**, chưa áp project chính.
+- `contracts/agent_trace.py` (TokenUsage, ToolPolicy, StageBudget, AgentPolicy, AgentPolicyUpdate, AgentRunSummary, AgentStep); `ErrorCode.TOOL_CALL_LIMIT`, `AGENT_BUDGET_EXCEEDED`.
+- `llm/`: `LLMResponse.usage/reasoning/model`, `openai_usage()` (OpenRouter: cached, reasoning, cost), `gemini_usage()`, `BaseLLM.sent_tool_chars()` (ký tự kết quả tool thực gửi sau khi cắt).
+- `agent/trace.py` (`AgentTracer`, `run_traced_agent()`, `apply_policy()`, `load_policy()`), `agent/agent.py` (trace mỗi vòng/tool, `max_calls`, trần token → `AgentBudgetError`), `PlacementBackend.traced_agent()` dùng chung cho devices/panels/routing/sizing (runner truyền `run_id`).
+- `database/agent_trace_store.py::AgentTraceStore`; `agent/dev_control.py::AgentDevControl`; API `api/routes/dev_agent.py` (`/dev/agent/runs`, `/runs/{id}`, `/policies`, `PUT /policies/{stage}`); trang `/dev` (`api/static/dev.{html,js,css}`, link "Dev" trên topbar).
+- Docs: `docs/architecture.md` §4.1 (ER), §7.5 (mới), §8.5, §16.1; `docs/RELIABILITY.md` §2.
+
+### Kiểm chứng
+- Unit: `tests/unit` 611 passed (mới 25 test trong `tests/unit/agent/test_agent_trace.py`, `tests/unit/database/test_agent_trace_store.py`, `tests/unit/llm/test_usage.py`, `tests/unit/api/test_dev_agent_api.py`, `tests/unit/api/test_dev_ui.py`). mypy đạt; check-architecture 0 vi phạm.
+- Integration `--run-cloud`: 84 passed, 3 failed, 1 skipped (14 phút). Test F037 đạt (`tests/integration/database/test_agent_trace_cloud.py`, kiểm tra trace thêm vào `tests/integration/agent/test_phase1_flow_fake_llm.py`). **3 lỗi thuộc F036**, không do F037: `test_questionnaire_api_flow` (chờ câu `load.TẢI-001` dạng cũ, template giờ là phiếu khảo sát), `test_snapshot_reads_migrated_playbook` (chờ 21 lớp phụ tải, F036 thêm thành 29), `test_assumed_values_are_flagged` (`CALC_TABLES` chưa có `muc_khao_sat`).
+- E2E: **chưa chạy** (AGENTS.md §4: mức 2 lỗi thì không chạy mức 3). `tests/e2e/test_agent_trace_flow.py` đã viết.
+
+### Việc còn lại
+- Sửa 3 test integration của F036 (cần người dùng đồng ý vì là đổi kỳ vọng test của feature khác) → chạy lại integration → chạy e2e → F037 `pass`.
+- Áp migration F036 + F037 lên project chính (cần người dùng cho phép). Trước khi áp, trên project chính trace/chính sách chỉ log WARNING, lượt Agent vẫn chạy bình thường.
+- Kiểm tra trực quan trang `/dev` trên trình duyệt (chưa làm).
+- F038 → F039 → F040. Replay lượt đã ghi chuyển sang F040.
+
+### Quyết định
+- Chính sách gộp vào một bảng `agent_stage_policies` (thay vì 2 bảng như kế hoạch) để ghi bằng một lệnh upsert, không cần RPC (AGENTS.md §3: ghi nhiều bảng phải qua RPC).
+- Budget token tính trên usage provider báo; provider không báo usage → trần token không có tác dụng (không ước lượng).
+
+### Rủi ro
+- `check.sh` vẫn lỗi ruff/format ở `extract_storeys.py` (file của người dùng, có từ trước). Trong phiên tôi lỡ chạy `ruff format .` làm format lại file này, đã khôi phục nội dung từ HEAD; git có thể còn báo file "modified" do khác ký tự xuống dòng LF/CRLF (nội dung không đổi, `git diff` rỗng).
+- Bảng trace lưu toàn bộ prompt/kết quả tool → dung lượng tăng theo số lượt; chưa có chính sách xóa dữ liệu cũ.
+
+### File đã sửa
+`sprint-contract.md`, `feature_list.json`, `supabase/migrations/20261209000000_agent_trace.sql` (mới), `contracts/agent_trace.py` (mới), `contracts/common.py`, `llm/{base,openai_provider,groq_provider,gemini_provider}.py`, `agent/{agent,trace (mới),dev_control (mới),runtime,runtime_panels,runtime_routing,runtime_sizing}.py`, `database/agent_trace_store.py` (mới), `api/app.py`, `api/frontend.py`, `api/routes/dev_agent.py` (mới), `api/static/{dev.html,dev.js,dev.css}` (mới), `api/static/index.html`, `tests/fakes/fake_supabase.py`, `tests/support/cloud_cleanup.py`, `tests/unit/{agent/test_agent_trace.py,database/test_agent_trace_store.py,llm/__init__.py,llm/test_usage.py,api/test_dev_agent_api.py,api/test_dev_ui.py}` (mới), `tests/integration/database/test_agent_trace_cloud.py` (mới), `tests/integration/agent/test_phase1_flow_fake_llm.py`, `tests/e2e/test_agent_trace_flow.py` (mới), `docs/architecture.md`, `docs/RELIABILITY.md`.
+
 ## F036 — Bảng hỏi theo phiếu khảo sát xlsx, điền sẵn từ IFC → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

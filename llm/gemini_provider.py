@@ -16,7 +16,7 @@ from typing import Any
 from google import genai
 from google.genai import types
 
-from .base import BaseLLM, LLMResponse, ToolCall
+from .base import BaseLLM, LLMResponse, ToolCall, usage_number
 
 # Gemini dùng một tập con của OpenAPI schema; các khóa lạ (additionalProperties, $schema,
 # title, default...) làm API từ chối request nên phải lọc bỏ.
@@ -35,6 +35,19 @@ _ALLOWED_SCHEMA_KEYS = {
     "maxItems",
     "anyOf",
 }
+
+
+def gemini_usage(meta: Any) -> dict[str, int | float | None] | None:
+    """``usage_metadata`` của Gemini → khóa usage chung (``LLMResponse.usage``)."""
+    if meta is None:
+        return None
+    return {
+        "prompt_tokens": usage_number(getattr(meta, "prompt_token_count", None)),
+        "completion_tokens": usage_number(getattr(meta, "candidates_token_count", None)),
+        "cached_tokens": usage_number(getattr(meta, "cached_content_token_count", None)),
+        "reasoning_tokens": usage_number(getattr(meta, "thoughts_token_count", None)),
+        "cost_usd": None,
+    }
 
 
 def _sanitize_schema(schema: Any) -> Any:
@@ -247,7 +260,14 @@ class GeminiProvider(BaseLLM):
         self.messages.append(assistant_message)
         self.pending_calls = {c.id: c.name for c in calls}
 
-        return LLMResponse(text=text, tool_calls=calls)
+        reasoning = "".join(p.text for p in parts if p.text and getattr(p, "thought", False))
+        return LLMResponse(
+            text=text,
+            tool_calls=calls,
+            usage=gemini_usage(getattr(response, "usage_metadata", None)),
+            reasoning=reasoning,
+            model=getattr(response, "model_version", None) or self.model,
+        )
 
     # ------------------------------------------------------------------ #
     # Kết quả tool, lịch sử, đóng
@@ -272,14 +292,16 @@ class GeminiProvider(BaseLLM):
                 f"unexpected={received - expected}"
             )
 
+        self._sent_tool_chars = {}
         for call_id, result in results:
-            content = json.dumps(result, ensure_ascii=False, default=str)
+            content = self._clip(json.dumps(result, ensure_ascii=False, default=str))
+            self._sent_tool_chars[call_id] = len(content)
             self.messages.append(
                 {
                     "role": "tool",
                     "name": self.pending_calls[call_id],
                     "tool_call_id": call_id,
-                    "content": self._clip(content),
+                    "content": content,
                 }
             )
 

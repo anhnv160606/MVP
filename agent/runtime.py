@@ -13,12 +13,13 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from agent.agent import Agent
 from agent.context_builder import build_device_context
 from agent.pipeline import TransitionError, toolset_for
+from agent.trace import run_traced_agent
 from config.settings import Settings
 from contracts.common import SourceRefs, Stage
 from contracts.questionnaire import LoadContext
+from database.agent_trace_store import AgentTraceStore
 from database.event_store import EventStore
 from database.ifc_storage import download_ifc
 from database.playbook_store import PlaybookRepository
@@ -53,6 +54,7 @@ class PlacementBackend:
         events: EventStore | None = None,
         playbook: PlaybookRepository | None = None,
         proposals: ProposalStore | None = None,
+        traces: AgentTraceStore | None = None,
         llm_factory: Any = create_llm,
     ):
         self.settings, self.client, self.questionnaires = settings, client, questionnaire_store
@@ -61,6 +63,8 @@ class PlacementBackend:
         self.events = events or (EventStore(client) if client is not None else None)
         self.playbook = playbook or (PlaybookRepository(client) if client is not None else None)
         self.proposals = proposals or (ProposalStore(client) if client is not None else None)
+        # Trace + chính sách tool (§7.5, F037); None → không ghi trace, chính sách mặc định.
+        self.traces = traces or (AgentTraceStore(client) if client is not None else None)
         self.llm_factory = llm_factory
 
     def add_pipeline_tools(self, registry: ToolRegistry, project_id: str, stage: Stage) -> None:
@@ -205,7 +209,46 @@ class PlacementBackend:
         self.add_pipeline_tools(registry, project_id, Stage.DEVICES)
         return registry
 
-    async def run_agent(self, state, context, message, *, feedback="", on_event=None):  # noqa: ANN001, ANN201
+    async def traced_agent(  # noqa: ANN201
+        self,
+        llm,  # noqa: ANN001
+        registry: ToolRegistry,
+        toolset,  # noqa: ANN001
+        message: str,
+        *,
+        project_id: str,
+        stage: Stage,
+        system_prompt: str,
+        history: list[dict[str, str]],
+        run_id: str | None = None,
+        on_event=None,  # noqa: ANN001
+    ):
+        """Chạy Agent của một stage với chính sách tool + trace (dùng chung mọi stage, §7.5)."""
+        return await run_traced_agent(
+            llm=llm,
+            registry=registry,
+            toolset=toolset,
+            message=message,
+            project_id=project_id,
+            stage=stage,
+            default_max_rounds=self.settings.max_agent_rounds,
+            store=self.traces,
+            run_id=run_id,
+            system_prompt=system_prompt,
+            history=history,
+            on_event=on_event,
+        )
+
+    async def run_agent(  # noqa: ANN201
+        self,
+        state,  # noqa: ANN001
+        context,  # noqa: ANN001
+        message,  # noqa: ANN001
+        *,
+        feedback="",  # noqa: ANN001
+        on_event=None,  # noqa: ANN001
+        run_id=None,  # noqa: ANN001
+    ):
         project_id = state["project_id"]
         rules = await asyncio.to_thread(self.object_rules, state)
         prompt = await asyncio.to_thread(
@@ -217,9 +260,17 @@ class PlacementBackend:
             history = await asyncio.to_thread(self.events.turns, project_id, Stage.DEVICES)
             llm.load_history(history)
             self.events.append_turn(project_id, Stage.DEVICES, "user", message)
-            toolset = registry.subset(toolset_for(Stage.DEVICES))
-            text = await Agent(llm, toolset, self.settings.max_agent_rounds).run(
-                message, on_event=on_event
+            text = await self.traced_agent(
+                llm,
+                registry,
+                toolset_for(Stage.DEVICES),
+                message,
+                project_id=project_id,
+                stage=Stage.DEVICES,
+                system_prompt=prompt,
+                history=history,
+                run_id=run_id,
+                on_event=on_event,
             )
             self.events.append_turn(project_id, Stage.DEVICES, "assistant", text)
             return {"text": text}
@@ -263,7 +314,12 @@ class DevicesRunner:
             "playbook_revision": context.playbook_revision,
         }
         result = await backend.run_agent(
-            state, load, context.message, feedback=context.feedback, on_event=context.on_event
+            state,
+            load,
+            context.message,
+            feedback=context.feedback,
+            on_event=context.on_event,
+            run_id=context.run_id,
         )
         return RunOutcome(text=result["text"])
 

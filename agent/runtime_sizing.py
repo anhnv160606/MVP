@@ -18,7 +18,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from agent.agent import Agent
 from agent.context_builder import build_sizing_prompt
 from agent.pipeline import TransitionError, toolset_for
 from agent.runtime import PlacementBackend
@@ -135,6 +134,7 @@ class SizingBackend:
         *,
         feedback="",  # noqa: ANN001
         on_event=None,  # noqa: ANN001
+        run_id=None,  # noqa: ANN001
     ):
         base, project_id = self.base, state["project_id"]
         service = await asyncio.to_thread(self.build, state, rows)
@@ -156,9 +156,17 @@ class SizingBackend:
             history = await asyncio.to_thread(base.events.turns, project_id, Stage.SIZING)
             llm.load_history(history)
             base.events.append_turn(project_id, Stage.SIZING, "user", message)
-            toolset = registry.subset(toolset_for(Stage.SIZING))
-            text = await Agent(llm, toolset, base.settings.max_agent_rounds).run(
-                message, on_event=on_event
+            text = await base.traced_agent(
+                llm,
+                registry,
+                toolset_for(Stage.SIZING),
+                message,
+                project_id=project_id,
+                stage=Stage.SIZING,
+                system_prompt=prompt,
+                history=history,
+                run_id=run_id,
+                on_event=on_event,
             )
             base.events.append_turn(project_id, Stage.SIZING, "assistant", text)
             return {"text": text, "status": result.status}
@@ -180,7 +188,12 @@ class SizingRunner:
         state = {**state, "playbook_revision": context.playbook_revision}
         rows = await asyncio.to_thread(backend.approved_rows, context.project_id)
         result = await backend.run(
-            state, rows, context.message, feedback=context.feedback, on_event=context.on_event
+            state,
+            rows,
+            context.message,
+            feedback=context.feedback,
+            on_event=context.on_event,
+            run_id=context.run_id,
         )
         return RunOutcome(text=result["text"], data={"engine_status": result["status"]})
 

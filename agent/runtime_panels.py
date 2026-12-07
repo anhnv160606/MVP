@@ -15,7 +15,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from agent.agent import Agent
 from agent.context_builder import build_panel_prompt
 from agent.pipeline import TransitionError, toolset_for
 from agent.runtime import PlacementBackend
@@ -209,6 +208,7 @@ class PanelBackend:
         *,
         feedback="",  # noqa: ANN001
         on_event=None,  # noqa: ANN001
+        run_id=None,  # noqa: ANN001
         reconcile=False,  # noqa: ANN001
     ):
         base, project_id = self.base, state["project_id"]
@@ -223,9 +223,17 @@ class PanelBackend:
             history = await asyncio.to_thread(base.events.turns, project_id, Stage.PANELS)
             llm.load_history(history)
             base.events.append_turn(project_id, Stage.PANELS, "user", message)
-            toolset = registry.subset(toolset_for(Stage.PANELS, reconcile=reconcile))
-            text = await Agent(llm, toolset, base.settings.max_agent_rounds).run(
-                message, on_event=on_event
+            text = await base.traced_agent(
+                llm,
+                registry,
+                toolset_for(Stage.PANELS, reconcile=reconcile),
+                message,
+                project_id=project_id,
+                stage=Stage.PANELS,
+                system_prompt=prompt,
+                history=history,
+                run_id=run_id,
+                on_event=on_event,
             )
             base.events.append_turn(project_id, Stage.PANELS, "assistant", text)
             return {"text": text}
@@ -250,7 +258,12 @@ class PanelsRunner:
         if context.reconcile:
             return await self.reconcile(context, state, devices, pinned)
         result = await backend.run_agent(
-            state, pinned, context.message, feedback=context.feedback, on_event=context.on_event
+            state,
+            pinned,
+            context.message,
+            feedback=context.feedback,
+            on_event=context.on_event,
+            run_id=context.run_id,
         )
         return RunOutcome(text=result["text"], data={"context_id": pinned.context_id})
 
@@ -323,6 +336,7 @@ class PanelsRunner:
                 feedback=context.feedback,
                 on_event=context.on_event,
                 reconcile=True,
+                run_id=context.run_id,
             )
             text = f"{text}\n{answer['text']}"
         return RunOutcome(

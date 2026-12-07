@@ -26,6 +26,8 @@ NO_DELETE = {
     "change_proposals",
     "pipeline_events",
     "agent_turns",
+    "agent_runs",
+    "agent_steps",
     "questionnaire_revisions",
     "project_custom_devices",
 }
@@ -283,7 +285,7 @@ class FakeSupabase:
         row = {**copy.deepcopy(DEFAULTS.get(table, {})), **copy.deepcopy(item)}
         if table in ID_TABLES:
             row.setdefault("id", str(uuid.uuid4()))
-        if table == "agent_turns":
+        if table in {"agent_turns", "agent_steps"}:  # bigint identity
             row["id"] = next(self._ids)
         row.setdefault("created_at", now())
         self.tables.setdefault(table, []).append(row)
@@ -297,6 +299,11 @@ class FakeSupabase:
                 raise FakeAPIError("P0001", "feedback của proposal đã được dùng")
             if values.get("consumed_at") is not None and row["status"] != "accepted":
                 raise FakeAPIError("23514", "chỉ proposal accepted mới được đánh dấu đã dùng")
+        if table == "agent_runs":  # GRANT UPDATE chỉ trên cột kết thúc lượt (migration F037)
+            from database.agent_trace_store import FINISH_COLUMNS
+
+            if set(values) - FINISH_COLUMNS:
+                raise FakeAPIError("42501", "permission denied for table agent_runs")
         if table == "design_revisions":
             allowed = {"review_status", "reviewed_by", "reviewed_at", "applied_at"}
             if set(values) - allowed:

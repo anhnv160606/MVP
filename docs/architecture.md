@@ -438,6 +438,8 @@ erDiagram
     projects ||--o{ change_proposals : has
     projects ||--o{ pipeline_events : logs
     projects ||--o{ agent_turns : logs
+    projects ||--o{ agent_runs : traces
+    agent_runs ||--o{ agent_steps : has
     project_files ||--o{ artifacts : stores
 ```
 
@@ -805,6 +807,20 @@ Agent **không bao giờ** có tool `*_approve`, `*_apply`, `export_*`, `stage_r
 | `routing` | Chọn trục đứng (riser) cho feeder | Dựng đồ thị, tìm đường, gán ống/máng, kiểm tra |
 | `sizing` | Rà soát, giải thích, đề xuất thay đổi/rollback | Toàn bộ bước 3.3–3.8 (engine tự chạy khi vào stage) |
 
+### 7.5 Trace và kiểm soát Agent cho dev (F037)
+
+Quyết định người dùng 2026-12-08: lưu **toàn bộ** prompt, kết quả tool và phần suy luận của model vào Supabase để dev xem lại luồng suy luận; chính sách tool/ngân sách token lưu trên Supabase, sửa trên trang dev.
+
+- **Bảng** (migration `20261209000000_agent_trace.sql`, RLS, chỉ `service_role`):
+  - `agent_runs`: một dòng mỗi lượt Agent (`id` UUID do backend tạo, `run_id` = lượt `run_stage`, `project_id`, `stage`, `provider`, `model`, `status` ∈ `running|done|limit|budget|error|cancelled`, `system_prompt`, `user_message`, `history`, `tools` (schema gửi LLM), `policy`, `static_chars` (ký tự prompt/lịch sử/tin nhắn/schema từng tool), tổng `rounds`, `tool_calls`, `tool_errors`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `reasoning_tokens`, `cost_usd`, `duration_ms`, `final_text`, `error_code`). `service_role` chỉ `UPDATE` các cột kết thúc lượt; không `DELETE`.
+  - `agent_steps`: append-only, `unique(agent_run_id, seq)`. `kind=llm`: usage token của vòng + `content{text, reasoning, model, tool_calls}`; `kind=tool`: `name`, `status`, `error_codes`, `result_chars`, `sent_chars` (ký tự thực gửi LLM sau khi provider cắt), `content{call_id, arguments, result}`.
+  - `agent_stage_policies`: một dòng mỗi stage có Agent (`tools` = `[ToolPolicy]`, `max_rounds`, `max_total_tokens`), ghi bằng một lệnh upsert.
+- **Contract**: `contracts/agent_trace.py` (`TokenUsage`, `ToolPolicy`, `StageBudget`, `AgentPolicy`, `AgentPolicyUpdate`, `AgentRunSummary`, `AgentStep`).
+- **Usage**: `LLMResponse.usage` (dict, `llm/base.py`) đọc từ `response.usage` của OpenRouter/OpenAI-compatible (`prompt_tokens_details.cached_tokens`, `completion_tokens_details.reasoning_tokens`, `cost`), Groq, và `usage_metadata` của Gemini; provider không báo → `null` (không ước lượng). `LLMResponse.reasoning` lấy phần suy luận model trả về (OpenRouter `reasoning`, Gemini thought). `BaseLLM.sent_tool_chars()` báo số ký tự kết quả tool đã gửi.
+- **Luồng**: mọi runtime gọi `PlacementBackend.traced_agent()` → `agent/trace.py::run_traced_agent()`: đọc `AgentPolicy` (lỗi đọc → mặc định + `WARNING`), `apply_policy()` = `TOOLSETS[stage]` trừ tool bị tắt (chỉ thu hẹp), `Agent(max_rounds = policy.max_rounds or MAX_AGENT_ROUNDS, max_calls, max_total_tokens, tracer=AgentTracer)`. Gọi vượt `max_calls` → kết quả `TOOL_CALL_LIMIT` (tool không chạy); tổng token ≥ trần sau một vòng → `AgentBudgetError` (`AGENT_BUDGET_EXCEEDED`).
+- **Tracer**: `AgentTracer` che secret (`config.logging.redact`) và cắt chuỗi > 200 000 ký tự trước khi ghi; ghi lỗi → `WARNING` và tắt ghi trace cho lượt đó, không làm hỏng lượt chạy. Cuối lượt log `INFO` "agent run finished" (vòng, tool call theo tên, lỗi tool, token, `duration_ms`) — không kèm nội dung prompt (RELIABILITY §1.4).
+- **Dev**: `agent/dev_control.py::AgentDevControl` (API không ghi DB trực tiếp); `PUT` chính sách kiểm tra tên tool thuộc `TOOLSETS[stage] ∪ RECONCILE_TOOLSETS[stage]` và không phải tool cấm. Trang `/dev` (`api/static/dev.{html,js,css}`): danh sách lượt, chi tiết từng vòng (token, suy luận, tool call/kết quả), phân rã chi phí cố định mỗi vòng, thống kê theo tool, sửa chính sách.
+
 ---
 
 ## 8. Quy ước tool và contract dùng chung
@@ -1095,6 +1111,8 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `CABINET_NOT_FOUND` | error | Không có tủ đủ module/điều kiện |
 | `CONTAINMENT_OVERFILL` | error | Vượt hệ số lấp đầy với cỡ lớn nhất |
 | `IFC_WRITE_FAILED` / `IFC_VALIDATION_FAILED` | error | Lỗi ghi/kiểm tra IFC |
+| `TOOL_CALL_LIMIT` | error | Tool vượt `max_calls` của chính sách dev trong một lượt; tool không chạy (F037, §7.5) |
+| `AGENT_BUDGET_EXCEEDED` | error | Lượt Agent vượt trần token của chính sách dev; lượt dừng, draft đã lưu giữ nguyên (F037, §7.5) |
 
 ### 8.6 Tool dùng chung
 
@@ -3344,6 +3362,11 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | GET | `/projects/{id}/floor-plan` | Mặt bằng 2D theo tầng của IFC kiến trúc (chỉ đọc, §16.2) |
 | GET | `/projects/{id}/floor-plan/properties/{global_id}` | Property set một phần tử IFC (chỉ đọc) |
 | WS | `/projects/{id}/events` | Sự kiện thời gian thực |
+| GET | `/dev/agent/runs?project_id=&stage=&limit=` | Dev (F037): danh sách lượt Agent (`AgentRunSummary`: vòng, tool call, lỗi, token, chi phí) |
+| GET | `/dev/agent/runs/{agent_run_id}` | Dev: trace đầy đủ một lượt (prompt, lịch sử, schema tool, `agent_steps`) |
+| GET | `/dev/agent/policies` | Dev: chính sách tool/ngân sách mỗi stage + tool được phép |
+| PUT | `/dev/agent/policies/{stage}` `AgentPolicyUpdate` | Dev: thay chính sách stage; tool ngoài `TOOLSETS[stage]` → `422 VALIDATION_FAILED` |
+| GET | `/dev` | Trang dev kiểm soát Agent (`api/static/dev.html`) |
 
 Mã lỗi HTTP: `400` input sai, `404` không có, `409` `VERSION_CONFLICT`/`STALE_SOURCE`/transition không hợp lệ, `422` validation, `500` lỗi hệ thống. Thân lỗi: `{"error": {"code", "message", "issues"}}`.
 

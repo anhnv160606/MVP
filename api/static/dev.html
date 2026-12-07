@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Dev · Kiểm soát Agent</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/dev.css" />
+    <script type="module" src="/static/dev.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand"><span class="logo" aria-hidden="true">⚙</span><strong>Dev · Kiểm soát Agent</strong></span>
+      <span class="muted">Trace token, tool, luồng suy luận · chính sách tool theo stage</span>
+      <span class="spacer"></span>
+      <a href="/" class="muted">← Về ứng dụng</a>
+    </header>
+    <div id="error" class="banner error" hidden></div>
+    <nav class="view-tabs" role="tablist">
+      <button type="button" class="on" data-view="runs-view">Lượt Agent</button>
+      <button type="button" data-view="policy-view">Chính sách tool</button>
+    </nav>
+    <main id="runs-view" class="dev-view dev-layout">
+      <aside class="panel dev-side">
+        <div class="stack">
+          <input id="f-project" placeholder="project_id (tùy chọn)" />
+          <select id="f-stage" aria-label="Stage">
+            <option value="">Mọi stage</option>
+            <option value="devices">devices</option>
+            <option value="panels">panels</option>
+            <option value="routing">routing</option>
+            <option value="sizing">sizing</option>
+          </select>
+          <button id="btn-load" class="primary">Tải danh sách</button>
+        </div>
+        <ul id="run-list" class="list selectable run-list"></ul>
+      </aside>
+      <section id="detail" class="panel dev-detail"><p class="muted">Chọn một lượt Agent để xem chi tiết.</p></section>
+    </main>
+    <main id="policy-view" class="dev-view panel" hidden>
+      <p class="muted">Chính sách chỉ thu hẹp toolset của stage (không thể bật tool duyệt/áp dụng/xuất). Áp dụng từ lượt chạy kế tiếp.</p>
+      <div class="policy-head">
+        <label>Stage <select id="p-stage"><option>devices</option><option>panels</option><option>routing</option><option>sizing</option></select></label>
+        <label>Số vòng tối đa <input id="p-max-rounds" type="number" min="1" max="100" placeholder="theo MAX_AGENT_ROUNDS" /></label>
+        <label>Trần token/lượt <input id="p-max-tokens" type="number" min="1000" placeholder="không giới hạn" /></label>
+        <button id="btn-save-policy" class="primary">Lưu chính sách</button>
+        <span id="p-saved" class="muted"></span>
+      </div>
+      <table class="grid-table">
+        <thead><tr><th>Bật</th><th>Tool</th><th>Số lần gọi tối đa / lượt</th></tr></thead>
+        <tbody id="p-tools"></tbody>
+      </table>
+    </main>
+  </body>
+</html>
