@@ -18,12 +18,19 @@ from contracts.questionnaire import (
     LOAD_QUESTION_PREFIX,
     SUPPLY_EARTHING_QUESTION,
     SUPPLY_PHASES_QUESTION,
+    SURVEY_STATUSES,
+    ModelInventory,
     Question,
     QuestionnaireTemplate,
     QuestionnaireTemplateInput,
+    QuestionOption,
     RoomGroup,
+    RoomRow,
+    SurveyItemView,
+    SurveySection,
 )
 from database.errors import StoreConflict
+from engines.questionnaire.prefill import compute_prefill
 from ifc_engine.reader import space_type_label
 
 EARTHING_UNKNOWN = "unknown"
@@ -111,6 +118,82 @@ def load_groups(snapshot: PlaybookSnapshot) -> list[dict[str, JsonValue]]:
     return result
 
 
+def survey_questions(snapshot: PlaybookSnapshot) -> list[Question]:
+    """Câu hỏi phiếu khảo sát (§9.4) theo thứ tự playbook."""
+    options: dict[str, list[QuestionOption]] = {}
+    for option in sorted(snapshot.survey_options, key=lambda o: (o.question_id, o.order)):
+        options.setdefault(option.question_id, []).append(
+            QuestionOption(value=option.value, label=option.label, item_no=option.item_no)
+        )
+    return [
+        Question(
+            question_id=q.question_id,
+            scope=q.scope,
+            text=q.label,
+            answer_type=q.answer_type,
+            options=[o.value for o in options.get(q.question_id, [])],
+            required=q.required,
+            item_no=q.item_no,
+            column=q.column,
+            unit=q.unit,
+            min_value=q.min_value,
+            max_value=q.max_value,
+            choices=options.get(q.question_id, []),
+            show_if=q.show_if,
+            order=q.order,
+        )
+        for q in sorted(snapshot.survey_questions, key=lambda q: (q.order, q.question_id))
+    ]
+
+
+def survey_sections(snapshot: PlaybookSnapshot) -> list[SurveySection]:
+    """Phần I–VII, mỗi mục kèm câu cấp công trình, cột bảng kê và lựa chọn bảng kê thuộc mục."""
+    questions = sorted(snapshot.survey_questions, key=lambda q: (q.order, q.question_id))
+    room_questions = {q.question_id for q in questions if q.scope == "room"}
+    sections: dict[tuple[int, str], list[SurveyItemView]] = {}
+    for item in sorted(snapshot.survey_items, key=lambda i: (i.section_order, i.order)):
+        mine = [q for q in questions if q.item_no == item.item_no]
+        sections.setdefault((item.section_order, item.section), []).append(
+            SurveyItemView(
+                item_no=item.item_no,
+                title=item.title,
+                question=item.question,
+                purpose=item.purpose,
+                question_ids=[q.question_id for q in mine if q.scope != "room"],
+                room_question_ids=[q.question_id for q in mine if q.scope == "room"],
+                room_options=[
+                    f"{o.question_id}:{o.value}"
+                    for o in sorted(snapshot.survey_options, key=lambda o: (o.question_id, o.order))
+                    if o.item_no == item.item_no and o.question_id in room_questions
+                ],
+            )
+        )
+    return [
+        SurveySection(title=title, items=items) for (_, title), items in sorted(sections.items())
+    ]
+
+
+def room_rows(spaces: list[Space], inventory: ModelInventory | None) -> list[RoomRow]:
+    """Dòng bảng kê theo phòng, sắp theo cao độ tầng rồi tên phòng."""
+    storeys = {s.storey_id: s for s in inventory.storeys} if inventory else {}
+
+    def key(space: Space) -> tuple[float, str, str]:
+        storey = storeys.get(space.storey_id)
+        return (storey.elevation_m if storey else 0.0, space.name, space.space_id)
+
+    return [
+        RoomRow(
+            space_id=s.space_id,
+            storey_id=s.storey_id,
+            storey_name=storeys[s.storey_id].name if s.storey_id in storeys else None,
+            name=s.name,
+            long_name=s.long_name,
+            area_m2=round(s.area_m2, 2) if s.area_m2 is not None else None,
+        )
+        for s in sorted(spaces, key=key)
+    ]
+
+
 def questionnaire_get_template(
     data: QuestionnaireTemplateInput,
     *,
@@ -118,13 +201,49 @@ def questionnaire_get_template(
     model_revision: str,
     snapshot: PlaybookSnapshot,
     current_revision: int,
+    inventory: ModelInventory | None = None,
 ) -> ToolResult[QuestionnaireTemplate]:
-    """Mẫu bảng hỏi cho model đang ghim của project. Sai ``model_revision`` → ``STALE_SOURCE``."""
+    """Mẫu bảng hỏi cho model đang ghim của project. Sai ``model_revision`` → ``STALE_SOURCE``.
+
+    Snapshot có phiếu khảo sát → ``mode="survey"`` (câu hỏi theo phiếu, điền sẵn từ ``inventory``
+    IFC nếu có); không có → bảng hỏi dạng cũ (``load.*``).
+    """
     if data.model_revision != model_revision:
         raise StoreConflict(
             ErrorCode.STALE_SOURCE,
             "model_revision không khớp IFC hiện tại của project",
             {"model_revision": model_revision},
+        )
+    if snapshot.survey_questions:
+        questions = survey_questions(snapshot)
+        prefill = (
+            compute_prefill(
+                snapshot.prefill_rules,
+                snapshot.survey_questions,
+                snapshot.survey_options,
+                spaces,
+                inventory,
+            )
+            if inventory is not None
+            else []
+        )
+        return ToolResult[QuestionnaireTemplate](
+            status="ok",
+            data=QuestionnaireTemplate(
+                model_revision=model_revision,
+                playbook_revision=snapshot.playbook_revision,
+                current_revision=current_revision,
+                room_groups=room_groups(spaces, []),
+                questions=questions,
+                load_groups=load_groups(snapshot),
+                mode="survey",
+                sections=survey_sections(snapshot),
+                header_question_ids=[q.question_id for q in questions if q.scope == "header"],
+                room_question_ids=[q.question_id for q in questions if q.scope == "room"],
+                rooms=room_rows(spaces, inventory),
+                prefill=prefill,
+                statuses=list(SURVEY_STATUSES),
+            ),
         )
     options = [load.load_class_id for load in snapshot.load_classes]
     return ToolResult[QuestionnaireTemplate](

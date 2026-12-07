@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 from typing import Any
 
@@ -19,8 +18,11 @@ from contracts.playbook import PlaybookSnapshot
 from contracts.project import Space
 from contracts.questionnaire import (
     LOAD_QUESTION_PREFIX,
+    NOTE_QUESTION_PREFIX,
+    STATUS_QUESTION_PREFIX,
     SUPPLY_EARTHING_QUESTION,
     SUPPLY_PHASES_QUESTION,
+    SURVEY_STATUSES,
     Answer,
     LoadRequirement,
     QuestionnaireSubmitInput,
@@ -29,17 +31,23 @@ from contracts.questionnaire import (
 )
 from database.errors import StoreConflict
 from database.questionnaire_store import QuestionnaireStore
+from engines.questionnaire.survey import (
+    MAX_TEXT,
+    STATUS_UNKNOWN,
+    AnswerKey,
+    normalize_answer,
+    requirement_id,
+    survey_loads,
+    survey_summary,
+    visible,
+)
 from tools.phase0.questionnaire_get_template import EARTHING_UNKNOWN, room_groups
+
+__all__ = ["build_load_context", "questionnaire_submit", "requirement_id"]
 
 log = logging.getLogger(__name__)
 
 LOAD_VALUE_KEYS = {"count", "p_w", "power_factor", "dedicated_circuit", "hint"}
-
-
-def requirement_id(space_id: str | None, load_class_id: str) -> str:
-    """Định danh yêu cầu tất định theo nội dung (không UUID ngẫu nhiên)."""
-    key = f"{space_id or 'building'}|{load_class_id}"
-    return "REQ-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
 
 
 def _supply(answers: dict[str, Answer], snapshot: PlaybookSnapshot) -> tuple[SupplyAnswer, list]:
@@ -92,18 +100,46 @@ def _load_value(value: JsonValue) -> dict[str, Any]:
 def build_load_context(
     data: QuestionnaireSubmitInput, spaces: list[Space], snapshot: PlaybookSnapshot
 ) -> tuple[dict[str, JsonValue], list[Issue]]:
-    """Dựng ngữ cảnh tải (lưu trong ``questionnaire_revisions``) từ câu trả lời. Hàm thuần."""
+    """Dựng ngữ cảnh tải (lưu trong ``questionnaire_revisions``) từ câu trả lời. Hàm thuần.
+
+    Snapshot có phiếu khảo sát (§9.4): nhận thêm câu phiếu, ``status.<mục>``, ``note.<mục>``.
+    """
+    survey_mode = bool(snapshot.survey_questions)
+    survey_questions = {q.question_id: q for q in snapshot.survey_questions}
+    items = {i.item_no: i for i in snapshot.survey_items}
     by_question: dict[str, Answer] = {}
     loads: list[Answer] = []
+    survey_raw: list[Answer] = []
+    statuses: dict[str, str] = {}
+    notes: dict[str, str] = {}
+    seen: set[AnswerKey] = set()
     for answer in data.answers:
-        if answer.question_id.startswith(LOAD_QUESTION_PREFIX):
+        qid = answer.question_id
+        if (qid, answer.scope_id) in seen and not qid.startswith(LOAD_QUESTION_PREFIX):
+            raise ValueError(f"Trả lời trùng: {qid}")
+        seen.add((qid, answer.scope_id))
+        if qid.startswith(LOAD_QUESTION_PREFIX):
             loads.append(answer)
-        elif answer.question_id in (SUPPLY_PHASES_QUESTION, SUPPLY_EARTHING_QUESTION):
-            if answer.question_id in by_question:
-                raise ValueError(f"Trả lời trùng: {answer.question_id}")
-            by_question[answer.question_id] = answer
+        elif qid in (SUPPLY_PHASES_QUESTION, SUPPLY_EARTHING_QUESTION):
+            if answer.scope_id is not None:
+                raise ValueError(f"{qid} là câu cấp công trình (scope_id = null)")
+            by_question[qid] = answer
+        elif survey_mode and qid.startswith((STATUS_QUESTION_PREFIX, NOTE_QUESTION_PREFIX)):
+            prefix, _, item_no = qid.partition(".")
+            if item_no not in items or answer.scope_id is not None:
+                raise ValueError(f"Mục khảo sát không tồn tại: {qid}")
+            if not isinstance(answer.value, str) or len(answer.value) > MAX_TEXT:
+                raise ValueError(f"{qid}: cần chuỗi ≤ {MAX_TEXT} ký tự")
+            if prefix + "." == STATUS_QUESTION_PREFIX:
+                if answer.value not in SURVEY_STATUSES:
+                    raise ValueError(f"{qid}: trạng thái phải thuộc {list(SURVEY_STATUSES)}")
+                statuses[item_no] = answer.value
+            elif answer.value.strip():
+                notes[item_no] = answer.value.strip()
+        elif qid in survey_questions:
+            survey_raw.append(answer)
         else:
-            raise ValueError(f"Câu hỏi không tồn tại: {answer.question_id}")
+            raise ValueError(f"Câu hỏi không tồn tại: {qid}")
     supply, unknowns = _supply(by_question, snapshot)
 
     space_ids = {s.space_id for s in spaces}
@@ -168,6 +204,34 @@ def build_load_context(
                         reason="Chưa khai báo công suất thiết bị; chỉ có khoảng tham khảo playbook",
                     )
                 )
+    survey_context: dict[str, JsonValue] | None = None
+    if survey_mode:
+        answers = _survey_answers(survey_raw, snapshot, space_ids)
+        result = survey_loads(
+            items=snapshot.survey_items,
+            questions=snapshot.survey_questions,
+            options=snapshot.survey_options,
+            load_classes=classes,
+            answers=answers,
+            statuses=statuses,
+        )
+        for requirement in result.requirements:
+            if requirement.requirement_id in requirements:
+                raise ValueError(f"Trả lời trùng yêu cầu tải {requirement.requirement_id}")
+            requirements[requirement.requirement_id] = requirement
+        unknowns.extend(result.unknowns)
+        issues.extend(result.issues)
+        survey_context = {
+            "answers": [
+                {"question_id": qid, "scope_id": scope_id, "value": value}
+                for (qid, scope_id), value in sorted(
+                    answers.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")
+                )
+            ],
+            "item_status": {no: statuses.get(no, STATUS_UNKNOWN) for no in sorted(items)},
+            "notes": dict(sorted(notes.items())),
+            "summary": survey_summary(snapshot.survey_items, statuses),  # type: ignore[dict-item]
+        }
     ordered = [requirements[k] for k in sorted(requirements)]
     context: dict[str, JsonValue] = {
         "model_revision": data.model_revision,
@@ -178,7 +242,33 @@ def build_load_context(
         "unknowns": [u.model_dump(mode="json") for u in unknowns],
         "issues": [i.model_dump(mode="json") for i in issues],
     }
+    if survey_context is not None:
+        context["survey"] = survey_context
     return context, issues
+
+
+def _survey_answers(
+    raw: list[Answer], snapshot: PlaybookSnapshot, space_ids: set[str]
+) -> dict[AnswerKey, JsonValue]:
+    """Kiểm tra, chuẩn hóa câu trả lời phiếu; bỏ câu đang ẩn (``show_if`` không thỏa)."""
+    questions = {q.question_id: q for q in snapshot.survey_questions}
+    options: dict[str, list] = {}
+    for option in snapshot.survey_options:
+        options.setdefault(option.question_id, []).append(option)
+    answers: dict[AnswerKey, JsonValue] = {}
+    for answer in raw:
+        question = questions[answer.question_id]
+        if question.scope == "room":
+            if answer.scope_id not in space_ids:
+                raise ValueError(f"{question.question_id}: scope_id phải là phòng của model")
+        elif answer.scope_id is not None:
+            raise ValueError(f"{question.question_id} là câu cấp công trình (scope_id = null)")
+        answers[(answer.question_id, answer.scope_id)] = normalize_answer(
+            question, options.get(question.question_id, []), answer.value, space_ids
+        )
+    return {
+        key: value for key, value in answers.items() if visible(questions[key[0]], answers, key[1])
+    }
 
 
 def questionnaire_submit(

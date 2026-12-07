@@ -123,7 +123,7 @@ def test_frontend_smoke(tmp_path):
             'id="info"',
         ):
             assert marker in page.text, marker
-        for name in ("app.js", "ui.js", "plan.js", "layout.js", "styles.css"):
+        for name in ("app.js", "ui.js", "plan.js", "layout.js", "questionnaire.js", "styles.css"):
             asset = api.get(f"/static/{name}")
             assert asset.status_code == 200, name
         assert "javascript" in api.get("/static/ui.js").headers["content-type"]

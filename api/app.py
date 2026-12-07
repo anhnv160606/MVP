@@ -29,6 +29,7 @@ from database.proposal_store import ProposalStore
 from database.questionnaire_store import QuestionnaireStore
 from database.revision_store import RevisionStore
 from database.supabase_client import get_supabase_client
+from ifc_engine.inventory import read_inventory
 from ifc_engine.reader import BuildingReader
 
 log = logging.getLogger(__name__)
@@ -138,6 +139,22 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
         reader = BuildingReader(state["architecture_path"], state["model_revision"], rules)
         return reader.spaces(), state["model_revision"]
 
+    inventories: dict[str, object] = {}  # model_revision → ModelInventory (cache tái tạo được)
+
+    def resolve_inventory(project_id):
+        """Kiểm kê phần tử IFC kiến trúc để điền sẵn phiếu khảo sát (§9.4), cache theo revision."""
+        try:
+            state = backend.runtime_state(project_id)
+        except KeyError:
+            return None
+        revision = state["model_revision"]
+        if revision not in inventories:
+            reader = BuildingReader(state["architecture_path"], revision, [])
+            inventories[revision] = read_inventory(reader, reader.spaces())
+            while len(inventories) > 8:
+                inventories.pop(next(iter(inventories)))
+        return inventories[revision]
+
     @app.get("/projects/{project_id}/rooms", tags=["demo"])
     def rooms(project_id: str):
         """Chỉ đọc, phục vụ hiển thị: tên phòng + tầng của IFC kiến trúc theo ``space_id``."""
@@ -171,6 +188,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
                 on_submitted=lambda project_id, out: app.state.orchestrator.sync_questionnaire(
                     project_id, supply_profile_id=out.supply_profile_id
                 ),
+                resolve_inventory=resolve_inventory,
             )
         )
     attach_frontend(app)

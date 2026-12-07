@@ -1,5 +1,36 @@
 # Session handoff
 
+## F036 — Bảng hỏi theo phiếu khảo sát xlsx, điền sẵn từ IFC → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- Phiếu `Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx` đưa vào playbook bằng migration mới `supabase/migrations/20261208000000_questionnaire_survey.sql`: bảng `muc_khao_sat` (23 mục nguyên văn), `cau_hoi_khao_sat` (47 câu: 7 câu phần đầu phiếu, câu cấp công trình theo mục, 8 cột bảng kê theo phòng), `lua_chon_khao_sat` (132 lựa chọn, có công suất/số pha quy đổi), `quy_tac_dien_san` (66 quy tắc ĐS-001..151); lớp phụ tải mới TẢI-022..029.
+- Contract: `contracts/playbook.py` (SurveyItem, SurveyQuestion, SurveyOption, PrefillRule…), `contracts/questionnaire.py` (ModelInventory, Prefill, SurveySection, RoomRow; Question/Template/LoadContext mở rộng, giữ tương thích dạng cũ).
+- `database/playbook_store.py`: đọc 4 bảng mới; `OPTIONAL_SNAPSHOT_FIELDS` để snapshot ghim cũ giữ nguyên `playbook_revision`.
+- `ifc_engine/inventory.py::read_inventory()` (kiểm kê phần tử + phòng chứa), `engines/questionnaire/prefill.py::compute_prefill()` (điền sẵn tất định theo quy tắc playbook, nguồn `ifc`/`inferred`), `engines/questionnaire/survey.py` (`normalize_answer`, `survey_loads`, `survey_summary`).
+- Tool: `questionnaire_get_template` (mode `survey`, fallback `legacy`), `questionnaire_submit` (câu khảo sát, `status.<mục>`, `note.<mục>` → LoadRequirement + context `survey`), `questionnaire_get_load_context` (trả `survey`). API: `resolve_inventory` cache theo model_revision (`api/app.py`, `api/routes/questionnaire.py`).
+- Frontend `api/static/questionnaire.js` (`renderSurvey()`): phần đầu phiếu, mục I–VII dạng thẻ (trạng thái tự suy/chọn tay, ghi chú), bảng kê theo phòng (stepper số nguyên, "+ Thêm thiết bị"), nhãn "Từ IFC"/"Gợi ý" + ✓ xác nhận, thanh tổng hợp tiến độ; `app.js` chuyển sang form mới khi template `mode="survey"`.
+- Test: `tests/unit/phase0/test_survey.py` (30), `tests/unit/api/test_questionnaire_ui.py` (7, node). Unit toàn bộ 586 passed; mypy đạt; check-architecture 0 vi phạm. Kiểm tra trực quan bằng Chrome headless trên template thật của `ctr.ifc` (HTML tĩnh trong scratchpad, không commit).
+- Docs: `docs/architecture.md` §9.1, §9.4 (đoạn "Phiếu khảo sát (F036)"), §14.3; `docs/playbook-assumptions.md` (mục Phiếu khảo sát).
+
+### Việc còn lại
+- Áp migration `20261208000000_questionnaire_survey.sql` lên project test (`bash scripts/test-db.sh push`) và project chính (cần người dùng cho phép). **Chưa áp thì đọc playbook cho project mới sẽ lỗi thiếu bảng.**
+- Chạy integration/e2e (người dùng yêu cầu không chạy phiên này) → mới chuyển `pass`.
+- Kỹ sư rà giá trị giả định (công suất lựa chọn, từ khóa điền sẵn) — mọi dòng `'Cần xác minh'`.
+- Điện nhẹ, nối đất, chống sét, vật tư, hồ sơ: mới lưu câu trả lời; chưa có phase dùng.
+
+### Quyết định (người dùng 2026-12-08)
+- Câu hỏi/lựa chọn/quy tắc nằm trong playbook (migration mới), không hard-code.
+- Hai mức điền sẵn: "Từ IFC" và "Gợi ý" (màu khác, người dùng xác nhận).
+- Chỉ bắt buộc 1 pha/3 pha; mục "Chưa rõ" vẫn nộp được, trả MissingData.
+- Câu "Hệ nối đất" giữ ở mục 1.1 (ghi "kỹ sư điền") vì logic chọn `supply_profile_id` cần.
+
+### Rủi ro
+- `check.sh` vẫn lỗi ruff/format ở `extract_storeys.py` (file tham khảo của người dùng ở gốc repo, có sẵn từ trước, không sửa).
+- `read_inventory` mất ~4,7 s trên `ctr.ifc` (đã cache theo model_revision trong API).
+
+### File đã sửa
+`supabase/migrations/20261208000000_questionnaire_survey.sql` (mới), `contracts/playbook.py`, `contracts/questionnaire.py`, `database/playbook_store.py`, `ifc_engine/inventory.py` (mới), `engines/questionnaire/{__init__,prefill,survey}.py` (mới), `tools/phase0/questionnaire_get_template.py`, `tools/phase0/questionnaire_submit.py`, `tools/phase0/questionnaire_get_load_context.py`, `api/app.py`, `api/routes/questionnaire.py`, `api/static/{questionnaire.js (mới),app.js,styles.css}`, `tests/support/{survey_seed.py (mới),playbook_fixture.py}`, `tests/unit/phase0/test_survey.py` (mới), `tests/unit/api/test_questionnaire_ui.py` (mới), `tests/e2e/test_frontend_smoke.py` (thêm asset), `docs/architecture.md`, `docs/playbook-assumptions.md`, `feature_list.json` (F036).
+
 ## F035 — Mặt bằng: mọi phần tử IFC theo lớp, lớp chiếu sáng/nối đất/chống sét, kéo thu gọn 2 cột → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

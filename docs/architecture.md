@@ -1195,7 +1195,7 @@ class QueryCatalogOutput(Contract):
 
 1. Kỹ sư tạo project và upload file IFC kiến trúc → `project_create` + `ifc_upload_architecture`.
 2. Backend kiểm tra file (IFC4, có tầng, có phòng), tính `model_revision`, lưu Storage, tạo `project_state` với phase `IFC_LOADED`.
-3. Kỹ sư mở bảng hỏi → `questionnaire_get_template`; khai báo thiết bị tùy chỉnh nếu cần → `questionnaire_create_custom_device`; nộp → `questionnaire_submit`. Bảng hỏi **bắt buộc** có câu về nguồn cấp (1 pha / 3 pha, hệ nối đất nếu biết) để chọn `supply_profile_id`.
+3. Kỹ sư mở bảng hỏi → `questionnaire_get_template` (phiếu khảo sát, điền sẵn từ IFC — §9.4 F036); khai báo thiết bị tùy chỉnh nếu cần → `questionnaire_create_custom_device`; nộp → `questionnaire_submit`. Bảng hỏi **bắt buộc** có câu về nguồn cấp (1 pha / 3 pha, hệ nối đất nếu biết) để chọn `supply_profile_id`.
 4. `stage_states(questionnaire) = approved` khi submit thành công; phase `QUESTIONNAIRE` → sẵn sàng chạy `devices`.
 
 Sửa bảng hỏi sau này = `reopen(questionnaire)` → mọi stage sau `STALE`.
@@ -1449,6 +1449,15 @@ class SupplyAnswer(Contract):
 - `requirement_id = "REQ-" + sha256("<space_id|building>|<load_class_id>")[:16]` → ổn định qua revision. `p_w` không khai báo → `unknowns` (không lấy từ khoảng tham khảo). Lớp phụ tải thiếu `so_pha` → issue `PLAYBOOK_MISSING_DATA`, bỏ yêu cầu.
 - `supply_profile_id`: dòng `nguon_cap` duy nhất khớp số pha (+ hệ nối đất); không duy nhất → `None` + `MissingData(field="supply.earthing_system", source="engineer")`. Orchestrator ghi `project_state.supply_profile_id` khi nộp thành công.
 - Lỗi: thiếu nguồn cấp / câu trả lời sai → 422; sai `expected_revision` → 409 `VERSION_CONFLICT` (nộp lại đúng bài cũ là idempotent); sai `model_revision` → `STALE_SOURCE`. Thiết bị tùy chỉnh: `load_class_id = CUSTOM-<project>-<n>`, idempotent theo `request_id`.
+
+**Phiếu khảo sát (F036, quyết định người dùng 2026-12-08)** — bảng hỏi hỏi **đúng** các thông tin của phiếu `Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx`: phần đầu phiếu, 23 mục I–VII (sheet 1, mỗi mục có "Trạng thái xác nhận" Đã chốt / Chưa rõ / Không áp dụng và "Ghi chú kỹ thuật") và bảng kê thiết bị theo từng phòng (sheet 2). Người dùng trả lời bằng lựa chọn hoặc số nguyên; chữ tự do chỉ ở phần đầu phiếu và cột ghi chú.
+
+- **Dữ liệu phiếu trong playbook** (migration `20261208000000_questionnaire_survey.sql`, không đọc Excel lúc runtime): `muc_khao_sat` (nguyên văn phiếu), `cau_hoi_khao_sat` (câu con: `pham_vi` thong_tin_chung / cong_trinh / phong, `kieu_tra_loi`, min/max, `lop_phu_tai_ma`, `cong_suat_tu_cau_hoi`, `ghi_de_cho`, `hien_khi`), `lua_chon_khao_sat` (`cong_suat_w`, `so_pha`, `dien_tich_toi_da_m2`, `tu_khoa_phong`), `quy_tac_dien_san` (quy tắc điền sẵn từ IFC). Lớp phụ tải mới `TẢI-022..029`. Snapshot: `PlaybookSnapshot.survey_items / survey_questions / survey_options / prefill_rules` (`contracts/playbook.py`); trường rỗng không tính vào `playbook_revision` (`OPTIONAL_SNAPSHOT_FIELDS`) nên snapshot ghim trước F036 giữ nguyên hash và dùng bảng hỏi dạng cũ (`mode="legacy"`).
+- **Điền sẵn từ IFC** (tất định, không gọi LLM): `ifc_engine/inventory.py::read_inventory()` → `ModelInventory` (phần tử trừ kết cấu/bao che, tầng, phòng chứa theo quan hệ `IfcSpace` hoặc điểm đặt trong đa giác phòng). `engines/questionnaire/prefill.py::compute_prefill()` áp `quy_tac_dien_san` theo `thu_tu`: so từ khóa không phân biệt hoa thường theo ranh giới chữ (trường có dấu so giữ dấu, trường ASCII so bỏ dấu), `tu_khoa_loai_tru`, mọi nhóm `nhom_tu_khoa` phải khớp trong phạm vi (cùng phòng với câu `phong`, toàn mô hình với câu cấp công trình). Cách điền: `chon`, `them`, `dem` (lấy max giữa quy tắc), `theo_phong`, `theo_dien_tich`, `phong_chua`, `so_tang`, `tong_dien_tich`, `ten_du_an`. Kết quả `Prefill` mang `source` `ifc` (thấy trực tiếp) / `inferred` (gợi ý — người dùng xác nhận), `option_sources`, `evidence` (GlobalId phần tử/phòng).
+- **Template** (`mode="survey"`): `sections` (mục + câu cấp công trình + cột/lựa chọn bảng kê thuộc mục), `header_question_ids`, `room_question_ids`, `rooms` (bảng kê theo tầng), `prefill`, `statuses`. `Question` bổ sung `item_no`, `column`, `unit`, `min_value`, `max_value`, `choices`, `show_if`, `order`; `answer_type` thêm `count_by_option`, `date`, `space`; `scope` thêm `header`. API `GET /template` nhận kiểm kê qua `resolve_inventory` (cache theo `model_revision` trong `api/app.py`).
+- **Nộp** (`engines/questionnaire/survey.py`): `normalize_answer()` kiểm kiểu/lựa chọn/khoảng/phạm vi (sai → 422); câu đang ẩn theo `show_if` bị bỏ; `status.<mục>` ∈ 3 trạng thái, `note.<mục>` ≤ 500 ký tự. `survey_loads()`: câu số lượng có `lop_phu_tai_ma` → `LoadRequirement` (công suất theo lựa chọn của `cong_suat_tu_cau_hoi` cùng phòng); lựa chọn có `lop_phu_tai_ma` → yêu cầu 1 hoặc theo số đếm; `ghi_de_cho` ghi đè công suất (đơn vị kW/W hoặc `cong_suat_w`) / số pha của lựa chọn đích, đích chưa có ở phòng nào mà có công suất → `unallocated`; mục "Không áp dụng" bỏ yêu cầu của mục; mục chưa chốt → `MissingData(entity_type="survey_item")` (vẫn nộp được). `requirement_id = REQ-sha256("<phòng|building>|<lớp>#<câu>:<lựa chọn>")`. Context lưu thêm `survey` (answers, item_status, notes, summary) → `LoadContext.survey`.
+- Điện nhẹ, nối đất, chống sét, vật tư, hồ sơ: chỉ lưu câu trả lời (chưa có phase thiết kế). Câu `supply.phases` / `supply.earthing_system` giữ nguyên id và logic chọn `supply_profile_id`.
+- Frontend: `api/static/questionnaire.js` (`renderSurvey()`, logic thuần `createState/derivedStatus/progress/buildAnswers`): nhãn "Từ IFC" / "Gợi ý" (✓ để xác nhận), trạng thái mục tự suy (gợi ý chưa xác nhận không tính là đã chốt) hoặc chọn tay, khối "Tổng hợp tiến độ khảo sát", nộp lại mở bản đã nộp gần nhất (`GET /load-context` → `survey`).
 
 ---
 
@@ -2833,6 +2842,7 @@ Repo đã có 17 bảng playbook (migration `20261111000000_playbook_schema.sql`
 | `mang_cap` | Tính toán | **Mới** | Phase 3 |
 | `phu_kien_tuyen` | Tính toán | **Mới** | Export (BOQ) |
 | `quy_tac_cao_do_lap_dat` | Tính toán | **Mới (F010)** — cao độ/vị trí lắp và kích thước biểu diễn theo loại thiết bị | Phase 1, layer IFC |
+| `muc_khao_sat`, `cau_hoi_khao_sat`, `lua_chon_khao_sat`, `quy_tac_dien_san` | Tính toán | **Mới (F036)** — phiếu khảo sát: mục, câu hỏi, lựa chọn (công suất quy đổi), quy tắc điền sẵn từ IFC | Phase 0 (§9.4) |
 
 Chi tiết đã áp ở migration `20261202000000_playbook_target_schema.sql` / `20261202000001_playbook_target_data.sql` (F006):
 

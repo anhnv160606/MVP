@@ -33,9 +33,14 @@ from contracts.playbook import (
     PanelEnvelope,
     PanelLocationRule,
     PlaybookSnapshot,
+    PrefillRule,
     RcdRule,
     RoomRule,
     SupplyProfile,
+    SurveyItem,
+    SurveyOption,
+    SurveyQuestion,
+    SurveyShowIf,
     TerminalClass,
 )
 from database.artifact_store import is_duplicate_error
@@ -79,7 +84,14 @@ SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
     "phu_kien_tuyen": ("ma_phu_kien",),
     "dau_noi_dien": ("ten_dau_noi",),
     "quy_tac_cao_do_lap_dat": ("ma_quy_tac",),
+    # Phiếu khảo sát (§9.4)
+    "muc_khao_sat": ("ma_muc",),
+    "cau_hoi_khao_sat": ("ma_cau_hoi",),
+    "lua_chon_khao_sat": ("ma_cau_hoi", "gia_tri"),
+    "quy_tac_dien_san": ("ma_quy_tac",),
 }
+# Trường snapshot thêm sau: rỗng thì không tính vào revision (snapshot cũ đã ghim giữ nguyên hash).
+OPTIONAL_SNAPSHOT_FIELDS = ("survey_items", "survey_questions", "survey_options", "prefill_rules")
 CUSTOM_TABLE = "project_custom_devices"
 
 Row = Mapping[str, Any]
@@ -420,6 +432,109 @@ def _raw(rows: Iterable[Row]) -> list[dict[str, JsonValue]]:
     return [dict(row) for row in rows]
 
 
+_SURVEY_SCOPES = {"thong_tin_chung": "header", "cong_trinh": "building", "phong": "room"}
+_SURVEY_TYPES = {
+    "chon_mot": "choice",
+    "chon_nhieu": "multi_choice",
+    "so_nguyen": "integer",
+    "so_luong_theo_lua_chon": "count_by_option",
+    "van_ban": "text",
+    "ngay": "date",
+    "phong": "space",
+}
+_PREFILL_TARGETS = {"phan_tu": "element", "phong": "space", "ca_hai": "both", "mo_hinh": "model"}
+_PREFILL_MODES = {
+    "chon": "set",
+    "them": "add",
+    "dem": "count",
+    "theo_phong": "by_room",
+    "theo_dien_tich": "by_area",
+    "phong_chua": "containing_space",
+    "so_tang": "storey_count",
+    "tong_dien_tich": "floor_area",
+    "ten_du_an": "project_name",
+}
+_PREFILL_CONFIDENCE = {"ifc": "ifc", "goi_y": "inferred"}
+
+
+def _survey_item(row: Row) -> SurveyItem:
+    return SurveyItem(
+        item_no=row["ma_muc"],
+        section=row["phan"],
+        section_order=row["thu_tu_phan"],
+        title=row["hang_muc"],
+        question=row["cau_hoi_chi_tiet"],
+        purpose=row["muc_dich"],
+        order=row["thu_tu"],
+        **_meta(row),
+    )
+
+
+def _show_if(value: Any) -> SurveyShowIf | None:
+    if not value:
+        return None
+    return SurveyShowIf(
+        question_id=value["cau_hoi"],
+        any_of=list(value.get("co_mot_trong") or []),
+        greater_than=value.get("lon_hon"),
+    )
+
+
+def _survey_question(row: Row) -> SurveyQuestion:
+    return SurveyQuestion(
+        question_id=row["ma_cau_hoi"],
+        item_no=row.get("ma_muc"),
+        scope=_SURVEY_SCOPES[row["pham_vi"]],  # type: ignore[arg-type]
+        label=row["noi_dung"],
+        column=row.get("cot_bang_ke"),
+        answer_type=_SURVEY_TYPES[row["kieu_tra_loi"]],  # type: ignore[arg-type]
+        min_value=row.get("gia_tri_min"),
+        max_value=row.get("gia_tri_max"),
+        unit=row.get("don_vi"),
+        required=bool(row.get("bat_buoc")),
+        order=row["thu_tu"],
+        load_class_id=row.get("lop_phu_tai_ma"),
+        power_from=row.get("cong_suat_tu_cau_hoi"),
+        overrides=row.get("ghi_de_cho"),
+        show_if=_show_if(row.get("hien_khi")),
+        **_meta(row),
+    )
+
+
+def _survey_option(row: Row) -> SurveyOption:
+    return SurveyOption(
+        question_id=row["ma_cau_hoi"],
+        value=row["gia_tri"],
+        label=row["nhan"],
+        order=row["thu_tu"],
+        item_no=row.get("ma_muc"),
+        load_class_id=row.get("lop_phu_tai_ma"),
+        p_w=row.get("cong_suat_w"),
+        phases=row.get("so_pha"),
+        max_area_m2=row.get("dien_tich_toi_da_m2"),
+        room_keywords=list(row.get("tu_khoa_phong") or []),
+        **_meta(row),
+    )
+
+
+def _prefill_rule(row: Row) -> PrefillRule:
+    return PrefillRule(
+        rule_id=row["ma_quy_tac"],
+        name=row["ten_quy_tac"],
+        target=_PREFILL_TARGETS[row["doi_tuong"]],  # type: ignore[arg-type]
+        ifc_classes=list(row.get("lop_ifc") or []),
+        keyword_groups=[list(group) for group in row.get("nhom_tu_khoa") or []],
+        exclude_keywords=list(row.get("tu_khoa_loai_tru") or []),
+        question_id=row["ma_cau_hoi"],
+        mode=_PREFILL_MODES[row["cach_dien"]],  # type: ignore[arg-type]
+        value=row.get("gia_tri"),
+        confidence=_PREFILL_CONFIDENCE[row["muc_do"]],  # type: ignore[arg-type]
+        order=row["thu_tu"],
+        note=row["ghi_chu"],
+        **_meta(row),
+    )
+
+
 def build_snapshot(
     tables: Mapping[str, Iterable[Row]], custom_devices: Iterable[Row] = (), *, created_at: str = ""
 ) -> PlaybookSnapshot:
@@ -455,6 +570,10 @@ def build_snapshot(
         routing_rules=_raw(rows["quy_tac_tuyen_day"]),
         catalog=catalog,
         mounting_rules=[_mounting_rule(r) for r in rows["quy_tac_cao_do_lap_dat"]],
+        survey_items=[_survey_item(r) for r in rows["muc_khao_sat"]],
+        survey_questions=[_survey_question(r) for r in rows["cau_hoi_khao_sat"]],
+        survey_options=[_survey_option(r) for r in rows["lua_chon_khao_sat"]],
+        prefill_rules=[_prefill_rule(r) for r in rows["quy_tac_dien_san"]],
     )
     return snapshot.model_copy(
         update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}
@@ -462,10 +581,11 @@ def build_snapshot(
 
 
 def snapshot_revision(snapshot: PlaybookSnapshot) -> str:
-    """``canonical_hash`` của nội dung (bỏ ``playbook_revision``, ``created_at``)."""
-    return canonical_hash(
-        snapshot.model_dump(mode="json", exclude={"playbook_revision", "created_at"})
-    )
+    """``canonical_hash`` của nội dung (bỏ ``playbook_revision``, ``created_at`` và trường
+    ``OPTIONAL_SNAPSHOT_FIELDS`` rỗng để snapshot đã ghim trước khi có trường vẫn khớp hash)."""
+    exclude = {"playbook_revision", "created_at"}
+    exclude |= {name for name in OPTIONAL_SNAPSHOT_FIELDS if not getattr(snapshot, name)}
+    return canonical_hash(snapshot.model_dump(mode="json", exclude=exclude))
 
 
 class PlaybookRepository:

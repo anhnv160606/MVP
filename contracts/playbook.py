@@ -233,6 +233,106 @@ class CatalogItem(Contract):
     assumption_note: str | None = None
 
 
+SurveyScope = Literal["header", "building", "room"]
+SurveyAnswerType = Literal[
+    "choice", "multi_choice", "integer", "count_by_option", "text", "date", "space"
+]
+
+
+class SurveyItem(Contract):
+    """Mục phiếu khảo sát (``muc_khao_sat``, sheet 1), §9.4."""
+
+    item_no: str  # "1.1" … "7.2"
+    section: str  # "I. THÔNG TIN CHUNG & NGUỒN ĐIỆN CẤP"
+    section_order: int
+    title: str  # hạng mục
+    question: str  # câu hỏi chi tiết (nguyên văn phiếu)
+    purpose: str  # mục đích thiết kế kỹ thuật
+    order: int
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class SurveyShowIf(Contract):
+    """Điều kiện hiển thị: câu ``question_id`` (cùng phạm vi) có một trong ``any_of`` hoặc > ``greater_than``."""
+
+    question_id: str
+    any_of: list[str] = Field(default_factory=list)
+    greater_than: int | None = None
+
+
+class SurveyQuestion(Contract):
+    """Câu hỏi con của phiếu (``cau_hoi_khao_sat``), §9.4."""
+
+    question_id: str
+    item_no: str | None  # None: phần đầu phiếu hoặc cột riêng của bảng kê theo phòng
+    scope: SurveyScope
+    label: str
+    column: str | None  # cột bảng kê theo phòng (sheet 2)
+    answer_type: SurveyAnswerType
+    min_value: int | None
+    max_value: int | None
+    unit: str | None
+    required: bool
+    order: int
+    load_class_id: str | None  # câu số lượng → yêu cầu tải lớp này
+    power_from: str | None  # câu (cùng phòng) có lựa chọn mang công suất
+    overrides: str | None  # "<question_id>:<option>" bị ghi đè công suất / số pha
+    show_if: SurveyShowIf | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class SurveyOption(Contract):
+    """Lựa chọn của câu hỏi khảo sát (``lua_chon_khao_sat``)."""
+
+    question_id: str
+    value: str
+    label: str
+    order: int
+    item_no: str | None
+    load_class_id: str | None
+    p_w: float | None
+    phases: Literal[1, 3] | None
+    max_area_m2: float | None
+    room_keywords: list[str]
+    verification_status: str
+    assumption_note: str | None = None
+
+
+PrefillTarget = Literal["element", "space", "both", "model"]
+PrefillMode = Literal[
+    "set",
+    "add",
+    "count",
+    "by_room",
+    "by_area",
+    "containing_space",
+    "storey_count",
+    "floor_area",
+    "project_name",
+]
+
+
+class PrefillRule(Contract):
+    """Quy tắc điền sẵn câu trả lời từ IFC (``quy_tac_dien_san``), §9.4."""
+
+    rule_id: str
+    name: str
+    target: PrefillTarget
+    ifc_classes: list[str]
+    keyword_groups: list[list[str]]  # mọi nhóm phải khớp ít nhất một đối tượng trong phạm vi
+    exclude_keywords: list[str]
+    question_id: str
+    mode: PrefillMode
+    value: str | None
+    confidence: Literal["ifc", "inferred"]
+    order: int
+    note: str
+    verification_status: str
+    assumption_note: str | None = None
+
+
 class PlaybookSnapshot(Contract):
     """Snapshot playbook đã ghim (§14.2.4, §14.7). Lưu ở ``playbook-snapshots/{revision}.json``."""
 
@@ -255,6 +355,11 @@ class PlaybookSnapshot(Contract):
     routing_rules: list[dict[str, JsonValue]]
     catalog: list[CatalogItem]
     mounting_rules: list[MountingHeightRule] = Field(default_factory=list)
+    # Phiếu khảo sát (§9.4). Snapshot cũ không có → bảng hỏi dạng cũ (``load.*``).
+    survey_items: list[SurveyItem] = Field(default_factory=list)
+    survey_questions: list[SurveyQuestion] = Field(default_factory=list)
+    survey_options: list[SurveyOption] = Field(default_factory=list)
+    prefill_rules: list[PrefillRule] = Field(default_factory=list)
 
 
 # --- tool §8.6 -------------------------------------------------------------------

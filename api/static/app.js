@@ -18,6 +18,7 @@ import {
   tokenProtocol,
 } from "./ui.js";
 import { initLayout } from "./layout.js";
+import { renderSurvey } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
 
 const PAGE = 50;
@@ -211,6 +212,37 @@ async function renderQuestionnaire() {
   const form = $("questionnaire-form");
   form.replaceChildren();
   const { data: template } = await api(`/projects/${state.projectId}/questionnaire/template`);
+  if (template.mode === "survey") {
+    // Phiếu khảo sát (§9.4): điền sẵn từ IFC; lần nộp lại mở bản đã nộp gần nhất.
+    let submitted = null;
+    if (template.current_revision) {
+      try {
+        const context = await api(`/projects/${state.projectId}/questionnaire/load-context`);
+        submitted = context.data && context.data.survey;
+      } catch (error) {
+        console.warn("Không tải được bảng hỏi đã nộp", error);
+      }
+    }
+    renderSurvey(form, template, {
+      submitted,
+      onSubmit: async (answers) => {
+        try {
+          await api(`/projects/${state.projectId}/questionnaire/submit`, {
+            method: "POST",
+            json: {
+              model_revision: template.model_revision,
+              expected_revision: template.current_revision || null,
+              answers,
+            },
+          });
+          await refresh();
+        } catch (error) {
+          report(error);
+        }
+      },
+    });
+    return;
+  }
   const rooms = new Map();
   try {
     for (const room of await api(`/projects/${state.projectId}/rooms`)) rooms.set(room.space_id, room);

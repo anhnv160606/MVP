@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from contracts.project import Space
 from contracts.questionnaire import (
     CustomDeviceInput,
+    ModelInventory,
     QuestionnaireSubmitInput,
     QuestionnaireSubmitOutput,
     QuestionnaireTemplateInput,
@@ -26,6 +27,8 @@ from tools.phase0.questionnaire_submit import questionnaire_submit
 
 # project_id → (phòng của IFC kiến trúc, model_revision) hoặc None nếu không có project.
 ModelResolver = Callable[[str], tuple[list[Space], str] | None]
+# project_id → kiểm kê phần tử IFC kiến trúc để điền sẵn phiếu khảo sát (§9.4); None nếu không đọc được.
+InventoryResolver = Callable[[str], ModelInventory | None]
 
 
 def create_questionnaire_router(
@@ -33,6 +36,7 @@ def create_questionnaire_router(
     resolve_model: ModelResolver,
     playbook: PlaybookRepository | None,
     on_submitted: Callable[[str, QuestionnaireSubmitOutput], None] | None = None,
+    resolve_inventory: InventoryResolver | None = None,
 ) -> APIRouter:
     """``on_submitted(project_id, output)``: báo orchestrator sau khi nộp thành công (§9.1)."""
     router = APIRouter(prefix="/projects/{project_id}/questionnaire", tags=["questionnaire"])
@@ -54,6 +58,7 @@ def create_questionnaire_router(
     @router.get("/template")
     def get_template(project_id: str, model_revision: str | None = None) -> dict:
         spaces, current = model(project_id)
+        inventory = resolve_inventory(project_id) if resolve_inventory is not None else None
         return dump(
             questionnaire_get_template(
                 QuestionnaireTemplateInput(model_revision=model_revision or current),
@@ -61,6 +66,7 @@ def create_questionnaire_router(
                 model_revision=current,
                 snapshot=snapshot(project_id),
                 current_revision=store.current_revision(project_id),
+                inventory=inventory,
             )
         )
 

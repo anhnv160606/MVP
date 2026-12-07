@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import Field, JsonValue
 
 from contracts.common import Contract, GlobalId, Issue, MissingData, Positive, Sha256
+from contracts.playbook import SurveyShowIf
+from contracts.project import Storey
 
 EarthingSystem = Literal["TT", "TN-C-S", "TN-S"]
 
@@ -14,6 +16,13 @@ EarthingSystem = Literal["TT", "TN-C-S", "TN-S"]
 SUPPLY_PHASES_QUESTION = "supply.phases"
 SUPPLY_EARTHING_QUESTION = "supply.earthing_system"
 LOAD_QUESTION_PREFIX = "load."  # "load.<load_class_id>": số lượng thiết bị theo lớp phụ tải
+
+# Phiếu khảo sát (§9.4): trạng thái xác nhận mỗi mục (cột "Trạng thái xác nhận" của phiếu) và
+# ghi chú kỹ thuật của kỹ sư. Câu trả lời: "status.<item_no>", "note.<item_no>" (cấp công trình).
+SURVEY_STATUSES = ("Đã chốt", "Chưa rõ", "Không áp dụng")
+STATUS_QUESTION_PREFIX = "status."
+NOTE_QUESTION_PREFIX = "note."
+PrefillSource = Literal["ifc", "inferred"]
 
 
 class QuestionnaireTemplateInput(Contract):
@@ -27,13 +36,106 @@ class RoomGroup(Contract):
     suggested_device_options: list[str]  # load_class_id
 
 
+class QuestionOption(Contract):
+    value: str
+    label: str
+    item_no: str | None = None  # mục phiếu của lựa chọn (bảng kê thiết bị theo phòng)
+
+
 class Question(Contract):
     question_id: str
-    scope: Literal["building", "room_group", "room"]
+    scope: Literal["header", "building", "room_group", "room"]
     text: str
-    answer_type: Literal["boolean", "integer", "number", "choice", "multi_choice", "text"]
+    answer_type: Literal[
+        "boolean",
+        "integer",
+        "number",
+        "choice",
+        "multi_choice",
+        "text",
+        "count_by_option",  # {option: số nguyên ≥ 0}
+        "date",  # "YYYY-MM-DD"
+        "space",  # space_id của một phòng IFC
+    ]
     options: list[str] = Field(default_factory=list)
     required: bool
+    # Phiếu khảo sát (mode="survey"); mặc định rỗng với bảng hỏi dạng cũ.
+    item_no: str | None = None
+    column: str | None = None  # cột bảng kê theo phòng
+    unit: str | None = None
+    min_value: int | None = None
+    max_value: int | None = None
+    choices: list[QuestionOption] = Field(default_factory=list)
+    show_if: SurveyShowIf | None = None
+    order: int = 0
+
+
+class SurveyItemView(Contract):
+    """Một mục phiếu (1.1 … 7.2) với câu hỏi con."""
+
+    item_no: str
+    title: str
+    question: str  # câu hỏi chi tiết (nguyên văn phiếu)
+    purpose: str
+    question_ids: list[str]  # câu cấp công trình
+    room_question_ids: list[str]  # cột bảng kê theo phòng thuộc mục này
+    room_options: list[str]  # "<question_id>:<option>" của bảng kê thuộc mục này
+
+
+class SurveySection(Contract):
+    title: str
+    items: list[SurveyItemView]
+
+
+class RoomRow(Contract):
+    """Một dòng bảng kê theo phòng (sheet 2)."""
+
+    space_id: GlobalId
+    storey_id: GlobalId
+    storey_name: str | None
+    name: str
+    long_name: str | None
+    area_m2: float | None
+
+
+class InventoryElement(Contract):
+    """Phần tử IFC kiến trúc (không gồm kết cấu/bao che) dùng để điền sẵn phiếu khảo sát."""
+
+    element_id: GlobalId
+    ifc_class: str
+    name: str | None
+    object_type: str | None
+    type_name: str | None
+    predefined_type: str | None
+    storey_id: GlobalId | None
+    space_id: GlobalId | None  # phòng chứa (quan hệ IFC hoặc điểm đặt nằm trong phòng)
+
+
+class ModelInventory(Contract):
+    model_revision: str
+    project_name: str | None
+    storeys: list[Storey]
+    elements: list[InventoryElement]
+
+
+class PrefillEvidence(Contract):
+    element_id: GlobalId
+    ifc_class: str
+    name: str | None
+    space_id: GlobalId | None
+
+
+class Prefill(Contract):
+    """Câu trả lời điền sẵn từ IFC. ``source="inferred"``: gợi ý, người dùng phải xác nhận."""
+
+    question_id: str
+    scope_id: str | None
+    value: JsonValue
+    source: PrefillSource
+    option_sources: dict[str, PrefillSource] = Field(default_factory=dict)
+    evidence: list[PrefillEvidence]
+    rule_ids: list[str]
+    notes: list[str]
 
 
 class QuestionnaireTemplate(Contract):
@@ -43,6 +145,14 @@ class QuestionnaireTemplate(Contract):
     room_groups: list[RoomGroup]
     questions: list[Question]  # bắt buộc gồm "supply.phases", "supply.earthing_system"
     load_groups: list[dict[str, JsonValue]]
+    # Phiếu khảo sát (§9.4). mode="legacy": snapshot playbook chưa có phiếu → câu "load.*".
+    mode: Literal["legacy", "survey"] = "legacy"
+    sections: list[SurveySection] = Field(default_factory=list)
+    header_question_ids: list[str] = Field(default_factory=list)
+    room_question_ids: list[str] = Field(default_factory=list)  # cột bảng kê theo phòng
+    rooms: list[RoomRow] = Field(default_factory=list)
+    prefill: list[Prefill] = Field(default_factory=list)
+    statuses: list[str] = Field(default_factory=list)
 
 
 class CustomDeviceInput(Contract):
@@ -111,3 +221,5 @@ class LoadContext(Contract):
     requirements: list[LoadRequirement]
     unknowns: list[MissingData]
     unallocated: list[LoadRequirement]  # yêu cầu cấp công trình chưa gắn phòng
+    # Phiếu khảo sát đã nộp: {"answers": [...], "item_status": {...}, "summary": {...}}
+    survey: dict[str, JsonValue] | None = None

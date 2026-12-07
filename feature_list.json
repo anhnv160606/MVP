@@ -1083,6 +1083,45 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-08: unit đạt (tests/unit 548 passed, gồm test mới test_floor_plan_layers_every_element, test_storey_roles_ground_and_roof, test_storey_layers_split_lighting_and_role_layers, test_sidebar_drag_width_collapse_and_saved_state). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Kiểm tra tay bằng Chrome headless trên server demo (fake store + LLM giả lập, script trong scratchpad, không commit): chip lớp theo tầng, ẩn lớp nội thất, thu gọn 2 cột (mặt bằng 926 → 1536 px), kéo thanh chia +150 px, giữ sau reload, không lỗi JS. Bổ sung 2026-12-08: phần tử vươn qua nhiều tầng (_add_crossing_elements(), test test_element_crossing_cut_plane_is_drawn_on_every_storey); ctr.ifc TẦNG 1 thêm 11 tường + 10 cột gán tầng SÂN, TẦNG 2 thêm 10 cột."
+    },
+    {
+      "id": "F036",
+      "title": "Bảng hỏi theo phiếu khảo sát thiết kế điện dân dụng (xlsx), điền sẵn từ IFC kiến trúc, trả lời bằng lựa chọn / số nguyên",
+      "phase": "phase0",
+      "arch_refs": [
+        "§9.1",
+        "§9.4",
+        "§14.3",
+        "§16.2"
+      ],
+      "depends_on": [
+        "F009"
+      ],
+      "description": "Phiếu khảo sát (phần đầu phiếu, 23 mục I–VII có trạng thái xác nhận + ghi chú kỹ thuật, bảng kê thiết bị theo phòng) lưu trong playbook (muc_khao_sat, cau_hoi_khao_sat, lua_chon_khao_sat, quy_tac_dien_san). Kiểm kê IFC (read_inventory) + quy tắc playbook điền sẵn câu trả lời với nguồn 'ifc' / 'inferred'. Nộp phiếu → LoadRequirement theo lựa chọn/số lượng; điện nhẹ, nối đất, chống sét, vật tư, hồ sơ chỉ lưu câu trả lời. Frontend form lựa chọn/stepper, nhãn Từ IFC / Gợi ý, tổng hợp tiến độ.",
+      "acceptance_criteria": [
+        "Bảng hỏi hỏi đúng các mục của Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx: phần đầu phiếu, 23 mục 1.1–7.2, 6 cột bảng kê theo phòng",
+        "Câu trả lời dạng lựa chọn / nhiều lựa chọn / số nguyên / số nguyên theo lựa chọn; chữ tự do chỉ ở phần đầu phiếu và ghi chú",
+        "Template điền sẵn từ IFC theo quy tắc playbook (không hard-code thiết bị), phân biệt 'ifc' và 'inferred' kèm GlobalId bằng chứng",
+        "Nộp phiếu sinh LoadRequirement với công suất/số pha từ lựa chọn playbook; ghi đè công suất (bếp từ kW, bơm HP) và số pha (thang máy)",
+        "Mục 'Không áp dụng' không sinh yêu cầu; mục 'Chưa rõ' vẫn nộp được, trả MissingData",
+        "Snapshot playbook ghim trước F036 giữ nguyên playbook_revision và bảng hỏi dạng cũ"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase0/test_survey.py",
+          "tests/unit/api/test_questionnaire_ui.py",
+          "tests/unit/phase0/test_questionnaire.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_questionnaire_store.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: unit đạt (tests/unit 586 passed; mới: tests/unit/phase0/test_survey.py 30 passed — test_migration_asks_exactly_the_xlsx_items, test_inventory_and_prefill_on_ctr_ifc, test_submit_survey_maps_answers_to_load_requirements, test_not_applicable_item_skips_its_loads, test_snapshot_revision_unchanged_when_no_survey_rows; tests/unit/api/test_questionnaire_ui.py 7 passed). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Migration 20261208000000_questionnaire_survey.sql CHƯA áp lên project test lẫn project chính: project mới đọc playbook sẽ lỗi thiếu bảng cho tới khi áp migration. Kiểm tra trực quan form bằng Chrome headless trên template thật của ctr.ifc (HTML tĩnh trong scratchpad, không commit)."
     }
   ]
 }

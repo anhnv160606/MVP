@@ -608,3 +608,16 @@ Toàn bộ danh sách: 539 dòng.
 | `phu_kien_tuyen` | `PK-THAP-MANG-TRUNKING-100x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRUNKING-100x50; — | phụ kiện máng cùng cỡ |
 | `phu_kien_tuyen` | `PK-THAP-MANG-TRUNKING-40x20` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRUNKING-40x20; — | phụ kiện máng cùng cỡ |
 | `phu_kien_tuyen` | `PK-THAP-MANG-TRUNKING-60x40` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRUNKING-60x40; — | phụ kiện máng cùng cỡ |
+
+## Phiếu khảo sát (F036, migration `20261208000000_questionnaire_survey.sql`)
+
+Nội dung mục phiếu (`muc_khao_sat`) chép nguyên văn `Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx` → `'Tham khảo'`. Mọi dòng còn lại là giả định MVP (`'Cần xác minh'`), kỹ sư phải rà:
+
+| Bảng | Khóa | Cột | Giá trị | Lý do |
+|---|---|---|---|---|
+| `lop_phu_tai` | `TẢI-022`..`TẢI-029` | toàn dòng | máy rửa bát, máy lọc nước, bồn cầu thông minh, đèn sưởi, gương LED, cửa cuốn, cổng tự động, rèm tự động; 1 pha | thiết bị phiếu hỏi mà playbook cũ chưa có |
+| `lua_chon_khao_sat` | `P.dieu_hoa_cong_suat` | `cong_suat_w`, `dien_tich_toi_da_m2` | 9000 BTU 800 W ≤15 m²; 12000 1100 W ≤20 m²; 18000 1700 W ≤30 m²; 24000 2300 W ≤40 m² | công suất điện điển hình máy 1 chiều; ~600 BTU/m² |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh` | `cong_suat_w` | gián tiếp 2500 W; trực tiếp 3500 W; heat pump 1500 W | thiết bị phổ biến |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_*` | `cong_suat_w` | 0,5/0,75/1/1,5/2 HP → 370/550/750/1100/1500 W | quy đổi 1 HP ≈ 746 W |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac` | `cong_suat_w` | xem migration (bếp từ 4000 W, lò nướng 2500 W, …) | giá trị trong khoảng `lop_phu_tai` |
+| `quy_tac_dien_san` | `ĐS-001`..`ĐS-151` | từ khóa, cách điền, mức độ | xem migration | tên phần tử/phòng IFC thường gặp (Revit, tiếng Việt/Anh) |

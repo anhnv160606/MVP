@@ -10,6 +10,7 @@ import copy
 
 from database.playbook_store import SNAPSHOT_TABLES
 from tests.fakes.fake_supabase import FakeSupabase
+from tests.support.survey_seed import SURVEY_TABLES, migration_rows
 
 CXM = "Cần xác minh"
 NOTE = "Giả định MVP: dữ liệu test"
@@ -138,9 +139,56 @@ def mounting_rules() -> list[dict]:
     return rows
 
 
-def fake_playbook_client(client: FakeSupabase | None = None) -> FakeSupabase:
-    """FakeSupabase đã nạp playbook giả (bảng tính toán)."""
+# Lớp phụ tải mà lựa chọn phiếu khảo sát tham chiếu (giá trị thử nghiệm, 1 pha).
+SURVEY_LOAD_CLASSES = (
+    ("TẢI-004", "Ổ cắm bếp nhỏ", "Ổ cắm khu bếp", 300, 1000, 0.9),
+    ("TẢI-007", "Bình nước nóng", "Gia nhiệt", 1500, 3500, 1.0),
+    ("TẢI-008", "Bếp từ", "Gia nhiệt", 2000, 7400, 0.95),
+    ("TẢI-009", "Lò nướng", "Gia nhiệt", 1500, 3500, 1.0),
+    ("TẢI-010", "Máy giặt", "Động cơ gia dụng", 400, 2200, 0.8),
+    ("TẢI-011", "Máy sấy quần áo", "Gia nhiệt", 1200, 3000, 1.0),
+    ("TẢI-012", "Máy bơm nước", "Động cơ", 250, 1500, 0.8),
+    ("TẢI-013", "Máy hút mùi", "Động cơ gia dụng", 100, 350, 0.8),
+    ("TẢI-014", "Tủ lạnh", "Thiết bị gia dụng", 80, 400, 0.8),
+    ("TẢI-016", "Camera và ghi hình", "An ninh", 15, 200, 0.9),
+    ("TẢI-017", "Quạt thông gió", "Động cơ gia dụng", 20, 120, 0.8),
+    ("TẢI-019", "Thang máy gia đình", "Động cơ", 1500, 7500, 0.8),
+    ("TẢI-020", "Bộ sạc xe điện", "Sạc xe điện", 1500, 11000, 0.95),
+)
+
+
+def survey_tables() -> dict[str, list[dict]]:
+    """Bảng phiếu khảo sát lấy thẳng từ migration + lớp phụ tải mà lựa chọn tham chiếu."""
+    rows = migration_rows()
+    tables = {name: [dict(r) for r in rows[name]] for name in SURVEY_TABLES}
+    tables["lop_phu_tai"] = [dict(r) for r in rows["lop_phu_tai"]] + [
+        {
+            "ma_lop_phu_tai": key,
+            "ten_lop_phu_tai": name,
+            "nhom_phu_tai": group,
+            "cong_suat_min_w": low,
+            "cong_suat_max_w": high,
+            "he_so_nhu_cau": None,
+            "he_so_cong_suat": pf,
+            "so_pha": 1,
+            "nguon_quy_tac": "test",
+            **_meta(),
+        }
+        for key, name, group, low, high, pf in SURVEY_LOAD_CLASSES
+    ]
+    return tables
+
+
+def fake_playbook_client(
+    client: FakeSupabase | None = None, *, survey: bool = False
+) -> FakeSupabase:
+    """FakeSupabase đã nạp playbook giả (bảng tính toán); ``survey=True``: thêm phiếu khảo sát."""
     client = client or FakeSupabase()
-    for name, rows in playbook_tables().items():
+    tables = playbook_tables()
+    if survey:
+        extra = survey_tables()
+        tables["lop_phu_tai"] = tables["lop_phu_tai"] + extra.pop("lop_phu_tai")
+        tables.update(extra)
+    for name, rows in tables.items():
         client.tables[name] = copy.deepcopy(rows)
     return client

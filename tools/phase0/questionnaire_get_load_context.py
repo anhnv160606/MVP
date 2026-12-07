@@ -52,6 +52,7 @@ def questionnaire_get_load_context(
         requirements=requirements,
         unknowns=unknowns,
         unallocated=[LoadRequirement.model_validate(r) for r in context["unallocated"]],
+        survey=context.get("survey"),
     )
     return ToolResult[LoadContext](
         status="partial" if unknowns else "ok", data=data, missing_data=unknowns
