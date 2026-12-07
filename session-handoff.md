@@ -1,5 +1,41 @@
 # Session handoff
 
+## F038 + F039 + F040 — Chiếu sáng, điểm chờ, tool/prompt Phase 1 gọn → cả ba `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- **F038** tính toán chiếu sáng theo phương pháp quang thông: migration `20261210000000_lighting_design.sql` (`tieu_chuan_chieu_sang`, `den_chieu_sang`, `he_so_su_dung_den`, giả định MVP 'Cần xác minh'), `engines/lighting/lumen.py::compute_room_lighting()`, `engines/textmatch.py` (khớp từ khóa không dấu theo từ), `contracts/lighting.py::RoomLighting`, snapshot `lighting_standards/luminaires/utilization_factors` (`OPTIONAL_SNAPSHOT_FIELDS`), tool `lighting_calculate_room`.
+- **F039** bộ sinh điểm chờ: `engines/terminals/points.py`, migration `20261210000001_terminal_points.sql` (junction_box theo ĐIỂM-006..013), `ifc_engine/inventory.py::positioned_elements`, `PlacementService.with_terminal_points()` chạy trong mọi `_save()`; kiểm tra `TERMINAL_POINT_MISSING`. `appliance` có lớp đầu cuối → `requires_supply=False`, tải nằm ở điểm chờ.
+- **F040** tool/prompt gọn: `devices_get_room_brief` + `placement_upsert_room` (`tools/phase1/room_tools.py`), slot `engines/devices/slots.py` (tham số `bo_tri`, migration `20261210000002_device_layout_params.sql`), `PlacementService.upsert_room()` (lưu từng phòng, U3), `TOOLSETS[devices]` 22 → 7 tool, prompt mới + `agent/prompts/common.py`, `context_builder.room_index()`, `agent/replay.py` (phát lại lượt đã ghi).
+- 3 migration mới đã áp lên **project test** (`bash scripts/test-db.sh push`). Chưa áp lên project chính.
+- Kiểm chứng: unit `tests/unit` 634 passed; e2e `tests/e2e` 9 passed (có `test_devices_replay.py` mới). Integration **không chạy** theo yêu cầu người dùng (2026-12-08).
+- Docs: `docs/architecture.md` §10.1, §10.5–§10.7, §8.5 (mã lỗi mới); `docs/playbook-assumptions.md` mục F038–F040.
+
+### Benchmark token (cùng kịch bản, cùng bố trí — `uv run python scripts/compare_devices_tokens.py`)
+Sample house, 2 phòng (Entrance hall, Bedroom), 13 thiết bị; token ước lượng = ký tự/4, kết quả tool cắt 6000 ký tự như OpenAIProvider:
+
+| | Tool | Ký tự tĩnh (prompt + schema) | Vòng | Prompt token | Completion token | Tổng |
+|---|---|---|---|---|---|---|
+| Baseline F037 | 22 | 22 482 | 10 | ~78 842 | ~1 710 | ~80 552 |
+| F040 | 7 | 10 265 | 5 | ~14 648 | ~196 | ~14 844 (0,18×) |
+
+Baseline giả định LLM đi luồng tối thiểu của prompt cũ (load context, spaces, context từng phòng, 3 quy tắc cao độ, validate, save); LLM thật thường gọi nhiều hơn. Kích thước tĩnh riêng: `scripts/measure_devices_prompt.py` (ctr.ifc: 24 114 → 11 067 ký tự).
+
+### Việc còn lại
+- Chạy integration (`--run-cloud`) khi người dùng cho phép: đã sửa script fake LLM sang `placement_upsert_room` và thêm 3 bảng vào `test_playbook_migration.py` (`CALC_TABLES`, `ASSUMPTION_KEYS`), **chưa** cập nhật con số tổng `len(in_db) == 539` (đã sai từ F036).
+- Chạy thử với LLM thật (OpenRouter) để đo token thực tế qua trang `/dev` (cần người dùng cho phép).
+- Áp 3 migration lên project chính khi người dùng cho phép.
+- Số liệu chiếu sáng/điểm chờ/slot thật thay giả định.
+
+### Blocker / quyết định
+- Điểm chờ biểu diễn bằng `junction_box` có `properties.terminal_point`; chỉ lớp đầu cuối có quy tắc cao độ junction_box **riêng** mới sinh điểm chờ từ IFC (dữ liệu quyết định, tránh sinh cho đèn/ổ cắm kiến trúc).
+- `placement_validate`/`placement_save_draft` vẫn đăng ký (API/tool cũ) nhưng bỏ khỏi toolset Agent; test fake LLM đổi sang `tests/support/devices_script.py::upsert_call` (giữ nguyên proposed_id/vị trí nên kết quả cũ không đổi). Unit test toolset/chính sách đổi tên tool ví dụ sang tool mới — không nới tiêu chí.
+- Sửa ngoài phạm vi: `ifc_engine/inventory.py` tách `_elements()` (output `read_inventory` không đổi) để dùng chung điểm đặt.
+- Rủi ro: `ctr.ifc` không trả tường bao trong `SpaceGeometry.walls` (giới hạn reader có từ trước) → brief không có slot S*/O* cho file này; Agent phải dùng host + pos.
+- `check.sh` vẫn chỉ lỗi ở `extract_storeys.py` (file người dùng, không sửa).
+
+### File đã sửa / thêm
+supabase/migrations/20261210000000_lighting_design.sql, 20261210000001_terminal_points.sql, 20261210000002_device_layout_params.sql; contracts/{common,playbook,placement,lighting}.py; database/playbook_store.py; engines/textmatch.py, engines/lighting/, engines/terminals/, engines/devices/; ifc_engine/inventory.py; tools/phase1/{placement_drafts,lighting_tools,room_tools}.py; agent/{pipeline,runtime,context_builder,replay}.py, agent/prompts/{common,phase_devices}.py; scripts/{measure_devices_prompt,compare_devices_tokens}.py; tests (unit mới: test_lighting, test_lighting_tool, test_terminal_points, test_terminal_points_service, test_device_slots, test_room_tools; e2e mới test_devices_replay; tests/support/{playbook_fixture,devices_script}.py; script fake LLM trong e2e/integration); docs/architecture.md, docs/playbook-assumptions.md, feature_list.json.
+
 ## F037 — Trace Agent + chính sách tool/ngân sách token + trang /dev → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

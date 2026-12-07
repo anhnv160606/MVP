@@ -15,8 +15,9 @@ from api.app import create_app
 from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.e2e.test_phase2_flow import approve_devices, device_proposals, panel_script, stages
-from tests.fakes.scripted_llm import call, factory, say
+from tests.fakes.scripted_llm import factory, say
 from tests.support import stage_api
+from tests.support.devices_script import upsert_call
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 
@@ -28,7 +29,7 @@ def app(tmp_path):
     settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"), max_agent_rounds=10)
     llm_factory = factory(
         [
-            call("placement_save_draft", {"proposals": device_proposals(), "request_id": "d-1"}),
+            upsert_call(device_proposals(), "d-1"),
             say("Đã lưu bố trí thiết bị."),
         ],
         panel_script([]),

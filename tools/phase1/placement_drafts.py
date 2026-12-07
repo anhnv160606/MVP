@@ -21,6 +21,7 @@ from contracts.common import (
     EntityMeta,
     ErrorCode,
     GetDraftOutput,
+    Issue,
     ModifyDraftOutput,
     Page,
     RevisionDiff,
@@ -35,11 +36,13 @@ from contracts.common import (
 from contracts.placement import (
     DEVICE_IFC_CLASS,
     EDITABLE_DEVICE_FIELDS,
+    Equipment,
     Orientation,
     PlacedDevice,
     PlacementPayload,
     PlacementProposal,
     PreliminaryLoadOutput,
+    TerminalPointSpec,
 )
 from contracts.playbook import PlaybookSnapshot
 from contracts.questionnaire import LoadRequirement
@@ -47,6 +50,15 @@ from database.errors import StoreConflict, VersionConflict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
 from engines.load.preliminary import preliminary_load
+from engines.terminals.points import (
+    TERMINAL_POINT_TYPE,
+    TERMINAL_PROPERTY,
+    agent_equipment,
+    check_terminal_points,
+    match_ifc_equipment,
+    place_terminal_points,
+    serves_of,
+)
 from engines.validation.placements import (
     CHECKED_RULES,
     PlacementInputs,
@@ -54,11 +66,22 @@ from engines.validation.placements import (
     validate_placements,
 )
 from ifc_engine.ids import deterministic_global_id, deterministic_uuid
+from ifc_engine.inventory import positioned_elements
 from ifc_engine.reader import BuildingReader
 
 log = logging.getLogger(__name__)
 
 Actor = Literal["agent", "engineer", "system"]
+
+
+def requires_supply(device_type: str, terminal_class_id: str | None) -> bool:
+    """Công tắc không cấp điện; ``appliance`` có lớp đầu cuối được cấp qua điểm chờ (F039) nên tải
+    nằm ở điểm chờ, không ở thiết bị."""
+    if device_type == "switch":
+        return False
+    return not (device_type == "appliance" and terminal_class_id is not None)
+
+
 SCHEMA_VERSION = 2
 
 
@@ -115,8 +138,26 @@ class PlacementService:
         self._geometry: dict[str, Any] = {}
         self._openings: dict[str, Any] = {}
         self._ceiling: dict[str, set[str]] = {}
+        self._ifc_equipment: list[Equipment] | None = None
 
     # --- ngữ cảnh hình học ---------------------------------------------------------------
+
+    def space(self, space_id: str) -> Any:
+        space = self._spaces.get(space_id)
+        if space is None:
+            raise ValueError(f"space_id không phải IfcSpace của model: {space_id}")
+        return space
+
+    def spaces(self) -> list[Any]:
+        return list(self._spaces.values())
+
+    def ceiling_hosts(self, space_id: str) -> list[str]:
+        self.geometry(space_id)
+        return sorted(self._ceiling.get(space_id, set()))
+
+    def openings(self, space_id: str) -> list[Any]:
+        self.geometry(space_id)
+        return list(self._openings.get(space_id, []))
 
     def geometry(self, space_id: str) -> Any:
         if space_id not in self._geometry:
@@ -142,10 +183,79 @@ class PlacementService:
             rules=rules,
         )
 
+    # --- điểm chờ (F039) ---------------------------------------------------------------
+
+    def ifc_equipment(self) -> list[Equipment]:
+        """Thiết bị trong IFC kiến trúc cần điểm chờ (đọc một lần cho lượt chạy)."""
+        if self._ifc_equipment is None:
+            elements = positioned_elements(self.reader, self.spaces())
+            self._ifc_equipment = [
+                e
+                for e in match_ifc_equipment(
+                    elements, self.snapshot.object_rules, self.snapshot.mounting_rules
+                )
+                if e.space_id in self._spaces
+            ]
+        return self._ifc_equipment
+
+    def terminal_specs(
+        self, devices: Sequence[PlacedDevice]
+    ) -> tuple[list[Equipment], list[TerminalPointSpec], list[Issue]]:
+        """Thiết bị cần điểm chờ (IFC + appliance trong ``devices``) và điểm chờ engine sinh."""
+        agent, issues = agent_equipment(
+            [d for d in devices if d.device_type != TERMINAL_POINT_TYPE]
+        )
+        equipment = [*self.ifc_equipment(), *agent]
+        for space_id in sorted({e.space_id for e in equipment}):
+            self.geometry(space_id)
+        specs, more = place_terminal_points(
+            equipment,
+            self._geometry,
+            {k: v.space_type for k, v in self._spaces.items()},
+            self.snapshot.mounting_rules,
+            self.snapshot.terminal_classes,
+        )
+        return equipment, specs, issues + more
+
+    def with_terminal_points(
+        self, devices: Sequence[PlacedDevice], previous: Sequence[PlacedDevice], version: int
+    ) -> list[PlacedDevice]:
+        """Thay mọi điểm chờ sinh tự động bằng bộ mới (tất định, id ổn định theo thiết bị phục vụ).
+        Điểm chờ có trường kỹ sư đã khóa được giữ nguyên."""
+        base = [d for d in devices if not (d.device_type == TERMINAL_POINT_TYPE and serves_of(d))]
+        _equipment, specs, _issues = self.terminal_specs(base)
+        old = {d.device_id: d for d in previous}
+        current = {d.device_id: d for d in devices}
+        points = []
+        for spec in specs:
+            device_id = device_id_for(self.project_id, spec.key)
+            kept = current.get(device_id) or old.get(device_id)
+            if kept is not None and kept.meta.locked_fields:
+                points.append(kept)
+                continue
+            proposal = PlacementProposal(
+                proposed_id=spec.key,
+                device_type=TERMINAL_POINT_TYPE,
+                space_id=spec.space_id,
+                host_id=spec.host_id,
+                position=spec.position,
+                orientation=Orientation(yaw_deg=spec.yaw_deg),
+                load_class_id=spec.load_class_id,
+                terminal_class_id=spec.terminal_class_id,
+                requirement_id=spec.requirement_id,
+                rule_ids=spec.rule_ids,
+                properties={TERMINAL_PROPERTY: {"serves": spec.serves, "source": spec.source}},
+            )
+            points.append(self.build_device(proposal, old.get(device_id), version, "rule"))  # type: ignore[arg-type]
+        return [*base, *points]
+
     def validation(
         self, payload: PlacementPayload, rules: Mapping[str, JsonValue]
     ) -> ValidationReport:
         issues = validate_placements(payload.devices, self.inputs(payload.devices, rules))
+        equipment, _specs, generation = self.terminal_specs(payload.devices)
+        issues += generation
+        issues += check_terminal_points(payload.devices, [e.equipment_id for e in equipment])
         return ValidationReport(
             valid=not has_errors(issues),
             validated_payload_hash=canonical_hash(payload),
@@ -200,7 +310,7 @@ class PlacementService:
             power_factor=(requirement.power_factor if requirement else None)
             or (load.power_factor if load else None),
             phases_required=phases,
-            requires_supply=proposal.device_type != "switch",
+            requires_supply=requires_supply(proposal.device_type, proposal.terminal_class_id),
             controls_device_ids=controls,
             dedicated_circuit=requirement.dedicated_circuit if requirement else None,
             rule_ids=proposal.rule_ids,
@@ -250,7 +360,7 @@ class PlacementService:
                 "ifc_class": DEVICE_IFC_CLASS[device.device_type],
                 "storey_id": space.storey_id,
                 "mounting_height_m": device.position_m.z - geometry.floor_z_m,
-                "requires_supply": device.device_type != "switch",
+                "requires_supply": requires_supply(device.device_type, device.terminal_class_id),
             }
         )
 
@@ -300,6 +410,8 @@ class PlacementService:
         actor: Actor,
         rules: Mapping[str, JsonValue],
     ) -> SaveDraftOutput:
+        version = (int(latest["version"]) + 1) if latest else 1
+        devices = self.with_terminal_points(devices, previous, version)
         payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
         validation = self.validation(payload, rules)
         diff = self.diff(previous, payload.devices, latest["version"] if latest else None)
@@ -343,6 +455,7 @@ class PlacementService:
             )
             for p in parsed
         ]
+        devices = self.with_terminal_points(devices, list(previous.values()), version)
         payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
         report = self.validation(payload, rules or {})
         return ToolResult[ValidationReport](
@@ -370,6 +483,42 @@ class PlacementService:
         result = self._save(devices, previous, latest, f"placement:{request_id}", "agent", {})
         return ToolResult[SaveDraftOutput](
             status="ok", data=result, issues=result.validation.issues
+        )
+
+    def upsert_room(
+        self, space_id: str, proposals: Sequence[PlacementProposal], request_id: str
+    ) -> SaveDraftOutput:
+        """Lưu thiết bị của MỘT phòng (U3, F040): thay thiết bị của phòng đó, giữ nguyên các phòng khác,
+        sinh lại điểm chờ, kiểm tra toàn bộ draft; mỗi lần lưu là một version mới."""
+        self.space(space_id)
+        outside = [p.proposed_id for p in proposals if p.space_id != space_id]
+        if outside:
+            raise ValueError(f"Thiết bị không thuộc phòng {space_id}: {outside}")
+        latest = self.latest()
+        previous = self.payload_of(latest).devices
+        by_id = {d.device_id: d for d in previous}
+        version = (latest["version"] + 1) if latest else 1
+        room_new = [
+            self.build_device(
+                p, by_id.get(device_id_for(self.project_id, p.proposed_id)), version, "agent"
+            )
+            for p in proposals
+        ]
+        new_ids = {d.device_id for d in room_new}
+        others = [
+            d
+            for d in previous
+            if d.space_id != space_id and not serves_of(d) and d.device_id not in new_ids
+        ]
+        room_old = [d for d in previous if d.space_id == space_id and not serves_of(d)]
+        self._check_locks_for_agent(room_old, room_new)
+        return self._save(
+            [*others, *room_new],
+            previous,
+            latest,
+            f"placement-room:{space_id}:{request_id}",
+            "agent",
+            {},
         )
 
     def _check_locks_for_agent(

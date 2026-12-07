@@ -45,6 +45,9 @@ CALC_TABLES: dict[str, str] = {
     "mang_cap": "tinh_trang_kiem_chung",
     "phu_kien_tuyen": "tinh_trang_kiem_chung",
     "quy_tac_cao_do_lap_dat": "tinh_trang_kiem_chung",  # F010
+    "den_chieu_sang": "tinh_trang_kiem_chung",  # F038
+    "he_so_su_dung_den": "tinh_trang_kiem_chung",  # F038
+    "tieu_chuan_chieu_sang": "tinh_trang_kiem_chung",  # F038
 }
 
 # Hậu tố đơn vị (§0.2). `_ma` = mA; cột khóa ngoại kiểu "..._ma" (mã) bị loại riêng.
@@ -66,6 +69,9 @@ ASSUMPTION_KEYS: dict[str, str] = {
     "tu_phan_phoi": "ma_tu",
     "danh_muc_day_cap": "ma_cap",
     "quy_tac_cao_do_lap_dat": "ma_quy_tac",
+    "den_chieu_sang": "ma_den",  # F038
+    "he_so_su_dung_den": "kieu_phan_bo || '@' || chi_so_phong",  # F038
+    "tieu_chuan_chieu_sang": "ma_tieu_chuan",  # F038
     # Bảng Phase 2/3 seed giả định ở 20261203000001 (khóa ghép nối bằng '/').
     "quy_tac_phan_mach": "nhom_mach",
     "quy_tac_bao_ve_dong_ro": "ma_quy_tac",

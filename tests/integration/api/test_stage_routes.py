@@ -16,6 +16,7 @@ from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.e2e.test_phase1_flow import FIXTURE, HALL, proposals
 from tests.fakes.scripted_llm import call, factory, say
+from tests.support.devices_script import upsert_call
 from tests.support.playbook_fixture import fake_playbook_client
 from tools.phase1.placement_drafts import device_id_for
 
@@ -27,8 +28,8 @@ def make_app(tmp_path, **settings_kwargs):
     )
     llm_factory = factory(
         [
-            call("placement_validate", {"proposals": proposals()}),
-            call("placement_save_draft", {"proposals": proposals(), "request_id": "api-1"}),
+            call("devices_get_room_brief", {"space_id": HALL}),
+            upsert_call(proposals(), "api-1"),
             say("Đã lưu bản nháp."),
         ]
     )

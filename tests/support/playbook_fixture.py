@@ -103,10 +103,79 @@ def playbook_tables() -> dict[str, list[dict]]:
             "so_hieu_van_ban": None,
             **_meta(),
         }
+    ] + [
+        {
+            "ma_tham_so": key,
+            "nhom": "bo_tri",
+            "gia_tri_so": value,
+            "gia_tri_text": None,
+            "don_vi": "m",
+            "mo_ta": "test",
+            "so_hieu_van_ban": None,
+            **_meta(),
+        }
+        for key, value in (
+            ("BO_TRI_CONG_TAC_CACH_MEP_CUA_M", 0.2),
+            ("BO_TRI_O_CAM_BUOC_M", 1.5),
+            ("BO_TRI_CACH_GOC_M", 0.3),
+        )
     ]
     if "quy_tac_cao_do_lap_dat" in tables:
         tables["quy_tac_cao_do_lap_dat"] = mounting_rules()
+    tables.update(lighting_tables())
     return tables
+
+
+def lighting_tables() -> dict[str, list[dict]]:
+    """Số liệu chiếu sáng thử nghiệm (F038), cùng giá trị với migration 20261210000000."""
+    luminaires = [
+        {
+            "ma_den": key,
+            "ten": key,
+            "kieu_phan_bo": "truc_tiep_rong",
+            "cong_suat_w": watt,
+            "quang_thong_lm": lumen,
+            "ty_le_khoang_cach_max": 1.5,
+            "so_hieu_van_ban": None,
+            **_meta(),
+        }
+        for key, watt, lumen in (("DEN-DL-9W", 9, 900), ("DEN-DL-12W", 12, 1200))
+    ]
+    factors = [
+        {"kieu_phan_bo": "truc_tiep_rong", "chi_so_phong": k, "he_so_su_dung": u, **_meta()}
+        for k, u in ((0.6, 0.43), (1.0, 0.58), (1.5, 0.68), (2.0, 0.74), (3.0, 0.81), (5.0, 0.87))
+    ]
+    standards = [
+        {
+            "ma_tieu_chuan": key,
+            "loai_khong_gian": key,
+            "tu_khoa_nhan_dien": words,
+            "uu_tien": prio,
+            "mac_dinh": default,
+            "do_roi_lux": lux,
+            "do_cao_mat_lam_viec_m": plane,
+            "he_so_suy_giam": 0.8,
+            "mat_do_cong_suat_max_w_m2": lpd,
+            "ma_den": lum,
+            "so_hieu_van_ban": None,
+            **_meta(),
+        }
+        for key, words, prio, default, lux, plane, lpd, lum in (
+            ("CS-KHONG", ["be", "roof"], 10, False, 0, 0, None, "DEN-DL-9W"),
+            ("CS-BAN-CONG", ["ban cong"], 20, False, 50, 0, 5, "DEN-DL-9W"),
+            ("CS-WC", ["wc", "ve sinh"], 30, False, 100, 0, 7, "DEN-DL-9W"),
+            ("CS-BEP", ["bep", "an"], 40, False, 200, 0.85, 9, "DEN-DL-12W"),
+            ("CS-NGU", ["ngu", "bedroom"], 50, False, 100, 0.75, 7, "DEN-DL-9W"),
+            ("CS-KHACH", ["khach", "living"], 60, False, 150, 0.75, 8, "DEN-DL-12W"),
+            ("CS-SANH", ["hall", "sanh"], 80, False, 100, 0, 5, "DEN-DL-9W"),
+            ("CS-MAC-DINH", [], 1000, True, 100, 0.75, 7, "DEN-DL-9W"),
+        )
+    ]
+    return {
+        "den_chieu_sang": luminaires,
+        "he_so_su_dung_den": factors,
+        "tieu_chuan_chieu_sang": standards,
+    }
 
 
 def mounting_rules() -> list[dict]:
@@ -120,6 +189,7 @@ def mounting_rules() -> list[dict]:
         ("CDL-APPLIANCE", "appliance", None, "tuong", 1.5, (0.4, 0.3, 0.2)),
         ("CDL-ISOLATOR", "isolator", None, "tuong", 1.4, (0.1, 0.1, 0.06)),
         ("CDL-AC", "appliance", "ĐIỂM-006", "tuong", 2.2, (0.8, 0.3, 0.2)),
+        ("CDL-TP-AC", "junction_box", "ĐIỂM-006", "tuong", 2.2, (0.1, 0.1, 0.06)),
     ):
         rows.append(
             {

@@ -27,7 +27,7 @@ from tools.registry import ToolRegistry
 pytestmark = pytest.mark.cloud
 
 SAVE_TOOL = {
-    Stage.DEVICES: "placement_save_draft",
+    Stage.DEVICES: "placement_upsert_room",  # F040: lưu từng phòng
     Stage.PANELS: "panel_save_draft",
     Stage.ROUTING: "routing_save_draft",
 }
@@ -174,7 +174,7 @@ def test_agent_save_enters_review_and_privileged_tool_hidden(env):
     assert status(env, Stage.DEVICES) == "in_review"
     assert result["state"]["phase"] == Phase.REVIEW_DEVICES
     llm = env.llms[-1]
-    assert "placement_save_draft" in llm.tool_names and "devices_approve" not in llm.tool_names
+    assert "placement_upsert_room" in llm.tool_names and "devices_approve" not in llm.tool_names
     assert llm.tool_results[0][1]["status"] == "ok"
     events = EventStore(env.client).events(env.pid, result["run_id"])
     assert [e["type"] for e in events] == ["stage_status", "done"]

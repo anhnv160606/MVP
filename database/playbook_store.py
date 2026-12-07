@@ -27,7 +27,9 @@ from contracts.playbook import (
     CatalogItem,
     CircuitRule,
     DesignParameter,
+    LightingStandard,
     LoadClass,
+    Luminaire,
     MountingHeightRule,
     ObjectRule,
     PanelEnvelope,
@@ -42,6 +44,7 @@ from contracts.playbook import (
     SurveyQuestion,
     SurveyShowIf,
     TerminalClass,
+    UtilizationFactor,
 )
 from database.artifact_store import is_duplicate_error
 
@@ -89,9 +92,21 @@ SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
     "cau_hoi_khao_sat": ("ma_cau_hoi",),
     "lua_chon_khao_sat": ("ma_cau_hoi", "gia_tri"),
     "quy_tac_dien_san": ("ma_quy_tac",),
+    # Tính toán chiếu sáng (F038)
+    "tieu_chuan_chieu_sang": ("ma_tieu_chuan",),
+    "den_chieu_sang": ("ma_den",),
+    "he_so_su_dung_den": ("kieu_phan_bo", "chi_so_phong"),
 }
 # Trường snapshot thêm sau: rỗng thì không tính vào revision (snapshot cũ đã ghim giữ nguyên hash).
-OPTIONAL_SNAPSHOT_FIELDS = ("survey_items", "survey_questions", "survey_options", "prefill_rules")
+OPTIONAL_SNAPSHOT_FIELDS = (
+    "survey_items",
+    "survey_questions",
+    "survey_options",
+    "prefill_rules",
+    "lighting_standards",
+    "luminaires",
+    "utilization_factors",
+)
 CUSTOM_TABLE = "project_custom_devices"
 
 Row = Mapping[str, Any]
@@ -535,6 +550,45 @@ def _prefill_rule(row: Row) -> PrefillRule:
     )
 
 
+def _lighting_standard(row: Row) -> LightingStandard:
+    return LightingStandard(
+        standard_id=row["ma_tieu_chuan"],
+        space_label=row["loai_khong_gian"],
+        keywords=list(row.get("tu_khoa_nhan_dien") or []),
+        priority=row["uu_tien"],
+        is_default=bool(row.get("mac_dinh")),
+        required_lux=row["do_roi_lux"],
+        work_plane_height_m=row["do_cao_mat_lam_viec_m"],
+        maintenance_factor=row["he_so_suy_giam"],
+        lpd_max_w_m2=row.get("mat_do_cong_suat_max_w_m2"),
+        luminaire_id=row["ma_den"],
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _luminaire(row: Row) -> Luminaire:
+    return Luminaire(
+        luminaire_id=row["ma_den"],
+        name=row["ten"],
+        distribution=row["kieu_phan_bo"],
+        power_w=row["cong_suat_w"],
+        flux_lm=row["quang_thong_lm"],
+        max_spacing_ratio=row["ty_le_khoang_cach_max"],
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _utilization(row: Row) -> UtilizationFactor:
+    return UtilizationFactor(
+        distribution=row["kieu_phan_bo"],
+        room_index=row["chi_so_phong"],
+        factor=row["he_so_su_dung"],
+        **_meta(row),
+    )
+
+
 def build_snapshot(
     tables: Mapping[str, Iterable[Row]], custom_devices: Iterable[Row] = (), *, created_at: str = ""
 ) -> PlaybookSnapshot:
@@ -574,6 +628,9 @@ def build_snapshot(
         survey_questions=[_survey_question(r) for r in rows["cau_hoi_khao_sat"]],
         survey_options=[_survey_option(r) for r in rows["lua_chon_khao_sat"]],
         prefill_rules=[_prefill_rule(r) for r in rows["quy_tac_dien_san"]],
+        lighting_standards=[_lighting_standard(r) for r in rows["tieu_chuan_chieu_sang"]],
+        luminaires=[_luminaire(r) for r in rows["den_chieu_sang"]],
+        utilization_factors=[_utilization(r) for r in rows["he_so_su_dung_den"]],
     )
     return snapshot.model_copy(
         update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}

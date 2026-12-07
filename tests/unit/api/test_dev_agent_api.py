@@ -43,7 +43,7 @@ def test_policy_put_validates_toolset():
     ok = api.put(
         "/dev/agent/policies/devices",
         json={
-            "tools": [{"tool_name": "placement_validate", "enabled": True, "max_calls": 2}],
+            "tools": [{"tool_name": "devices_get_room_brief", "enabled": True, "max_calls": 2}],
             "budget": {"max_rounds": 8, "max_total_tokens": 50000},
         },
     )

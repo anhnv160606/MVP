@@ -19,6 +19,7 @@ from api.app import create_app
 from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.fakes.scripted_llm import call, factory, say
+from tests.support.devices_script import upsert_call
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.stage_api import approve, draft, operate, run_stage
 from tools.phase0.questionnaire_submit import requirement_id
@@ -55,8 +56,8 @@ def app(tmp_path):
     settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"), max_agent_rounds=6)
     llm_factory = factory(
         [
-            call("placement_validate", {"proposals": proposals()}),
-            call("placement_save_draft", {"proposals": proposals(), "request_id": "e2e-1"}),
+            call("devices_get_room_brief", {"space_id": HALL}),
+            upsert_call(proposals(), "e2e-1"),
             say("Đã lưu bản nháp."),
         ]
     )
@@ -105,14 +106,14 @@ def test_phase1_flow(app, tmp_path):
     run = run_stage(api, project_id, "devices", "Đặt thiết bị")
     assert stages(run["state"])["devices"]["status"] == "in_review"
     llm = llm_factory.created[0]
-    assert {
-        "placement_save_draft",
-        "placement_validate",
-        "playbook_get_mounting_rule",
-    } <= llm.tool_names
-    validated, saved = (result for _name, result in llm.tool_results)
-    assert validated["data"]["valid"] is True
+    # F040: toolset gọn — brief theo phòng + lưu từng phòng.
+    assert {"devices_get_room_brief", "placement_upsert_room"} <= llm.tool_names
+    assert "placement_save_draft" not in llm.tool_names
+    brief, saved = (result for _name, result in llm.tool_results)
+    assert brief["data"]["requirements"][0]["req"] == requirement_id(HALL, "TẢI-002")
+    assert {"S", "O", "L"} == {slot[0] for slot in brief["data"]["slots"]}
     assert saved["status"] == "ok" and saved["data"]["version"] == 1
+    assert saved["data"]["valid"] is True and saved["data"]["room_devices"] == 2
 
     review = draft(api, project_id, "devices")
     plan_id = review["plan_id"]

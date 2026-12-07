@@ -333,6 +333,48 @@ class PrefillRule(Contract):
     assumption_note: str | None = None
 
 
+class LightingStandard(Contract):
+    """``tieu_chuan_chieu_sang`` (F038): độ rọi yêu cầu theo loại không gian."""
+
+    standard_id: str
+    space_label: str
+    keywords: list[str]  # không dấu, khớp theo từ trên Name/LongName của IfcSpace
+    priority: int
+    is_default: bool
+    required_lux: float  # 0 → không bố trí chiếu sáng chung
+    work_plane_height_m: float
+    maintenance_factor: float
+    lpd_max_w_m2: float | None
+    luminaire_id: str
+    standard_ref: str | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class Luminaire(Contract):
+    """``den_chieu_sang`` (F038)."""
+
+    luminaire_id: str
+    name: str
+    distribution: str  # khóa sang UtilizationFactor
+    power_w: float
+    flux_lm: float
+    max_spacing_ratio: float  # khoảng cách đèn / độ cao treo trên mặt làm việc tối đa
+    standard_ref: str | None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class UtilizationFactor(Contract):
+    """``he_so_su_dung_den`` (F038): U theo kiểu phân bố và chỉ số phòng K."""
+
+    distribution: str
+    room_index: float
+    factor: float
+    verification_status: str
+    assumption_note: str | None = None
+
+
 class PlaybookSnapshot(Contract):
     """Snapshot playbook đã ghim (§14.2.4, §14.7). Lưu ở ``playbook-snapshots/{revision}.json``."""
 
@@ -360,6 +402,10 @@ class PlaybookSnapshot(Contract):
     survey_questions: list[SurveyQuestion] = Field(default_factory=list)
     survey_options: list[SurveyOption] = Field(default_factory=list)
     prefill_rules: list[PrefillRule] = Field(default_factory=list)
+    # Tính toán chiếu sáng (F038). Snapshot cũ không có → PLAYBOOK_MISSING_DATA khi tính.
+    lighting_standards: list[LightingStandard] = Field(default_factory=list)
+    luminaires: list[Luminaire] = Field(default_factory=list)
+    utilization_factors: list[UtilizationFactor] = Field(default_factory=list)
 
 
 # --- tool §8.6 -------------------------------------------------------------------

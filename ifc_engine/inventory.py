@@ -12,6 +12,7 @@ from typing import Any
 import ifcopenshell.util.element
 import ifcopenshell.util.placement
 
+from contracts.common import Point3
 from contracts.project import Space
 from contracts.questionnaire import InventoryElement, ModelInventory
 from ifc_engine.geometry import Point2, point_in_polygon
@@ -60,15 +61,23 @@ class _Locator:
                 self.rooms.append((space, found[0]))
         self.space_ids = {s.space_id for s in spaces}
 
-    def locate(self, item: Any, storey_id: str | None) -> str | None:
-        container = ifcopenshell.util.element.get_container(item)
-        if container is not None and container.is_a("IfcSpace"):
-            return container.GlobalId if container.GlobalId in self.space_ids else None
+    def point(self, item: Any) -> Point3 | None:
+        """Điểm đặt (``ObjectPlacement``) trong tọa độ thế giới, mét."""
         if item.ObjectPlacement is None:
             return None
         matrix = ifcopenshell.util.placement.get_local_placement(item.ObjectPlacement)
         scale = self.reader.scale
         x, y, z = (float(matrix[i][3]) * scale for i in range(3))
+        return Point3(x=x, y=y, z=z)
+
+    def locate(self, item: Any, storey_id: str | None) -> str | None:
+        container = ifcopenshell.util.element.get_container(item)
+        if container is not None and container.is_a("IfcSpace"):
+            return container.GlobalId if container.GlobalId in self.space_ids else None
+        point = self.point(item)
+        if point is None:
+            return None
+        x, y, z = point.x, point.y, point.z
         for space, polygon in self.rooms:
             if storey_id is not None and space.storey_id != storey_id:
                 continue
@@ -80,27 +89,42 @@ class _Locator:
         return None
 
 
-def read_inventory(reader: BuildingReader, spaces: list[Space]) -> ModelInventory:
-    """Phần tử (trừ ``SKIPPED_CLASSES``) kèm tầng và phòng chứa, sắp theo GlobalId."""
+def positioned_elements(
+    reader: BuildingReader, spaces: list[Space]
+) -> list[tuple[InventoryElement, Point3 | None]]:
+    """Như ``read_inventory`` nhưng kèm điểm đặt thế giới của từng phần tử (bộ sinh điểm chờ, F039)."""
     locator = _Locator(reader, spaces)
-    elements = []
+    return [(element, locator.point(item)) for item, element in _elements(reader, locator)]
+
+
+def _elements(reader: BuildingReader, locator: _Locator) -> list[tuple[Any, InventoryElement]]:
+    result = []
     for item in sorted(reader.model.by_type("IfcElement"), key=lambda e: e.GlobalId):
         if any(item.is_a(cls) for cls in SKIPPED_CLASSES):
             continue
         storey_id = reader.storey_of(item)
         element_type = ifcopenshell.util.element.get_type(item)
-        elements.append(
-            InventoryElement(
-                element_id=item.GlobalId,
-                ifc_class=item.is_a(),
-                name=_text(item.Name),
-                object_type=_text(getattr(item, "ObjectType", None)),
-                type_name=_text(element_type.Name) if element_type is not None else None,
-                predefined_type=_predefined(item),
-                storey_id=storey_id,
-                space_id=locator.locate(item, storey_id),
+        result.append(
+            (
+                item,
+                InventoryElement(
+                    element_id=item.GlobalId,
+                    ifc_class=item.is_a(),
+                    name=_text(item.Name),
+                    object_type=_text(getattr(item, "ObjectType", None)),
+                    type_name=_text(element_type.Name) if element_type is not None else None,
+                    predefined_type=_predefined(item),
+                    storey_id=storey_id,
+                    space_id=locator.locate(item, storey_id),
+                ),
             )
         )
+    return result
+
+
+def read_inventory(reader: BuildingReader, spaces: list[Space]) -> ModelInventory:
+    """Phần tử (trừ ``SKIPPED_CLASSES``) kèm tầng và phòng chứa, sắp theo GlobalId."""
+    elements = [element for _item, element in _elements(reader, _Locator(reader, spaces))]
     projects = reader.model.by_type("IfcProject")
     project_name = None
     if projects:

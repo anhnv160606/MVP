@@ -68,18 +68,14 @@ PLAYBOOK_PHASE1_TOOLS = frozenset(
 # chưa có trong registry.
 TOOLSETS: Mapping[Stage, frozenset[str]] = {
     Stage.QUESTIONNAIRE: frozenset(),  # stage của kỹ sư, không chạy Agent
-    Stage.DEVICES: IFC_READ_TOOLS
-    | PLAYBOOK_PHASE1_TOOLS
-    | COMMON_TOOLS
+    # F040: brief theo phòng + lưu từng phòng (U3); hình học/quy tắc cao độ do backend suy ra.
+    Stage.DEVICES: COMMON_TOOLS
     | {
-        "questionnaire_get_load_context",
-        "ifc_get_placement_context",
-        "ifc_list_placed_devices",
-        "placement_validate",
-        "placement_save_draft",
+        "devices_get_room_brief",
+        "placement_upsert_room",
         "placement_get_draft",
         "placement_modify_draft",
-        "calc_preliminary_load",
+        "ifc_get_placement_context",
     },
     Stage.PANELS: IFC_READ_TOOLS
     | COMMON_TOOLS

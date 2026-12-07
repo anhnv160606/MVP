@@ -12,8 +12,9 @@ from agent.runtime import PlacementBackend
 from api.app import create_app
 from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
-from tests.fakes.scripted_llm import call, factory, say
+from tests.fakes.scripted_llm import factory, say
 from tests.support.cloud_cleanup import delete_projects
+from tests.support.devices_script import upsert_call
 from tests.support.stage_api import approve, draft, run_stage
 
 pytestmark = pytest.mark.cloud
@@ -46,7 +47,7 @@ def phase1_app(cloud_config, cloud_client, tmp_path):
     )
     llm_factory = factory(
         [
-            call("placement_save_draft", {"proposals": [PROPOSAL], "request_id": "flow-1"}),
+            upsert_call([PROPOSAL], "flow-1"),
             say("Đã lưu bản nháp."),
         ],
         [say("Không lưu gì trong lượt này.")],
@@ -115,7 +116,7 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
     assert stages(after_run)["devices"]["draft_version"] == 1
     assert stages(after_run)["questionnaire"]["status"] == "approved"
     llm = llm_factory.created[0]
-    assert "placement_save_draft" in llm.tool_names
+    assert "placement_upsert_room" in llm.tool_names  # F040
     saved = llm.tool_results[0][1]
     assert saved["status"] == "ok" and saved["data"]["version"] == 1
     assert saved["data"]["validation"]["valid"] is True
@@ -141,10 +142,10 @@ def test_phase1_flow_upload_questionnaire_place_approve(phase1_app, cloud_run_id
     ]
     trace = client.get(f"/dev/agent/runs/{runs[0]['id']}").json()
     assert trace["user_message"] == "Đặt thiết bị" and trace["system_prompt"]
-    assert "placement_save_draft" in trace["static_chars"]["tools"]
+    assert "placement_upsert_room" in trace["static_chars"]["tools"]
     assert [(s["kind"], s["name"]) for s in trace["steps"]] == [
         ("llm", None),
-        ("tool", "placement_save_draft"),
+        ("tool", "placement_upsert_room"),
         ("llm", None),
     ]
     assert trace["steps"][1]["content"]["arguments"]["request_id"] == "flow-1"

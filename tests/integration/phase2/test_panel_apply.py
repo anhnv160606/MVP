@@ -19,8 +19,9 @@ from contracts.playbook import PlaybookSnapshot
 from database.playbook_store import build_snapshot
 from database.questionnaire_store import QuestionnaireStore
 from tests.e2e.test_phase2_flow import approve_devices, device_proposals, panel_script, stages
-from tests.fakes.scripted_llm import call, factory, say
+from tests.fakes.scripted_llm import factory, say
 from tests.support.cloud_cleanup import delete_projects
+from tests.support.devices_script import upsert_call
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.stage_api import approve, draft, run_stage
@@ -57,7 +58,7 @@ def flow(cloud_config, cloud_client, tmp_path):
     )
     llm_factory = factory(
         [
-            call("placement_save_draft", {"proposals": device_proposals(), "request_id": "d-1"}),
+            upsert_call(device_proposals(), "d-1"),
             say("Đã lưu bố trí thiết bị."),
         ],
         [say("Chưa lưu.")],

@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from agent.context_builder import build_device_context
+from agent.context_builder import build_device_context, room_index
 from agent.pipeline import TransitionError, toolset_for
 from agent.trace import run_traced_agent
 from config.settings import Settings
@@ -33,10 +33,12 @@ from tools.common.pipeline_tools import PipelineTools, register_pipeline_tools
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase0.questionnaire_get_load_context import questionnaire_get_load_context
+from tools.phase1.lighting_tools import LightingTools
 from tools.phase1.placement_apply import placement_apply
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
 from tools.phase1.playbook_tools import PlaybookPhase1Tools
+from tools.phase1.room_tools import RoomTools
 from tools.registry import ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -182,9 +184,12 @@ class PlacementBackend:
         )
 
     def registry(
-        self, state: dict[str, Any], context: dict[str, Any] | None = None
+        self,
+        state: dict[str, Any],
+        context: dict[str, Any] | None = None,
+        service: PlacementService | None = None,
     ) -> ToolRegistry:
-        service = self.service(state)
+        service = service or self.service(state)
         registry = ToolRegistry()
         inspection = IfcInspection(
             state["architecture_path"], state["model_revision"], service.snapshot.object_rules
@@ -197,6 +202,11 @@ class PlacementBackend:
         for tool in PlacementContextTools(service).tools():
             registry.add(tool)
         for tool in service.tools():
+            registry.add(tool)
+        lighting = LightingTools(service)
+        for tool in lighting.tools():
+            registry.add(tool)
+        for tool in RoomTools(service, lighting).tools():
             registry.add(tool)
         project_id, revision = state["project_id"], state.get("questionnaire_revision")
         store = self.questionnaires
@@ -250,13 +260,13 @@ class PlacementBackend:
         run_id=None,  # noqa: ANN001
     ):
         project_id = state["project_id"]
-        rules = await asyncio.to_thread(self.object_rules, state)
+        service = await asyncio.to_thread(self.service, state)
         prompt = await asyncio.to_thread(
-            build_device_context, {**state, "object_rules": rules}, context, feedback
+            build_device_context, state, context, feedback, room_index(service)
         )
         llm = self.llm_factory(system_prompt=prompt, settings=self.settings)
         try:
-            registry = await asyncio.to_thread(self.registry, state, context)
+            registry = await asyncio.to_thread(self.registry, state, context, service)
             history = await asyncio.to_thread(self.events.turns, project_id, Stage.DEVICES)
             llm.load_history(history)
             self.events.append_turn(project_id, Stage.DEVICES, "user", message)

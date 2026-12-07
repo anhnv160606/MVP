@@ -243,27 +243,27 @@ def test_policy_rejects_tool_outside_toolset_and_forbidden_tools():
         dev.save_policy(
             Stage.DEVICES,
             AgentPolicyUpdate(
-                tools=[ToolPolicy(tool_name="placement_validate")] * 2,
+                tools=[ToolPolicy(tool_name="devices_get_room_brief")] * 2,
             ),
         )
 
 
 def test_policy_roundtrip_and_stage_tools():
     dev = control()
-    assert "placement_save_draft" in stage_tools(Stage.DEVICES)
+    assert "placement_upsert_room" in stage_tools(Stage.DEVICES)  # F040
     assert not any(name.endswith("_apply") for name in stage_tools(Stage.DEVICES))
     update = AgentPolicyUpdate(
         tools=[
-            ToolPolicy(tool_name="ifc_search_elements", enabled=False),
-            ToolPolicy(tool_name="placement_validate", max_calls=3),
+            ToolPolicy(tool_name="ifc_get_placement_context", enabled=False),
+            ToolPolicy(tool_name="devices_get_room_brief", max_calls=3),
         ],
         budget=StageBudget(max_rounds=10, max_total_tokens=200_000),
     )
     dev.save_policy(Stage.DEVICES, update)
     dev.save_policy(Stage.DEVICES, update)  # upsert: vẫn một dòng
     saved = dev.store.policy(Stage.DEVICES)
-    assert saved.disabled_tools() == {"ifc_search_elements"}
-    assert saved.max_calls() == {"placement_validate": 3}
+    assert saved.disabled_tools() == {"ifc_get_placement_context"}
+    assert saved.max_calls() == {"devices_get_room_brief": 3}
     assert saved.budget.max_rounds == 10
     assert len(dev.store.client.tables["agent_stage_policies"]) == 1
     listed = {item["stage"]: item for item in dev.policies()}

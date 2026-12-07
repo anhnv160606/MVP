@@ -621,3 +621,45 @@ Nội dung mục phiếu (`muc_khao_sat`) chép nguyên văn `Phieu_Khao_Sat_Thi
 | `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_*` | `cong_suat_w` | 0,5/0,75/1/1,5/2 HP → 370/550/750/1100/1500 W | quy đổi 1 HP ≈ 746 W |
 | `lua_chon_khao_sat` | `P.thiet_bi_khac` | `cong_suat_w` | xem migration (bếp từ 4000 W, lò nướng 2500 W, …) | giá trị trong khoảng `lop_phu_tai` |
 | `quy_tac_dien_san` | `ĐS-001`..`ĐS-151` | từ khóa, cách điền, mức độ | xem migration | tên phần tử/phòng IFC thường gặp (Revit, tiếng Việt/Anh) |
+
+## Chiếu sáng, điểm chờ, slot bố trí (F038–F040, migration `20261210000000`..`20261210000002`)
+
+Chưa có số liệu đã kiểm chứng (quyết định U1 sprint 3, 2026-12-08). Tham chiếu: TCVN 7114-1:2008 (độ rọi), QCVN 09:2017/BXD (LPD). Kỹ sư phải rà:
+
+| Bảng | Khóa | Cột | Giá trị | Lý do |
+|---|---|---|---|---|
+| `den_chieu_sang` | `DEN-DL-9W` | `cong_suat_w`, `quang_thong_lm`, `ty_le_khoang_cach_max` | 9 W; 900 lm; 1,5 | downlight LED ~100 lm/W |
+| `den_chieu_sang` | `DEN-DL-12W` | `cong_suat_w`, `quang_thong_lm`, `ty_le_khoang_cach_max` | 12 W; 1200 lm; 1,5 | downlight LED ~100 lm/W |
+| `den_chieu_sang` | `DEN-OP-18W` | `cong_suat_w`, `quang_thong_lm`, `ty_le_khoang_cach_max` | 18 W; 1800 lm; 1,5 | ốp trần LED ~100 lm/W |
+| `he_so_su_dung_den` | `truc_tiep_rong@0.6` | `he_so_su_dung` | 0,43 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@0.8` | `he_so_su_dung` | 0,52 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@1.0` | `he_so_su_dung` | 0,58 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@1.25` | `he_so_su_dung` | 0,64 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@1.5` | `he_so_su_dung` | 0,68 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@2.0` | `he_so_su_dung` | 0,74 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@2.5` | `he_so_su_dung` | 0,78 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@3.0` | `he_so_su_dung` | 0,81 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@4.0` | `he_so_su_dung` | 0,85 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@5.0` | `he_so_su_dung` | 0,87 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `tieu_chuan_chieu_sang` | `CS-KHONG-CHIEU-SANG` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 0 lux | bể, mái, hộp kỹ thuật |
+| `tieu_chuan_chieu_sang` | `CS-BAN-CONG` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 50 lux trên sàn; MF 0,7; LPD 5 | ban công/sân |
+| `tieu_chuan_chieu_sang` | `CS-WC` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux trên sàn; MF 0,7; LPD 7 | vệ sinh |
+| `tieu_chuan_chieu_sang` | `CS-BEP` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 200 lux @0,85 m; LPD 9; DEN-DL-12W | bếp/ăn |
+| `tieu_chuan_chieu_sang` | `CS-NGU` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux @0,75 m; LPD 7 | phòng ngủ |
+| `tieu_chuan_chieu_sang` | `CS-KHACH` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 150 lux @0,75 m; LPD 8; DEN-DL-12W | phòng khách |
+| `tieu_chuan_chieu_sang` | `CS-THO` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux; LPD 7 | phòng thờ |
+| `tieu_chuan_chieu_sang` | `CS-GIAO-THONG` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux trên sàn; LPD 5 | cầu thang/hành lang/sảnh |
+| `tieu_chuan_chieu_sang` | `CS-LAM-VIEC` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 300 lux @0,75 m; LPD 10; DEN-OP-18W | làm việc/học |
+| `tieu_chuan_chieu_sang` | `CS-KHO` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux trên sàn; LPD 5 | kho/gara/giặt |
+| `tieu_chuan_chieu_sang` | `CS-MAC-DINH` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux @0,75 m; LPD 7 | phòng không nhận diện được |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-AC` | `cao_do_lap_dat_m` | junction_box ĐIỂM-006 tường 2,2 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-WH` | `cao_do_lap_dat_m` | junction_box ĐIỂM-007 tường 1,8 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-HOB` | `cao_do_lap_dat_m` | junction_box ĐIỂM-008 tường 0,6 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-PUMP` | `cao_do_lap_dat_m` | junction_box ĐIỂM-009 tường 0,4 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-WASH` | `cao_do_lap_dat_m` | junction_box ĐIỂM-010 tường 1,2 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-DRY` | `cao_do_lap_dat_m` | junction_box ĐIỂM-011 tường 1,2 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-NET` | `cao_do_lap_dat_m` | junction_box ĐIỂM-012 tường 0,4 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-EV` | `cao_do_lap_dat_m` | junction_box ĐIỂM-013 tường 1,2 m | điểm chờ thiết bị cố định (F039) |
+| `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_CACH_MEP_CUA_M` | `gia_tri_so` | 0,2 m | tâm công tắc cách mép cửa (F040) |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_BUOC_M` | `gia_tri_so` | 1,5 m | bước slot ổ cắm dọc tường (F040) |
+| `tham_so_thiet_ke` | `BO_TRI_CACH_GOC_M` | `gia_tri_so` | 0,3 m | slot ổ cắm cách góc/mép cửa (F040) |

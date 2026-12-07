@@ -99,6 +99,89 @@ class PlacementProposal(Contract):
     properties: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+class Equipment(Contract):
+    """Thiết bị dùng điện cố định cần điểm chờ (F039): phần tử IFC kiến trúc khớp quy tắc nhận diện
+    (``source="ifc"``, id = GlobalId) hoặc thiết bị ``appliance`` Agent đặt (``source="agent"``,
+    id = device_id)."""
+
+    equipment_id: str
+    source: Literal["ifc", "agent"]
+    name: str | None
+    space_id: GlobalId
+    position: Point3
+    terminal_class_id: str
+    requirement_id: str | None = None
+    rule_ids: list[str] = Field(default_factory=list)
+
+
+class TerminalPointSpec(Contract):
+    """Điểm chờ engine sinh cho một ``Equipment``; tool dựng thành ``PlacedDevice`` junction_box."""
+
+    key: str  # proposed_id tất định: "tp-<equipment_id>"
+    serves: str  # equipment_id
+    source: Literal["ifc", "agent"]
+    space_id: GlobalId
+    host_id: GlobalId
+    position: Point3
+    yaw_deg: float
+    terminal_class_id: str
+    load_class_id: str | None
+    requirement_id: str | None
+    rule_ids: list[str]
+
+
+class RoomItem(Contract):
+    """Một thiết bị trong ``placement_upsert_room`` (dạng gọn, F040). Vị trí: ``slot`` từ brief
+    (``O3``, ``S1``, ``L2``) hoặc ``wall`` (``"W2@1.25"``: tường W2, cách đầu tường 1,25 m) hoặc
+    ``host`` + ``pos`` [x, y, z] tuyệt đối. Cao độ suy từ quy tắc cao độ playbook (trừ ``pos``)."""
+
+    id: str | None = Field(
+        default=None, max_length=100
+    )  # proposed_id; mặc định "<space_id>:<slot>"
+    type: DeviceType
+    slot: str | None = None
+    wall: str | None = None
+    host: GlobalId | None = None
+    pos: list[float] | None = Field(default=None, min_length=3, max_length=3)
+    tc: str | None = None  # terminal_class_id
+    load: str | None = None  # load_class_id
+    req: str | None = None  # requirement_id
+    ctl: list[str] | None = (
+        None  # công tắc: id/slot của đèn; mặc định mọi đèn của phòng trong lần lưu
+    )
+    yaw: float | None = None
+
+
+class RoomBrief(Contract):
+    """Gói thông tin gọn của một phòng cho Agent (``devices_get_room_brief``, F040)."""
+
+    space_id: GlobalId
+    name: str | None
+    type: str | None
+    area_m2: float
+    floor_z: float
+    ceiling_z: float | None
+    walls: dict[str, list[JsonValue]]  # W1: [dài_m, ngoài_nhà]
+    openings: dict[str, str]  # D1: "W2@0.40-1.30"
+    lighting: dict[str, JsonValue]
+    slots: dict[str, str]  # S*/O*: "W2@0.45"; L*: "ceiling"
+    requirements: list[dict[str, JsonValue]]
+    ifc_equipment: list[dict[str, JsonValue]]  # thiết bị kiến trúc → điểm chờ tự sinh
+    existing: list[dict[str, JsonValue]]  # thiết bị đang có trong draft của phòng
+    notes: list[str] = Field(default_factory=list)
+
+
+class RoomSaveOutput(Contract):
+    plan_id: str
+    version: int
+    room_devices: int
+    terminal_points: int  # điểm chờ tự sinh trong phòng
+    valid: bool  # toàn bộ draft không có lỗi
+    errors_elsewhere: int  # số lỗi ở phòng khác
+    issues: list[dict[str, JsonValue]]  # lỗi/cảnh báo của phòng (code, id, msg)
+    unverified_rules: int  # số quy tắc playbook 'chưa phê duyệt' đã dùng (PLAYBOOK_UNVERIFIED)
+
+
 class PlacementValidateInput(Contract):
     proposals: list[PlacementProposal] = Field(max_length=2000)
     rules: dict[str, JsonValue] = Field(default_factory=dict)  # ví dụ {"min_separation_m": 0.15}

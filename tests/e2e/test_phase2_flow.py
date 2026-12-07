@@ -21,6 +21,7 @@ from config.settings import Settings
 from contracts.common import Stage
 from database.questionnaire_store import QuestionnaireStore
 from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
+from tests.support.devices_script import upsert_call
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.stage_api import approve, draft, operate, run_stage
@@ -150,7 +151,7 @@ def app(tmp_path):
     context_ids: list[str] = []
     llm_factory = factory(
         [
-            call("placement_save_draft", {"proposals": device_proposals(), "request_id": "d-1"}),
+            upsert_call(device_proposals(), "d-1"),
             say("Đã lưu bố trí thiết bị."),
         ],
         # Lượt panels thứ nhất: Agent không lưu draft.

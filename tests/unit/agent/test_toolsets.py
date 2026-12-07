@@ -86,11 +86,14 @@ def test_devices_toolset_uses_placement_names():
     # F019: tool chung (pipeline_*) đã hiện thực → mọi tên trong toolset đều được đăng ký.
     assert exposed == TOOLSETS[Stage.DEVICES]
     assert COMMON_TOOLS <= exposed
+    # F040: brief theo phòng + lưu từng phòng thay cho validate/save toàn bộ + tool đọc IFC/playbook.
     assert {
-        "placement_validate",
-        "placement_save_draft",
+        "devices_get_room_brief",
+        "placement_upsert_room",
         "placement_get_draft",
         "placement_modify_draft",
-        "playbook_get_mounting_rule",
     } <= exposed
+    assert (
+        not {"placement_save_draft", "placement_validate", "playbook_get_mounting_rule"} & exposed
+    )
     assert not any(is_forbidden_agent_tool(name) for name in registry.tools)

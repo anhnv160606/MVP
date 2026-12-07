@@ -1,0 +1,113 @@
+"""F040 — ``devices_get_room_brief`` / ``placement_upsert_room`` trên IFC mẫu (fake Supabase)."""
+
+from __future__ import annotations
+
+import pytest
+
+from contracts.common import ErrorCode
+from contracts.questionnaire import LoadRequirement
+from tests.unit.phase1.test_placement_validate import HALL, make_service, reader  # noqa: F401
+from tools.phase1.placement_drafts import LockConflict, device_id_for
+from tools.phase1.room_tools import RoomTools
+
+BEDROOM = "3w0zWKm7n8SB1qbfwUzt0J"
+
+
+def requirement(rid="REQ-1", space=HALL, load="TẢI-002"):
+    return LoadRequirement(
+        requirement_id=rid,
+        space_id=space,
+        load_class_id=load,
+        count=1,
+        p_w=150,
+        power_factor=0.9,
+        phases=1,
+        dedicated_circuit=None,
+        hint=None,
+    )
+
+
+@pytest.fixture
+def tools(reader):  # noqa: F811
+    return RoomTools(make_service(reader, requirements=[requirement()]))
+
+
+def lights(brief):
+    return [{"type": "light", "slot": s} for s in brief.slots if s.startswith("L")]
+
+
+def test_brief_is_compact_and_has_slots(tools):
+    brief = tools.devices_get_room_brief(HALL).data
+    assert set(brief.walls) == {"W1", "W2", "W3", "W4"}
+    assert brief.lighting["std"] == "CS-SANH" and brief.lighting["n"] == len(lights(brief))
+    kinds = {s[0] for s in brief.slots}
+    assert kinds == {"S", "O", "L"}
+    assert brief.requirements == [
+        {"req": "REQ-1", "load": "TẢI-002", "n": 1, "p_w": 150.0, "tc": "ĐIỂM-003"}
+    ]
+    assert len(brief.model_dump_json()) < 1500
+
+
+def test_upsert_room_places_valid_devices(tools):
+    brief = tools.brief(HALL)
+    outlet = next(s for s in brief.slots if s.startswith("O"))
+    items = [
+        *lights(brief),
+        {"type": "switch", "slot": "S1"},
+        {"type": "outlet", "slot": outlet, "req": "REQ-1"},
+    ]
+    saved = tools.placement_upsert_room(HALL, items, "r1").data
+    assert saved.version == 1 and saved.valid, saved.issues
+    assert saved.room_devices == len(items) and saved.issues == []
+    devices = {d.proposed_id: d for d in tools.service.payload_of(tools.service.latest()).devices}
+    sw = devices[f"{HALL}:S1"]
+    assert sw.mounting_height_m == pytest.approx(1.25)
+    assert sorted(sw.controls_device_ids) == sorted(
+        device_id_for(tools.service.project_id, f"{HALL}:{i['slot']}") for i in lights(brief)
+    )
+    assert devices[f"{HALL}:{outlet}"].mounting_height_m == pytest.approx(0.4)
+
+
+def test_upsert_keeps_other_rooms_and_respects_locks(tools):
+    brief = tools.brief(HALL)
+    o1, o2 = [s for s in brief.slots if s.startswith("O")][:2]
+    tools.placement_upsert_room(HALL, [{"id": "hall-o", "type": "outlet", "slot": o1}], "r1")
+    bed = tools.brief(BEDROOM)
+    tools.placement_upsert_room(BEDROOM, lights(bed), "r2")
+    service = tools.service
+    rooms = {d.space_id for d in service.payload_of(service.latest()).devices}
+    assert rooms == {HALL, BEDROOM}  # lưu phòng ngủ không xóa thiết bị sảnh
+    outlet = device_id_for(service.project_id, "hall-o")
+    op = {
+        "op": "lock",
+        "entity_type": "device",
+        "entity_id": outlet,
+        "path": "position_m",
+        "reason": "x",
+    }
+    service.modify(2, [op], "engineer")
+    with pytest.raises(LockConflict) as error:
+        tools.placement_upsert_room(HALL, [{"id": "hall-o", "type": "outlet", "slot": o2}], "r3")
+    assert error.value.code == ErrorCode.LOCK_CONFLICT
+    with pytest.raises(LockConflict):
+        tools.placement_upsert_room(HALL, [], "r4")  # xóa thiết bị khóa
+    kept = tools.placement_upsert_room(HALL, [{"id": "hall-o", "type": "outlet", "slot": o1}], "r5")
+    assert kept.data.version == 4
+    assert {"id": "hall-o", "type": "outlet", "locked": ["position_m"]} in tools.brief(
+        HALL
+    ).existing
+
+
+def test_agent_appliance_on_wall_gets_terminal_point(tools):
+    saved = tools.placement_upsert_room(
+        HALL, [{"id": "ac", "type": "appliance", "wall": "W2@1.50", "tc": "ĐIỂM-006"}], "r1"
+    ).data
+    assert saved.terminal_points == 1 and saved.room_devices == 1
+    assert not [i for i in saved.issues if i["code"] == ErrorCode.TERMINAL_POINT_MISSING]
+
+
+def test_bad_references_are_rejected(tools):
+    with pytest.raises(ValueError, match="slot"):
+        tools.placement_upsert_room(HALL, [{"type": "outlet", "slot": "O99"}], "r1")
+    with pytest.raises(ValueError, match="W9"):
+        tools.placement_upsert_room(HALL, [{"type": "outlet", "wall": "W9@1"}], "r1")

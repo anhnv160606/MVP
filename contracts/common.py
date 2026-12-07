@@ -98,6 +98,12 @@ class ErrorCode(StrEnum):
     IFC_VALIDATION_FAILED = "IFC_VALIDATION_FAILED"
     TOOL_CALL_LIMIT = "TOOL_CALL_LIMIT"  # chính sách dev: tool vượt max_calls trong một lượt (F037)
     AGENT_BUDGET_EXCEEDED = "AGENT_BUDGET_EXCEEDED"  # lượt Agent vượt trần token (F037)
+    LIGHTING_BELOW_TARGET = "LIGHTING_BELOW_TARGET"  # độ rọi đạt được < yêu cầu (F038)
+    LIGHTING_LPD_EXCEEDED = "LIGHTING_LPD_EXCEEDED"  # W/m² vượt LPD tối đa (F038)
+    LIGHTING_SPACING_EXCEEDED = "LIGHTING_SPACING_EXCEEDED"  # khoảng cách đèn > SHR·h (F038)
+    TERMINAL_POINT_MISSING = (
+        "TERMINAL_POINT_MISSING"  # thiết bị cần cấp điện thiếu/trùng điểm chờ (F039)
+    )
 
 
 class Issue(Contract):

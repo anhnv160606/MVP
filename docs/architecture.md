@@ -1113,6 +1113,10 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `IFC_WRITE_FAILED` / `IFC_VALIDATION_FAILED` | error | Lỗi ghi/kiểm tra IFC |
 | `TOOL_CALL_LIMIT` | error | Tool vượt `max_calls` của chính sách dev trong một lượt; tool không chạy (F037, §7.5) |
 | `AGENT_BUDGET_EXCEEDED` | error | Lượt Agent vượt trần token của chính sách dev; lượt dừng, draft đã lưu giữ nguyên (F037, §7.5) |
+| `LIGHTING_BELOW_TARGET` | warning | Độ rọi đạt được < yêu cầu của `tieu_chuan_chieu_sang` (F038, §10.5) |
+| `LIGHTING_LPD_EXCEEDED` | warning | Mật độ công suất chiếu sáng > LPD tối đa (F038, §10.5) |
+| `LIGHTING_SPACING_EXCEEDED` | warning | Khoảng cách đèn > SHR·h, độ đồng đều kém (F038, §10.5) |
+| `TERMINAL_POINT_MISSING` | error | Thiết bị cần cấp điện không có đúng một điểm chờ, hoặc `appliance` thiếu lớp đầu cuối (F039, §10.6) |
 
 ### 8.6 Tool dùng chung
 
@@ -1484,7 +1488,7 @@ class SupplyAnswer(Contract):
 ### 10.1 Quy trình
 
 1. Orchestrator ghim `SourceRefs` (model, questionnaire, playbook), chạy Agent stage `devices`.
-2. Agent đọc yêu cầu (`questionnaire_get_load_context`), tra playbook, đọc ngữ cảnh đặt (`ifc_get_placement_context`), đề xuất vị trí, kiểm tra (`placement_validate`), lưu (`placement_save_draft`).
+2. (F040, §10.7) Prompt chứa danh sách phòng gọn. Với mỗi phòng Agent gọi `devices_get_room_brief` (yêu cầu bảng hỏi, kết quả tính toán chiếu sáng §10.5, thiết bị kiến trúc có điểm chờ §10.6, slot ứng viên) rồi `placement_upsert_room` (lưu **từng phòng**, U3). Backend suy host/tọa độ/cao độ từ slot và quy tắc playbook, sinh điểm chờ, kiểm tra toàn bộ draft. `placement_validate`/`placement_save_draft` (lưu toàn bộ) vẫn là tool đã đăng ký nhưng không còn trong `TOOLSETS[devices]`.
 3. Kỹ sư review: sửa qua `placement_modify_draft` (API), duyệt.
 4. Orchestrator: `APPLYING_DEVICES` → sinh `layer_devices` → cập nhật working model → `DEVICES_APPROVED`.
 
@@ -1691,6 +1695,26 @@ class ApplyOutput(Contract):
 - Kiểm tra (`placement_validate` và mỗi lần lưu): trong phòng (dung sai hình học 0,05 m), host là tường bao (điểm trong bề dày tường) hoặc trần/sàn trên, cao độ ± dung sai quy tắc, không trùng hộp bao cửa đi/cửa sổ, công tắc chỉ điều khiển đèn, `requirement_id` tồn tại → `PLACEMENT_INVALID` (error); khoảng cách tối thiểu (khi có `rules.min_separation_m`) → `PLACEMENT_INVALID` (warning); yêu cầu chưa đủ thiết bị → `REQUIREMENT_UNPLACED` (warning); quy tắc playbook chưa phê duyệt → `PLAYBOOK_UNVERIFIED`; thiếu quy tắc → `PLAYBOOK_MISSING_DATA`.
 - Apply (`DevicesApplier` → `placement_apply`): `ifc_engine/layers.py::build_layer` → `ifc-files/{project_id}/layers/devices/{plan_id}-v{version}.ifc` (`project_files.file_kind = layer_devices`), `ifc_engine/merger.py::merge_layers` → working model `{project_id}/working/devices-{plan_id}-v{version}.ifc` (`working_model`), `ifc_engine/validator.py::validate_model`; `file_id = uuid5(project, kind, plan, version)`; RPC `stage_mark_applied` nhận artifact `ifc_layer`. `GET /projects/{id}/ifc` trả working model mới nhất.
 - Đã xóa code Phase 1 cũ: `tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py`, cầu nối `phien_ban_phuong_an_bo_tri`/`legacy_plan_id`. Còn lại vì code Phase 2/3 cũ import: `tools/ifc_read.py` (bởi `tools/panel_calc.py`), `tools/calc_preliminary_load.py` (bởi `tools/panel_*`), `ifc_engine/writer.py` (bởi `tools/routing.py`) — dọn ở F017/F032.
+
+### 10.5 Tính toán chiếu sáng (F038)
+
+- Playbook (migration `20261210000000_lighting_design.sql`, giả định MVP `Cần xác minh`, `docs/playbook-assumptions.md`): `tieu_chuan_chieu_sang` (độ rọi `do_roi_lux`, độ cao mặt làm việc, hệ số suy giảm MF, LPD tối đa, đèn mặc định; nhận diện phòng bằng từ khóa không dấu khớp theo **từ** trên Name/LongName `IfcSpace`, theo `uu_tien`; một dòng `mac_dinh`), `den_chieu_sang` (P, Φ, kiểu phân bố, SHR), `he_so_su_dung_den` (U theo kiểu phân bố và chỉ số phòng K). Snapshot: `lighting_standards`, `luminaires`, `utilization_factors` (thuộc `OPTIONAL_SNAPSHOT_FIELDS`: snapshot cũ giữ nguyên hash).
+- Engine `engines/lighting/lumen.py::compute_room_lighting()` (thuần, tất định): a, b = cạnh hình chữ nhật bao nhỏ nhất của mặt bằng; h = trần (hoặc đáy sàn trên) − sàn − mặt làm việc; K = a·b/(h·(a+b)); U nội suy tuyến tính (ngoài bảng → giá trị biên + cảnh báo `PLAYBOOK_MISSING_DATA`); N = ⌈E·A/(U·MF·Φ)⌉ (A = diện tích đa giác); lưới n_a×n_b cân bằng độ lệch khoảng cách và số đèn thừa (`grid_shape`), tâm đèn trên trần, bỏ điểm rơi ngoài phòng (phòng chữ L). Kết quả `contracts/lighting.py::RoomLighting` (E đạt, W, W/m², khoảng cách, điểm). Cảnh báo `LIGHTING_BELOW_TARGET`, `LIGHTING_LPD_EXCEEDED`, `LIGHTING_SPACING_EXCEEDED`, `PLAYBOOK_UNVERIFIED`; thiếu bảng/đèn/hệ số → `PLAYBOOK_MISSING_DATA` (tool trả `blocked`).
+- Tool `tools/phase1/lighting_tools.py::LightingTools.lighting_calculate_room` (đăng ký trong registry devices, không nằm trong toolset gọn; kết quả cũng có trong brief §10.7). Đèn đặt theo slot `L*` = điểm lưới, host = trần/sàn trên đầu tiên.
+
+### 10.6 Điểm chờ (F039)
+
+- Điểm chờ = `PlacedDevice` `device_type="junction_box"` (`IfcJunctionBox`) mang `properties.terminal_point = {serves, source: "ifc"|"agent"}`, `proposed_id = "tp-<id thiết bị>"` (id thiết bị tất định), `meta.origin="rule"`. Điểm chờ mang lớp tải của lớp đầu cuối (`requires_supply=True`); `appliance` có `terminal_class_id` được cấp qua điểm chờ nên `requires_supply=False` (`placement_drafts.requires_supply()`) — tải không bị tính hai lần.
+- Thiết bị cần điểm chờ: phần tử IFC kiến trúc khớp `quy_tac_doi_tuong` (từ khóa trên Name/ObjectType/tên kiểu, `ifc_engine/inventory.py::positioned_elements` cho điểm đặt) **có quy tắc cao độ riêng cho junction_box** theo lớp đầu cuối (migration `20261210000001_terminal_points.sql`: ĐIỂM-006..013); đèn/công tắc/ổ cắm không có dòng nên không sinh. Và mọi `appliance` Agent/kỹ sư đặt (U6).
+- `engines/terminals/points.py`: `match_ifc_equipment`, `agent_equipment`, `place_terminal_points` (tường bao gần nhất, điểm chiếu vuông góc, cao độ theo quy tắc), `check_terminal_points` (mỗi thiết bị đúng một điểm chờ, `TERMINAL_POINT_MISSING`). `PlacementService._save()` luôn sinh lại điểm chờ (`with_terminal_points`, tất định, giữ điểm chờ có trường kỹ sư đã khóa); `validation()` thêm kiểm tra điểm chờ.
+
+### 10.7 Tool Phase 1 tiết kiệm token (F040)
+
+- `TOOLSETS[devices]` = `devices_get_room_brief`, `placement_upsert_room`, `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` + `pipeline_get_status`, `pipeline_propose_change` (7 tool; trước F040 là 22 tool). Prompt `agent/prompts/phase_devices.py` + quy tắc chung `agent/prompts/common.py`; ngữ cảnh `agent/context_builder.py::build_device_context(..., rooms=room_index(service))` chỉ có danh sách phòng gọn `[space_id, tên, tầng, m², số yêu cầu]`.
+- `tools/phase1/room_tools.py::RoomTools.devices_get_room_brief(space_id)` → `RoomBrief`: tường `W1..` [dài, ngoài nhà], cửa `D*`/cửa sổ `N*` dạng `"W2@a-b"`, chiếu sáng (§10.5), slot `S*` (công tắc hai bên cửa đi), `O*` (ổ cắm dọc tường, bước/khoảng cách góc từ `tham_so_thiet_ke` nhóm `bo_tri`, migration `20261210000002`), `L*` (đèn), yêu cầu bảng hỏi của phòng (gợi ý `tc`), thiết bị kiến trúc có điểm chờ, thiết bị đang có (trường khóa). Slot do `engines/devices/slots.py` sinh: chỉ đoạn tường giáp phòng (`faces_room`), vị trí chiếu lên mặt tường trong phòng (`wall_point`).
+- `placement_upsert_room(space_id, items, request_id)`: item `RoomItem` {type, slot | wall "W2@1.25" | host+pos, id?, tc?, req?, load?, ctl?}; cao độ từ `quy_tac_cao_do_lap_dat`; công tắc mặc định điều khiển mọi đèn trong lần lưu. `PlacementService.upsert_room()` thay thiết bị của phòng, **giữ phòng khác**, kiểm tra khóa trên thiết bị của phòng (`LOCK_CONFLICT`), sinh lại điểm chờ, lưu version mới qua `design_save_revision` (idempotent theo `request_id`). Kết quả `RoomSaveOutput` chỉ có issue của phòng; `PLAYBOOK_UNVERIFIED` chỉ đếm.
+- `agent/replay.py`: `responses_from_trace(steps)` + `ReplayLLM` phát lại một lượt đã ghi (`agent_steps`) không gọi LLM.
+- Đo: `scripts/measure_devices_prompt.py` (kích thước tĩnh), `scripts/compare_devices_tokens.py` (cùng kịch bản, cùng bố trí: luồng F037 vs F040).
 
 ## 11. Phase 2 — Phân nhóm tải vào tủ và SLD sơ bộ
 

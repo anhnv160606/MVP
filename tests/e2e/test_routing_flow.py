@@ -24,6 +24,7 @@ from tests.e2e.test_phase2_flow import (
     stages,
 )
 from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
+from tests.support.devices_script import upsert_call
 from tests.support.panel_playbook import add_panel_playbook
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.routing_playbook import add_routing_playbook
@@ -64,7 +65,7 @@ def app(tmp_path):
     context_ids: list[str] = []
     llm_factory = factory(
         [
-            call("placement_save_draft", {"proposals": device_proposals(), "request_id": "d-1"}),
+            upsert_call(device_proposals(), "d-1"),
             say("Đã lưu bố trí thiết bị."),
         ],
         panel_script(context_ids),

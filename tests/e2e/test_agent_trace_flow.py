@@ -16,6 +16,7 @@ from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.e2e.test_phase1_flow import HALL, proposals
 from tests.fakes.scripted_llm import call, factory, say
+from tests.support.devices_script import upsert_call
 from tests.support.playbook_fixture import fake_playbook_client
 from tests.support.stage_api import run_stage
 from tools.phase0.questionnaire_submit import requirement_id
@@ -29,9 +30,9 @@ def app(tmp_path):
     settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"), max_agent_rounds=6)
     llm_factory = factory(
         [
-            call("placement_validate", {"proposals": proposals()}, "v1"),
-            call("placement_validate", {"proposals": proposals()}, "v2"),
-            call("placement_save_draft", {"proposals": proposals(), "request_id": "trace-1"}),
+            call("devices_get_room_brief", {"space_id": HALL}, "v1"),
+            call("devices_get_room_brief", {"space_id": HALL}, "v2"),
+            upsert_call(proposals(), "trace-1"),
             say("Đã lưu bản nháp."),
         ]
     )
@@ -71,13 +72,13 @@ def test_policy_then_traced_devices_run(app):
     assert submitted.status_code == 200, submitted.text
     assert proposals()[0]["requirement_id"] == requirement_id(HALL, "TẢI-002")
 
-    # Dev thu hẹp toolset: tắt ifc_search_elements, placement_validate tối đa 1 lần.
+    # Dev thu hẹp toolset: tắt ifc_get_placement_context, devices_get_room_brief tối đa 1 lần.
     put = api.put(
         "/dev/agent/policies/devices",
         json={
             "tools": [
-                {"tool_name": "ifc_search_elements", "enabled": False},
-                {"tool_name": "placement_validate", "max_calls": 1},
+                {"tool_name": "ifc_get_placement_context", "enabled": False},
+                {"tool_name": "devices_get_room_brief", "max_calls": 1},
             ],
             "budget": {"max_rounds": 5},
         },
@@ -91,8 +92,8 @@ def test_policy_then_traced_devices_run(app):
     run = run_stage(api, project_id, "devices", "Đặt thiết bị")
     assert {s["stage"]: s for s in run["state"]["stages"]}["devices"]["status"] == "in_review"
     llm = llm_factory.created[0]
-    assert "ifc_search_elements" not in llm.tool_names
-    assert "placement_validate" in llm.tool_names
+    assert "ifc_get_placement_context" not in llm.tool_names
+    assert "devices_get_room_brief" in llm.tool_names
     results = dict(llm.tool_results)
     assert results["v1"]["status"] == "ok"
     assert results["v2"]["issues"][0]["code"] == "TOOL_CALL_LIMIT"
@@ -103,12 +104,12 @@ def test_policy_then_traced_devices_run(app):
     assert summary["tool_errors"] == 1
     trace = api.get(f"/dev/agent/runs/{summary['id']}").json()
     assert trace["policy"]["budget"]["max_rounds"] == 5
-    assert "ifc_search_elements" not in {tool["name"] for tool in trace["tools"]}
+    assert "ifc_get_placement_context" not in {tool["name"] for tool in trace["tools"]}
     tools = [s for s in trace["steps"] if s["kind"] == "tool"]
     assert [(s["name"], s["error_codes"]) for s in tools] == [
-        ("placement_validate", []),
-        ("placement_validate", ["TOOL_CALL_LIMIT"]),
-        ("placement_save_draft", []),
+        ("devices_get_room_brief", []),
+        ("devices_get_room_brief", ["TOOL_CALL_LIMIT"]),
+        ("placement_upsert_room", []),
     ]
     assert tools[2]["content"]["arguments"]["request_id"] == "trace-1"
     assert tools[0]["result_chars"] > 0
