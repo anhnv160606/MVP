@@ -13,7 +13,7 @@
 - Docs: `docs/architecture.md` §9.1, §9.4 (đoạn "Phiếu khảo sát (F036)"), §14.3; `docs/playbook-assumptions.md` (mục Phiếu khảo sát).
 
 ### Việc còn lại
-- Áp migration `20261208000000_questionnaire_survey.sql` lên project test (`bash scripts/test-db.sh push`) và project chính (cần người dùng cho phép). **Chưa áp thì đọc playbook cho project mới sẽ lỗi thiếu bảng.**
+- Migration `20261208000000_questionnaire_survey.sql` **đã áp lên project test** (`bash scripts/test-db.sh push`; đếm lại: muc_khao_sat 23, cau_hoi_khao_sat 47, lua_chon_khao_sat 132, quy_tac_dien_san 66, TẢI-022..029 = 8). **Chưa áp lên project chính** (cần người dùng cho phép) — chưa áp thì đọc playbook cho project mới trên project chính sẽ lỗi thiếu bảng.
 - Chạy integration/e2e (người dùng yêu cầu không chạy phiên này) → mới chuyển `pass`.
 - Kỹ sư rà giá trị giả định (công suất lựa chọn, từ khóa điền sẵn) — mọi dòng `'Cần xác minh'`.
 - Điện nhẹ, nối đất, chống sét, vật tư, hồ sơ: mới lưu câu trả lời; chưa có phase dùng.

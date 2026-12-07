@@ -1121,7 +1121,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "2026-12-08: unit đạt (tests/unit 586 passed; mới: tests/unit/phase0/test_survey.py 30 passed — test_migration_asks_exactly_the_xlsx_items, test_inventory_and_prefill_on_ctr_ifc, test_submit_survey_maps_answers_to_load_requirements, test_not_applicable_item_skips_its_loads, test_snapshot_revision_unchanged_when_no_survey_rows; tests/unit/api/test_questionnaire_ui.py 7 passed). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Migration 20261208000000_questionnaire_survey.sql CHƯA áp lên project test lẫn project chính: project mới đọc playbook sẽ lỗi thiếu bảng cho tới khi áp migration. Kiểm tra trực quan form bằng Chrome headless trên template thật của ctr.ifc (HTML tĩnh trong scratchpad, không commit)."
+      "notes": "2026-12-08: unit đạt (tests/unit 586 passed; mới: tests/unit/phase0/test_survey.py 30 passed — test_migration_asks_exactly_the_xlsx_items, test_inventory_and_prefill_on_ctr_ifc, test_submit_survey_maps_answers_to_load_requirements, test_not_applicable_item_skips_its_loads, test_snapshot_revision_unchanged_when_no_survey_rows; tests/unit/api/test_questionnaire_ui.py 7 passed). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Migration 20261208000000_questionnaire_survey.sql đã áp lên project test (scripts/test-db.sh push; đếm lại: muc_khao_sat 23, cau_hoi_khao_sat 47, lua_chon_khao_sat 132, quy_tac_dien_san 66, lop_phu_tai TẢI-022..029 = 8); CHƯA áp lên project chính: project mới đọc playbook trên project chính sẽ lỗi thiếu bảng cho tới khi áp. Kiểm tra trực quan form bằng Chrome headless trên template thật của ctr.ifc (HTML tĩnh trong scratchpad, không commit)."
     }
   ]
 }
