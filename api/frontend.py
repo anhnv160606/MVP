@@ -14,7 +14,7 @@ from ifc_engine.floor_plan import extract_floor_plan
 from ifc_engine.reader import IfcReader
 
 WEB_ROOT = Path(__file__).resolve().parent / "static"
-FLOOR_PLAN_VERSION = 1  # tăng khi đổi cấu trúc đầu ra để bỏ cache cũ
+FLOOR_PLAN_VERSION = 3  # tăng khi đổi cấu trúc đầu ra để bỏ cache cũ
 _plan_lock = threading.Lock()
 
 

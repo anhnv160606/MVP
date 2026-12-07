@@ -17,6 +17,7 @@ import {
   statusClass,
   tokenProtocol,
 } from "./ui.js";
+import { initLayout } from "./layout.js";
 import { createPlan } from "./plan.js";
 
 const PAGE = 50;
@@ -72,6 +73,7 @@ function report(error) {
 
 // --- 5. Mặt bằng 2D + tab giữa ---------------------------------------------------------------
 
+initLayout();
 const plan = createPlan({ api, report, onEdited: () => refresh() });
 
 function showView(id) {

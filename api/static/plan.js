@@ -2,42 +2,35 @@
 // + overlay draft (thiết bị, tủ điện, tuyến cáp) + kéo thả để sửa vị trí qua `draft/operations`.
 import {
   DRAG_STAGE,
+  PLAN_LAYERS,
   STAGE_LABELS,
   SYMBOL_LABELS,
   changeStatusMap,
   circuitOfDevice,
   contentFields,
+  defaultHiddenLayers,
+  deviceLayer,
   dragOperation,
+  elementLayer,
   fmtPoint,
   planOverlay,
+  storeyLayers,
   symbolKind,
 } from "./ui.js";
 
 const NS = "http://www.w3.org/2000/svg";
-const LAYERS = [
-  ["space", "Phòng"],
-  ["wall", "Tường"],
-  ["window", "Cửa sổ"],
-  ["door", "Cửa đi"],
-  ["stair", "Cầu thang"],
-  ["rail", "Lan can"],
-  ["label", "Nhãn"],
-  ["ifcelec", "Thiết bị IFC"],
-  ["devices", "Thiết bị (draft)"],
-  ["panels", "Tủ điện"],
-  ["routes", "Tuyến cáp"],
-  ["containments", "Ống / máng"],
+// Lớp (chip) do ui.js::PLAN_LAYERS/storeyLayers() quyết định; đây là thứ tự vẽ (dưới → trên).
+const DRAW_ORDER = [
+  "slab", "covering", "space", "structure", "furniture", "equipment", "other", "wall", "window", "door",
+  "stair", "rail", "grounding", "lightning", "ifcelec", "lighting", "containments", "routes", "panels",
+  "devices", "label", "ghost",
 ];
-const DRAW_ORDER = ["space", "wall", "window", "door", "stair", "rail", "ifcelec", "containments", "routes", "panels", "devices", "label", "ghost"];
-const CAT = {
-  IfcSpace: "space", IfcWall: "wall", IfcCurtainWall: "wall", IfcColumn: "wall", IfcWindow: "window",
-  IfcDoor: "door", IfcStair: "stair", IfcStairFlight: "stair", IfcRailing: "rail",
-};
 const CHANGE_LABELS = { new: "mới", affected: "đã sửa", removed: "đã xóa", lock_conflict: "xung đột khóa" };
 const ZONE_LABELS = {
   ceiling: "trên trần", wall_chase: "âm tường (đứng)", wall_horizontal: "âm tường (ngang)",
   floor_screed: "trong sàn", shaft: "hộp kỹ thuật", panel_entry: "vào tủ", device_entry: "vào thiết bị",
 };
+const PLAN_LAYER_LABEL = Object.fromEntries(PLAN_LAYERS.map((l) => [l.key, l.label]));
 const SYMBOL_PX = 8; // bán kính ký hiệu trên màn hình (px), không đổi khi zoom
 
 const f = (n) => Math.round(n * 1000) / 1000;
@@ -109,6 +102,12 @@ function drawSymbol(g, kind) {
     case "vertical":
       S("circle", { r: 0.55, class: "sym-fill" }, g);
       break;
+    case "earth":
+      S("path", { d: "M0 -1.3V-.2M-1.1 -.2H1.1M-.7 .35H.7M-.3 .9H.3", class: "sym-line" }, g);
+      break;
+    case "lightning":
+      S("path", { d: "M.35 -1.3L-.6 .15H.15L-.35 1.3L.75 -.2H0Z", class: "sym-fill" }, g);
+      break;
     case "via":
       S("circle", { r: 0.7, class: "sym-body" }, g);
       S("path", { d: "M-1.2 0H1.2M0 -1.2V1.2", class: "sym-line" }, g);
@@ -128,22 +127,42 @@ export function createPlan({ api, report, onEdited }) {
     projectId: null, data: null, cur: 0, base: null, vb: null, k: 0.1, seq: 0,
     rooms: new Map(), storeyNames: new Map(), props: new Map(),
     drafts: {}, overlay: {}, entries: new Map(), markers: [], sel: null,
+    hidden: defaultHiddenLayers(), groups: {},
     editMode: false, pending: null, ptr: null, reloadTimer: null,
   };
 
   // --- Thanh công cụ, chú giải -----------------------------------------------------------------
   const layersBox = $("plan-layers");
-  for (const [key, label] of LAYERS) {
-    const chip = h("button", { class: "chip on", type: "button", "data-layer": key }, label);
-    chip.addEventListener("click", () => {
-      const on = !chip.classList.contains("on");
-      chip.classList.toggle("on", on);
-      svg.classList.toggle("hide-" + key, !on);
-    });
-    layersBox.append(chip);
+  /** Chip lớp của tầng đang xem; trạng thái bật/tắt giữ nguyên khi đổi tầng. */
+  function renderLayerChips(storey, ov) {
+    layersBox.replaceChildren();
+    for (const layer of storeyLayers(storey, ov)) {
+      const on = !st.hidden.has(layer.key);
+      const title = layer.empty
+        ? `IFC kiến trúc không có phần tử ${layer.label.toLowerCase()} ở tầng này (lớp chỉ để xem, nhận diện theo tên)`
+        : `${layer.count} phần tử`;
+      const chip = h(
+        "button",
+        { class: `chip${on ? " on" : ""}${layer.empty ? " empty" : ""}`, type: "button", "data-layer": layer.key, title },
+        layer.label,
+        layer.count ? h("small", {}, ` ${layer.count}`) : null,
+        layer.empty ? h("small", {}, " · không có dữ liệu") : null,
+      );
+      chip.addEventListener("click", () => {
+        const show = st.hidden.has(layer.key);
+        if (show) st.hidden.delete(layer.key);
+        else st.hidden.add(layer.key);
+        chip.classList.toggle("on", show);
+        applyLayerVisibility();
+      });
+      layersBox.append(chip);
+    }
+  }
+  function applyLayerVisibility() {
+    for (const [key, group] of Object.entries(st.groups)) group.style.display = st.hidden.has(key) ? "none" : "";
   }
   const legend = $("plan-legend");
-  for (const kind of ["outlet", "light", "switch", "junction_box", "appliance", "isolator", "panel", "other"]) {
+  for (const kind of ["outlet", "light", "switch", "junction_box", "appliance", "isolator", "panel", "earth", "lightning", "other"]) {
     const icon = S("svg", { viewBox: "-2.2 -2.2 4.4 4.4", width: 18, height: 18 });
     const g = S("g", { class: `marker sym-${kind}` }, icon);
     drawSymbol(g, kind);
@@ -162,6 +181,8 @@ export function createPlan({ api, report, onEdited }) {
   $("plan-fit").addEventListener("click", fit);
   svg.addEventListener("dblclick", fit);
   window.addEventListener("resize", () => st.vb && applyVB());
+  // Khung mặt bằng đổi kích thước khi kéo/thu gọn cột bên: vẽ lại ký hiệu theo tỉ lệ mới.
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => st.vb && applyVB()).observe($("plan-stage"));
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && st.pending) cancelPending();
   });
@@ -322,7 +343,10 @@ export function createPlan({ api, report, onEdited }) {
     svg.replaceChildren();
     const g = {};
     for (const k of DRAW_ORDER) g[k] = S("g", { class: "layer " + k }, svg);
+    st.groups = g;
     const ov = planOverlay(storey.guid, st.overlay);
+    renderLayerChips(storey, ov);
+    applyLayerVisibility();
     const xs = [];
     const ys = [];
     const grow = (x, y) => {
@@ -331,19 +355,20 @@ export function createPlan({ api, report, onEdited }) {
     };
 
     for (const rec of storey.elements) {
-      if (rec.electrical) {
-        if (ov.hiddenIfcGuids.has(rec.guid)) continue; // thiết bị do hệ thống sinh: vẽ từ draft
+      const layer = elementLayer(rec);
+      if (rec.electrical || rec.point) {
+        // Thiết bị điện, phần tử nối đất/chống sét: dấu chân (nét đứt) + ký hiệu tại điểm.
+        if (rec.electrical && ov.hiddenIfcGuids.has(rec.guid)) continue; // thiết bị do hệ thống sinh: vẽ từ draft
         const key = "ifc:" + rec.guid;
-        if (rec.geometry.length) addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape elec-shape" }, g.ifcelec));
+        if (rec.geometry.length) addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape elec-shape" }, g[layer]));
         if (rec.point) {
-          const m = marker(g.ifcelec, symbolKind(rec), rec.point[0], rec.point[1], "from-ifc");
+          const m = marker(g[layer], symbolKind(rec), rec.point[0], rec.point[1], "from-ifc");
           addEntry(key, { kind: "ifc", rec }, m);
           grow(rec.point[0], rec.point[1]);
         }
         continue;
       }
-      const layer = CAT[rec.category];
-      if (!layer || !rec.geometry.length) continue;
+      if (!rec.geometry.length) continue;
       const key = "ifc:" + rec.guid;
       addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape" }, g[layer]));
       if ((layer === "door" || layer === "window") && rec.origin && rec.x_axis && rec.OverallWidth) {
@@ -399,7 +424,7 @@ export function createPlan({ api, report, onEdited }) {
       grow(p.x, p.y);
     }
     for (const d of ov.devices) {
-      const m = marker(g.devices, d.kind, d.x, d.y, d.status ? "change-" + d.status : "");
+      const m = marker(g[deviceLayer(d.item)], d.kind, d.x, d.y, d.status ? "change-" + d.status : "");
       statusRing(m, d.status, d.locked);
       addEntry("device:" + d.id, { kind: "device", item: d.item, status: d.status, drag: true }, m);
       grow(d.x, d.y);
@@ -415,7 +440,8 @@ export function createPlan({ api, report, onEdited }) {
     st.base = { x: b[0] - pad, y: -b[3] - pad, w: b[2] - b[0] + 2 * pad, h: b[3] - b[1] + 2 * pad };
     if (!sameStorey) st.vb = { ...st.base };
     applyVB();
-    const counts = `${ov.devices.length} thiết bị · ${ov.panels.length} tủ · ${ov.routes.length} tuyến`;
+    const lights = ov.devices.filter((d) => deviceLayer(d.item) === "lighting").length;
+    const counts = `${storey.elements.length} phần tử IFC · ${ov.devices.length - lights} thiết bị · ${lights} đèn · ${ov.panels.length} tủ · ${ov.routes.length} tuyến`;
     $("plan-counts").textContent = counts;
     if (st.sel && st.entries.has(st.sel)) select(st.sel);
     else {
@@ -581,7 +607,7 @@ export function createPlan({ api, report, onEdited }) {
 
   function showHint() {
     const lines = [
-      "Bấm vào phòng, tường, cửa, thiết bị, tủ điện hoặc tuyến cáp để xem thông tin.",
+      "Bấm vào phòng, tường, cửa, nội thất, thiết bị, tủ điện hoặc tuyến cáp để xem thông tin. Bấm chip lớp để ẩn/hiện.",
       "Cuộn chuột để zoom, kéo để di chuyển, bấm đúp để vừa khung.",
       "Bật “Kéo thả” rồi kéo thiết bị/tủ để dời vị trí, hoặc kéo một tuyến mạch nhánh để thêm điểm đi qua. Mỗi lần thả cần xác nhận trước khi ghi vào draft.",
     ];
@@ -705,7 +731,8 @@ export function createPlan({ api, report, onEdited }) {
       rows.push(["Số phòng", rec.name]);
       if (rec.area_m2) rows.push(["Diện tích (hình vẽ)", rec.area_m2 + " m²"]);
     } else if (rec.name) rows.push(["Tên", rec.name]);
-    if (rec.electrical) {
+    if (rec.host_storey) rows.push(["Gán ở tầng (IFC)", `${rec.host_storey.name} — vẽ ở đây vì đi qua mặt cắt tầng này`]);
+    if (rec.electrical || rec.point) {
       rows.push(["Ký hiệu", SYMBOL_LABELS[symbolKind(rec)]]);
       if (rec.predefined_type) rows.push(["PredefinedType", rec.predefined_type]);
       if (rec.point) rows.push(["Vị trí (x, y)", rec.point.map((v) => v.toFixed(3)).join(", ") + " m"]);
@@ -714,7 +741,8 @@ export function createPlan({ api, report, onEdited }) {
     }
     if (rec.OverallWidth) rows.push(["Rộng × cao", rec.OverallWidth + " × " + rec.OverallHeight + " m"]);
     if (rec.geometry_mode) rows.push(["Hình vẽ lấy từ", rec.geometry_mode === "section" ? "mặt cắt" : "dấu chân"]);
-    const source = `${rec.electrical ? "Thiết bị điện có sẵn trong IFC" : "IFC kiến trúc"} · ${st.data.storeys[st.cur].name}`;
+    const layerLabel = (PLAN_LAYER_LABEL[elementLayer(rec)] || "").toLowerCase();
+    const source = `${rec.electrical ? "Thiết bị điện có sẵn trong IFC" : "IFC kiến trúc"} · lớp ${layerLabel} · ${st.data.storeys[st.cur].name}`;
     const render = (props) => {
       if (st.sel !== "ifc:" + guid) return;
       const p = props || {};
@@ -817,6 +845,7 @@ export function createPlan({ api, report, onEdited }) {
     st.data = null;
     svg.replaceChildren();
     $("storey-tabs").replaceChildren();
+    layersBox.replaceChildren();
     showEmpty("Chọn hoặc tạo project để xem mặt bằng.");
     showHint();
   }

@@ -2,7 +2,7 @@
   "$schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py",
   "project": "MVP thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/architecture.md",
-  "updated_at": "2026-12-04",
+  "updated_at": "2026-12-08",
   "features": [
     {
       "id": "F000",
@@ -1048,6 +1048,41 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-07: unit đạt (544 passed). Theo yêu cầu người dùng chưa chạy integration (--run-cloud) và e2e → chưa đủ Definition of Done, giữ in_progress. Đã kiểm tra tay bằng Chrome headless trên server demo (fake store, LLM giả lập): mặt bằng, bấm thông tin thiết bị/tủ/tuyến, kéo tuyến mạch nhánh tạo routing v2."
+    },
+    {
+      "id": "F035",
+      "title": "Mặt bằng 2D: hiển thị mọi phần tử IFC theo lớp (nội thất, thiết bị, sàn/mái…), tách lớp chiếu sáng, lớp nối đất (tầng 1) / chống sét (tầng mái), kéo thu gọn 2 cột bên",
+      "phase": "frontend",
+      "arch_refs": [
+        "§16.2"
+      ],
+      "depends_on": [
+        "F034"
+      ],
+      "description": "Backend gắn `layer` cho mọi IfcElement thuộc tầng (layer_of()) và `role` ground/roof cho tầng (storey_roles()); dấu chân nhanh từ lưới (fast_footprint()) cho nội thất/thiết bị. Frontend: chip lớp động theo tầng (storeyLayers()), bật/tắt giữ khi đổi tầng; lớp Chiếu sáng gồm đèn IFC + đèn draft; lớp Nối đất/Chống sét chỉ để xem dữ liệu IFC (nhận diện theo tên); thanh chia kéo/thu gọn hai cột bên (layout.js), lưu localStorage.",
+      "acceptance_criteria": [
+        "GET /projects/{id}/floor-plan trả mọi IfcElement của tầng (trừ lỗ mở/phần tử ảo) kèm `layer`; tầng có `role` ground/roof",
+        "Nội thất (IfcFurniture…), thiết bị (IfcFlowTerminal, IfcElectricAppliance, proxy tên tủ lạnh/TV…), sàn/mái, trần, kết cấu, proxy khác hiển thị theo lớp riêng, ẩn/hiện được",
+        "Lớp Chiếu sáng tách khỏi thiết bị điện (đèn IFC + đèn draft); công tắc và tuyến cáp giữ lớp cũ",
+        "Lớp Nối đất luôn có chip ở tầng 1, Chống sét ở tầng mái; IFC không có dữ liệu → chip ghi rõ 'không có dữ liệu'",
+        "Kéo thanh chia đổi độ rộng cột bên, kéo hẹp/bấm nút/bấm đúp để thu gọn; mặt bằng giãn theo; trạng thái giữ sau tải lại",
+        "Tường/cột/cửa/kết cấu gán ở tầng thấp hơn nhưng đi qua mặt cắt của tầng đang xem được vẽ ở tầng đó (host_storey); không mượn ngược từ tầng trên"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_floor_plan.py",
+          "tests/unit/api/test_plan_ui.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_floor_plan_routes.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: unit đạt (tests/unit 548 passed, gồm test mới test_floor_plan_layers_every_element, test_storey_roles_ground_and_roof, test_storey_layers_split_lighting_and_role_layers, test_sidebar_drag_width_collapse_and_saved_state). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Kiểm tra tay bằng Chrome headless trên server demo (fake store + LLM giả lập, script trong scratchpad, không commit): chip lớp theo tầng, ẩn lớp nội thất, thu gọn 2 cột (mặt bằng 926 → 1536 px), kéo thanh chia +150 px, giữ sau reload, không lỗi JS. Bổ sung 2026-12-08: phần tử vươn qua nhiều tầng (_add_crossing_elements(), test test_element_crossing_cut_plane_is_drawn_on_every_storey); ctr.ifc TẦNG 1 thêm 11 tường + 10 cột gán tầng SÂN, TẦNG 2 thêm 10 cột."
     }
   ]
 }

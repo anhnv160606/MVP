@@ -64,6 +64,30 @@ console.log(JSON.stringify({
     ui.isOverlayEvent({ type: "done", replayed: true }),
   ],
   circuit: ui.circuitOfDevice([{ circuit_id: "c1", device_ids: ["d1"] }], "d1").circuit_id,
+  layers: (() => {
+    const el = (guid, layer, extra = {}) => ({ guid, layer, category: "X", geometry: [], ...extra });
+    const ground = { guid: "T1", role: "ground", elements: [
+      el("w1", "wall"), el("f1", "furniture"), el("f2", "furniture"), el("e1", "equipment"),
+      el("L1", "lighting", { electrical: true }), el("Gd1", "ifcelec", { electrical: true }),
+      el("c1", "covering"), el("x1", "weird_layer"),
+      { guid: "old", category: "IfcDoor", geometry: [] }, { guid: "oldL", category: "IfcLamp", type: "IfcLamp", electrical: true, geometry: [] } ] };
+    const roof = { guid: "T9", role: "roof", elements: [el("s1", "slab"), el("k1", "lightning", { point: [0, 0] })] };
+    const pick = (ls) => ls.map((l) => [l.key, l.count, l.empty]);
+    return {
+      ground: pick(ui.storeyLayers(ground, ui.planOverlay("T1", data))),
+      roof: pick(ui.storeyLayers(roof, ui.planOverlay("T9", data))),
+      lightDraft: ui.deviceLayer(data.devices[1]), outletDraft: ui.deviceLayer(data.devices[0]),
+      hidden: [...ui.defaultHiddenLayers()],
+      symbols: [ui.symbolKind({ layer: "grounding", type: "IfcBuildingElementProxy" }), ui.symbolKind({ layer: "lightning" })],
+    };
+  })(),
+  widths: [
+    ui.dragSidebarWidth("left", 270, 50, 1600), ui.dragSidebarWidth("right", 340, 50, 1600),
+    ui.dragSidebarWidth("left", 270, -200, 1600), ui.dragSidebarWidth("right", 300, -900, 1000),
+    ui.dragSidebarWidth("left", 270, -80, 1600),
+  ],
+  layoutStates: [ui.parseLayoutState(null), ui.parseLayoutState("{bad"),
+    ui.parseLayoutState(JSON.stringify({ left: 9999, right: 300, leftCollapsed: 1 }))],
   noCircuit: ui.circuitOfDevice(undefined, "d1"),
 }));
 """
@@ -119,3 +143,49 @@ def test_feeder_route_rejects_via_points_and_event_filter(tmp_path):
     assert out["kinds"] == ["light", "panel", "junction_box", "other"]
     assert out["events"] == [True, True, False, True, False]
     assert out["circuit"] == "c1" and out["noCircuit"] is None
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_storey_layers_split_lighting_and_role_layers(tmp_path):
+    layers = run_ui(tmp_path)["layers"]
+    ground = {k: (n, empty) for k, n, empty in layers["ground"]}
+    # Mọi lớp có phần tử đều có chip; lớp lạ → "Khác"; cache cũ (không có `layer`) vẫn phân lớp được.
+    assert ground["furniture"] == (2, False) and ground["equipment"] == (1, False)
+    assert (
+        ground["other"] == (1, False)
+        and ground["door"] == (1, False)
+        and ground["covering"] == (1, False)
+    )
+    # Chiếu sáng tách riêng: đèn IFC (kể cả cache cũ IfcLamp) + đèn draft; thiết bị IFC trùng draft bị ẩn.
+    assert ground["lighting"] == (2, False)
+    assert "ifcelec" not in ground  # Gd1 được vẽ từ draft (hiddenIfcGuids)
+    assert ground["devices"] == (2, False)  # ổ cắm + công tắc draft, không gồm đèn
+    # Tầng 1: lớp nối đất luôn có chip, IFC không có dữ liệu → empty; không có lớp chống sét.
+    assert ground["grounding"] == (0, True) and "lightning" not in ground
+    roof = {k: (n, empty) for k, n, empty in layers["roof"]}
+    assert (
+        roof["lightning"] == (1, False) and "grounding" not in roof and roof["slab"] == (1, False)
+    )
+    order = [k for k, _, _ in layers["ground"]]
+    assert order.index("covering") < order.index("wall") < order.index("furniture")
+    assert layers["lightDraft"] == "lighting" and layers["outletDraft"] == "devices"
+    assert layers["hidden"] == ["covering"]  # trần/ốp tắt sẵn; sàn/mái hiện
+    assert layers["symbols"] == ["earth", "lightning"]
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_sidebar_drag_width_collapse_and_saved_state(tmp_path):
+    out = run_ui(tmp_path)
+    grow_left, grow_right, collapse, clamp, shrink = out["widths"]
+    assert grow_left == {"width": 320, "collapsed": False}
+    assert grow_right == {"width": 290, "collapsed": False}  # kéo sang phải làm cột phải hẹp lại
+    assert collapse == {"width": 270, "collapsed": True}  # hẹp hơn ngưỡng → thu gọn, nhớ độ rộng cũ
+    assert clamp == {"width": 450, "collapsed": False}  # tối đa 45% cửa sổ
+    assert shrink == {"width": 190, "collapsed": False}
+    default, broken, saved = out["layoutStates"]
+    assert (
+        default
+        == broken
+        == {"left": 270, "right": 340, "leftCollapsed": False, "rightCollapsed": False}
+    )
+    assert saved == {"left": 640, "right": 300, "leftCollapsed": True, "rightCollapsed": False}

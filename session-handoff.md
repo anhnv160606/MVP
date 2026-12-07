@@ -1,5 +1,33 @@
 # Session handoff
 
+## F035 — Mặt bằng: mọi phần tử IFC theo lớp, lớp chiếu sáng/nối đất/chống sét, kéo thu gọn 2 cột → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- `ifc_engine/floor_plan.py`: trích **mọi `IfcElement`** của tầng (`category_of()` mở rộng; bỏ lỗ mở/phần tử ảo, cụm assembly vẽ phần tử con), gắn `layer` (`layer_of()`: slab, covering, structure, furniture, equipment, other, lighting, ifcelec, grounding, lightning + lớp kiến trúc cũ), `role` tầng (`storey_roles()`: ground/roof). Nhận diện theo tên đã bỏ dấu (tủ lạnh/TV → equipment; tiếp địa/cọc → grounding; thu sét/kim thu → lightning). `fast_footprint()` tính dấu chân từ lưới không qua kernel. `footprint_polygons()` chuyển sang shapely vector hóa.
+- `api/frontend.py`: `FLOOR_PLAN_VERSION = 2` (bỏ cache cũ).
+- Frontend: chip lớp động theo tầng kèm số lượng (`storeyLayers()` trong `ui.js`), bật/tắt giữ khi đổi tầng, trần/ốp tắt sẵn; lớp Chiếu sáng = đèn IFC + đèn draft; ký hiệu nối đất/chống sét; `api/static/layout.js` (`initLayout()`): thanh chia kéo đổi độ rộng, thu gọn/mở (nút, bấm đúp, Enter, kéo hẹp < 120 px), lưu `localStorage`; `plan.js` vẽ lại theo `ResizeObserver`.
+- Test: `tests/unit/ifc_engine/test_floor_plan.py` (+2), `tests/unit/api/test_plan_ui.py` (+2). Unit 548 passed. Kiểm tra tay bằng Chrome headless (server demo fake store + LLM giả lập; script `demo_ui.py` trong scratchpad, không commit).
+
+- **Bổ sung (người dùng hỏi vì sao tầng 1 thiếu tường/cột):** `ctr.ifc` gán 11 tường + 10 cột vào tầng SÂN (−0,45 m) dù cao tới 3,3–7,2 m, nên mặt bằng chỉ theo tầng gán bị thiếu (có từ F034). `_add_crossing_elements()` vẽ thêm phần tử lớp mặt cắt gán ở **tầng thấp hơn** nếu đi qua mặt cắt tầng đang xem (`host_storey`, bảng thông tin ghi "Gán ở tầng (IFC)"); không mượn ngược từ tầng trên (mặt cắt SÂN 0,75 m nằm trên sàn TẦNG 1 → sẽ lặp cả tầng 1). Lưới dựng một lần (`shape_of` cache). Kết quả `ctr.ifc`: TẦNG 1 +11 tường +10 cột, TẦNG 2 +10 cột, MÁI +1 dầm; SÂN không đổi. `FLOOR_PLAN_VERSION = 3`. Test `test_element_crossing_cut_plane_is_drawn_on_every_storey`.
+
+### Việc còn lại
+- Theo yêu cầu người dùng **chưa chạy** integration `--run-cloud` và e2e → F035 giữ `in_progress`; `tests/e2e/test_frontend_smoke.py` đã thêm `layout.js` vào danh sách asset nhưng chưa chạy.
+- Hiệu năng `ctr.ifc`: trích lần đầu ~146 s. Phần lớn là cửa đi/cửa sổ (5–19 s/phần tử trong kernel `create_shape`, vẫn vẽ bằng mặt cắt như F034); nội thất/thiết bị đã dùng đường nhanh. Nên cân nhắc đường nhanh cho cửa (chiếu lưới + cắt numpy) ở feature sau.
+
+### Quyết định
+- Người dùng 2026-12-08: lớp nối đất/chống sét **chỉ để xem** dữ liệu có sẵn trong IFC (không thiết kế; vẫn ngoài phạm vi §1.2). Lớp chiếu sáng chỉ gồm đèn; công tắc và tuyến cáp giữ lớp cũ. Sàn/mái hiện sẵn (tầng mái là storey riêng); trần/ốp tắt sẵn vì phủ kín phòng.
+- Dấu chân nhanh dùng hợp bao lồi từng face set (xấp xỉ, đủ cho ký hiệu mặt bằng): lý do là `ctr.ifc` có máy giặt với một mặt đa giác 33.451 đỉnh làm `create_shape` chạy > 1 phút.
+
+### Blocker / rủi ro
+- `scripts/check.sh` vẫn THẤT BẠI ở ruff check/format của `extract_storeys.py` (file tham chiếu của người dùng, có sẵn từ F034) — không sửa. Mọi file khác đạt; check-architecture đạt. **Chưa commit** vì check.sh chưa xanh.
+
+### File đã sửa
+- Mới: `api/static/layout.js`.
+- Sửa: `ifc_engine/floor_plan.py`, `api/frontend.py`, `api/static/{index.html,app.js,plan.js,ui.js,styles.css}`, `tests/unit/ifc_engine/test_floor_plan.py`, `tests/unit/api/test_plan_ui.py`, `tests/e2e/test_frontend_smoke.py`, `docs/architecture.md` (§16.2), `feature_list.json`, `session-handoff.md`.
+
+### Hiệu năng
+- `Ifc4_SampleHouse.ifc`: trích ~6,5–7,7 s (trước ~2,2 s; thêm 14 nội thất, 26 kết cấu, trần, sàn). `ctr.ifc` (4 tầng): ~146 s lần đầu (~165 s sau khi thêm phần tử vươn tầng), sau đó đọc cache.
+
 ## F034 — Mặt bằng 2D theo tầng + overlay thiết bị/tủ/tuyến + kéo thả → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

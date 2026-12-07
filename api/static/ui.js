@@ -185,6 +185,8 @@ export const SYMBOL_LABELS = {
   isolator: "Cầu dao cách ly",
   panel: "Tủ điện",
   cable: "Cáp / máng",
+  earth: "Nối đất",
+  lightning: "Chống sét",
   other: "Thiết bị điện",
 };
 
@@ -205,11 +207,128 @@ const IFC_SYMBOL = [
 
 /** Loại ký hiệu: ưu tiên device_type của draft, sau đó lớp IFC (cả lớp con như IfcLightFixtureType…). */
 export function symbolKind(source) {
+  if (source && source.layer === "grounding") return "earth";
+  if (source && source.layer === "lightning") return "lightning";
   const deviceType = source && source.device_type;
   if (deviceType && SYMBOL_LABELS[deviceType]) return deviceType;
   const ifcClass = String((source && (source.ifc_class || source.type || source.category)) || "");
   const hit = IFC_SYMBOL.find(([cls]) => ifcClass === cls || ifcClass.startsWith(cls));
   return hit ? hit[1] : "other";
+}
+
+/**
+ * Lớp mặt bằng (thứ tự hiển thị chip). `off`: tắt sẵn; `role`: lớp riêng của tầng 1 (`ground`) /
+ * tầng mái (`roof`), luôn hiện chip ở tầng đó kể cả khi IFC không có dữ liệu; `always`: luôn hiện.
+ * Khóa lớp của phần tử IFC đến từ backend (`layer`, `ifc_engine/floor_plan.py::layer_of()`).
+ */
+export const PLAN_LAYERS = [
+  { key: "slab", label: "Sàn / mái" },
+  { key: "covering", label: "Trần / ốp", off: true },
+  { key: "space", label: "Phòng" },
+  { key: "wall", label: "Tường / cột" },
+  { key: "window", label: "Cửa sổ" },
+  { key: "door", label: "Cửa đi" },
+  { key: "stair", label: "Cầu thang" },
+  { key: "rail", label: "Lan can" },
+  { key: "structure", label: "Dầm / kết cấu" },
+  { key: "furniture", label: "Nội thất" },
+  { key: "equipment", label: "Thiết bị (TV, tủ lạnh…)" },
+  { key: "other", label: "Khác" },
+  { key: "label", label: "Nhãn phòng", always: true },
+  { key: "lighting", label: "Chiếu sáng", always: true },
+  { key: "ifcelec", label: "Thiết bị điện IFC" },
+  { key: "devices", label: "Thiết bị điện (draft)", always: true },
+  { key: "panels", label: "Tủ điện", always: true },
+  { key: "routes", label: "Tuyến cáp", always: true },
+  { key: "containments", label: "Ống / máng", always: true },
+  { key: "grounding", label: "Nối đất", role: "ground" },
+  { key: "lightning", label: "Chống sét", role: "roof" },
+];
+const LAYER_KEYS = new Set(PLAN_LAYERS.map((l) => l.key));
+
+/** Lớp IFC kiến trúc theo lớp IFC (cache mặt bằng cũ chưa có trường `layer`). */
+const LEGACY_LAYER = {
+  IfcSpace: "space", IfcWall: "wall", IfcCurtainWall: "wall", IfcColumn: "wall", IfcWindow: "window",
+  IfcDoor: "door", IfcStair: "stair", IfcStairFlight: "stair", IfcRailing: "rail",
+};
+
+/** Lớp của một phần tử IFC trên mặt bằng; lớp lạ → "other". */
+export function elementLayer(rec) {
+  const layer = rec && rec.layer;
+  if (layer && LAYER_KEYS.has(layer)) return layer;
+  if (rec && rec.electrical) return symbolKind(rec) === "light" ? "lighting" : "ifcelec";
+  return LEGACY_LAYER[rec && rec.category] || "other";
+}
+
+/** Lớp của thiết bị draft: đèn → "lighting", còn lại → "devices". */
+export function deviceLayer(item) {
+  return symbolKind(item) === "light" ? "lighting" : "devices";
+}
+
+/**
+ * Chip lớp của một tầng: [{key, label, count, empty}] theo thứ tự PLAN_LAYERS.
+ * Hiện lớp có phần tử, lớp `always`, và lớp `role` khớp vai trò tầng (empty=true khi 0 phần tử).
+ * `overlay` = kết quả planOverlay() của tầng (đếm thiết bị/tủ/tuyến draft).
+ */
+export function storeyLayers(storey, overlay) {
+  const counts = new Map();
+  const add = (key, n = 1) => counts.set(key, (counts.get(key) || 0) + n);
+  const ov = overlay || {};
+  const hidden = ov.hiddenIfcGuids || new Set();
+  for (const rec of (storey && storey.elements) || []) {
+    if (rec.electrical && hidden.has(rec.guid)) continue;
+    add(elementLayer(rec));
+  }
+  for (const d of ov.devices || []) add(deviceLayer(d.item || d));
+  add("panels", (ov.panels || []).length);
+  add("routes", (ov.routes || []).length + (ov.risers || []).length);
+  add("containments", (ov.containments || []).length);
+  add("label", 0);
+  const role = storey && storey.role;
+  return PLAN_LAYERS.filter((l) => counts.get(l.key) || l.always || (l.role && l.role === role)).map((l) => ({
+    key: l.key,
+    label: l.label,
+    count: counts.get(l.key) || 0,
+    empty: Boolean(l.role) && !counts.get(l.key),
+  }));
+}
+
+/** Lớp tắt sẵn khi mở mặt bằng. */
+export function defaultHiddenLayers() {
+  return new Set(PLAN_LAYERS.filter((l) => l.off).map((l) => l.key));
+}
+
+// --- Bố cục: kéo đổi độ rộng / thu gọn hai cột bên ---------------------------------------------
+
+export const SIDEBAR_LIMITS = { min: 180, max: 640, collapse: 120 };
+
+/**
+ * Độ rộng mới khi kéo thanh chia: cột trái tăng theo dx, cột phải giảm theo dx.
+ * Kéo hẹp hơn `collapse` px → `{collapsed: true}`; không vượt quá 45% bề rộng cửa sổ.
+ */
+export function dragSidebarWidth(side, startWidth, dx, viewportWidth, limits = SIDEBAR_LIMITS) {
+  const raw = side === "left" ? startWidth + dx : startWidth - dx;
+  if (raw < limits.collapse) return { width: startWidth, collapsed: true };
+  const max = Math.max(limits.min, Math.min(limits.max, Math.floor((viewportWidth || Infinity) * 0.45)));
+  return { width: Math.round(Math.min(max, Math.max(limits.min, raw))), collapsed: false };
+}
+
+/** Đọc trạng thái bố cục đã lưu (JSON hỏng/thiếu → mặc định). */
+export function parseLayoutState(text) {
+  const fallback = { left: 270, right: 340, leftCollapsed: false, rightCollapsed: false };
+  try {
+    const s = JSON.parse(text || "null");
+    if (!s || typeof s !== "object") return fallback;
+    const num = (v, d) => (Number.isFinite(v) ? Math.min(SIDEBAR_LIMITS.max, Math.max(SIDEBAR_LIMITS.min, v)) : d);
+    return {
+      left: num(s.left, fallback.left),
+      right: num(s.right, fallback.right),
+      leftCollapsed: Boolean(s.leftCollapsed),
+      rightCollapsed: Boolean(s.rightCollapsed),
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 /** Tool lưu/sửa draft của các stage có thể hiện trên mặt bằng. */

@@ -7,6 +7,7 @@
   --wall: #dbe7f0; --space: rgba(76, 194, 255, 0.05); --space-line: #2a4256; --win: #7fd4ff; --door: #f2c879;
   --stair: #9be3b0; --rail: #c9a66b; --sel: #ffd54a;
   --outlet: #ff8a65; --light: #ffd54f; --switch: #b39ddb; --junction: #90a4ae; --appliance: #4dd0e1;
+  --furniture: #c4a070; --earth: #86efac; --lightning: #facc15;
   --isolator: #f48fb1; --panel-c: #ef5350; --route-c: #4cc2ff; --route-f: #ffa726; --other: #a5d6a7;
   color-scheme: dark;
   font: 13.5px/1.45 system-ui, "Segoe UI", Roboto, sans-serif;
@@ -32,7 +33,23 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 .pill.on { background: rgba(47, 163, 107, 0.18); color: #6ee7a8; }
 
 /* --- Bố cục 3 cột --- */
-.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 270px minmax(0, 1fr) 340px; gap: 10px; padding: 10px; }
+.layout { --left-w: 270px; --right-w: 340px; flex: 1; min-height: 0; display: grid;
+  grid-template-columns: var(--left-w) 10px minmax(0, 1fr) 10px var(--right-w); gap: 0; padding: 10px; }
+.layout > .sidebar.left { grid-column: 1; grid-row: 1; }
+.layout > .splitter[data-side="left"] { grid-column: 2; grid-row: 1; }
+.layout > .center { grid-column: 3; grid-row: 1; }
+.layout > .splitter[data-side="right"] { grid-column: 4; grid-row: 1; }
+.layout > .sidebar.right { grid-column: 5; grid-row: 1; }
+.layout.left-collapsed > .sidebar.left, .layout.right-collapsed > .sidebar.right { visibility: hidden; overflow: hidden; }
+.layout.resizing { cursor: col-resize; user-select: none; }
+.layout.resizing #plan { pointer-events: none; }
+/* Thanh chia: kéo đổi độ rộng, nút giữa để thu gọn/mở */
+.splitter { position: relative; cursor: col-resize; touch-action: none; display: flex; align-items: center; justify-content: center; }
+.splitter::before { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 2px; border-radius: 2px; background: transparent; transition: background 0.12s; }
+.splitter:hover::before, .splitter:focus-visible::before, .layout.resizing .splitter::before { background: var(--accent-2); }
+.splitter:focus-visible { outline: none; }
+.collapse-btn { position: relative; z-index: 1; width: 16px; height: 44px; padding: 0; border-radius: 6px; font-size: 13px; line-height: 1; color: var(--muted); background: var(--panel-2); }
+.collapse-btn:hover:not(:disabled) { color: var(--accent); }
 .sidebar { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
 .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
@@ -98,6 +115,8 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .chip { padding: 2px 9px; font-size: 12px; border-radius: 999px; color: var(--muted); background: transparent; }
 .chip.on { color: var(--text); background: var(--panel-2); border-color: var(--line-2); }
+.chip small { color: var(--muted); font-size: 11px; }
+.chip.empty { border-style: dashed; }
 .switch { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--muted); user-select: none; }
 .switch input { display: none; }
 .slider { width: 30px; height: 17px; border-radius: 999px; background: #2a3746; position: relative; transition: background 0.15s; }
@@ -130,6 +149,15 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .door .shape { fill: none; stroke: var(--door); stroke-width: 1.4px; }
 .stair .shape { fill: rgba(155, 227, 176, 0.06); stroke: var(--stair); stroke-width: 1px; }
 .rail .shape { fill: none; stroke: var(--rail); stroke-width: 1px; }
+.slab .shape { fill: rgba(148, 163, 184, 0.06); stroke: #3a4b5e; stroke-width: 0.8px; }
+.covering .shape { fill: none; stroke: #4b5d70; stroke-width: 0.8px; stroke-dasharray: 4 3; }
+.structure .shape { fill: rgba(203, 213, 225, 0.12); stroke: #94a3b8; stroke-width: 0.9px; stroke-dasharray: 6 2 1 2; }
+.furniture .shape { fill: rgba(196, 160, 112, 0.10); stroke: var(--furniture); stroke-width: 0.9px; }
+.equipment .shape { fill: rgba(77, 208, 225, 0.12); stroke: var(--appliance); stroke-width: 1px; }
+.other .shape { fill: rgba(165, 180, 252, 0.06); stroke: #8b93c9; stroke-width: 0.8px; stroke-dasharray: 2 2; }
+.lighting .elec-shape { stroke: var(--light); fill: rgba(255, 213, 79, 0.08); }
+.grounding .elec-shape { stroke: var(--earth); fill: rgba(134, 239, 172, 0.08); }
+.lightning .elec-shape { stroke: var(--lightning); fill: rgba(250, 204, 21, 0.08); }
 .elec-shape { fill: rgba(165, 214, 167, 0.08); stroke: var(--other); stroke-width: 1px; stroke-dasharray: 3 2; }
 .hit { fill: transparent; stroke: transparent; stroke-width: 12px; }
 .label text { fill: var(--text); text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #0a1016; stroke-width: 3px; font-family: inherit; }
@@ -151,6 +179,7 @@ line.route.change-new { stroke-dasharray: 6 3; }
 .marker .hit { stroke: none; }
 .sym-outlet { --c: var(--outlet); } .sym-light { --c: var(--light); } .sym-switch { --c: var(--switch); }
 .sym-junction_box { --c: var(--junction); } .sym-appliance { --c: var(--appliance); } .sym-isolator { --c: var(--isolator); }
+.sym-earth { --c: var(--earth); } .sym-lightning { --c: var(--lightning); }
 .sym-panel { --c: var(--panel-c); } .sym-other, .sym-cable { --c: var(--other); } .sym-riser { --c: #cbd5e1; }
 .sym-vertical.route-circuit, .sym-via { --c: var(--route-c); } .sym-vertical.route-feeder { --c: var(--route-f); }
 .marker.from-ifc .sym-body { stroke-dasharray: 2 1.5; }
@@ -161,11 +190,8 @@ line.route.change-new { stroke-dasharray: 6 3; }
 .ring { fill: none; stroke-width: 1.4px; }
 .ring-new { stroke: #4ade80; } .ring-affected { stroke: #fbbf24; } .ring-lock_conflict { stroke: #f87171; stroke-width: 2.2px; } .ring-removed { stroke: #9ca3af; }
 .lock-dot { fill: #fbbf24; stroke: #0a1016; stroke-width: 1px; }
-#plan.editing .layer.devices .marker, #plan.editing .layer.panels .marker, #plan.editing .hit-line { cursor: move; }
-#plan.editing .layer.devices .marker .sym-body, #plan.editing .layer.panels .marker .sym-body { filter: drop-shadow(0 0 2px rgba(251, 191, 36, 0.55)); }
-svg.hide-space .space, svg.hide-wall .wall, svg.hide-window .window, svg.hide-door .door, svg.hide-stair .stair,
-svg.hide-rail .rail, svg.hide-label .label, svg.hide-ifcelec .ifcelec, svg.hide-devices .devices, svg.hide-panels .panels,
-svg.hide-routes .routes, svg.hide-containments .containments { display: none; }
+#plan.editing .layer.devices .marker, #plan.editing .layer.lighting .marker:not(.from-ifc), #plan.editing .layer.panels .marker, #plan.editing .hit-line { cursor: move; }
+#plan.editing .layer.devices .marker .sym-body, #plan.editing .layer.lighting .marker:not(.from-ifc) .sym-body, #plan.editing .layer.panels .marker .sym-body { filter: drop-shadow(0 0 2px rgba(251, 191, 36, 0.55)); }
 .tip { position: fixed; pointer-events: none; background: #05090ddd; border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 9px; font-size: 12px; display: none; z-index: 20; max-width: 360px; }
 
 /* --- Bảng thông tin (inspector) --- */
@@ -215,13 +241,17 @@ tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
 #questionnaire-form label { display: grid; grid-template-columns: 1fr 220px; gap: 8px; align-items: center; }
 
 @media (max-width: 1200px) {
-  .layout { grid-template-columns: 240px minmax(0, 1fr); }
-  .sidebar.right { grid-column: 1 / -1; flex-direction: row; }
+  .layout { grid-template-columns: var(--left-w) 10px minmax(0, 1fr); row-gap: 10px; }
+  .layout > .splitter[data-side="right"] { display: none; }
+  .layout > .sidebar.right, .layout.right-collapsed > .sidebar.right { grid-column: 1 / -1; grid-row: 2; flex-direction: row; visibility: visible; overflow: auto; }
   .sidebar.right > * { flex: 1; max-height: 50vh; }
 }
 @media (max-width: 800px) {
   body { height: auto; }
-  .layout { grid-template-columns: 1fr; }
+  .layout, .layout.left-collapsed { grid-template-columns: 1fr; row-gap: 10px; }
+  .layout > .splitter { display: none; }
+  .layout > .sidebar.left, .layout > .center, .layout > .sidebar.right,
+  .layout.left-collapsed > .sidebar.left, .layout.right-collapsed > .sidebar.right { grid-column: 1; grid-row: auto; visibility: visible; overflow: auto; }
   .sidebar.right { flex-direction: column; }
   .plan-stage { min-height: 60vh; }
 }
