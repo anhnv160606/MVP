@@ -91,6 +91,17 @@ def _comparable(entity: BaseModel) -> dict[str, Any]:
     return entity.model_dump(mode="json", exclude={"meta"})
 
 
+def _compact_item(item: dict[str, Any], *, keep_devices: bool) -> dict[str, Any]:
+    """Bỏ ``meta`` (giữ ``locked_fields`` khi có) và rút ``device_ids`` thành số lượng (F043)."""
+    out = {k: v for k, v in item.items() if k != "meta"}
+    locked = (item.get("meta") or {}).get("locked_fields") or []
+    if locked:
+        out["locked_fields"] = locked
+    if not keep_devices and isinstance(out.get("device_ids"), list):
+        out["device_count"] = len(out.pop("device_ids"))
+    return out
+
+
 def _origin(actor: Actor) -> Literal["agent", "engineer", "rule"]:
     return "rule" if actor == "system" else actor
 
@@ -118,9 +129,16 @@ class PanelDraftService:
         if self._storey_geometry is None:
             return None
         for storey_id in sorted({p.storey_id for p in payload.panels}):
-            if storey_id not in self._geometries:
-                self._geometries[storey_id] = self._storey_geometry(storey_id)
+            self.storey(storey_id)
         return self._geometries
+
+    def storey(self, storey_id: str) -> StoreyGeometry | None:
+        """Hình học một tầng của working model (cache theo lượt chạy); None khi không có nguồn."""
+        if self._storey_geometry is None:
+            return None
+        if storey_id not in self._geometries:
+            self._geometries[storey_id] = self._storey_geometry(storey_id)
+        return self._geometries[storey_id]
 
     def validation(
         self,
@@ -508,6 +526,16 @@ class PanelDraftService:
     ) -> ToolResult[SaveDraftOutput]:
         """Save the COMPLETE panel plan (panels, feeders, circuits, rcd_groups) as the next pending-review revision. Backend recomputes Ptt/Ib of circuits and feeders, re-validates and stamps meta; entities missing from the previous draft are removed. Engineer-locked fields cannot be changed or removed (LOCK_CONFLICT). request_id makes the save idempotent."""
         parsed = PanelPlanPayload.model_validate(payload)
+        result, missing = self.save_payload(parsed, request_id)
+        return ToolResult[SaveDraftOutput](
+            status="ok", data=result, issues=result.validation.issues, missing_data=missing
+        )
+
+    def save_payload(
+        self, parsed: PanelPlanPayload, request_id: str
+    ) -> tuple[SaveDraftOutput, list[MissingData]]:
+        """Lưu payload đầy đủ do Agent dựng (``panel_save_draft``, ``panel_build_plan``):
+        LOCK_CONFLICT với bản trước, tính lại dòng, gán meta, kiểm tra, lưu (idempotent)."""
         latest = self.latest()
         previous = self.payload_of(latest)
         version = int(latest["version"]) + 1 if latest else 1
@@ -521,9 +549,7 @@ class PanelDraftService:
         recalculated, missing = self.recalc_currents(parsed)
         stamped = self.stamp(recalculated, previous, version, "agent")
         result = self._save(stamped, previous, latest, f"panels:{request_id}", "agent")
-        return ToolResult[SaveDraftOutput](
-            status="ok", data=result, issues=result.validation.issues, missing_data=missing
-        )
+        return result, missing
 
     def panel_get_draft(
         self,
@@ -531,8 +557,9 @@ class PanelDraftService:
         offset: int = 0,
         limit: int = 50,
         entity_ids: list[str] | None = None,
+        compact: bool = True,
     ) -> ToolResult[GetDraftOutput]:
-        """Page the current panel draft. section ∈ panels, feeders, circuits, rcd_groups, phase_loads (default circuits); summary gives counts per section and issues per severity. Items carry stable ids and meta.locked_fields (engineer locks)."""
+        """Page the current panel draft. section ∈ panels, feeders, circuits, rcd_groups, phase_loads (default circuits); summary gives counts per section and issues per severity. Items carry stable ids. compact=true (default) drops meta (engineer locks stay as locked_fields) and, unless entity_ids is given, replaces circuit device_ids by device_count; pass entity_ids to read full device_ids of a few circuits."""
         name = section or "circuits"
         if name not in PANEL_DRAFT_SECTIONS:
             raise ValueError(f"section hợp lệ: {', '.join(PANEL_DRAFT_SECTIONS)}")
@@ -557,6 +584,8 @@ class PanelDraftService:
         summary["unassigned_devices"] = len(payload.unassigned_device_ids) if payload else 0
         summary["issues"] = dict(sorted(severities.items()))
         page = rows[offset : offset + limit]
+        if compact:
+            page = [_compact_item(r, keep_devices=entity_ids is not None) for r in page]
         return ToolResult[GetDraftOutput](
             status="ok",
             data=GetDraftOutput(

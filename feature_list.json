@@ -1320,6 +1320,45 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-08: engines/devices/names.py::assign_names()/base_name(); PlacementService.with_names() gọi cuối with_terminal_points(); _carry_meta() mang tên cũ (sửa lỗi idempotent test_save_draft_writes_design_revision và giữ tên khóa); contracts/placement.py PlacedDevice.name, PlacementProposal.name, RoomItem.name, EDITABLE_DEVICE_FIELDS + name; prompt agent/prompts/phase_devices.py thêm \"name\"; ifc_engine/writers/devices.py Name = device.name; api/static/ui.js::deviceName(), plan.js tiêu đề/danh sách/dòng Loại. Unit: test_device_names.py (ưu tiên nguồn tên, playbook thiếu tên → nhãn loại, đánh số tự nhiên O2<O10, điểm chờ theo thiết bị IFC/Agent, tên khóa), test_devices_get_names_from_agent_and_playbook (tên Agent 'Điều hòa', 'Điểm chờ – Điều hòa', kỹ sư khóa 'Ổ cắm TV' giữ khi upsert lại), test_device_name_prefers_backend_name. Integration/e2e KHÔNG chạy theo người dùng → in_progress. Chưa kiểm tra bằng trình duyệt."
+    },
+    {
+      "id": "F043",
+      "title": "Tối ưu token Phase 2: tool gộp panel_get_overview + panel_build_plan, toolset panels gọn, prompt chi tiết",
+      "phase": "phase2",
+      "arch_refs": [
+        "§7.2",
+        "§11.1",
+        "§11.4.1"
+      ],
+      "depends_on": [
+        "F017",
+        "F037"
+      ],
+      "description": "Backend chạy chuỗi engine 2.2–2.10 (topology → phân mạch → Ptt/Ib → cân pha → RCD → vị trí tủ → kiểm tra → lưu draft + SLD) trong panel_build_plan; Agent chỉ đưa quyết định (mode, service_groups, dedicated_device_ids, placements). panel_get_overview so sánh cả 3 mode trong một lần gọi. TOOLSETS[panels] 21 → 6 tool; panel_get_draft gọn mặc định; prompt Phase 2 chi tiết (tiêu chí chọn mode, quy trình, xử lý theo mã lỗi). Script so token với luồng trước F043.",
+      "acceptance_criteria": [
+        "Toolset panels chỉ gồm panel_get_overview, panel_build_plan, panel_get_draft, panel_modify_draft và tool chung; đối soát không có panel_build_plan",
+        "panel_build_plan lưu draft đầy đủ (mọi thiết bị có mạch, Ib, RCD, vị trí tủ, SLD), idempotent theo request_id; thiếu dữ liệu playbook → blocked, không lưu; đổi trường khóa → LOCK_CONFLICT",
+        "Kết quả overview/build dưới 6000 ký tự trên dữ liệu test; luồng Phase 2–3 LLM giả lập đạt e2e",
+        "Báo cáo so token/vòng với luồng trước F043 trong session-handoff.md"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/tools/test_panel_plan_builder.py",
+          "tests/unit/agent/test_toolsets.py",
+          "tests/unit/tools/test_panel_drafts.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_phase2_flow.py",
+          "tests/e2e/test_routing_flow.py",
+          "tests/e2e/test_sizing_flow.py",
+          "tests/e2e/test_rollback_flow.py",
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: tools/phase2/panel_plan_builder.py::PanelPlanBuilder.panel_get_overview()/panel_build_plan()/summary(); contracts/panels.py (PanelOverviewOutput, TopologyOverview, BuildPlanInput, BuildPlanOutput, PanelPlacementPreference); PanelDraftService.save_payload()/storey() và panel_get_draft(compact=True) trong tools/phase2/panel_drafts.py; đăng ký trong agent/runtime_panels.py::PanelBackend.registry(); agent/pipeline.py TOOLSETS[panels] = panel_get_overview, panel_build_plan, panel_get_draft, panel_modify_draft + pipeline_*; RECONCILE bỏ panel_build_plan. Prompt agent/prompts/phase_panels.py viết chi tiết theo yêu cầu người dùng. Unit tests/unit/tools/test_panel_plan_builder.py (7 test: overview 3 mode, build lưu draft hợp lệ + idempotent, blocked PLAYBOOK_MISSING_DATA không lưu, dedicated/mounting, LOCK_CONFLICT, get_draft gọn + schema registry, toolset). tests/unit 674 passed; integration không cloud 19 passed/69 skipped (cloud không chạy: còn 3 lỗi F036 đã biết); tests/e2e 9 passed (kịch bản Phase 2 đổi sang overview → build_plan; sizing e2e dùng quy tắc RCD test thay nhóm RCD dựng tay). Token (scripts/compare_panels_tokens.py, Sample house 27 thiết bị): trước 21 tool/11 vòng/~163 281 → 6 tool/3 vòng/~16 091 (0,099×). Giữ in_progress: chưa chạy integration --run-cloud và chưa đo với LLM thật."
     }
   ]
 }

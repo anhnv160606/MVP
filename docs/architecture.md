@@ -777,8 +777,8 @@ GlobalId tất định nên gộp lại nhiều lần cho cùng kết quả.
 | Stage đang chạy | Tool Agent được gọi |
 |---|---|
 | `devices` | Tool đọc IFC Phase 0 (§9.3), `questionnaire_get_load_context`, `playbook_*` Phase 1, `ifc_get_placement_context`, `ifc_list_placed_devices`, `placement_validate`, `placement_save_draft`, `placement_get_draft`, `placement_modify_draft`, `calc_preliminary_load`, tool chung |
-| `panels` | Tool đọc IFC, `panel_get_load_summary`, `panel_suggest_topology`, `panel_propose_circuits`, `panel_calc_currents`, `panel_balance_phases`, `panel_group_rcd`, `panel_suggest_location`, `panel_validate`, `panel_save_draft`, `panel_get_draft`, `panel_modify_draft`, `playbook_get_parameters`, tool chung |
-| `panels` (đối soát) | Như trên nhưng `panel_save_draft` bị thay bằng `panel_modify_draft` (chỉ được thêm device mới vào mạch) |
+| `panels` | (F043) `panel_get_overview`, `panel_build_plan`, `panel_get_draft`, `panel_modify_draft`, tool chung. Các tool hàm thuần 2.1–2.9 (§11.4) vẫn đăng ký trong registry cho API/test nhưng **không** nằm trong toolset Agent (§11.4.1) |
+| `panels` (đối soát) | Như trên nhưng bỏ `panel_build_plan` (chỉ được thêm device mới vào mạch bằng `panel_modify_draft`) |
 | `routing` | `routing_list_riser_candidates`, `routing_route_feeders`, `routing_route_circuits`, `routing_validate`, `routing_save_draft`, `routing_get_draft`, `routing_modify_draft`, `playbook_get_parameters`, tool chung |
 | `sizing` (giải thích/rà soát) | `sizing_get_draft`, `sizing_explain_entity`, `sizing_modify_draft`, `sizing_rerun`, `playbook_query_catalog`, `playbook_get_parameters`, tool chung |
 
@@ -1116,6 +1116,7 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `LIGHTING_BELOW_TARGET` | warning | Độ rọi đạt được < yêu cầu của `tieu_chuan_chieu_sang` (F038, §10.5) |
 | `LIGHTING_LPD_EXCEEDED` | warning | Mật độ công suất chiếu sáng > LPD tối đa (F038, §10.5) |
 | `LIGHTING_SPACING_EXCEEDED` | warning | Khoảng cách đèn > SHR·h, độ đồng đều kém (F038, §10.5) |
+| `LLM_FAILED` | error | Lỗi phía model/nhà cung cấp (`llm/base.py::LLMError`: `reason` = timeout, connection, rate_limit, quota, auth, context_length, bad_request, provider, empty_response). Sự kiện `error` và `last_error` mang `message` (thông điệp gốc của nhà cung cấp) + `llm` {reason, provider, model, status}. Khi chờ model, Agent phát `phase` = `llm_call` / `llm_wait` (mỗi 15 s, kèm `elapsed_s`) / `llm_done`. Timeout mỗi lần gọi: `LLM_TIMEOUT_S` (mặc định 180), thử lại: `LLM_MAX_RETRIES` (mặc định 1) |
 | `TERMINAL_POINT_MISSING` | error | Thiết bị cần cấp điện không có đúng một điểm chờ, hoặc `appliance` thiếu lớp đầu cuối (F039, §10.6) |
 
 ### 8.6 Tool dùng chung
@@ -1746,6 +1747,8 @@ class ApplyOutput(Contract):
 
 Các tool 2.1–2.9 là **hàm thuần trên dữ liệu** (nhận payload làm việc, trả kết quả), không ghi DB. Chỉ `panel_save_draft` và `panel_modify_draft` ghi.
 
+**F043 — Agent không gọi từng bước 2.1–2.10.** Agent dùng `panel_get_overview` (2.1 + 2.2 cho cả 3 mode) rồi `panel_build_plan` (backend chạy 2.2–2.10 bằng đúng các engine trên và lưu draft); sửa cục bộ bằng `panel_modify_draft`. Bước 2.4 "Agent sửa đề xuất" thực hiện qua quyết định truyền vào `panel_build_plan` (`dedicated_device_ids`, `service_groups`, `placements`) hoặc `panel_modify_draft` sau khi lưu. Xem §11.4.1.
+
 ### 11.2 Ngữ cảnh thiết kế (system)
 
 Khi vào stage `panels`, orchestrator dựng và ghim `PanelDesignContext` (bảng `design_contexts`, stage `panels`) từ approved `devices`, questionnaire và playbook. Agent không gọi trực tiếp; các tool Phase 2 được bind với context này.
@@ -2134,6 +2137,42 @@ Theo §8.3–8.4. `section` ∈ `panels`, `feeders`, `circuits`, `rcd_groups`, `
 - Khóa: so với payload revision trước (`lock_conflicts()`); `panel_validate` báo `LOCK_CONFLICT`, còn `panel_save_draft`/`panel_modify_draft` của Agent raise `LOCK_CONFLICT` và không lưu.
 - `panel_save_draft` chỉ tính lại 2.5 (Ptt/Ib mạch + feeder + `phase_loads`, `unassigned_device_ids`) rồi validation; SLD gọi qua renderer tiêm vào (F016), lỗi render trả `ArtifactRef(status="failed")`, revision vẫn còn.
 - `modify` — "phần bị ảnh hưởng" = tủ có mạch/tủ/feeder/nhóm RCD thay đổi. 2.5 chỉ chạy cho mạch của các tủ đó; 2.6 cân pha cho các tủ đó **cộng tủ cấp trên** (mạch/feeder ngoài phạm vi được khóa tạm `phases`); 2.7 gom lại RCD chỉ cho tủ bị ảnh hưởng, giữ nhóm có trường khóa. Thao tác: `set`, `add`, `remove` (xóa mạch thì gỡ khỏi nhóm RCD), `move_to` (device → `circuit_id`; circuit → `panel_id`, số mạch = max + 1), `lock`/`unlock` (chỉ kỹ sư). Kỹ sư `set` → tự khóa `path`.
+
+### 11.4.1 Tool gộp cho Agent (F043) — `tools/phase2/panel_plan_builder.py`
+
+Lý do: chuỗi 2.2 → 2.10 bắt Agent chép toàn bộ `panels/feeders/circuits` (kèm `meta`, `device_ids`) làm tham số ở mỗi bước và lặp lại trong lịch sử; kết quả tool bị cắt ở `max_tool_chars` (6000 ký tự) nên với nhà nhiều mạch Agent không dựng lại được payload. `PanelPlanBuilder` chỉ **ghép** các engine sẵn có, không thêm logic kỹ thuật; mọi giá trị lấy từ `PanelDesignContext` đã ghim.
+
+```python
+class PanelOverviewOutput(Contract):  # panel_get_overview(service_groups?) — chỉ đọc
+    total_p_installed_w, total_p_demand_w, total_ib_a: float | None
+    exceeds_supply_max_demand: bool | None
+    loads_columns: list[str]; loads: list[list]          # tầng × nhóm mạch
+    load_centers: list[list]                              # [tên tầng, x, y, z, trọng số W]
+    circuit_groups: dict[str, int]                        # nhóm mạch → số thiết bị
+    options: list[TopologyOverview]                       # cả 3 mode: panels [id, tên, vai trò, tầng, số tầng phục vụ], metrics, rationale, status/blocked_reasons
+    missing_data: dict[str, int]                          # gom theo "entity_type.field: reason"
+
+class BuildPlanInput(Contract):  # panel_build_plan — GHI
+    mode: Literal["centralized", "per_storey", "service_groups"]
+    service_groups: list[ServiceGroupSpec] = []           # bắt buộc với service_groups
+    dedicated_device_ids: list[str] = []                  # thêm mạch chuyên dụng ngoài quy tắc playbook
+    placements: list[PanelPlacementPreference] = []       # theo panel_id: preferred_space_ids, mounting
+    request_id: str
+
+class BuildPlanOutput(Contract):
+    plan_id, version, valid, topology_mode, rationale
+    panels / feeders / circuits (circuits_columns) / rcd_groups / phase_loads: bảng gọn, không có device_ids/meta
+    unassigned_device_ids; issues: dict[mã, {severity, count, examples ≤ 3}]; missing_data; notes; artifacts {id: status}
+```
+
+Chuỗi trong `panel_build_plan`: `suggest_topology` → `propose_circuits` (thiết bị trong `dedicated_device_ids` được coi `dedicated_circuit=True` **chỉ** cho bước này; nhóm mạch của `service_groups` gán vào tủ `sub` tương ứng) → `calc_currents` → `balance_phases` → `group_rcd` → vị trí: ứng viên điểm thấp nhất của `suggest_location` cho từng tủ, tâm tải = thiết bị thuộc các mạch của tủ trên tầng đặt tủ (thiếu thì cả tầng, rồi cả nhà); tủ không chỉ định `mounting` thử `recessed` trước, không có ứng viên thì `surface` và ghi vào `notes` → `PanelDraftService.save_payload()` (cùng đường `panel_save_draft`: `LOCK_CONFLICT` với bản trước, tính lại dòng, gán meta, kiểm tra, lưu, render SLD).
+
+- `TopologyBlocked`/`PlaybookBlocked` (thiếu tham số/envelope/RCD) → `status="blocked"` + `PLAYBOOK_MISSING_DATA`, **không** lưu.
+- Cùng `request_id` → idempotent (trả version cũ). Request mới thay toàn bộ phương án; đổi trường kỹ sư đã khóa → `LOCK_CONFLICT` (Agent chuyển sang `panel_modify_draft`).
+- Working model khác `model_revision` đã ghim → không đặt vị trí tủ, ghi `STALE_SOURCE` vào `notes`.
+- `panel_get_draft(compact=True)` mặc định: bỏ `meta` (giữ `locked_fields` khi có) và rút `device_ids` thành `device_count` trừ khi lọc `entity_ids`.
+
+Đo token (`scripts/compare_panels_tokens.py`, Sample house, 27 thiết bị, ký tự/4): trước F043 21 tool, 11 vòng, ~163 281 token → F043 6 tool, 3 vòng, ~16 091 token (0,099×). Prompt `agent/prompts/phase_panels.py` được viết **chi tiết hơn** (tiêu chí chọn mode, quy trình mới/phản hồi/đối soát, xử lý theo mã lỗi) theo quyết định người dùng 2026-12-08.
 
 #### `panel_render_sld` — system · `sld/renderer.py`
 

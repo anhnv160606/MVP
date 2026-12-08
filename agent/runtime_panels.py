@@ -36,6 +36,7 @@ from tools.phase2.panel_apply import panel_apply
 from tools.phase2.panel_context import build_panel_design_context
 from tools.phase2.panel_drafts import PanelDraftService
 from tools.phase2.panel_location import PanelLocationTools, storey_geometry
+from tools.phase2.panel_plan_builder import PanelPlanBuilder
 from tools.phase2.panel_sld import PanelSldRenderer
 from tools.registry import ToolRegistry
 
@@ -182,6 +183,8 @@ class PanelBackend:
             circuits.panel_group_rcd,
             *PanelLocationTools(context, reader, devices).tools(),
             *service.tools(),
+            # F043: tool gộp cho Agent (overview + dựng và lưu cả phương án)
+            *PanelPlanBuilder(context, service, reader.model_revision).tools(),
         ):
             registry.add(tool)
         self.base.add_pipeline_tools(registry, state["project_id"], Stage.PANELS)

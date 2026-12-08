@@ -63,82 +63,39 @@ def result_of(llm: ScriptedLLM, name: str) -> dict:
     return dict(llm.tool_results)[f"call-{name}"]
 
 
-def propose(llm: ScriptedLLM):
-    option = last(llm)["data"]["option"]
-    return call(
-        "panel_propose_circuits",
-        {"panels": option["panels"], "storey_to_panel": option["storey_to_panel"]},
-    )
+def build(request_id: str):
+    """F043: Agent chọn mode centralized, chỉ định lắp nổi cho tủ tổng (panel_id lấy từ overview)."""
+
+    def step(llm: ScriptedLLM):
+        options = result_of(llm, "panel_get_overview")["data"]["options"]
+        (main,) = next(o for o in options if o["mode"] == "centralized")["panels"]
+        return call(
+            "panel_build_plan",
+            {
+                "mode": "centralized",
+                "placements": [{"panel_id": main[0], "mounting": "surface"}],
+                "request_id": request_id,
+            },
+        )
+
+    return step
 
 
-def locate(llm: ScriptedLLM):
-    panel = result_of(llm, "panel_suggest_topology")["data"]["option"]["panels"][0]
-    centres = result_of(llm, "panel_get_load_summary")["data"]["load_centers"]
-    centre = next(c["point_m"] for c in centres if c["scope_id"] == panel["storey_id"])
-    return call(
-        "panel_suggest_location",
-        {
-            "panel_id": panel["panel_id"],
-            "panel_role": panel["role"],
-            "storey_id": panel["storey_id"],
-            "load_center_m": centre,
-            "envelope_m": panel["envelope_m"],
-            "mounting": "surface",
-        },
-    )
-
-
-def currents(llm: ScriptedLLM):
-    option = result_of(llm, "panel_suggest_topology")["data"]["option"]
-    return call(
-        "panel_calc_currents",
-        {
-            "circuits": last(llm)["data"]["circuits"],
-            "feeders": option["feeders"],
-            "panels": option["panels"],
-        },
-    )
-
-
-def plan(llm: ScriptedLLM, context_id: str) -> dict:
-    option = result_of(llm, "panel_suggest_topology")["data"]["option"]
-    location = result_of(llm, "panel_suggest_location")["data"]["candidates"][0]["location"]
-    panels = [{**option["panels"][0], "location": location}]
-    return {
-        "context_id": context_id,
-        "topology_mode": option["mode"],
-        "supply_profile_id": "N-1P-TT",
-        "panels": panels,
-        "feeders": result_of(llm, "panel_calc_currents")["data"]["feeders"],
-        "circuits": result_of(llm, "panel_calc_currents")["data"]["circuits"],
-        "rcd_groups": [],
-        "phase_loads": [],
-    }
-
-
-def panel_script(context_id: list[str]):
+def overview(context_id: list[str]):
     def remember(llm: ScriptedLLM):
         # context_id đã ghim nằm trong prompt hệ thống (không phải chỉ dẫn).
         marker = '"context_id": "'
         start = llm.system_prompt.index(marker) + len(marker)
         context_id.append(llm.system_prompt[start : llm.system_prompt.index('"', start)])
-        return call("panel_get_load_summary", {})
+        return call("panel_get_overview", {})
 
-    def validate(llm: ScriptedLLM):
-        return call("panel_validate", {"payload": plan(llm, context_id[-1])})
+    return remember
 
-    def save(llm: ScriptedLLM):
-        payload = plan(llm, context_id[-1])
-        return call("panel_save_draft", {"payload": payload, "request_id": "e2e-panels-1"})
 
+def panel_script(context_id: list[str], request_id: str = "e2e-panels-1"):
     return [
-        remember,
-        call("panel_suggest_topology", {"mode": "centralized"}),
-        propose,
-        currents,
-        locate,
-        validate,
-        save,
+        overview(context_id),
+        build(request_id),
         say("Đã lưu bản nháp phân tủ."),
     ]
 
@@ -155,7 +112,7 @@ def app(tmp_path):
             say("Đã lưu bố trí thiết bị."),
         ],
         # Lượt panels thứ nhất: Agent không lưu draft.
-        [call("panel_get_load_summary", {}), say("Chưa đủ thông tin để lưu.")],
+        [call("panel_get_overview", {}), say("Chưa đủ thông tin để lưu.")],
         panel_script(context_ids),
     )
     backend = PlacementBackend(
@@ -222,15 +179,15 @@ def test_phase2_flow(app, tmp_path):
     assert stages(state)["panels"]["status"] == "in_review"
     assert state["phase"] == "REVIEW_PANELS"
     llm = llm_factory.created[-1]
-    assert "panel_save_draft" in llm.tool_names and "panel_apply" not in llm.tool_names
-    validated = result_of(llm, "panel_validate")
-    assert validated["data"]["valid"] is True, validated["data"]["issues"]
-    saved = result_of(llm, "panel_save_draft")
+    # F043: Agent dựng + lưu cả phương án bằng panel_build_plan; tool hàm thuần cũ không còn.
+    assert "panel_build_plan" in llm.tool_names and "panel_apply" not in llm.tool_names
+    assert "panel_save_draft" not in llm.tool_names and "panel_validate" not in llm.tool_names
+    saved = result_of(llm, "panel_build_plan")
     assert saved["status"] == "ok" and saved["data"]["version"] == 1
+    assert saved["data"]["valid"] is True, saved["data"]["issues"]
+    assert saved["data"]["topology_mode"] == "centralized" and len(saved["data"]["panels"]) == 1
     assert saved["data"]["artifacts"]  # SLD sơ bộ: trang cây tủ + trang của tủ
-    assert {(a["kind"], a["status"]) for a in saved["data"]["artifacts"]} == {
-        ("sld_preliminary", "ready")
-    }
+    assert set(saved["data"]["artifacts"].values()) == {"ready"}
     # Context ghim trong design_contexts, tham chiếu revision devices đã duyệt.
     (context,) = [r for r in client.tables["design_contexts"] if r["stage"] == "panels"]
     assert context["is_current"] and context["source_refs"]["upstream"][0]["stage"] == "devices"

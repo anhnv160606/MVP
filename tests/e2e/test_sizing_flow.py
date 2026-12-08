@@ -17,19 +17,16 @@ from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.e2e.test_phase2_flow import (
     approve_devices,
-    currents,
     device_proposals,
-    locate,
-    plan,
-    propose,
     result_of,
     stages,
 )
+from tests.e2e.test_phase2_flow import panel_script as phase2_script
 from tests.e2e.test_routing_flow import routing_script
 from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
 from tests.support.devices_script import upsert_call
 from tests.support.panel_playbook import add_panel_playbook
-from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.playbook_fixture import _meta, fake_playbook_client
 from tests.support.routing_playbook import add_routing_playbook
 from tests.support.sizing_playbook import add_sizing_playbook
 from tests.support.stage_api import approve as approve  # noqa: PLC0414 — tái xuất cho test khác
@@ -37,57 +34,28 @@ from tests.support.stage_api import draft, operate, run_stage
 from tests.support.storage_read import stored_ifc
 from tools.phase2.panel_sld import sld_object_path
 
-RCD = "RCD-1"
 
-
-def plan_with_rcd(llm: ScriptedLLM, context_id: str) -> dict:
-    """Phương án tủ của F017 + một nhóm RCCB chung 30 mA cho mọi mạch có tải (nguồn TT)."""
-    payload = plan(llm, context_id)
-    wired = [c for c in payload["circuits"] if c["kind"] != "spare"]
-    for c in wired:
-        c["rcd_group_id"] = RCD
-    payload["rcd_groups"] = [
+def add_rcd_rule(client) -> None:  # noqa: ANN001
+    """Quy tắc RCD test (giá trị chỉ dùng trong test): mọi mạch có tải dùng chung RCCB 30 mA loại A
+    (nguồn TT). F043: ``panel_build_plan`` tự gom nhóm RCD từ quy tắc này."""
+    client.tables["quy_tac_bao_ve_dong_ro"] = [
         {
-            "rcd_group_id": RCD,
-            "panel_id": payload["panels"][0]["panel_id"],
-            "name": "RCCB 1",
-            "circuit_ids": [c["circuit_id"] for c in wired],
-            "implementation": "shared_rccb",
-            "required_idn_ma": 30,
-            "required_type": "A",
-            "reason": "Nguồn TT: bảo vệ chống điện giật bằng RCD",
-            "rule_ids": [],
-            "meta": {
-                "origin": "agent",
-                "locked_fields": [],
-                "inputs_fingerprint": "0" * 64,
-                "updated_in_version": 1,
-            },
+            "ma_quy_tac": "RCD-TEST",
+            "nhom_mach": None,
+            "loai_khong_gian": None,
+            "muc_yeu_cau": "bat_buoc",
+            "idn_ma": 30,
+            "loai_rcd": "A",
+            "cach_thuc_hien": "shared_rccb",
+            "uu_tien": 10,
+            "so_hieu_van_ban": None,
+            **_meta(),
         }
     ]
-    return payload
 
 
 def panel_script(context_id: list[str]):
-    def remember(llm: ScriptedLLM):
-        marker = '"context_id": "'
-        start = llm.system_prompt.index(marker) + len(marker)
-        context_id.append(llm.system_prompt[start : llm.system_prompt.index('"', start)])
-        return call("panel_get_load_summary", {})
-
-    def save(llm: ScriptedLLM):
-        payload = plan_with_rcd(llm, context_id[-1])
-        return call("panel_save_draft", {"payload": payload, "request_id": "e2e-panels-rcd"})
-
-    return [
-        remember,
-        call("panel_suggest_topology", {"mode": "centralized"}),
-        propose,
-        currents,
-        locate,
-        save,
-        say("Đã lưu bản nháp phân tủ."),
-    ]
+    return phase2_script(context_id, "e2e-panels-rcd")
 
 
 def first_circuit(llm: ScriptedLLM) -> str:
@@ -109,6 +77,7 @@ def sizing_script():
 def app(tmp_path):
     client = fake_playbook_client()
     add_panel_playbook(client)
+    add_rcd_rule(client)
     add_routing_playbook(client)
     add_sizing_playbook(client)
     settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"), max_agent_rounds=10)
@@ -162,7 +131,11 @@ def test_sizing_flow(app):
     payload = sizing["payload"]
     wired = [c["circuit_id"] for c in panels["payload"]["circuits"] if c["kind"] != "spare"]
     assert sorted(x["owner_id"] for x in payload["lines"]) == sorted(wired)
-    assert [r["rcd_group_id"] for r in payload["rcd_selections"]] == [RCD]
+    (group,) = panels["payload"]["rcd_groups"]
+    assert group["implementation"] == "shared_rccb" and sorted(group["circuit_ids"]) == sorted(
+        wired
+    )
+    assert [r["rcd_group_id"] for r in payload["rcd_selections"]] == [group["rcd_group_id"]]
     assert payload["rcd_selections"][0]["protection"]["kind"] == "rccb"
     assert len(payload["panel_selections"]) == 1
     assert sizing["validation"]["valid"], sizing["validation"]["issues"]

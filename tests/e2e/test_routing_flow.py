@@ -184,6 +184,12 @@ def test_routing_flow(app):
     # sizing tự chạy sau duyệt (F027) nhưng playbook test này không có dữ liệu sizing → engine bị
     # chặn (PLAYBOOK_MISSING_DATA), duyệt routing vẫn thành công, sizing giữ not_started.
     assert stages(done.json())["sizing"]["status"] == "not_started"
-    assert done.json()["last_error"] == {"code": "PLAYBOOK_MISSING_DATA", "stage": "sizing"}
+    # Sửa lỗi model (2026-12-08): last_error kèm "message" mô tả lỗi.
+    error = done.json()["last_error"]
+    assert {k: error[k] for k in ("code", "stage")} == {
+        "code": "PLAYBOOK_MISSING_DATA",
+        "stage": "sizing",
+    }
+    assert "SO_VONG_LAP_TOI_DA" in error["message"]
     assert len(client.tables["project_files"]) == files_before
     assert not [r for r in client.tables["artifacts"] if r["stage"] == "routing"]

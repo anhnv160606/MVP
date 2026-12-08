@@ -1,5 +1,60 @@
 # Session handoff
 
+## F043 — Tối ưu token Phase 2 (tool gộp + prompt chi tiết) → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- Nguyên nhân tốn token: chuỗi 7 tool hàm thuần Phase 2 bắt Agent chép toàn bộ `panels/feeders/circuits` (kèm `meta`, `device_ids`) làm tham số ở mỗi bước; kết quả tool bị cắt 6000 ký tự nên nhà nhiều mạch không dựng lại được payload; toolset 21 tool (gồm 7 `ifc_*` + `playbook_get_parameters`).
+- `tools/phase2/panel_plan_builder.py::PanelPlanBuilder`: `panel_get_overview` (tải tầng × nhóm mạch, tâm tải, cả 3 mode topology với panel_id/metrics) và `panel_build_plan` (backend chạy topology → propose → calc → balance → RCD → vị trí tủ → `PanelDraftService.save_payload()`; Agent chỉ truyền mode, service_groups, dedicated_device_ids, placements, request_id). Kết quả bảng gọn + issues gom theo mã.
+- `PanelDraftService.save_payload()` (tách từ `panel_save_draft`, hành vi không đổi), `storey()`; `panel_get_draft(compact=True)` mặc định bỏ `meta`, rút `device_ids` thành `device_count`.
+- `TOOLSETS[panels]` 21 → 6 tool; đối soát bỏ `panel_build_plan`. Tool cũ vẫn đăng ký (API/test).
+- Prompt `agent/prompts/phase_panels.py` viết **chi tiết hơn** theo yêu cầu người dùng (không rút ngắn): bối cảnh, mô tả tool, quy trình A (mới) / B (phản hồi kỹ sư) / C (đối soát), tiêu chí chọn mode theo metrics, xử lý từng mã lỗi, định dạng câu trả lời. `build_panel_prompt` không đổi.
+- Docs: `docs/architecture.md` §7.2, §11.1, §11.4.1 (mới).
+
+### Benchmark token (`uv run python scripts/compare_panels_tokens.py`)
+Sample house, bố trí thiết bị mọi phòng (27 thiết bị cần cấp điện), nguồn 1P-TT, ước lượng ký tự/4, kết quả tool cắt 6000:
+
+| | Tool | Ký tự tĩnh (prompt + schema) | Vòng | Prompt token | Completion token | Tổng |
+|---|---|---|---|---|---|---|
+| Trước F043 (luồng tối thiểu của prompt cũ) | 21 | 38 177 | 11 | ~158 927 | ~4 354 | ~163 281 |
+| F043 | 6 | 18 864 | 3 | ~16 054 | ~37 | ~16 091 (0,099×) |
+
+Kết quả overview 1 927 ký tự, build 3 567 ký tự (< 6000). Prompt mới dài hơn nhưng schema giảm mạnh nên phần tĩnh vẫn giảm một nửa. Draft trong benchmark `valid=false` vì playbook test không có quy tắc phân mạch cho nhóm ổ cắm và ổ cắm không có p_w (DEVICE_UNASSIGNED ×8) — giới hạn dữ liệu test, giống ở cả hai luồng.
+
+### Kiểm chứng
+- `tests/unit` 674 passed (mới `tests/unit/tools/test_panel_plan_builder.py`, 7 test).
+- Integration không cloud: 19 passed, 69 skipped. **Không chạy `--run-cloud`** (còn 3 lỗi F036 đã biết → mức 2 không đạt được).
+- `tests/e2e` 9 passed.
+- `check-architecture.sh` đạt; `check.sh` chỉ lỗi ruff ở `extract_storeys.py` (file người dùng, có từ trước).
+
+### Đổi kỳ vọng test (nêu rõ theo AGENTS.md §2)
+- `tests/e2e/test_phase2_flow.py`: kịch bản LLM đổi sang `panel_get_overview` → `panel_build_plan` (centralized, tủ tổng lắp nổi như trước). Assert `panel_validate`/`panel_save_draft` thay bằng kết quả `panel_build_plan` (`valid`, version 1, SLD ready); thêm assert tool cũ không có trong toolset. Các assert draft/sửa/duyệt/apply/IFC giữ nguyên.
+- `tests/e2e/test_sizing_flow.py`: bỏ nhóm RCD dựng tay `RCD-1`; thêm quy tắc RCD test (`quy_tac_bao_ve_dong_ro`, RCCB chung 30 mA loại A) để `panel_build_plan` tự gom; assert `rcd_selections` khớp id nhóm RCD của draft panels và nhóm gồm mọi mạch có tải.
+- `tests/e2e/test_routing_flow.py`: **sửa ngoài phạm vi** — assert `last_error` hỏng do thay đổi chưa commit của phiên "Sửa lỗi model" (orchestrator thêm `message`); đổi sang so `code`/`stage` + kiểm tra `message` nêu tham số thiếu.
+
+### Việc còn lại / rủi ro
+- Chạy Agent thật (OpenRouter) để đo token thực tế qua `/dev` và xem Agent có theo quy trình mới không (cần người dùng cho phép).
+- Integration `--run-cloud` sau khi sửa 3 test F036.
+- `overrides` chỉ gồm mạch chuyên dụng/nhóm dịch vụ/ưu tiên vị trí; gộp/tách mạch theo phòng phải qua `panel_modify_draft`.
+- Tủ cùng tầng (tủ tổng + tủ tầng khi `TU_TONG_KIEM_TU_TANG=false`) được đặt độc lập; validation kiểm va chạm sau.
+- `IFC_READ_TOOLS` trong `agent/pipeline.py` không còn stage nào dùng (giữ lại).
+- Chưa commit: cây làm việc còn thay đổi chưa commit của phiên "Sửa lỗi model" (orchestrator, llm/…, docs §8.5) và thay đổi của người dùng (`ifc_engine/reader.py`, `test_wall_axis.py`, xlsx); `test_routing_flow.py` phụ thuộc thay đổi orchestrator đó.
+
+### File đã sửa / thêm
+tools/phase2/panel_plan_builder.py (mới); tools/phase2/panel_drafts.py; contracts/panels.py; agent/pipeline.py; agent/runtime_panels.py; agent/prompts/phase_panels.py; scripts/compare_panels_tokens.py (mới); tests/unit/tools/test_panel_plan_builder.py (mới); tests/e2e/{test_phase2_flow,test_sizing_flow,test_routing_flow}.py; docs/architecture.md; feature_list.json; session-handoff.md.
+
+## Sửa lỗi ngoài feature — lỗi model không hiện, UI treo ở "Bắt đầu lượt chạy" — 2026-12-08
+
+### Đã hoàn thành
+- Nguyên nhân: `AsyncOpenAI` dùng timeout mặc định 600 s/lần thử + 1 retry (model free có thể treo ~20 phút không có sự kiện nào); mọi exception của model (429, hết quota, timeout) đi thành `TOOL_FAILED` không kèm thông điệp.
+- `llm/base.py::LLMError` (code `LLM_FAILED`, `reason`/`provider`/`model`/`status`) + `llm_error_from()`/`classify_status()`; cả `OpenAIProvider`, `GroqProvider`, `GeminiProvider` bọc lỗi SDK, lỗi trong body HTTP 200 (OpenRouter) và phản hồi rỗng (`finish_reason=length` → `context_length`). Timeout/retry cấu hình qua `LLM_TIMEOUT_S` (180) / `LLM_MAX_RETRIES` (1) trong `config/settings.py`, truyền qua `llm/factory.py`.
+- `Agent._generate()` phát `phase` = `llm_call` / `llm_wait` (mỗi 15 s) / `llm_done` (thời gian, token) và log lỗi model. Orchestrator: sự kiện `error` và `last_error` có thêm `message` (+ `llm` chi tiết); lỗi không mã chỉ lộ tên lớp. UI (`ui.js::describeEvent`, `app.js` last-error) hiển thị các trường này.
+- `ErrorCode.LLM_FAILED` thêm vào `contracts/common.py` và bảng §8.5 `docs/architecture.md`.
+- Đổi quy tắc kiểm chứng: `tests/unit/agent/test_pipeline_transitions.py::test_runner_failure_restores_previous_status` so `last_error` chính xác nên phải thêm `message` (hành vi mới có chủ đích).
+- Kiểm chứng: `tests/unit` 667 passed (mới `tests/unit/llm/test_llm_errors.py`); integration fake (`test_orchestrator_fake_llm.py`, `test_stage_routes.py`, `test_phase1_flow_fake_llm.py`) 4 passed, 7 skipped (cloud); `check-architecture.sh` đạt; `check.sh` chỉ lỗi ruff ở `extract_storeys.py` (có từ trước).
+
+### File đã sửa / thêm
+llm/base.py; llm/openai_provider.py; llm/groq_provider.py; llm/gemini_provider.py; llm/factory.py; config/settings.py; .env.example; agent/agent.py; agent/orchestrator.py; contracts/common.py; docs/architecture.md; api/static/ui.js; api/static/app.js; tests/unit/llm/test_llm_errors.py (mới); tests/unit/agent/test_pipeline_transitions.py; session-handoff.md.
+
 ## F040 (sửa) — Agent bỏ phòng không có yêu cầu bảng hỏi → vẫn `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

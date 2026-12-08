@@ -310,3 +310,73 @@ class PanelPlanPayload(Contract):
 
 
 PANEL_DRAFT_SECTIONS = ("panels", "feeders", "circuits", "rcd_groups", "phase_loads")
+
+
+# --- F043: tool gộp cho Agent (docs/architecture.md §11.4.1) ----------------------------------
+
+TopologyMode = Literal["centralized", "per_storey", "service_groups"]
+
+
+class TopologyOverview(Contract):
+    """Một phương án cây tủ, rút gọn cho Agent (không có device_ids/meta)."""
+
+    mode: TopologyMode
+    status: Literal["ok", "partial", "blocked", "error"]
+    # [panel_id, tên, vai trò, tên tầng đặt tủ, số tầng phục vụ]
+    panels: list[list[str | int]] = Field(default_factory=list)
+    metrics: dict[str, float] = Field(default_factory=dict)
+    rationale: list[str] = Field(default_factory=list)
+    blocked_reasons: list[str] = Field(default_factory=list)
+
+
+class PanelOverviewOutput(Contract):
+    total_p_installed_w: float | None
+    total_p_demand_w: float | None
+    total_ib_a: float | None
+    exceeds_supply_max_demand: bool | None
+    loads_columns: list[str]
+    loads: list[list[str | int | float | None]]  # theo tầng × nhóm mạch
+    # [tên tầng, x, y, z, trọng số W] — tâm tải từng tầng
+    load_centers: list[list[str | float]]
+    circuit_groups: dict[str, int]  # nhóm mạch → số thiết bị (gợi ý service_groups)
+    options: list[TopologyOverview]
+    missing_data: dict[str, int]  # "entity_type.field: reason" → số lần
+
+
+class PanelPlacementPreference(Contract):
+    """Ưu tiên vị trí cho một tủ khi dựng phương án (panel_id lấy từ panel_get_overview)."""
+
+    panel_id: str
+    preferred_space_ids: list[GlobalId] = Field(default_factory=list)
+    mounting: Literal["recessed", "surface"] | None = None
+
+
+class BuildPlanInput(Contract):
+    mode: TopologyMode
+    service_groups: list[ServiceGroupSpec] = Field(default_factory=list)
+    dedicated_device_ids: list[str] = Field(default_factory=list)
+    placements: list[PanelPlacementPreference] = Field(default_factory=list)
+    request_id: str = Field(min_length=1, max_length=120)
+
+
+class BuildPlanOutput(Contract):
+    plan_id: str
+    version: int
+    valid: bool
+    topology_mode: TopologyMode
+    rationale: list[str]
+    # [panel_id, tên, vai trò, tên tầng, space_id đặt tủ | None, kiểu lắp | None, điểm | None]
+    panels: list[list[str | float | None]]
+    # [feeder_id, tên, Ptt W, Ib A, pha]
+    feeders: list[list[str | float | None]]
+    circuits_columns: list[str]
+    circuits: list[list[str | int | float | None]]
+    # [rcd_group_id, tên, tên tủ, số mạch, kiểu, IΔn mA]
+    rcd_groups: list[list[str | int | None]]
+    # [tên tủ, L1 W, L2 W, L3 W, lệch %]
+    phase_loads: list[list[str | float]]
+    unassigned_device_ids: list[str]
+    issues: dict[str, dict[str, str | int | list[str]]]  # mã → {severity, count, examples}
+    missing_data: dict[str, int]
+    notes: list[str]
+    artifacts: dict[str, str]  # artifact_id → status

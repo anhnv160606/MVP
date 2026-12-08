@@ -77,21 +77,14 @@ TOOLSETS: Mapping[Stage, frozenset[str]] = {
         "placement_modify_draft",
         "ifc_get_placement_context",
     },
-    Stage.PANELS: IFC_READ_TOOLS
-    | COMMON_TOOLS
+    # F043: backend chạy chuỗi engine 2.2–2.10 trong panel_build_plan; Agent chỉ ra quyết định.
+    # Tool hàm thuần cũ (panel_suggest_topology, panel_save_draft...) vẫn đăng ký cho API/test.
+    Stage.PANELS: COMMON_TOOLS
     | {
-        "panel_get_load_summary",
-        "panel_suggest_topology",
-        "panel_propose_circuits",
-        "panel_calc_currents",
-        "panel_balance_phases",
-        "panel_group_rcd",
-        "panel_suggest_location",
-        "panel_validate",
-        "panel_save_draft",
+        "panel_get_overview",
+        "panel_build_plan",
         "panel_get_draft",
         "panel_modify_draft",
-        "playbook_get_parameters",
     },
     Stage.ROUTING: COMMON_TOOLS
     | {
@@ -118,7 +111,7 @@ TOOLSETS: Mapping[Stage, frozenset[str]] = {
 
 # Đối soát panels: không được lưu draft mới, chỉ sửa (thêm device mới vào mạch) — §7.2.
 RECONCILE_TOOLSETS: Mapping[Stage, frozenset[str]] = {
-    Stage.PANELS: TOOLSETS[Stage.PANELS] - {"panel_save_draft"},
+    Stage.PANELS: TOOLSETS[Stage.PANELS] - {"panel_build_plan"},
 }
 
 
