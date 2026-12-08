@@ -16,7 +16,7 @@
 - **Không chạy** integration `--run-cloud`.
 
 ### Còn lại / rủi ro
-- Migration chưa áp lên project test hay project chính. Draft/snapshot ghim playbook cũ không có 5 tham số → ổ cắm báo `PLAYBOOK_MISSING_DATA`, không có `O*` cho tới khi áp migration và chạy lại stage devices.
+- Migration đã áp lên **project test** (`bash scripts/test-db.sh push`, 2026-12-08; đọc lại đủ 5 tham số `BO_TRI_O_CAM_*`). **Chưa áp project chính** (người dùng chọn chỉ project test). Draft/snapshot ghim playbook cũ không có 5 tham số → ổ cắm báo `PLAYBOOK_MISSING_DATA`, không có `O*` cho tới khi áp migration và chạy lại stage devices.
 - Chặn vùng cánh cửa **cả hai phía** (reader chưa đọc hướng mở) → tường ngắn có cửa thường không còn ứng viên. Giai đoạn sau: reader đọc `IfcDoor.OperationType`/hướng đặt, thiếu thì log `warning`.
 - Tham số giả định, chưa đo độ phủ (cần IFC điện mẫu của kỹ sư). Agent chưa chạy thật với brief mới.
 - Bản render ctr.ifc dùng `ifc_engine/reader.py` đang sửa dở (chưa commit) của người dùng.
