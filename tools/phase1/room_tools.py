@@ -309,6 +309,7 @@ class RoomTools:
                     load_class_id=item.load,
                     terminal_class_id=tc,
                     requirement_id=item.req,
+                    name=item.name,
                     controls=controls,
                     rule_ids=rule_ids,
                     properties=properties,

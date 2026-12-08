@@ -10,6 +10,7 @@ import {
   contentFields,
   defaultHiddenLayers,
   deviceLayer,
+  deviceName,
   dragOperation,
   elementLayer,
   fmtPoint,
@@ -580,7 +581,7 @@ export function createPlan({ api, report, onEdited }) {
   };
   function titleOf(entry) {
     if (entry.kind === "ifc") return entry.rec.long_name || entry.rec.name || entry.rec.type;
-    if (entry.kind === "device") return `${SYMBOL_LABELS[symbolKind(entry.item)]} · ${roomLabel(entry.item.space_id)}`;
+    if (entry.kind === "device") return `${deviceName(entry.item)} · ${roomLabel(entry.item.space_id)}`;
     if (entry.kind === "panel") return `Tủ ${entry.item.name}`;
     if (entry.kind === "route") return `Tuyến ${ownerName(entry.item)}`;
     if (entry.kind === "containment") return `${entry.item.kind} ${entry.item.containment_id}`;
@@ -637,8 +638,9 @@ export function createPlan({ api, report, onEdited }) {
     if (entry.kind === "device") {
       const circuit = circuitOfDevice(st.overlay.circuits, item.device_id);
       put(
-        ...header(`${SYMBOL_LABELS[symbolKind(item)]}`, `${draftBadge("devices")} · ${st.storeyNames.get(item.storey_id) || ""}`),
+        ...header(deviceName(item), `${draftBadge("devices")} · ${st.storeyNames.get(item.storey_id) || ""}`),
         table([
+          ["Loại", SYMBOL_LABELS[symbolKind(item)]],
           ["Lớp IFC", item.ifc_class],
           ["Phòng", roomLabel(item.space_id)],
           ["Vị trí (x, y, z)", fmtPoint(item.position_m)],

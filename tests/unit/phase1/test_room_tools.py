@@ -150,6 +150,41 @@ def test_light_without_terminal_class_is_reported(reader):  # noqa: F811
     assert light.terminal_class_id is None and light.load_class_id is None
 
 
+def test_devices_get_names_from_agent_and_playbook(tools):
+    """F042: tên Agent ghi + số thứ tự trong phòng; đèn theo catalog; điểm chờ theo thiết bị cấp."""
+    brief = tools.brief(HALL)
+    o1, o2 = [s for s in brief.slots if s.startswith("O")][:2]
+    items = [
+        *lights(brief),
+        {"type": "outlet", "slot": o1, "req": "REQ-1"},
+        {"type": "outlet", "slot": o2, "req": "REQ-1"},
+        {"id": "ac", "type": "appliance", "name": "Điều hòa", "wall": "W2@1.50", "tc": "ĐIỂM-006"},
+        {"type": "switch", "slot": "S1"},
+    ]
+    tools.placement_upsert_room(HALL, items, "r1")
+    service = tools.service
+    devices = {d.proposed_id: d for d in service.payload_of(service.latest()).devices}
+    assert all(d.name for d in devices.values())
+    outlets = sorted(devices[f"{HALL}:{s}"].name for s in (o1, o2))
+    load_name = next(c.name for c in service.snapshot.load_classes if c.load_class_id == "TẢI-002")
+    assert outlets == [f"{load_name} 1", f"{load_name} 2"]
+    assert devices["ac"].name == "Điều hòa"
+    assert devices[f"tp-{devices['ac'].device_id}"].name == "Điểm chờ – Điều hòa"
+    # kỹ sư đổi tên → khóa; Agent lưu lại phòng không đổi tên đó, số thứ tự ổ cắm còn lại giữ nguyên
+    o1_id = devices[f"{HALL}:{o1}"].device_id
+    op = {"op": "set", "entity_type": "device", "entity_id": o1_id, "path": "name"}
+    service.modify(1, [{**op, "value": "Ổ cắm TV", "reason": "x"}], "engineer")
+    tools.placement_upsert_room(HALL, items, "r2")
+    again = {d.proposed_id: d for d in service.payload_of(service.latest()).devices}
+    assert again[f"{HALL}:{o1}"].name == "Ổ cắm TV"
+    assert again[f"{HALL}:{o2}"].name == load_name  # còn một ổ cùng tên gốc → bỏ số
+    light_names = {devices[f"{HALL}:{i['slot']}"].name for i in lights(brief)}
+    if len(light_names) > 1:
+        assert all(n.startswith("DEN-DL-9W ") for n in light_names)
+    else:
+        assert light_names == {"DEN-DL-9W"}
+
+
 def test_bad_references_are_rejected(tools):
     with pytest.raises(ValueError, match="slot"):
         tools.placement_upsert_room(HALL, [{"type": "outlet", "slot": "O99"}], "r1")

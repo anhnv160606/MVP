@@ -30,6 +30,7 @@ DEVICE_IFC_CLASS: dict[str, str] = {
 # Trường của PlacedDevice mà kỹ sư sửa được qua placement_modify_draft (khóa khi sửa).
 EDITABLE_DEVICE_FIELDS: frozenset[str] = frozenset(
     {
+        "name",
         "device_type",
         "space_id",
         "host_id",
@@ -57,6 +58,7 @@ class PlacedDevice(Contract):
     device_id: str  # UUID ổn định
     proposed_id: str  # id Agent đặt trong một plan, giữ ổn định giữa các lần lưu
     ifc_global_id: GlobalId  # tất định từ device_id
+    name: str | None = None  # tên hiển thị/IFC Name (F042), backend gán khi lưu; None ở draft cũ
     device_type: DeviceType
     ifc_class: str  # IfcOutlet | IfcLightFixture | IfcSwitchingDevice | ...
     space_id: GlobalId
@@ -86,6 +88,9 @@ class PlacementPayload(Contract):
 
 class PlacementProposal(Contract):
     proposed_id: str = Field(min_length=1, max_length=100)
+    name: str | None = Field(
+        default=None, max_length=120
+    )  # tên gốc (F042); số thứ tự do backend thêm
     device_type: DeviceType
     space_id: GlobalId
     host_id: GlobalId
@@ -139,6 +144,7 @@ class RoomItem(Contract):
         default=None, max_length=100
     )  # proposed_id; mặc định "<space_id>:<slot>"
     type: DeviceType
+    name: str | None = Field(default=None, max_length=120)  # tên ngắn (F042), ví dụ "Điều hòa"
     slot: str | None = None
     wall: str | None = None
     host: GlobalId | None = None

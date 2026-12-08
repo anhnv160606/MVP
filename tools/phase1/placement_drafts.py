@@ -49,6 +49,7 @@ from contracts.questionnaire import LoadRequirement
 from database.errors import StoreConflict, VersionConflict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
+from engines.devices.names import LUMINAIRE_PROPERTY, NAME_BASE_PROPERTY, assign_names
 from engines.load.preliminary import preliminary_load
 from engines.terminals.points import (
     TERMINAL_POINT_TYPE,
@@ -83,7 +84,6 @@ def requires_supply(device_type: str, terminal_class_id: str | None) -> bool:
 
 
 SCHEMA_VERSION = 2
-LUMINAIRE_PROPERTY = "luminaire"  # properties của đèn: kết quả tính toán chiếu sáng (F041)
 
 
 class LockConflict(StoreConflict):
@@ -248,7 +248,18 @@ class PlacementService:
                 properties={TERMINAL_PROPERTY: {"serves": spec.serves, "source": spec.source}},
             )
             points.append(self.build_device(proposal, old.get(device_id), version, "rule"))  # type: ignore[arg-type]
-        return [*base, *points]
+        return self.with_names([*base, *points])
+
+    def with_names(self, devices: Sequence[PlacedDevice]) -> list[PlacedDevice]:
+        """Gán tên thiết bị tất định từ playbook (F042, ``engines/devices/names.py``)."""
+        snapshot = self.snapshot
+        return assign_names(
+            devices,
+            luminaires={x.luminaire_id: x.name for x in snapshot.luminaires},
+            terminals={t.terminal_class_id: t.name for t in snapshot.terminal_classes},
+            loads={c.load_class_id: c.name for c in snapshot.load_classes},
+            equipment_names={e.equipment_id: e.name for e in self.ifc_equipment() if e.name},
+        )
 
     def validation(
         self, payload: PlacementPayload, rules: Mapping[str, JsonValue]
@@ -327,7 +338,11 @@ class PlacementService:
             controls_device_ids=controls,
             dedicated_circuit=requirement.dedicated_circuit if requirement else None,
             rule_ids=proposal.rule_ids,
-            properties=proposal.properties,
+            properties=(
+                {**proposal.properties, NAME_BASE_PROPERTY: proposal.name}
+                if proposal.name
+                else proposal.properties
+            ),
             meta=EntityMeta(
                 origin=origin,
                 inputs_fingerprint=self._fingerprint(space.space_id, requirement),
@@ -361,6 +376,8 @@ class PlacementService:
     ) -> PlacedDevice:
         if previous is None:
             return device
+        # Tên do with_names() gán lại sau; giữ tên cũ để so sánh và để giữ tên kỹ sư đã khóa (F042).
+        device = device.model_copy(update={"name": previous.name})
         unchanged = _comparable(device) == _comparable(previous)
         meta = previous.meta.model_copy(
             update={

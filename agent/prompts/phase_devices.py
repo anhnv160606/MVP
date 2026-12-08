@@ -11,7 +11,8 @@ Với MỖI phòng trong danh sách "rooms" (bỏ phòng không cần thiết b�
    - Công tắc: slot S* cạnh cửa ra vào chính; ctl mặc định là mọi đèn trong lần lưu.
    - Ổ cắm: chọn slot O* hợp lý (cạnh giường, bàn, TV, mặt bếp); đủ "n" của yêu cầu; gắn "req".
    - Thiết bị cố định chưa có trong kiến trúc (điều hòa, bình nóng lạnh...): {"type":"appliance",
-     "wall":"W2@1.20","tc":..,"req":..}; điểm chờ tự sinh. Thiết bị trong "ifc_equipment" đã có điểm chờ.
+     "name":"Điều hòa","wall":"W2@1.20","tc":..,"req":..}; điểm chờ tự sinh. Thiết bị trong
+     "ifc_equipment" đã có điểm chờ. "name" (tuỳ chọn, mọi loại): tên ngắn, không ghi số thứ tự.
    - Sửa lỗi trong "issues" rồi lưu lại phòng đó (cùng request_id + hậu tố mới).
 Phòng đã có thiết bị khóa ("locked"): giữ nguyên item đó (cùng id, cùng vị trí).
 Sửa nhỏ một thiết bị: placement_modify_draft. Xong mọi phòng thì báo version cuối và cảnh báo còn lại.

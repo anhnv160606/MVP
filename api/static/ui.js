@@ -216,6 +216,11 @@ export function symbolKind(source) {
   return hit ? hit[1] : "other";
 }
 
+/** Tên thiết bị (F042, backend gán khi lưu draft); draft cũ chưa có tên thì dùng nhãn loại. */
+export function deviceName(item) {
+  return (item && item.name) || SYMBOL_LABELS[symbolKind(item)];
+}
+
 /**
  * Lớp mặt bằng (thứ tự hiển thị chip). `off`: tắt sẵn; `role`: lớp riêng của tầng 1 (`ground`) /
  * tầng mái (`roof`), luôn hiện chip ở tầng đó kể cả khi IFC không có dữ liệu; `always`: luôn hiện.

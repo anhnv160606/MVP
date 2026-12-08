@@ -89,6 +89,8 @@ console.log(JSON.stringify({
   layoutStates: [ui.parseLayoutState(null), ui.parseLayoutState("{bad"),
     ui.parseLayoutState(JSON.stringify({ left: 9999, right: 300, leftCollapsed: 1 }))],
   noCircuit: ui.circuitOfDevice(undefined, "d1"),
+  deviceNames: [ui.deviceName({ ...data.devices[0], name: "Ổ cắm phòng khách 2" }),
+    ui.deviceName(data.devices[1]), ui.deviceName({ ...data.devices[0], device_type: "appliance", name: null })],
 }));
 """
 
@@ -189,3 +191,9 @@ def test_sidebar_drag_width_collapse_and_saved_state(tmp_path):
         == {"left": 270, "right": 340, "leftCollapsed": False, "rightCollapsed": False}
     )
     assert saved == {"left": 640, "right": 300, "leftCollapsed": True, "rightCollapsed": False}
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_device_name_prefers_backend_name(tmp_path):
+    """F042: tên thiết bị backend gán; draft cũ chưa có tên → nhãn loại."""
+    assert run_ui(tmp_path)["deviceNames"] == ["Ổ cắm phòng khách 2", "Đèn", "Thiết bị tiêu thụ"]

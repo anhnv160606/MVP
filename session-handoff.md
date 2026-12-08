@@ -1,5 +1,21 @@
 # Session handoff
 
+## F042 — Tên thiết bị điện → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- Quyết định người dùng (2026-12-08): Agent được đặt tên thiết bị; thêm số thứ tự trong phòng.
+- `PlacedDevice.name` + `PlacementProposal.name`/`RoomItem.name` (tên gốc lưu `properties.name_base`); `engines/devices/names.py::assign_names()` chạy mỗi lần lưu qua `PlacementService.with_names()`; đánh số chỉ khi trùng tên gốc trong một phòng; điểm chờ "Điểm chờ – <thiết bị>"; tên kỹ sư khóa giữ nguyên (`_carry_meta` mang tên cũ, nếu không thì lưu lại cùng request_id mất idempotent).
+- Prompt devices thêm `"name"` (một dòng). IFC `Name` = tên; mặt bằng dùng `ui.js::deviceName()`, khung thông tin thêm dòng "Loại".
+- Kiểm chứng: `tests/unit` 642 passed; `check-architecture.sh` đạt; `check.sh` chỉ lỗi ruff ở `extract_storeys.py` (file người dùng, có từ trước). Integration/e2e **không chạy** theo yêu cầu người dùng. Chưa kiểm tra bằng trình duyệt headless.
+
+### Việc còn lại
+- Chạy integration/e2e (payload thiết bị có thêm `name`, snapshot/so sánh payload trong e2e có thể cần cập nhật).
+- Phase 2/SLD chưa dùng tên thiết bị.
+- Kiểm tra trực quan mặt bằng.
+
+### File đã sửa / thêm
+engines/devices/names.py (mới); contracts/placement.py; tools/phase1/{placement_drafts,room_tools}.py; agent/prompts/phase_devices.py; ifc_engine/writers/devices.py; api/static/{ui,plan}.js; tests/unit/engines/test_device_names.py (mới), tests/unit/phase1/test_room_tools.py, tests/unit/api/test_plan_ui.py; docs/architecture.md (§10.8); feature_list.json; session-handoff.md.
+
 ## F041 — Đèn mang kết quả tính toán chiếu sáng → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

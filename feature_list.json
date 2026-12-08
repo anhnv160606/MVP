@@ -1289,6 +1289,37 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-08: migration supabase/migrations/20261211000000_luminaire_terminal_class.sql (den_chieu_sang.ma_lop_dau_cuoi → ĐIỂM-001), đã áp lên project test, chưa áp project chính. contracts/playbook.py::Luminaire.terminal_class_id; database/playbook_store.py::_luminaire(), snapshot_revision() bỏ trường mới khi mọi phần tử None (OPTIONAL_ITEM_FIELDS) — test_luminaire_terminal_class_keeps_old_snapshot_hash. tools/phase1/room_tools.py::RoomTools.luminaire()/light_properties()/light_issues(), proposals() gắn tc/rule_ids/properties.luminaire cho mọi item type=light; tools/phase1/placement_drafts.py::PlacementService.build_device()/_luminaire(): p_w từ catalog (không tin properties), load_class_id từ lop_dau_cuoi. Unit: test_lights_carry_lighting_result (p_w 9 W, ĐIỂM-001/TẢI-001, pf 0,9), test_light_without_terminal_class_is_reported (PLAYBOOK_MISSING_DATA). tests/unit 637 passed. Integration và e2e KHÔNG chạy theo yêu cầu người dùng (2026-12-08) → giữ in_progress. Rủi ro: luồng e2e/integration Phase 2 giờ có đèn mang tải (trước p_w=None) nên số mạch/tải có thể đổi."
+    },
+    {
+      "id": "F042",
+      "title": "Tên thiết bị điện: Agent đặt tên gốc, backend bổ sung từ playbook và đánh số trong phòng",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.8",
+        "§10.7"
+      ],
+      "depends_on": [
+        "F041"
+      ],
+      "description": "PlacedDevice.name; RoomItem/PlacementProposal.name tùy chọn cho Agent; engines/devices/names.py gán tên tất định (tên Agent → đèn catalog → lớp phụ tải/lớp đầu cuối → nhãn loại; điểm chờ theo thiết bị được cấp), đánh số khi trùng trong phòng; kỹ sư sửa/khóa tên; IFC Name và mặt bằng dùng tên.",
+      "acceptance_criteria": [
+        "Mọi thiết bị trong draft có tên; thiết bị cố định không còn chỉ hiện 'Thiết bị tiêu thụ'",
+        "Trùng tên gốc trong một phòng được đánh số 1, 2, ...; tên kỹ sư đã khóa giữ nguyên khi Agent lưu lại phòng",
+        "Lưu lại cùng request_id vẫn idempotent"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_device_names.py",
+          "tests/unit/phase1/test_room_tools.py",
+          "tests/unit/phase1/test_placement_validate.py",
+          "tests/unit/api/test_plan_ui.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: engines/devices/names.py::assign_names()/base_name(); PlacementService.with_names() gọi cuối with_terminal_points(); _carry_meta() mang tên cũ (sửa lỗi idempotent test_save_draft_writes_design_revision và giữ tên khóa); contracts/placement.py PlacedDevice.name, PlacementProposal.name, RoomItem.name, EDITABLE_DEVICE_FIELDS + name; prompt agent/prompts/phase_devices.py thêm \"name\"; ifc_engine/writers/devices.py Name = device.name; api/static/ui.js::deviceName(), plan.js tiêu đề/danh sách/dòng Loại. Unit: test_device_names.py (ưu tiên nguồn tên, playbook thiếu tên → nhãn loại, đánh số tự nhiên O2<O10, điểm chờ theo thiết bị IFC/Agent, tên khóa), test_devices_get_names_from_agent_and_playbook (tên Agent 'Điều hòa', 'Điểm chờ – Điều hòa', kỹ sư khóa 'Ổ cắm TV' giữ khi upsert lại), test_device_name_prefers_backend_name. Integration/e2e KHÔNG chạy theo người dùng → in_progress. Chưa kiểm tra bằng trình duyệt."
     }
   ]
 }

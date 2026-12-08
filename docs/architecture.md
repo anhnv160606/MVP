@@ -1717,6 +1717,12 @@ class ApplyOutput(Contract):
 - `agent/replay.py`: `responses_from_trace(steps)` + `ReplayLLM` phát lại một lượt đã ghi (`agent_steps`) không gọi LLM.
 - Đo: `scripts/measure_devices_prompt.py` (kích thước tĩnh), `scripts/compare_devices_tokens.py` (cùng kịch bản, cùng bố trí: luồng F037 vs F040).
 
+### 10.8 Tên thiết bị (F042)
+
+- `PlacedDevice.name` (tùy chọn, draft cũ `None`; nằm trong `EDITABLE_DEVICE_FIELDS`, kỹ sư sửa → khóa `name`). `PlacementProposal.name`/`RoomItem.name`: tên gốc ngắn do Agent/API ghi (lưu ở `properties.name_base`), không ghi số thứ tự.
+- `engines/devices/names.py::assign_names()` chạy trong mọi lần lưu (`PlacementService.with_names()`, sau `with_terminal_points()`): tên gốc = `properties.name_base` → (đèn) `den_chieu_sang.ten` theo `properties.luminaire.id` → `lop_phu_tai.ten` / `lop_dau_cuoi.ten` → nhãn loại; điểm chờ = "Điểm chờ – <tên thiết bị được cấp>" (thiết bị Agent đặt hoặc Name phần tử IFC). Trùng tên gốc trong cùng phòng → thêm số 1, 2, … theo `proposed_id` (sắp tự nhiên); chỉ một → không số. Tên kỹ sư đã khóa giữ nguyên (`_carry_meta` mang tên cũ sang).
+- IFC layer: `Name` = `device.name` (`ifc_engine/writers/devices.py`); mặt bằng: `api/static/ui.js::deviceName()` (draft cũ → nhãn loại).
+
 ## 11. Phase 2 — Phân nhóm tải vào tủ và SLD sơ bộ
 
 > Phase 2 **không** chọn MCB/MCCB/RCCB, không chọn tủ, không chọn cáp. Kết quả là cấu trúc điện (cây tủ, mạch, pha, nhóm RCD logic, vị trí tủ) và **SLD sơ bộ**.

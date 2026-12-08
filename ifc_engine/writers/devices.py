@@ -109,7 +109,7 @@ def write_devices(
         element = model.create_entity(
             device.ifc_class,
             GlobalId=device.ifc_global_id,
-            Name=f"{device.device_type} {device.proposed_id}",
+            Name=device.name or f"{device.device_type} {device.proposed_id}",
             ObjectType=device.device_type,
             ObjectPlacement=placement,
             Representation=_body(layer, size),
