@@ -1,5 +1,30 @@
 # Session handoff
 
+## F044 — Ứng viên ổ cắm (engine sinh, LLM chọn) + chế độ dev xem trực quan → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- Quyết định người dùng: ổ cắm theo hướng **engine sinh vị trí hợp lệ, LLM chọn** (linh hoạt cho mọi IFC nhà phố); đặc trưng chỉ dạng tag cho LLM (không vector số); chưa có IFC điện mẫu → tham số giả định; sau này hệ thống học từ file mẫu/phương án kỹ sư sửa.
+- `engines/devices/outlet_candidates.py::outlet_candidates()` (thuần, tất định), contract `OutletCandidate`/`RejectedCandidate`/`OutletCandidates`, `RoomBrief.slot_tags`. Thiết kế: `docs/architecture.md` §10.9.
+- `RoomTools.outlet_candidates()` thay `outlet_slots` trong brief; phòng không có tường → `notes` `GEOMETRY_MISSING` (trước im lặng). Prompt devices giải thích tag.
+- Migration `20261212000000_outlet_candidate_params.sql`: `BO_TRI_O_CAM_LUOI_M` 0,5, `..._CACH_MEP_CUA_M` 0,15, `..._CACH_THIET_BI_M` 0,3, `..._GAN_M` 1,0, `..._TOI_DA_MOI_TUONG` 6 (Cần xác minh).
+- Chế độ dev (`DEV_TOOLS_ENABLED=1`, mặc định tắt): `GET /dev/devices/rooms`, `GET /dev/devices/candidates`; tab "Ứng viên ổ cắm" trên `/dev`; `scripts/render_candidates.py <ifc> <thư mục>` (offline).
+- Soi SVG trên 2 IFC mẫu: phát hiện và sửa (1) điểm sát nhau → gộp theo một bước lưới, (2) ctr.ifc tách tường thành nhiều đoạn chồng nhau → gộp theo khoảng cách thực giữa các tường (WC 27 → 10 ứng viên), (3) thêm tag `duoi_N*`.
+
+### Kiểm chứng
+- `tests/unit` 686 passed (mới: `tests/unit/engines/test_outlet_candidates.py`, `tests/unit/api/test_dev_candidates.py`, 2 test trong `test_room_tools.py`). `tests/e2e` 9 passed. check-architecture đạt; mypy đạt.
+- `check.sh` vẫn báo ruff/format **chỉ ở `extract_storeys.py`** (file của người dùng, cố ý không sửa).
+- **Không chạy** integration `--run-cloud`.
+
+### Còn lại / rủi ro
+- Migration chưa áp lên project test hay project chính. Draft/snapshot ghim playbook cũ không có 5 tham số → ổ cắm báo `PLAYBOOK_MISSING_DATA`, không có `O*` cho tới khi áp migration và chạy lại stage devices.
+- Chặn vùng cánh cửa **cả hai phía** (reader chưa đọc hướng mở) → tường ngắn có cửa thường không còn ứng viên. Giai đoạn sau: reader đọc `IfcDoor.OperationType`/hướng đặt, thiếu thì log `warning`.
+- Tham số giả định, chưa đo độ phủ (cần IFC điện mẫu của kỹ sư). Agent chưa chạy thật với brief mới.
+- Bản render ctr.ifc dùng `ifc_engine/reader.py` đang sửa dở (chưa commit) của người dùng.
+- Trang `/dev/agent` vẫn public (`PUBLIC_PATHS`), ngoài phạm vi.
+
+### File đã sửa
+`engines/devices/outlet_candidates.py` (mới), `contracts/placement.py`, `tools/phase1/room_tools.py`, `tools/phase1/candidate_view.py` (mới), `agent/prompts/phase_devices.py`, `agent/dev_candidates.py` (mới), `api/routes/dev_devices.py` (mới), `api/app.py`, `api/static/dev.html`, `api/static/dev_candidates.js` (mới), `config/settings.py`, `.env.example`, `supabase/migrations/20261212000000_outlet_candidate_params.sql` (mới), `scripts/render_candidates.py` (mới), `tests/support/playbook_fixture.py`, tests mới/sửa ở trên, `docs/architecture.md` §10.9, `feature_list.json`.
+
 ## F043 — Tối ưu token Phase 2 (tool gộp + prompt chi tiết) → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

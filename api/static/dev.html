@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/static/styles.css" />
     <link rel="stylesheet" href="/static/dev.css" />
     <script type="module" src="/static/dev.js"></script>
+    <script type="module" src="/static/dev_candidates.js"></script>
   </head>
   <body>
     <header class="topbar">
@@ -19,6 +20,7 @@
     <nav class="view-tabs" role="tablist">
       <button type="button" class="on" data-view="runs-view">Lượt Agent</button>
       <button type="button" data-view="policy-view">Chính sách tool</button>
+      <button type="button" id="tab-candidates" data-view="candidates-view" hidden>Ứng viên ổ cắm</button>
     </nav>
     <main id="runs-view" class="dev-view dev-layout">
       <aside class="panel dev-side">
@@ -50,6 +52,23 @@
         <thead><tr><th>Bật</th><th>Tool</th><th>Số lần gọi tối đa / lượt</th></tr></thead>
         <tbody id="p-tools"></tbody>
       </table>
+    </main>
+    <main id="candidates-view" class="dev-view panel" hidden>
+      <p class="muted">Chế độ dev (DEV_TOOLS_ENABLED). Vòng rỗng xanh = ứng viên (rê chuột xem tag) · chấm đỏ = LLM đã chọn · × xám = bị loại (rê chuột xem lý do) · ô vàng/xanh dương = đèn/công tắc.</p>
+      <div class="policy-head">
+        <input id="c-project" placeholder="project_id" />
+        <button id="c-load" class="primary">Tải phòng</button>
+        <select id="c-room" aria-label="Phòng"></select>
+        <label><input id="c-layer-kept" type="checkbox" checked /> Ứng viên</label>
+        <label><input id="c-layer-chosen" type="checkbox" checked /> LLM chọn</label>
+        <label><input id="c-layer-rejected" type="checkbox" checked /> Bị loại</label>
+        <label><input id="c-layer-others" type="checkbox" checked /> Thiết bị khác</label>
+      </div>
+      <p id="c-error" class="error"></p>
+      <p id="c-info" class="muted"></p>
+      <p id="c-notes" class="muted"></p>
+      <div id="c-svg" style="max-width: 900px"></div>
+      <details><summary>Tag của ứng viên</summary><ul id="c-tags"></ul></details>
     </main>
   </body>
 </html>

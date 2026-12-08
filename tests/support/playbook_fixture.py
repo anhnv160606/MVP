@@ -118,6 +118,11 @@ def playbook_tables() -> dict[str, list[dict]]:
             ("BO_TRI_CONG_TAC_CACH_MEP_CUA_M", 0.2),
             ("BO_TRI_O_CAM_BUOC_M", 1.5),
             ("BO_TRI_CACH_GOC_M", 0.3),
+            ("BO_TRI_O_CAM_LUOI_M", 0.5),
+            ("BO_TRI_O_CAM_CACH_MEP_CUA_M", 0.15),
+            ("BO_TRI_O_CAM_CACH_THIET_BI_M", 0.3),
+            ("BO_TRI_O_CAM_GAN_M", 1.0),
+            ("BO_TRI_O_CAM_TOI_DA_MOI_TUONG", 6),
         )
     ]
     if "quy_tac_cao_do_lap_dat" in tables:

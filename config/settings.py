@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     api_token: SecretStr | None = None
     # Người duyệt của API local (§16.1): ghi vào design_revisions.reviewed_by khi kỹ sư bấm Duyệt.
     local_reviewer_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
+    # Công cụ dev/test (F044, §10.9): /dev/devices/* xem ứng viên ổ cắm. Mặc định tắt.
+    dev_tools_enabled: bool = False
 
     @property
     def supabase_configured(self) -> bool:

@@ -5,6 +5,7 @@ import logging
 
 from fastapi import FastAPI, HTTPException, Request
 
+from agent.dev_candidates import DevCandidates
 from agent.dev_control import AgentDevControl
 from agent.orchestrator import Orchestrator
 from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
@@ -18,6 +19,7 @@ from api.events import EventBus
 from api.frontend import attach_frontend
 from api.routes.artifacts import create_artifact_router
 from api.routes.dev_agent import create_dev_agent_router
+from api.routes.dev_devices import create_dev_devices_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
 from api.routes.questionnaire import create_questionnaire_router
@@ -106,6 +108,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.state.artifact_retrier = ArtifactRetrier(backend.client, backend.revisions)
     traces = getattr(backend, "traces", None) or AgentTraceStore(backend.client)
     app.state.agent_dev = AgentDevControl(traces)
+    app.state.dev_candidates = DevCandidates(backend, traces)
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -185,6 +188,8 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.include_router(create_proposal_router())
     app.include_router(create_websocket_router())
     app.include_router(create_dev_agent_router())
+    if settings.dev_tools_enabled:  # F044: công cụ xem ứng viên chỉ ở chế độ dev/test
+        app.include_router(create_dev_devices_router())
     if hasattr(backend, "questionnaires"):
         app.include_router(
             create_questionnaire_router(

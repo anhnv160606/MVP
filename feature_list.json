@@ -1359,6 +1359,40 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-08: tools/phase2/panel_plan_builder.py::PanelPlanBuilder.panel_get_overview()/panel_build_plan()/summary(); contracts/panels.py (PanelOverviewOutput, TopologyOverview, BuildPlanInput, BuildPlanOutput, PanelPlacementPreference); PanelDraftService.save_payload()/storey() và panel_get_draft(compact=True) trong tools/phase2/panel_drafts.py; đăng ký trong agent/runtime_panels.py::PanelBackend.registry(); agent/pipeline.py TOOLSETS[panels] = panel_get_overview, panel_build_plan, panel_get_draft, panel_modify_draft + pipeline_*; RECONCILE bỏ panel_build_plan. Prompt agent/prompts/phase_panels.py viết chi tiết theo yêu cầu người dùng. Unit tests/unit/tools/test_panel_plan_builder.py (7 test: overview 3 mode, build lưu draft hợp lệ + idempotent, blocked PLAYBOOK_MISSING_DATA không lưu, dedicated/mounting, LOCK_CONFLICT, get_draft gọn + schema registry, toolset). tests/unit 674 passed; integration không cloud 19 passed/69 skipped (cloud không chạy: còn 3 lỗi F036 đã biết); tests/e2e 9 passed (kịch bản Phase 2 đổi sang overview → build_plan; sizing e2e dùng quy tắc RCD test thay nhóm RCD dựng tay). Token (scripts/compare_panels_tokens.py, Sample house 27 thiết bị): trước 21 tool/11 vòng/~163 281 → 6 tool/3 vòng/~16 091 (0,099×). Giữ in_progress: chưa chạy integration --run-cloud và chưa đo với LLM thật."
+    },
+    {
+      "id": "F044",
+      "title": "Ứng viên ổ cắm: engine sinh vị trí hợp lệ kèm tag cho LLM, xem trực quan ở chế độ dev",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.7",
+        "§10.9"
+      ],
+      "depends_on": [
+        "F040"
+      ],
+      "description": "engines/devices/outlet_candidates.py sinh ứng viên ổ cắm theo lưới dày + điểm neo (góc, giữa tường, hai bên cửa, cạnh thiết bị cố định), lọc cứng (góc, cửa đi + vùng cánh cửa hai phía, cửa sổ thấp, gần thiết bị IFC, đoạn không giáp phòng), gộp điểm gần, giới hạn số ứng viên mỗi tường; mỗi ứng viên có tag ngắn cho LLM; ứng viên bị loại giữ lý do. Tham số mới nhóm bo_tri (migration, giá trị giả định). Brief Phase 1 dùng ứng viên mới. Chế độ dev (DEV_TOOLS_ENABLED): endpoint GET /dev/devices/candidates + tab trên /dev vẽ ứng viên giữ/loại và slot LLM đã chọn; script offline vẽ SVG từ file IFC.",
+      "acceptance_criteria": [
+        "Mọi ứng viên giữ lại thỏa lọc cứng; ứng viên bị loại có lý do; kết quả tất định",
+        "Thiếu tham số bo_tri → PLAYBOOK_MISSING_DATA trong notes, không sinh ổ cắm; phòng không có tường → ghi chú rõ trong notes",
+        "Brief: slot O* có tag; placement_upsert_room vẫn đặt được theo slot O*",
+        "Endpoint/tab dev chỉ có khi DEV_TOOLS_ENABLED=1",
+        "Script offline xuất SVG cho ctr.ifc và Ifc4_SampleHouse.ifc"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_outlet_candidates.py",
+          "tests/unit/engines/test_device_slots.py",
+          "tests/unit/api/test_dev_candidates.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_phase1_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: engines/devices/outlet_candidates.py::outlet_candidates() (lưới + điểm neo trên đoạn tường giáp phòng, lọc cứng goc/cua_di/canh_cua/cua_so/gan_thiet_bi, gộp trong tường và giữa các tường, giới hạn mỗi tường → vuot_so_luong, tag ngoai/trong/goc/giua/canh_*/duoi_N*/doi_N*); RoomTools.outlet_candidates() + RoomBrief.slot_tags; brief báo GEOMETRY_MISSING khi phòng không có tường; migration 20261212000000 (5 tham số bo_tri giả định); chế độ dev DEV_TOOLS_ENABLED: GET /dev/devices/rooms|candidates (agent/dev_candidates.py, api/routes/dev_devices.py), tab dev_candidates.js; scripts/render_candidates.py. Unit 686 passed, e2e 9 passed. Chưa: integration --run-cloud, migration chưa áp lên project nào (draft ghim playbook cũ sẽ báo PLAYBOOK_MISSING_DATA cho ổ cắm tới khi áp), Agent chưa chạy thật, chưa có IFC điện mẫu để đo độ phủ, reader chưa đọc hướng mở cửa."
     }
   ]
 }

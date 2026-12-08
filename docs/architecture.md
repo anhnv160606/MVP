@@ -1724,6 +1724,24 @@ class ApplyOutput(Contract):
 - `engines/devices/names.py::assign_names()` chạy trong mọi lần lưu (`PlacementService.with_names()`, sau `with_terminal_points()`): tên gốc = `properties.name_base` → (đèn) `den_chieu_sang.ten` theo `properties.luminaire.id` → `lop_phu_tai.ten` / `lop_dau_cuoi.ten` → nhãn loại; điểm chờ = "Điểm chờ – <tên thiết bị được cấp>" (thiết bị Agent đặt hoặc Name phần tử IFC). Trùng tên gốc trong cùng phòng → thêm số 1, 2, … theo `proposed_id` (sắp tự nhiên); chỉ một → không số. Tên kỹ sư đã khóa giữ nguyên (`_carry_meta` mang tên cũ sang).
 - IFC layer: `Name` = `device.name` (`ifc_engine/writers/devices.py`); mặt bằng: `api/static/ui.js::deviceName()` (draft cũ → nhãn loại).
 
+### 10.9 Ứng viên ổ cắm (F044)
+
+Nguyên tắc: **engine sinh vị trí hợp lệ, LLM chọn**. Engine không đoán ý đồ (đầu giường, TV...), chỉ đảm bảo mọi ứng viên đặt được và gắn tag mô tả để LLM chọn theo ngữ cảnh phòng.
+
+- Engine `engines/devices/outlet_candidates.py::outlet_candidates()` (thuần, tất định) → `contracts/placement.py::OutletCandidates` gồm `kept: list[OutletCandidate]` (nhãn `O*`, `wall_ref` "W2@1.20", x/y, `tags`) và `rejected: list[RejectedCandidate]` (vị trí + `reason`).
+  1. Điểm thử trên đoạn tường giáp phòng (`room_segment`: hình chiếu các đỉnh mặt bằng sát tường; tường dài chạy qua nhiều phòng chỉ lấy đoạn của phòng): lưới bước `BO_TRI_O_CAM_LUOI_M` + điểm neo (sát hai góc, giữa đoạn, hai bên mỗi cửa đi/cửa sổ thấp ngay ngoài vùng chặn, giữa cửa sổ cao, hai bên thiết bị cố định IFC gần tường). Điểm không giáp phòng (`faces_room`) bỏ qua, không tính là bị loại.
+  2. Lọc cứng, lý do loại: `goc` (cách đầu đoạn giáp phòng < `BO_TRI_CACH_GOC_M`), `cua_di` (trong khuôn cửa ± `BO_TRI_O_CAM_CACH_MEP_CUA_M`), `canh_cua` (vùng cánh cửa: mỗi phía cửa đi một đoạn bằng bề rộng cửa — reader chưa đọc hướng mở nên chặn **cả hai phía**), `cua_so` (cửa sổ có đáy thấp hơn đỉnh ổ cắm, ± mép), `gan_thiet_bi` (cách thiết bị cố định IFC < `BO_TRI_O_CAM_CACH_THIET_BI_M`).
+  3. Gộp điểm giữ cách nhau < một bước lưới (ưu tiên điểm neo), trong từng tường rồi theo khoảng cách thực giữa mọi tường (IFC có thể tách một tường thành nhiều đoạn thẳng hàng/chồng nhau); mỗi tường tối đa `BO_TRI_O_CAM_TOI_DA_MOI_TUONG` ứng viên (giữ điểm neo, rải đều điểm lưới); phần vượt → `vuot_so_luong`.
+  4. Tag (ngắn, cho LLM; không có vector số): `ngoai`/`trong` (tường ngoài nhà), `goc` (gần góc), `giua` (giữa tường), `canh_D1`/`canh_N1` (cách hộp bao cửa < `BO_TRI_O_CAM_GAN_M`), `duoi_N1` (dưới cửa sổ cao cùng tường), `doi_N1` (tường song song đối diện cửa sổ N1, hình chiếu rơi vào cửa sổ), `canh_<tên thiết bị>`.
+- Tham số giả định nhóm `bo_tri` (migration `20261212000000_outlet_candidate_params.sql`, `Cần xác minh`; chưa có IFC điện mẫu để đo độ phủ). Thiếu tham số → `notes` có `PLAYBOOK_MISSING_DATA`, không sinh `O*`. Phòng không đọc được tường → `notes` ghi `GEOMETRY_MISSING` (không im lặng).
+- Brief (§10.7): `slots` giữ vị trí `"W2@1.20"` (để `placement_upsert_room` dùng), thêm `slot_tags` `{"O3": "trong|goc|canh_D1"}` (prompt `phase_devices.py` giải thích tag). `RoomTools.outlet_candidates()` cache theo phòng, dùng chung cho brief, lưu và chế độ dev. `BO_TRI_O_CAM_BUOC_M` không còn dùng cho ổ cắm (giữ trong playbook).
+- **Chế độ dev** (chỉ khi `DEV_TOOLS_ENABLED=1` trong `.env`; mặc định tắt):
+  - `agent/dev_candidates.py::DevCandidates` + `api/routes/dev_devices.py`; dữ liệu chung `tools/phase1/candidate_view.py::candidate_view()`. Nguồn ghim: draft devices mới nhất (đúng playbook LLM đã thấy); chưa có draft → `PlaybookRepository.snapshot()` hiện tại.
+  - `GET /dev/devices/candidates?project_id=&space_id=` (chỉ đọc): hình học phòng (footprint, tường `W*`, cửa `D*`/`N*`), ứng viên giữ/loại, slot `O*` mà draft mới nhất đã dùng (`proposed_id = "{space_id}:O*"`) kèm `agent_run_id` gần nhất của stage devices. `GET /dev/devices/rooms?project_id=` liệt kê phòng.
+  - Tab "Ứng viên ổ cắm" trên `/dev` (`api/static/dev_candidates.js`, tab chỉ hiện khi router có mặt): SVG một phòng — vòng rỗng = ứng viên (hover xem tag), chấm đặc = LLM đã chọn, × xám = bị loại (hover xem lý do); bật/tắt từng lớp.
+  - `scripts/render_candidates.py <file.ifc> <thư mục>`: SVG mỗi phòng + `index.html`, chỉ từ engine + playbook fixture (fake Supabase), không mạng/LLM.
+- Còn lại (giai đoạn sau): reader đọc hướng mở/bản lề cửa (`IfcDoor.OperationType`, hướng đặt), thiếu thì log `warning` (GlobalId, trường thiếu); đo độ phủ khi có IFC điện mẫu và chọn lại tham số.
+
 ## 11. Phase 2 — Phân nhóm tải vào tủ và SLD sơ bộ
 
 > Phase 2 **không** chọn MCB/MCCB/RCCB, không chọn tủ, không chọn cáp. Kết quả là cấu trúc điện (cây tủ, mạch, pha, nhóm RCD logic, vị trí tủ) và **SLD sơ bộ**.

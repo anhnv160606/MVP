@@ -158,6 +158,29 @@ class RoomItem(Contract):
     yaw: float | None = None
 
 
+class OutletCandidate(Contract):
+    """Vị trí ổ cắm hợp lệ do engine sinh (F044, §10.9); LLM chọn theo ``tags``."""
+
+    label: str  # O1..
+    wall_ref: str  # "W2@1.20" (m từ đầu tường)
+    x_m: float
+    y_m: float
+    anchor: bool  # điểm neo (góc, giữa tường, cạnh cửa/thiết bị) hay điểm lưới
+    tags: list[str] = Field(default_factory=list)
+
+
+class RejectedCandidate(Contract):
+    wall_ref: str
+    x_m: float
+    y_m: float
+    reason: str  # goc, cua_di, canh_cua, cua_so, gan_thiet_bi, vuot_so_luong
+
+
+class OutletCandidates(Contract):
+    kept: list[OutletCandidate] = Field(default_factory=list)
+    rejected: list[RejectedCandidate] = Field(default_factory=list)
+
+
 class RoomBrief(Contract):
     """Gói thông tin gọn của một phòng cho Agent (``devices_get_room_brief``, F040)."""
 
@@ -171,6 +194,7 @@ class RoomBrief(Contract):
     openings: dict[str, str]  # D1: "W2@0.40-1.30"
     lighting: dict[str, JsonValue]
     slots: dict[str, str]  # S*/O*: "W2@0.45"; L*: "ceiling"
+    slot_tags: dict[str, str] = Field(default_factory=dict)  # O3: "trong|goc|canh_D1" (F044)
     requirements: list[dict[str, JsonValue]]
     ifc_equipment: list[dict[str, JsonValue]]  # thiết bị kiến trúc → điểm chờ tự sinh
     existing: list[dict[str, JsonValue]]  # thiết bị đang có trong draft của phòng

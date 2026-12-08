@@ -16,17 +16,18 @@ from pydantic import JsonValue
 from contracts.common import ErrorCode, Point3, Severity, ToolResult
 from contracts.placement import (
     Orientation,
+    OutletCandidates,
     PlacementProposal,
     RoomBrief,
     RoomItem,
     RoomSaveOutput,
 )
 from contracts.playbook import Luminaire
+from engines.devices.outlet_candidates import outlet_candidates, outlet_parameters
 from engines.devices.slots import (
     faces_room,
     layout_parameters,
     opening_labels,
-    outlet_slots,
     parse_wall_ref,
     switch_slots,
     wall_labels,
@@ -50,6 +51,7 @@ class RoomTools:
         self.service = service
         self.lighting = lighting or LightingTools(service)
         self._slots: dict[str, dict[str, str]] = {}
+        self._outlets: dict[str, OutletCandidates] = {}
         self._notes: dict[str, list[str]] = {}
 
     # --- slot ------------------------------------------------------------------------------
@@ -78,17 +80,19 @@ class RoomTools:
         params, missing = layout_parameters(self.service.snapshot.parameters)
         notes: list[str] = []
         slots: dict[str, str] = {}
-        if missing:
+        if not geometry.walls:
+            notes.append(
+                f"{ErrorCode.GEOMETRY_MISSING}: không đọc được tường của phòng → không có slot S*/O*"
+                " (đặt theo wall/host + pos nếu cần)"
+            )
+        elif missing:
             notes.append(f"{ErrorCode.PLAYBOOK_MISSING_DATA}: thiếu tham số bố trí {missing}")
-        elif geometry.walls:
+        else:
             slots.update(switch_slots(geometry, openings, params))
+        if geometry.walls:
             try:
-                z, _ = self._mounting_z(space_id, "outlet", None)
-                rule = select_mounting_rule(
-                    self.service.snapshot.mounting_rules, "outlet", None, None
-                )
-                top = z + (rule.size_m.height_m / 2 if rule else 0.0)
-                slots.update(outlet_slots(geometry, openings, params, top))
+                outlets = self.outlet_candidates(space_id)
+                slots.update({c.label: c.wall_ref for c in outlets.kept})
             except ValueError as error:
                 notes.append(str(error))
         for i, _point in enumerate(self.lighting.room(space_id).points):
@@ -96,6 +100,30 @@ class RoomTools:
         self._slots[space_id] = slots
         self._notes[space_id] = notes
         return slots
+
+    def outlet_candidates(self, space_id: str) -> OutletCandidates:
+        """Ứng viên ổ cắm của phòng (F044, §10.9): giữ + bị loại kèm lý do. ValueError khi thiếu
+        tham số/quy tắc cao độ playbook hoặc hình học."""
+        if space_id in self._outlets:
+            return self._outlets[space_id]
+        params, missing = outlet_parameters(self.service.snapshot.parameters)
+        if missing:
+            raise ValueError(
+                f"{ErrorCode.PLAYBOOK_MISSING_DATA}: thiếu tham số ứng viên ổ cắm {missing}"
+            )
+        z, _ = self._mounting_z(space_id, "outlet", None)
+        rule = select_mounting_rule(self.service.snapshot.mounting_rules, "outlet", None, None)
+        top = z + (rule.size_m.height_m / 2 if rule else 0.0)
+        equipment = [
+            (e.name or "thiet_bi", e.position)
+            for e in self.service.ifc_equipment()
+            if e.space_id == space_id
+        ]
+        result = outlet_candidates(
+            self.service.geometry(space_id), self.service.openings(space_id), params, top, equipment
+        )
+        self._outlets[space_id] = result
+        return result
 
     def _wall_position(
         self, space_id: str, ref: str, device_type: str, tc: str | None
@@ -226,6 +254,11 @@ class RoomTools:
             openings=openings,
             lighting=light,
             slots=slots,
+            slot_tags={
+                c.label: "|".join(c.tags)
+                for c in (self._outlets[space_id].kept if space_id in self._outlets else [])
+                if c.tags
+            },
             requirements=requirements,
             ifc_equipment=equipment,
             existing=existing,
@@ -233,7 +266,7 @@ class RoomTools:
         )
 
     def devices_get_room_brief(self, space_id: str) -> ToolResult[RoomBrief]:
-        """Compact brief of ONE room for placing devices: walls W1.. [length_m, external], doors D*/windows N* as "W2@from-to" (metres from wall start), lighting result (required lux, luminaire, n, achieved E, W/m²), candidate slots (S* switches beside doors, O* outlets along walls, L* ceiling lights from the lighting calculation), questionnaire requirements of the room (req, load class, count, suggested terminal class tc), architectural equipment that gets an automatic terminal point, devices already in the draft (locked fields)."""
+        """Compact brief of ONE room for placing devices: walls W1.. [length_m, external], doors D*/windows N* as "W2@from-to" (metres from wall start), lighting result (required lux, luminaire, n, achieved E, W/m²), candidate slots (S* switches beside doors, O* valid outlet positions along walls with slot_tags: ngoai/trong external/internal wall, goc corner, giua wall middle, canh_D1/canh_N1 near door/window, doi_N1 opposite window, duoi_N1 under window, canh_<equipment>; L* ceiling lights from the lighting calculation), questionnaire requirements of the room (req, load class, count, suggested terminal class tc), architectural equipment that gets an automatic terminal point, devices already in the draft (locked fields)."""
         return ToolResult[RoomBrief](status="ok", data=self.brief(space_id))
 
     # --- lưu một phòng ---------------------------------------------------------------------

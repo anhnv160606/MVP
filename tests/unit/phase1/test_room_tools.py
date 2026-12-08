@@ -190,3 +190,26 @@ def test_bad_references_are_rejected(tools):
         tools.placement_upsert_room(HALL, [{"type": "outlet", "slot": "O99"}], "r1")
     with pytest.raises(ValueError, match="W9"):
         tools.placement_upsert_room(HALL, [{"type": "outlet", "wall": "W9@1"}], "r1")
+
+
+def test_outlet_slots_carry_tags_and_all_are_placeable(tools):
+    """F044: mọi slot O* đều hợp lệ khi lưu; brief có tag cho LLM chọn."""
+    brief = tools.brief(HALL)
+    outlets = [s for s in brief.slots if s.startswith("O")]
+    assert outlets and set(brief.slot_tags) <= set(outlets)
+    assert any("trong" in t or "ngoai" in t for t in brief.slot_tags.values())
+    saved = tools.placement_upsert_room(
+        HALL, [{"type": "outlet", "slot": s} for s in outlets], "r-all"
+    ).data
+    assert saved.room_devices == len(outlets)
+    assert not [i for i in saved.issues if i["sev"] == "error"], saved.issues
+    rejected = tools.outlet_candidates(HALL).rejected
+    assert all(r.reason for r in rejected)
+
+
+def test_room_without_walls_says_so(tools):
+    geometry = tools.service.geometry(HALL)
+    tools.service._geometry[HALL] = geometry.model_copy(update={"walls": []})
+    brief = tools.brief(HALL)
+    assert not [s for s in brief.slots if s[0] in "SO"]
+    assert any(str(ErrorCode.GEOMETRY_MISSING) in n for n in brief.notes)
