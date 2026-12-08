@@ -134,8 +134,16 @@ export function describeEvent(event) {
       return `← ${p.name}: ${(p.result && p.result.status) || "?"} (${(p.result && p.result.issues) || 0} issue)`;
     case "stage_status":
       return `Stage ${p.stage || ""} → ${STATUS_LABELS[p.status] || p.status}`;
-    case "error":
-      return `Lỗi: ${p.code || "?"}`;
+    case "error": {
+      const llm = p.llm ? ` [${p.llm.reason}${p.llm.status ? ` HTTP ${p.llm.status}` : ""}]` : "";
+      return `Lỗi: ${p.code || "?"}${llm}${p.message ? ` — ${p.message}` : ""}`;
+    }
+    case "phase":
+      if (p.phase === "llm_call") return `… gọi model (vòng ${p.round})`;
+      if (p.phase === "llm_wait") return `… vẫn đang chờ model trả lời (vòng ${p.round}, ${p.elapsed_s}s)`;
+      if (p.phase === "llm_done")
+        return `✓ model trả lời sau ${Math.round((p.duration_ms || 0) / 1000)}s (vòng ${p.round}, ${p.tool_calls || 0} tool call, ${p.prompt_tokens ?? "?"}+${p.completion_tokens ?? "?"} token)`;
+      return `phase: ${JSON.stringify(p)}`;
     case "done":
       return `Hoàn tất (${STATUS_LABELS[p.status] || p.status || ""})`;
     default:

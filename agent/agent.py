@@ -13,7 +13,7 @@ from collections.abc import Mapping
 
 from agent.trace import AgentTracer
 from contracts.common import ErrorCode
-from llm.base import BaseLLM
+from llm.base import BaseLLM, LLMError, LLMResponse
 from tools.registry import ToolRegistry, error_result
 
 log = logging.getLogger(__name__)
@@ -50,6 +50,7 @@ class Agent:
         tracer: AgentTracer | None = None,
         max_calls: Mapping[str, int] | None = None,
         max_total_tokens: int | None = None,
+        heartbeat_s: float = 15.0,
     ):
         if max_rounds < 1:
             raise ValueError("max_rounds must be positive")
@@ -57,6 +58,7 @@ class Agent:
         self.tracer = tracer or AgentTracer(None, "", "")
         self.max_calls = dict(max_calls or {})
         self.max_total_tokens = max_total_tokens
+        self.heartbeat_s = heartbeat_s
 
     async def run(self, message: str, *, on_event=None) -> str:
         schemas = self.registry.schemas()
@@ -82,6 +84,61 @@ class Agent:
         await self.tracer.finish("done", text)
         return text
 
+    async def _generate(self, message: str | None, round_no: int, on_event) -> LLMResponse:
+        """Gọi model, phát ``phase=llm_call`` rồi ``llm_wait`` mỗi ``heartbeat_s`` giây khi chờ, để
+        UI thấy lượt chạy còn sống; lỗi model được log kèm thông điệp gốc rồi ném lên."""
+        model = getattr(self.llm, "model", None)
+        await emit(on_event, {"type": "phase", "phase": "llm_call", "round": round_no + 1})
+        started = time.perf_counter()
+        task = asyncio.create_task(self.llm.generate(message))
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=self.heartbeat_s)
+                if done:
+                    break
+                elapsed = round(time.perf_counter() - started)
+                log.info("waiting for LLM: round=%d elapsed=%ds", round_no + 1, elapsed)
+                await emit(
+                    on_event,
+                    {
+                        "type": "phase",
+                        "phase": "llm_wait",
+                        "round": round_no + 1,
+                        "elapsed_s": elapsed,
+                    },
+                )
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
+        try:
+            response = task.result()
+        except LLMError as error:
+            log.error("LLM call failed: round=%d %s", round_no + 1, error, extra=error.as_dict())
+            raise
+        except Exception as error:
+            log.error("LLM call failed: round=%d model=%s", round_no + 1, model, exc_info=True)
+            raise LLMError(
+                f"{type(error).__name__}: {error}"[:1500],
+                reason="provider",
+                provider=type(self.llm).__name__,
+                model=model,
+            ) from error
+        usage = response.usage or {}
+        await emit(
+            on_event,
+            {
+                "type": "phase",
+                "phase": "llm_done",
+                "round": round_no + 1,
+                "duration_ms": _ms(started),
+                "tool_calls": len(response.tool_calls),
+                "prompt_tokens": usage.get("prompt_tokens"),
+                "completion_tokens": usage.get("completion_tokens"),
+            },
+        )
+        return response
+
     def _call_limited(self, name: str, counts: Counter) -> bool:
         limit = self.max_calls.get(name)
         return limit is not None and counts[name] >= limit
@@ -90,7 +147,7 @@ class Agent:
         counts: Counter[str] = Counter()
         for round_no in range(self.max_rounds):
             started = time.perf_counter()
-            response = await self.llm.generate(message)
+            response = await self._generate(message, round_no, on_event)
             await self.tracer.llm_step(round_no, response, _ms(started))
             message = None
             if response.text:

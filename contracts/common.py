@@ -101,6 +101,7 @@ class ErrorCode(StrEnum):
     LIGHTING_BELOW_TARGET = "LIGHTING_BELOW_TARGET"  # độ rọi đạt được < yêu cầu (F038)
     LIGHTING_LPD_EXCEEDED = "LIGHTING_LPD_EXCEEDED"  # W/m² vượt LPD tối đa (F038)
     LIGHTING_SPACING_EXCEEDED = "LIGHTING_SPACING_EXCEEDED"  # khoảng cách đèn > SHR·h (F038)
+    LLM_FAILED = "LLM_FAILED"  # model/nhà cung cấp lỗi: timeout, 429, hết quota, trả rỗng...
     TERMINAL_POINT_MISSING = (
         "TERMINAL_POINT_MISSING"  # thiết bị cần cấp điện thiếu/trùng điểm chờ (F039)
     )

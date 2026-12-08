@@ -1,13 +1,21 @@
 import json
 
+import groq
 from groq import AsyncGroq
 
-from .base import BaseLLM, LLMResponse, ToolCall, openai_usage
+from .base import BaseLLM, LLMError, LLMResponse, ToolCall, llm_error_from, openai_usage
 
 
 class GroqProvider(BaseLLM):
-    def __init__(self, api_key: str, model: str, system_prompt: str | None = None):
-        self.client = AsyncGroq(api_key=api_key)
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        system_prompt: str | None = None,
+        timeout_s: float = 180.0,
+        max_retries: int = 1,
+    ):
+        self.client = AsyncGroq(api_key=api_key, timeout=timeout_s, max_retries=max_retries)
         self.model = model
         self.tools = []
         self.messages = [{"role": "system", "content": system_prompt}] if system_prompt else []
@@ -32,9 +40,26 @@ class GroqProvider(BaseLLM):
             kwargs["tools"] = self.tools
             kwargs["tool_choice"] = "auto"
 
-        response = await self.client.chat.completions.create(**kwargs)
+        try:
+            response = await self.client.chat.completions.create(**kwargs)
+        except groq.GroqError as error:
+            raise llm_error_from(error, "groq", self.model) from error
 
+        if not getattr(response, "choices", None):
+            raise LLMError(
+                "Model không trả về choices",
+                reason="empty_response",
+                provider="groq",
+                model=self.model,
+            )
         assistant = response.choices[0].message
+        if not assistant.content and not assistant.tool_calls:
+            raise LLMError(
+                f"Model trả lời rỗng (finish_reason={getattr(response.choices[0], 'finish_reason', None)!r}).",
+                reason="empty_response",
+                provider="groq",
+                model=self.model,
+            )
 
         calls = []
         serialized_calls = []

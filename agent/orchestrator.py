@@ -302,7 +302,14 @@ class Orchestrator:
                 except BaseException as error:
                     cancelled = project_id in self._cancel_requested
                     self._finish_run(project_id, stage, previous, error)
-                    await forward({"type": "error", "code": _error_code(error)})
+                    await forward(
+                        {
+                            "type": "error",
+                            "code": _error_code(error),
+                            "message": _error_message(error),
+                            **_error_detail(error),
+                        }
+                    )
                     if cancelled and isinstance(error, asyncio.CancelledError):
                         return {
                             "state": self.state_view(project_id),
@@ -375,7 +382,12 @@ class Orchestrator:
         self.revisions.set_stage_status(project_id, stage, status, expected=StageStatus.RUNNING)
         last_error: dict[str, Any] | None = None
         if error is not None:
-            last_error = {"code": _error_code(error), "stage": str(stage)}
+            last_error = {
+                "code": _error_code(error),
+                "stage": str(stage),
+                "message": _error_message(error),
+                **_error_detail(error),
+            }
             if not isinstance(error, asyncio.CancelledError):
                 log.error(
                     "stage run failed", exc_info=error, extra={"error_code": last_error["code"]}
@@ -667,6 +679,24 @@ def _error_code(error: BaseException) -> str:
     if isinstance(code, str) and code:
         return code
     return ErrorCode.TOOL_FAILED.value if isinstance(error, Exception) else type(error).__name__
+
+
+def _error_message(error: BaseException) -> str:
+    """Thông điệp cho kỹ sư: lỗi có mã (miền/LLM) giữ nguyên văn; lỗi khác chỉ lộ tên lớp."""
+    if isinstance(error, asyncio.CancelledError):
+        return "Lượt chạy bị hủy"
+    if isinstance(getattr(error, "code", None), str):
+        return str(error)[:2000]
+    return f"{type(error).__name__} (xem log backend)"
+
+
+def _error_detail(error: BaseException) -> dict[str, Any]:
+    """Chi tiết lỗi model (``LLMError.as_dict()``: reason, provider, model, status)."""
+    as_dict = getattr(error, "as_dict", None)
+    if not callable(as_dict):
+        return {}
+    detail = as_dict()
+    return {"llm": {k: v for k, v in detail.items() if k != "detail"}}
 
 
 def _summary(payload: dict[str, Any]) -> dict[str, Any]:

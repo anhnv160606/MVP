@@ -4,9 +4,19 @@ import json
 import logging
 from typing import Any
 
+import openai
 from openai import AsyncOpenAI
 
-from .base import BaseLLM, LLMResponse, ToolCall, openai_usage
+from .base import (
+    BaseLLM,
+    LLMError,
+    LLMResponse,
+    ToolCall,
+    body_message,
+    classify_status,
+    llm_error_from,
+    openai_usage,
+)
 
 log = logging.getLogger(__name__)
 
@@ -31,14 +41,19 @@ class OpenAIProvider(BaseLLM):
         fallback_models: list[str] | None = None,
         max_retries: int = 1,
         default_headers: dict[str, str] | None = None,
+        timeout_s: float = 180.0,
+        provider_name: str = "openrouter",
     ):
         # max_retries thấp: ở gói free, mỗi lần retry cũng tốn 1 request trong hạn mức ngày.
         self.client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
             max_retries=max_retries,
+            # Mặc định của SDK là 600 s/lần thử: model free bị treo thì UI im lặng rất lâu.
+            timeout=timeout_s,
             default_headers=default_headers,  # tùy chọn, ví dụ {"X-Title": "IFC Agent"}
         )
+        self.provider_name = provider_name
         self.model = model
         self.temperature = temperature
         self.max_tool_chars = max_tool_chars
@@ -74,14 +89,31 @@ class OpenAIProvider(BaseLLM):
             # Tính năng của OpenRouter: thử lần lượt các model nếu model đầu lỗi.
             kwargs["extra_body"] = {"models": [self.model, *self.fallback_models]}
 
-        response = await self.client.chat.completions.create(**kwargs)
+        try:
+            response = await self.client.chat.completions.create(**kwargs)
+        except openai.OpenAIError as error:
+            raise llm_error_from(error, self.provider_name, self.model) from error
 
         # OpenRouter đôi khi trả HTTP 200 nhưng body chứa lỗi và không có choices.
         if not getattr(response, "choices", None):
             err = (response.model_extra or {}).get("error")
-            raise RuntimeError(f"LLM không trả về choices: {err or response}")
+            raise self._body_error(err, "Model không trả về choices")
 
-        assistant = response.choices[0].message
+        choice = response.choices[0]
+        choice_extra = getattr(choice, "model_extra", None) or {}
+        finish_reason = getattr(choice, "finish_reason", None)
+        if finish_reason == "error" or choice_extra.get("error"):
+            raise self._body_error(choice_extra.get("error"), "Model dừng với finish_reason=error")
+
+        assistant = choice.message
+        if not assistant.content and not assistant.tool_calls:
+            raise LLMError(
+                f"Model trả lời rỗng (finish_reason={finish_reason!r}); có thể đã hết"
+                " token đầu ra/ngữ cảnh hoặc model free đang quá tải.",
+                reason="context_length" if finish_reason == "length" else "empty_response",
+                provider=self.provider_name,
+                model=getattr(response, "model", None) or self.model,
+            )
 
         calls: list[ToolCall] = []
         serialized_calls: list[dict[str, Any]] = []
@@ -132,6 +164,23 @@ class OpenAIProvider(BaseLLM):
             usage=openai_usage(getattr(response, "usage", None)),
             reasoning=reasoning if isinstance(reasoning, str) else "",
             model=getattr(response, "model", None) or self.model,
+        )
+
+    def _body_error(self, err: Any, fallback: str) -> LLMError:
+        """Lỗi nằm trong body HTTP 200 (OpenRouter): ``{"code": 429, "message": ..., "metadata"}``."""
+        if not err:
+            return LLMError(
+                fallback, reason="empty_response", provider=self.provider_name, model=self.model
+            )
+        message = body_message(err) or f"{fallback}: {err}"
+        code = err.get("code") if isinstance(err, dict) else None
+        status = code if isinstance(code, int) else None
+        return LLMError(
+            message[:1500],
+            reason=classify_status(status, message),
+            provider=self.provider_name,
+            model=self.model,
+            status=status,
         )
 
     def _clip(self, text: str) -> str:

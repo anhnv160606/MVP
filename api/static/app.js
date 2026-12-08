@@ -173,7 +173,9 @@ function renderStageBar() {
   $("stale-banner").textContent = notices.join(" ");
   const lastError = state.view.last_error;
   $("last-error").hidden = !lastError;
-  $("last-error").textContent = lastError ? `Lỗi gần nhất: ${lastError.code} (${lastError.stage || ""})` : "";
+  $("last-error").textContent = lastError
+    ? `Lỗi gần nhất: ${lastError.code} (${lastError.stage || ""})${lastError.message ? ` — ${lastError.message}` : ""}`
+    : "";
 }
 
 async function stageAction(action, body = {}) {

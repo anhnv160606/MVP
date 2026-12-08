@@ -256,7 +256,11 @@ def test_runner_failure_restores_previous_status(env):
     with pytest.raises(RuntimeError):
         run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
     assert status(env, Stage.DEVICES) == "not_started"
-    assert env.projects.get_state(env.pid).last_error == {"code": "TOOL_FAILED", "stage": "devices"}
+    assert env.projects.get_state(env.pid).last_error == {
+        "code": "TOOL_FAILED",
+        "stage": "devices",
+        "message": "RuntimeError (xem log backend)",  # lỗi không mã: không lộ thông điệp nội bộ
+    }
 
 
 def test_runner_failure_after_saving_keeps_draft_in_review(env):
