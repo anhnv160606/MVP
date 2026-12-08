@@ -1,0 +1,249 @@
+"""``design_revisions`` + ``stage_states`` qua RPC (docs/architecture.md §4.2–§4.3)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import JsonValue
+
+from contracts.common import ErrorCode, Stage
+from database.errors import StoreConflict, VersionConflict, raise_for_conflict
+
+log = logging.getLogger(__name__)
+
+STAGE_STATUSES = frozenset(
+    {"not_started", "running", "in_review", "applying", "approved", "stale", "failed"}
+)
+_UNSET: Any = object()
+
+
+@dataclass(frozen=True)
+class StageStateRecord:
+    project_id: str
+    stage: Stage
+    status: str
+    draft_plan_id: str | None = None
+    draft_version: int | None = None
+    approved_plan_id: str | None = None
+    approved_version: int | None = None
+    stale_reason: dict[str, Any] | None = None
+
+    @classmethod
+    def from_row(cls, row: Mapping[str, Any]) -> StageStateRecord:
+        return cls(
+            project_id=str(row["project_id"]),
+            stage=Stage(row["stage"]),
+            status=row["status"],
+            draft_plan_id=None if row.get("draft_plan_id") is None else str(row["draft_plan_id"]),
+            draft_version=row.get("draft_version"),
+            approved_plan_id=None
+            if row.get("approved_plan_id") is None
+            else str(row["approved_plan_id"]),
+            approved_version=row.get("approved_version"),
+            stale_reason=row.get("stale_reason"),
+        )
+
+    @property
+    def has_pending_draft(self) -> bool:
+        """Có draft mới hơn bản đã duyệt (hoặc chưa từng duyệt)."""
+        if self.draft_version is None:
+            return False
+        return self.approved_version is None or self.draft_version > self.approved_version
+
+
+class RevisionStore:
+    """Mọi ghi nhiều bảng đi qua RPC; chỉ ``stage_states.status`` được cập nhật trực tiếp."""
+
+    def __init__(self, client: Any):
+        self.client = client
+
+    def _rpc(self, name: str, params: dict[str, Any], action: str) -> dict[str, Any]:
+        return raise_for_conflict(self.client.rpc(name, params).execute().data, action)
+
+    # --- revisions ---------------------------------------------------------
+
+    def save(
+        self,
+        project_id: str,
+        stage: Stage,
+        row: Mapping[str, JsonValue],
+        expected_version: int | None,
+    ) -> dict[str, Any]:
+        """Lưu revision mới (idempotent theo ``request_id``). Trả ``{status, row}``."""
+        result = self._rpc(
+            "design_save_revision",
+            {
+                "p_project_id": project_id,
+                "p_stage": str(stage),
+                "p_row": dict(row),
+                "p_expected_version": expected_version,
+            },
+            "Lưu revision",
+        )
+        log.info(
+            "revision saved",
+            extra={"project_id": project_id, "stage": str(stage), "status": result["status"]},
+        )
+        return result
+
+    def get(self, project_id: str, stage: Stage, version: int) -> dict[str, Any] | None:
+        rows = (
+            self.client.table("design_revisions")
+            .select("*")
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .eq("version", version)
+            .limit(1)
+            .execute()
+            .data
+        )
+        return rows[0] if rows else None
+
+    def history(self, project_id: str, stage: Stage) -> list[dict[str, Any]]:
+        """Lịch sử revision của stage (§16.1), mới nhất trước, không kèm payload."""
+        rows = (
+            self.client.table("design_revisions")
+            .select(
+                "plan_id,version,parent_version,restored_from,review_status,created_by,created_at,"
+                "reviewed_by,reviewed_at,applied_at,validation,diff"
+            )
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .order("version", desc=True)
+            .execute()
+            .data
+            or []
+        )
+        keys = (
+            "plan_id",
+            "version",
+            "parent_version",
+            "restored_from",
+            "review_status",
+            "created_by",
+            "created_at",
+            "reviewed_by",
+            "reviewed_at",
+            "applied_at",
+        )
+        return [
+            {
+                **{key: row.get(key) for key in keys},
+                "valid": (row.get("validation") or {}).get("valid"),
+                "changes": len((row.get("diff") or {}).get("changes") or []),
+            }
+            for row in rows
+        ]
+
+    def latest(self, project_id: str, stage: Stage) -> dict[str, Any] | None:
+        rows = (
+            self.client.table("design_revisions")
+            .select("*")
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .order("version", desc=True)
+            .limit(1)
+            .execute()
+            .data
+        )
+        return rows[0] if rows else None
+
+    def approve(
+        self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str
+    ) -> dict[str, Any]:
+        return self._rpc(
+            "design_approve_revision",
+            {
+                "p_project_id": project_id,
+                "p_stage": str(stage),
+                "p_plan_id": plan_id,
+                "p_version": version,
+                "p_reviewer": reviewer,
+            },
+            "Duyệt revision",
+        )
+
+    def mark_applied(
+        self,
+        project_id: str,
+        stage: Stage,
+        plan_id: str,
+        version: int,
+        files: Iterable[Mapping[str, JsonValue]] = (),
+    ) -> dict[str, Any]:
+        return self._rpc(
+            "stage_mark_applied",
+            {
+                "p_project_id": project_id,
+                "p_stage": str(stage),
+                "p_plan_id": plan_id,
+                "p_version": version,
+                "p_files": [dict(item) for item in files],
+            },
+            "Ghi nhận apply",
+        )
+
+    def reopen(
+        self, project_id: str, stage: Stage, from_version: int | None, reason: str
+    ) -> dict[str, Any]:
+        return self._rpc(
+            "stage_reopen",
+            {
+                "p_project_id": project_id,
+                "p_stage": str(stage),
+                "p_from_version": from_version,
+                "p_reason": reason,
+            },
+            "Mở lại stage",
+        )
+
+    # --- stage_states ------------------------------------------------------
+
+    def stage_states(self, project_id: str) -> dict[Stage, StageStateRecord]:
+        rows = (
+            self.client.table("stage_states").select("*").eq("project_id", project_id).execute()
+        ).data
+        states = {stage: StageStateRecord(project_id, stage, "not_started") for stage in Stage}
+        for row in rows or []:
+            record = StageStateRecord.from_row(row)
+            states[record.stage] = record
+        return states
+
+    def stage_state(self, project_id: str, stage: Stage) -> StageStateRecord:
+        return self.stage_states(project_id)[stage]
+
+    def set_stage_status(
+        self,
+        project_id: str,
+        stage: Stage,
+        status: str,
+        *,
+        expected: str | Iterable[str],
+        stale_reason: dict[str, Any] | None = _UNSET,
+    ) -> StageStateRecord:
+        """Đổi ``status`` nếu trạng thái hiện tại thuộc ``expected``; ngược lại ``VERSION_CONFLICT``."""
+        if status not in STAGE_STATUSES:
+            raise StoreConflict(ErrorCode.INVALID_TOOL_CALL, f"status không hợp lệ: {status}")
+        expected_set = [expected] if isinstance(expected, str) else sorted(set(expected))
+        values: dict[str, Any] = {"status": status}
+        if stale_reason is not _UNSET:
+            values["stale_reason"] = stale_reason
+        rows = (
+            self.client.table("stage_states")
+            .update(values)
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .in_("status", expected_set)
+            .execute()
+            .data
+        )
+        if not rows:
+            current = self.stage_state(project_id, stage)
+            raise VersionConflict(
+                f"stage {stage} đang ở '{current.status}', không thuộc {expected_set}",
+                {"stage": str(stage), "status": current.status},
+            )
+        return StageStateRecord.from_row(rows[0])

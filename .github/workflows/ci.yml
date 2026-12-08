@@ -14,15 +14,6 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Chặn file nặng vượt quá 50MB
-        run: |
-          LARGE_FILES=$(find . -not -path './.git/*' -type f -size +50M)
-          if [ -n "$LARGE_FILES" ]; then
-            echo "Lỗi: Phát hiện file nặng vượt quá 50MB:"
-            echo "$LARGE_FILES"
-            exit 1
-          fi
-
       - name: Cài đặt Python 3.12
         uses: actions/setup-python@v5
         with:

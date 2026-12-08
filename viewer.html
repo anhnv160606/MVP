@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xem mặt bằng theo tầng</title>
+<style>
+:root{--bg:#0b1a1f;--panel:#10242b;--line:#1f3a44;--text:#d9edf4;--muted:#7f9fab;--wall:#e8f4f8;--win:#7fd4ff;--door:#f2c879;--stair:#9be3b0;--rail:#c9a66b;--sel:#ffd54a;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 system-ui,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+h1{font-size:15px;margin:0;font-weight:600}
+.tabs,.layers{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button{font:inherit;color:var(--text);background:transparent;border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--muted)}
+button.on{background:#1b3d49;border-color:var(--win)}
+.layers label{display:flex;gap:4px;align-items:center;color:var(--muted);font-size:13px;cursor:pointer}
+.warn{color:var(--sel);font-size:13px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:1fr 340px}
+#stage{position:relative;min-width:0}
+#plan{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none}
+#plan.drag{cursor:grabbing}
+aside{border-left:1px solid var(--line);background:var(--panel);overflow:auto;padding:14px}
+aside h2{font-size:17px;margin:0 0 2px}
+.sub{color:var(--muted);font-size:13px;margin-bottom:10px;word-break:break-all}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td{padding:3px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{color:var(--muted);width:46%;word-break:break-word}
+details{margin-top:10px}
+summary{cursor:pointer;color:var(--win)}
+details details{margin-left:8px}
+#tip{position:fixed;pointer-events:none;background:#000c;border:1px solid var(--line);border-radius:5px;padding:2px 8px;font-size:12px;display:none;z-index:5}
+.shape{vector-effect:non-scaling-stroke}
+.space .shape{fill:rgba(0,0,0,.001);stroke:rgba(127,159,171,.3);stroke-width:1px}
+.space .shape:hover{fill:rgba(90,170,220,.18)}
+.wall .shape{fill:rgba(232,244,248,.07);stroke:var(--wall);stroke-width:1.4px;fill-rule:evenodd}
+.wall .shape:hover{fill:rgba(255,255,255,.2)}
+.window .shape{fill:none;stroke:var(--win);stroke-width:1px}
+.door .shape{fill:none;stroke:var(--door);stroke-width:1px}
+.stair .shape{fill:rgba(155,227,176,.06);stroke:var(--stair);stroke-width:1px}
+.rail .shape{fill:none;stroke:var(--rail);stroke-width:1.4px}
+.shape.sel{stroke:var(--sel)!important;stroke-width:2.6px!important;fill:rgba(255,213,74,.16)!important}
+.hit{stroke:transparent;stroke-width:16px;vector-effect:non-scaling-stroke;pointer-events:stroke}
+.arcline{fill:none;stroke:var(--door);stroke-width:1px;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none;opacity:.8}
+.label text{fill:var(--text);text-anchor:middle;pointer-events:none;paint-order:stroke;stroke:var(--bg);stroke-width:.06;font-family:inherit}
+.label .a{fill:var(--muted)}
+svg.hide-space .space,svg.hide-wall .wall,svg.hide-window .window,svg.hide-door .door,svg.hide-stair .stair,svg.hide-rail .rail,svg.hide-arc .arc,svg.hide-label .label{display:none}
+#picker{position:fixed;inset:0;background:var(--bg);display:none;place-items:center;text-align:center;z-index:9}
+#picker.show{display:grid}
+#picker div{max-width:480px;padding:28px;border:2px dashed var(--line);border-radius:12px}
+#picker.over div{border-color:var(--win)}
+code{background:#000a;padding:1px 5px;border-radius:4px}
+@media(max-width:800px){main{grid-template-columns:1fr;grid-template-rows:60% 40%}aside{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Mặt bằng</h1>
+  <div class="tabs" id="tabs"></div>
+  <div class="layers" id="layers"></div>
+  <button id="fit">Vừa khung</button>
+  <span class="warn" id="warn"></span>
+</header>
+<main>
+  <div id="stage"><svg id="plan" xmlns="http://www.w3.org/2000/svg" class="hide-arc"></svg></div>
+  <aside id="info"></aside>
+</main>
+<div id="tip"></div>
+<div id="picker"><div>
+  <p><b>Chọn file dữ liệu</b></p>
+  <p>Kéo thả vào đây <code>per_storey.json</code> (bắt buộc) và <code>properties.json</code> (tùy chọn), hoặc bấm nút bên dưới.</p>
+  <p><input type="file" id="files" accept=".json" multiple></p>
+  <p style="color:var(--muted);font-size:13px">Hoặc chạy <code>python -m http.server</code> trong thư mục này rồi mở <code>localhost:8000/viewer.html</code> để trang tự tải file.</p>
+</div></div>
+
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const LAYERS = [["space","Phòng"],["wall","Tường"],["window","Cửa sổ"],["door","Cửa đi"],["stair","Cầu thang"],["rail","Lan can"],["arc","Cung cửa (ước lượng)"],["label","Nhãn"]];
+const CAT = {IfcSpace:"space",IfcWall:"wall",IfcCurtainWall:"wall",IfcColumn:"wall",IfcWindow:"window",IfcDoor:"door",IfcStair:"stair",IfcStairFlight:"stair",IfcRailing:"rail"};
+const $ = id => document.getElementById(id);
+const svg = $("plan"), info = $("info"), tip = $("tip");
+let DATA = null, PROPS = {}, cur = 0, base = null, vb = null, byGuid = new Map(), selGuid = null;
+
+const f = n => Math.round(n * 1000) / 1000;
+function S(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in (props || {})) k === "class" ? e.className = props[k] : e.setAttribute(k, props[k]);
+  for (const c of kids) if (c !== null && c !== undefined && c !== false) e.append(c);
+  return e;
+}
+const ringD = r => "M" + r.map(p => f(p[0]) + " " + f(-p[1])).join("L") + "Z";
+const elD = rec => rec.geometry.map(p => ringD(p.exterior) + p.holes.map(ringD).join("")).join("");
+const title = rec => rec.long_name || rec.name || rec.type;
+
+/* ---------- Tải dữ liệu ---------- */
+async function load() {
+  try {
+    const [a, b] = await Promise.all([fetch("per_storey.json"), fetch("properties.json")]);
+    if (!a.ok) throw new Error("no data");
+    DATA = await a.json();
+    PROPS = b.ok ? await b.json() : {};
+    start();
+  } catch (e) {
+    $("picker").classList.add("show");
+  }
+}
+async function fromFiles(files) {
+  for (const file of files) {
+    try {
+      const j = JSON.parse(await file.text());
+      if (j.storeys) DATA = j; else PROPS = j;
+    } catch (e) { alert("Không đọc được " + file.name); }
+  }
+  if (DATA) { $("picker").classList.remove("show"); start(); }
+}
+$("files").onchange = e => fromFiles(e.target.files);
+const pk = $("picker");
+pk.ondragover = e => { e.preventDefault(); pk.classList.add("over"); };
+pk.ondragleave = () => pk.classList.remove("over");
+pk.ondrop = e => { e.preventDefault(); pk.classList.remove("over"); fromFiles(e.dataTransfer.files); };
+
+/* ---------- Giao diện ---------- */
+function start() {
+  $("title").textContent = DATA.source || "Mặt bằng";
+  const tabs = $("tabs");
+  tabs.replaceChildren();
+  DATA.storeys.forEach((s, i) => {
+    const sign = s.elevation >= 0 ? "+" : "";
+    const b = h("button", {}, s.name + " (" + sign + s.elevation.toFixed(2) + " m)");
+    b.onclick = () => render(i);
+    tabs.append(b);
+  });
+  const lay = $("layers");
+  lay.replaceChildren();
+  for (const [k, label] of LAYERS) {
+    const cb = h("input", {type: "checkbox"});
+    cb.checked = !svg.classList.contains("hide-" + k);
+    cb.onchange = () => svg.classList.toggle("hide-" + k, !cb.checked);
+    lay.append(h("label", {}, cb, label));
+  }
+  let bad = 0;
+  for (const c of Object.values(DATA.summary || {})) for (const [s, n] of Object.entries(c)) if (s !== "ok") bad += n;
+  $("warn").textContent = bad ? "⚠ " + bad + " phần tử không có hình" : "";
+  $("warn").title = "Xem trường status trong per_storey.json";
+  render(0);
+}
+
+function render(i) {
+  cur = i; selGuid = null; byGuid = new Map();
+  [...$("tabs").children].forEach((b, k) => b.classList.toggle("on", k === i));
+  const st = DATA.storeys[i];
+  svg.replaceChildren();
+  const g = {};
+  for (const [k] of LAYERS) g[k] = S("g", {class: "layer " + k}, svg);
+
+  for (const rec of st.elements) {
+    const layer = CAT[rec.category];
+    if (!layer || !rec.geometry.length) continue;
+    const entry = {rec, nodes: []};
+    byGuid.set(rec.guid, entry);
+    entry.nodes.push(S("path", {d: elD(rec), class: "shape", "data-guid": rec.guid}, g[layer]));
+
+    if ((layer === "door" || layer === "window") && rec.origin && rec.x_axis && rec.OverallWidth) {
+      const [ox, oy] = rec.origin, [ax, ay] = rec.x_axis, w = rec.OverallWidth;
+      S("line", {x1: f(ox), y1: f(-oy), x2: f(ox + ax * w), y2: f(-(oy + ay * w)), class: "hit", "data-guid": rec.guid}, g[layer]);
+      if (layer === "door" && !/SLID|FOLD|REVOLV/.test(rec.operation_type || "")) {
+        const n = rec.y_axis || [-ay, ax];
+        const cross = ax * n[1] - ay * n[0];
+        const ex = ox + ax * w, ey = oy + ay * w, nx = ox + n[0] * w, ny = oy + n[1] * w;
+        S("path", {d: "M" + f(ex) + " " + f(-ey) + "A" + w + " " + w + " 0 0 " + (cross > 0 ? 0 : 1) + " " + f(nx) + " " + f(-ny), class: "arcline"}, g.arc);
+        S("line", {x1: f(ox), y1: f(-oy), x2: f(nx), y2: f(-ny), class: "arcline"}, g.arc);
+      }
+    }
+    if (layer === "space" && rec.label_point) {
+      const [lx, ly] = rec.label_point;
+      const t = S("text", {x: f(lx), y: f(-ly), "font-size": 0.32}, g.label);
+      t.textContent = title(rec);
+      if (rec.area_m2) {
+        const a = S("text", {x: f(lx), y: f(-ly + 0.38), "font-size": 0.22, class: "a"}, g.label);
+        a.textContent = rec.area_m2.toFixed(1) + " m²";
+      }
+    }
+  }
+
+  let b = st.bounds;
+  if (!b) {
+    const xs = [], ys = [];
+    for (const {rec} of byGuid.values()) for (const p of rec.geometry) for (const [x, y] of p.exterior) { xs.push(x); ys.push(y); }
+    b = xs.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : [0, 0, 10, 10];
+  }
+  const pad = 1;
+  base = {x: b[0] - pad, y: -b[3] - pad, w: b[2] - b[0] + 2 * pad, h: b[3] - b[1] + 2 * pad};
+  vb = {...base};
+  applyVB();
+  showHint();
+}
+
+function applyVB() { svg.setAttribute("viewBox", [vb.x, vb.y, vb.w, vb.h].map(f).join(" ")); }
+$("fit").onclick = () => { if (base) { vb = {...base}; applyVB(); } };
+svg.ondblclick = $("fit").onclick;
+
+/* ---------- Zoom và kéo ---------- */
+function toSvg(e) {
+  const p = svg.createSVGPoint();
+  p.x = e.clientX; p.y = e.clientY;
+  return p.matrixTransform(svg.getScreenCTM().inverse());
+}
+svg.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (!vb) return;
+  const k = e.deltaY < 0 ? 0.85 : 1 / 0.85;
+  const p = toSvg(e);
+  vb = {x: p.x - (p.x - vb.x) * k, y: p.y - (p.y - vb.y) * k, w: vb.w * k, h: vb.h * k};
+  applyVB();
+}, {passive: false});
+
+let drag = null;
+svg.addEventListener("pointerdown", e => { drag = {x: e.clientX, y: e.clientY, moved: false}; });
+window.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+  drag.moved = true;
+  svg.classList.add("drag");
+  const s = svg.getScreenCTM().a;
+  vb.x -= dx / s; vb.y -= dy / s;
+  drag.x = e.clientX; drag.y = e.clientY;
+  applyVB();
+});
+window.addEventListener("pointerup", e => {
+  if (!drag) return;
+  const moved = drag.moved;
+  drag = null;
+  svg.classList.remove("drag");
+  if (moved || !svg.contains(e.target)) return;
+  const n = e.target.closest("[data-guid]");
+  select(n ? n.getAttribute("data-guid") : null);
+});
+svg.addEventListener("mousemove", e => {
+  const n = e.target.closest && e.target.closest("[data-guid]");
+  const entry = n && byGuid.get(n.getAttribute("data-guid"));
+  if (!entry || drag) { tip.style.display = "none"; return; }
+  tip.textContent = title(entry.rec);
+  tip.style.display = "block";
+  tip.style.left = e.clientX + 14 + "px";
+  tip.style.top = e.clientY + 14 + "px";
+});
+svg.addEventListener("mouseleave", () => tip.style.display = "none");
+
+/* ---------- Chọn và hiện thông tin ---------- */
+function select(guid) {
+  if (selGuid && byGuid.has(selGuid)) byGuid.get(selGuid).nodes.forEach(n => n.classList.remove("sel"));
+  selGuid = guid && byGuid.has(guid) ? guid : null;
+  if (!selGuid) { showHint(); return; }
+  const entry = byGuid.get(selGuid);
+  entry.nodes.forEach(n => n.classList.add("sel"));
+  showInfo(entry.rec);
+}
+function showHint() {
+  info.replaceChildren(h("p", {class: "sub"}, "Bấm vào phòng, tường, cửa để xem thông tin. Cuộn chuột để zoom, kéo để di chuyển, bấm đúp để về vừa khung."));
+}
+function fmt(v) {
+  if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
+  if (typeof v === "boolean") return v ? "có" : "không";
+  return String(v);
+}
+function table(rows) {
+  const t = h("table");
+  for (const [k, v] of rows) t.append(h("tr", {}, h("td", {}, k), h("td", {}, fmt(v))));
+  return t;
+}
+function showInfo(rec) {
+  const p = PROPS[rec.guid] || {};
+  const ps = p.psets || {};
+  const rows = [["Loại IFC", rec.type]];
+  if (rec.type === "IfcSpace") {
+    rows.push(["Số phòng", rec.name]);
+    if (rec.area_m2) rows.push(["Diện tích (hình vẽ)", rec.area_m2 + " m²"]);
+  } else if (rec.name) rows.push(["Tên", rec.name]);
+  if (p.type_name) rows.push(["Kiểu", p.type_name]);
+  if (rec.OverallWidth) rows.push(["Rộng × cao", rec.OverallWidth + " × " + rec.OverallHeight + " m"]);
+  if (rec.operation_type) rows.push(["Kiểu mở", rec.operation_type]);
+  if (rec.geometry_mode) rows.push(["Hình vẽ lấy từ", rec.geometry_mode === "section" ? "mặt cắt" : "dấu chân"]);
+  if (ps.BaseQuantities) for (const [k, v] of Object.entries(ps.BaseQuantities)) if (k !== "id") rows.push([k, v]);
+  for (const [n, set] of Object.entries(ps))
+    if (/^Pset_.*Common$/.test(n)) for (const [k, v] of Object.entries(set)) if (k !== "id" && v !== "") rows.push([k, v]);
+  rows.push(["GUID", rec.guid]);
+
+  info.replaceChildren(
+    h("h2", {}, title(rec)),
+    h("div", {class: "sub"}, rec.type + " · " + DATA.storeys[cur].name),
+    table(rows)
+  );
+  const names = Object.keys(ps);
+  if (names.length) {
+    const all = h("details", {}, h("summary", {}, "Tất cả thuộc tính (" + names.length + " nhóm)"));
+    for (const n of names) {
+      const items = Object.entries(ps[n]).filter(([k, v]) => k !== "id" && v !== "");
+      if (!items.length) continue;
+      all.append(h("details", {}, h("summary", {}, n + " (" + items.length + ")"), table(items)));
+    }
+    info.append(all);
+  } else if (!Object.keys(PROPS).length) {
+    info.append(h("p", {class: "sub"}, "Chưa nạp properties.json nên chỉ có thông tin cơ bản."));
+  }
+}
+
+load();
+</script>
+</body>
+</html>

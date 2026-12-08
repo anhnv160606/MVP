@@ -1,0 +1,1364 @@
+{
+  "$schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py",
+  "project": "MVP thiết kế hệ thống điện từ IFC kiến trúc",
+  "architecture": "docs/architecture.md",
+  "updated_at": "2026-12-08",
+  "features": [
+    {
+      "id": "F000",
+      "title": "Harness cho coding Agent",
+      "phase": "infra",
+      "arch_refs": [
+        "AGENTS.md"
+      ],
+      "depends_on": [],
+      "description": "Bộ file harness: AGENTS.md, init.sh, scripts/check.sh, scripts/check-architecture.sh, feature_list.json, sprint-contract.md, evaluator-rubric.md, clean-state-checklist.md, docs/PRODUCT.md, docs/RELIABILITY.md, cấu trúc tests/.",
+      "acceptance_criteria": [
+        "bash init.sh thoát 0 trên máy dev sạch (không cần .env)",
+        "bash scripts/check.sh chạy ruff, mypy (package đích), validate feature_list, unit test",
+        "bash scripts/check-architecture.sh phát hiện vi phạm mới và chấp nhận baseline đã biết",
+        "tests/unit, tests/integration, tests/e2e tồn tại; test live bị bỏ qua mặc định"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/test_harness_smoke.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "init.sh (bash init.sh) thoát 0: uv sync, Settings() đọc .env chỉ báo có/thiếu, smoke import config/tools.registry/agent.agent/llm.base, pytest --collect-only tests. scripts/check.sh đạt toàn bộ: ruff check, ruff format --check (89 file), mypy bỏ qua vì chưa có package đích, scripts/validate_feature_list.py main() báo hợp lệ 33 feature, tests/unit/test_harness_smoke.py 3 passed (test_registry_rejects_unknown_arguments dùng ToolRegistry.execute() với trường lạ → ValidationError). scripts/check_architecture.py check_file() + read_baseline(): đạt với baseline 5 dòng trong scripts/architecture-baseline.txt. Edge case: thêm engines/_probe.py import supabase → thoát 1 với 'external:engines->supabase'; main() --write-baseline từ chối ghi vì có vi phạm mới (thoát 1).",
+      "notes": "Code cũ đã được ruff format/fix (AST không đổi, trừ thứ tự import) để check.sh xanh. Integration/e2e không áp dụng cho harness. 2026-12-01 (T0, không đổi status): thêm harness test Supabase cloud — tests/support/cloud_guard.py::load_test_cloud_config(), tests/conftest.py (--run-cloud, marker cloud, fixture cloud_project), scripts/test-db.sh (reset|push|dry-run qua --remote=<url> của project test), scripts/cleanup_test_cloud.py (--check), init.sh bước 3 kiểm .env.test; tests/unit/test_cloud_guard.py 11 passed, tests/integration/test_cloud_smoke.py 2 passed. Dọn dữ liệu test dùng psycopg (nhóm dev) vì service_role không có DELETE."
+    },
+    {
+      "id": "F001",
+      "title": "Schema runtime Supabase",
+      "phase": "infra",
+      "arch_refs": [
+        "§4"
+      ],
+      "depends_on": [
+        "F000"
+      ],
+      "description": "Migration mới tạo project_state, stage_states, design_revisions, design_contexts, artifacts, change_proposals, pipeline_events, agent_turns; mở rộng project_files.file_kind; đổi tên bảng questionnaire; RPC project_state_save, design_save_revision, design_approve_revision, stage_mark_applied, stage_reopen, context_register, artifact_set; bucket artifacts, playbook-snapshots.",
+      "acceptance_criteria": [
+        "Migration áp dụng được trên Supabase project test cloud từ trạng thái trống (bash scripts/test-db.sh reset), theo AGENTS.md §4.1",
+        "design_save_revision idempotent theo request_id, từ chối sai expected_version",
+        "design_approve_revision từ chối khi validation.valid=false hoặc hash không khớp",
+        "RLS bật, chỉ service_role có quyền"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_revision_rows.py"
+        ],
+        "integration": [
+          "tests/integration/database/test_revision_rpc.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "Migration mới supabase/migrations/20261201000000_runtime_schema.sql (không sửa migration cũ): bảng project_state, stage_states, design_contexts, design_revisions, artifacts, change_proposals, pipeline_events, agent_turns; mở rộng project_files.file_kind; đổi tên phase1_questionnaire_revisions→questionnaire_revisions, phase1_custom_devices→project_custom_devices (project_id uuid + FK, dòng không phải uuid → raise rõ); RPC project_state_save, design_save_revision, design_approve_revision, stage_mark_applied, stage_reopen, context_register, artifact_set, questionnaire_save (+ shim phase1_save_questionnaire); bucket artifacts, playbook-snapshots private; trigger design_revisions_guard (lịch sử bất biến). Quan sát: bash scripts/test-db.sh reset trên project test cloud áp 8 migration từ DB trống không lỗi ('Reset remote database.'). Unit: tests/unit/database/test_revision_rows.py 9 passed (revision_to_row() trong database/revision_rows.py khớp cột SQL, test_contract_fields_match_table_columns). Integration (--run-cloud): tests/integration/database/test_revision_rpc.py 16 passed — test_save_revision_same_request_same_hash_returns_existing, test_save_revision_same_request_other_hash_conflicts, test_save_revision_wrong_expected_version_conflicts (VERSION_CONFLICT), test_save_revision_supersedes_previous_pending, test_approve_rejects_invalid_validation, test_approve_rejects_hash_mismatch (STALE_SOURCE), test_approve_rejects_non_latest_version, test_approve_rejects_stale_upstream, test_approve_apply_and_retry_is_idempotent (already_approved), test_reopen_creates_copy_and_marks_downstream_stale, test_anon_cannot_read_runtime_tables (anon/authenticated → InsufficientPrivilege, RLS bật mọi bảng), test_service_role_cannot_delete_or_rewrite_history. E2E: không áp dụng (chưa có API stage, F030).",
+      "notes": "2026-12-01: người dùng đổi môi trường test từ Supabase local sang project Supabase cloud riêng cho test (thiếu RAM chạy local). Sửa hẹp ngoài phạm vi (blocker do đổi tên bảng): tools/phase1/questionnaire_submit.py::QuestionnaireStore và database/readiness.py dùng tên bảng/RPC mới. CHƯA áp lên project chính: áp migration này sẽ làm vỡ code nhánh khác còn dùng phase1_*."
+    },
+    {
+      "id": "F002",
+      "title": "Bỏ SQLite, store trên Supabase",
+      "phase": "infra",
+      "arch_refs": [
+        "§4",
+        "§17.1"
+      ],
+      "depends_on": [
+        "F001"
+      ],
+      "description": "ProjectStore, RevisionStore, ContextStore, EventStore, ArtifactStore trong database/; xóa memory/; bỏ STATE_DB.",
+      "acceptance_criteria": [
+        "Không còn import sqlite3 (baseline check-architecture giảm tương ứng)",
+        "Optimistic concurrency trên project_state trả VERSION_CONFLICT",
+        "Lịch sử hội thoại đọc/ghi agent_turns theo (project_id, stage)"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_stores_fake_client.py"
+        ],
+        "integration": [
+          "tests/integration/database/test_project_state.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "Store mới: ProjectStore.save_state()/create_state()/get_state() (database/project_store.py, RPC project_state_save), RevisionStore.save()/approve()/mark_applied()/reopen()/set_stage_status() (database/revision_store.py, bảng design_revisions/stage_states), ContextStore.register() (database/context_store.py, RPC context_register), EventStore.append()/turns() (database/event_store.py, bảng pipeline_events/agent_turns), ArtifactStore.upload()/set() (database/artifact_store.py, upsert=false + so SHA-256, RPC artifact_set). Đã xóa memory/ và Settings.state_db; agent/runtime.py::PlacementBackend.runtime_state() suy state từ Supabase + cache IFC tải lại theo SHA-256, PlacementBackend.record_draft() ghi draft Phase 1 thành design_revisions(devices). git grep 'import sqlite3' rỗng; scripts/architecture-baseline.txt còn 4 dòng (bỏ memory/project.py), bash scripts/check-architecture.sh đạt. Unit: tests/unit/database/test_stores_fake_client.py 13 passed (fake client tests/fakes/fake_supabase.py) gồm test_save_state_conflict, test_agent_turns_filtered_by_stage_and_limited_to_20, test_artifact_upload_same_sha_is_success, test_artifact_upload_other_sha_conflicts. Integration (--run-cloud): tests/integration/database/test_project_state.py 4 passed (test_save_state_conflict_cloud → VERSION_CONFLICT, test_agent_turns_filtered_by_stage_cloud); tests/integration/agent/test_phase1_flow_fake_llm.py 2 passed: POST /projects với tests/fixtures/Ifc4_SampleHouse.ifc → POST questionnaire/submit → POST /projects/{id}/agent/run (ScriptedLLM gọi draft_save_placements) → stage_states(devices)=in_review → POST /projects/{id}/review/approve → design_revisions.applied_at, artifacts(kind=ifc_layer, ready), project_files(file_kind=electrical, ready), phase DEVICES_APPROVED; edge: approve version 2 không tồn tại → 409 VERSION_CONFLICT. E2E: không áp dụng (API stage mới thuộc F030).",
+      "notes": "Cầu nối tạm tới F010: bảng phien_ban_phuong_an_bo_tri vẫn do writer cũ ghi; mỗi draft được ghi thêm vào design_revisions (payload.legacy_plan_id/legacy_version). playbook_revision của Phase 1 chưa ghim: dùng UNPINNED_PLAYBOOK tất định (TODO F007). test_restart_running_resets_with_interrupted (plan F002) hiện thực ở F005 vì thuộc Orchestrator.recover()."
+    },
+    {
+      "id": "F003",
+      "title": "Contract dùng chung",
+      "phase": "infra",
+      "arch_refs": [
+        "§8.2",
+        "§8.3",
+        "§8.4"
+      ],
+      "depends_on": [
+        "F000"
+      ],
+      "description": "contracts/common.py: Point3, Issue, MissingData, ToolResult, SourceRefs, EntityMeta, ValidationReport, RevisionDiff, DesignRevision, DraftOperation; hàm canonical hash.",
+      "acceptance_criteria": [
+        "mypy strict đạt cho contracts/",
+        "canonical_hash ổn định với thứ tự khóa và làm tròn số thực 6 chữ số",
+        "extra field bị từ chối"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/contracts/test_common.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "contracts/common.py định nghĩa đủ §8.2–§8.4 (Contract extra=forbid, Point3, Issue, MissingData, ToolResult[T], SourceRefs, EntityMeta, ValidationReport, RevisionDiff, DesignRevision[P], DraftOperation, ModifyDraftInput, SaveDraftOutput, GetDraftOutput, ArtifactRef) + ErrorCode (mọi mã §8.5 và INVALID_TRANSITION) + canonical_hash()/canonical_json(). Kiểm chứng: uv run mypy contracts (strict, plugin pydantic) 'Success: no issues found in 2 source files' (bash scripts/check.sh bước mypy OK); tests/unit/contracts/test_common.py 36 passed: test_canonical_hash_ignores_key_order, test_canonical_hash_rounds_floats_to_6_decimals (-0.0 → 0.0), test_canonical_hash_detects_difference_at_6th_decimal, test_models_forbid_extra_fields (tham số hóa qua mọi lớp Contract → lỗi extra_forbidden), test_toolresult_generic_roundtrip, test_globalid_pattern, test_sha256_pattern. Edge case: test_canonical_hash_rejects_nan (NaN/±Inf → ValueError), khóa không phải chuỗi/kiểu set → TypeError. canonical_hash() được dùng thật ở database/revision_rows.py::revision_to_row() (payload_hash). Integration/e2e: không áp dụng (module thuần, không I/O).",
+      "notes": ""
+    },
+    {
+      "id": "F004",
+      "title": "ToolRegistry chuẩn hóa và toolset theo stage",
+      "phase": "infra",
+      "arch_refs": [
+        "§7.2",
+        "§8.1"
+      ],
+      "depends_on": [
+        "F003"
+      ],
+      "description": "Registry trả ToolResult; agent/pipeline.py định nghĩa TOOLSETS; tool system và agent tách biệt.",
+      "acceptance_criteria": [
+        "Toolset của Agent không chứa *_approve/*_apply/export_*/stage_reopen",
+        "Lỗi tool được chuyển thành ToolResult(status='error') với mã chuẩn"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/tools/test_registry.py",
+          "tests/unit/agent/test_toolsets.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "tools/registry.py: ToolRegistry.execute() luôn trả ToolResult dạng dict — ValidationError/ValueError/TypeError/KeyError → INVALID_TOOL_CALL, lỗi có code chuẩn (VersionConflict) giữ mã, exception khác → TOOL_FAILED + log ERROR có exc_info, tool, run_id (qua config/logging.py::log_context() + ContextFilter), không đưa stack vào kết quả; ToolRegistry.add(kind='agent'|'system') từ chối tool agent tên đặc quyền (is_forbidden_agent_tool()), ToolRegistry.subset()/schemas(toolset=) chỉ lộ tool agent. agent/pipeline.py: TOOLSETS, RECONCILE_TOOLSETS theo §7.2, assert_toolset_safe() chạy khi import, toolset_for() dùng ở agent/runtime.py::PlacementBackend.run_agent(). config/logging.py: configure_logging() (stderr + data/logs/app.jsonl RotatingFileHandler 10MB×5, gọi trong electrical_design/cli.py serve), RedactSecretsFilter. Unit: tests/unit/tools/test_registry.py 20 passed (test_execute_wraps_exception_as_tool_failed, test_tool_failed_log_has_run_id_and_tool, test_tool_failed_result_has_no_traceback, test_execute_invalid_arguments, test_registry_refuses_privileged_agent_tools); tests/unit/agent/test_toolsets.py 11 passed (test_toolsets_exclude_privileged_tools mọi stage, test_assert_toolset_safe_rejects_approve, test_devices_toolset_keeps_phase1_tools_until_f010); tests/unit/config/test_logging.py 6 passed (test_redact_secrets_filter, test_jsonl_has_context_and_no_secret). Integration: tests/integration/agent/test_orchestrator_fake_llm.py::test_run_without_draft_does_not_enter_review — ScriptedLLM gọi devices_approve (đăng ký kind=system) nhận ToolResult error INVALID_TOOL_CALL. E2E: không áp dụng.",
+      "notes": "Đổi quy tắc kiểm chứng có lý do: tests/unit/test_harness_smoke.py::test_registry_rejects_unknown_arguments trước kỳ vọng execute() raise ValidationError/trả dict thô; theo AC F004 execute() trả ToolResult nên test được sửa để kiểm INVALID_TOOL_CALL (ghi trong session-handoff.md)."
+    },
+    {
+      "id": "F005",
+      "title": "Orchestrator state machine toàn pipeline",
+      "phase": "infra",
+      "arch_refs": [
+        "§3"
+      ],
+      "depends_on": [
+        "F002",
+        "F004"
+      ],
+      "description": "Stage, StageStatus, Phase, derive_phase, bảng transition, lock theo project, APPLYING idempotent, cancel giữ draft.",
+      "acceptance_criteria": [
+        "Mọi transition trong §3.4 có test; transition không hợp lệ trả lỗi 409",
+        "Duyệt routing tự kích hoạt sizing",
+        "Crash ở APPLYING chạy lại cho cùng kết quả"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/agent/test_pipeline_transitions.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_orchestrator_fake_llm.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "agent/pipeline.py: StageStatus, Phase, derive_phase(), bảng TRANSITIONS dạng dữ liệu + check_transition() → TransitionError (INVALID_TRANSITION / VERSION_CONFLICT). agent/orchestrator.py viết mới: Orchestrator.run_stage(), modify_draft(), approve(), reopen(), reconcile(), accept_proposal(), export(), cancel(), recover(), sync_questionnaire(); asyncio.Lock mỗi project; project_state.phase = derive_phase() ghi qua ProjectStore.save_state() (optimistic); runner/applier Protocol, adapter Phase 1 DevicesRunner/DevicesApplier (agent/runtime.py). API: TransitionError → 409 {error:{code}} (api/app.py), POST /projects/{id}/agent/run và /review/approve dùng run_stage()/approve(); pipeline_events ghi stage_status/done. Unit: tests/unit/agent/test_pipeline_transitions.py 33 passed — mỗi dòng §3.4 có test dương + âm (run_stage, modify_draft, approve, reopen, reconcile, accept_proposal, export, cancel), test_run_without_draft_does_not_enter_review, test_approve_routing_triggers_sizing_run, test_approve_after_crash_in_applying_is_idempotent (1 revision, 1 artifact sau khi gọi lại), test_cancel_keeps_saved_draft_and_returns_to_review, test_restart_running_resets_with_interrupted, test_derive_phase_examples. Integration (--run-cloud, Agent thật + ScriptedLLM + RPC thật): tests/integration/agent/test_orchestrator_fake_llm.py 5 passed (test_routing_approval_triggers_sizing_and_reopen_marks_stale: routing approved → sizing in_review, reopen panels → routing stale; test_approve_after_crash_in_applying_is_idempotent); test_phase1_flow_fake_llm.py: run trước khi nộp bảng hỏi → 409 INVALID_TRANSITION. E2E: không áp dụng (API stage thuộc F030).",
+      "notes": "accept_proposal() chỉ kiểm transition + reopen (gắn suggested_actions làm feedback: F019); reconcile() chỉ kiểm transition + gọi runner (logic đối soát: F018); export() chỉ chuyển trạng thái qua exporter (F029). recover() suy trạng thái trước RUNNING (không lưu) theo quy tắc ghi trong docs/architecture.md §3.4."
+    },
+    {
+      "id": "F006",
+      "title": "Migration playbook đích",
+      "phase": "playbook",
+      "arch_refs": [
+        "§14.3–14.6"
+      ],
+      "depends_on": [
+        "F001"
+      ],
+      "description": "Mở rộng domain trang_thai_kiem_chung; tạo bảng mới; cấu trúc lại thiet_bi_dong_cat, tu_phan_phoi, danh_muc_day_cap; xóa mo_dun_thiet_bi.",
+      "acceptance_criteria": [
+        "Mọi cột số có kiểu numeric/int",
+        "Dữ liệu cũ chuyển được, dòng thiếu số có trạng thái 'Cần xác minh'"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [
+          "tests/integration/playbook/test_playbook_migration.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "Migration mới supabase/migrations/20261202000000_playbook_target_schema.sql (domain trang_thai_kiem_chung thêm 'Đã phê duyệt'; bảng mới nguon_cap, tham_so_thiet_ke, quy_tac_phan_mach, quy_tac_bao_ve_dong_ro, quy_tac_vi_tri_tu, kich_thuoc_tu_du_kien, quy_tac_tuyen_day, phuong_phap_lap_dat, kha_nang_mang_dong_cap, he_so_hieu_chinh_nhiet_do, he_so_nhom_mach, ong_luon_day, mang_cap, phu_kien_tuyen; bảng *_v2; cột lop_phu_tai.he_so_cong_suat/so_pha, quy_tac_phong.cao_do_lap_dat_m/tinh_trang_kiem_chung, cau_hinh_cong_trinh.ma_nguon_mac_dinh FK nguon_cap; cột ghi_chu_gia_dinh + CHECK *_gia_dinh ở 23 bảng tính toán; RLS chỉ select) và supabase/migrations/20261202000001_playbook_target_data.sql (hàm pg_temp.chuyen_so() chuyển text→numeric, báo lỗi với khoảng giá trị; gộp mo_dun_thiet_bi vào thiet_bi_dong_cat bằng full join (loại, số cực, In) rồi drop; đổi tên *_v2; seed giả định U1 có 'Giả định MVP' liệt kê ở docs/playbook-assumptions.md). Quan sát: bash scripts/test-db.sh reset áp 10 migration từ DB trống ('Reset remote database.'); thiet_bi_dong_cat 86 dòng (79 + 55 − 48 gộp), tu_phan_phoi 42, danh_muc_day_cap 40, dau_noi_dien 24, mọi dòng thiếu số = 'Cần xác minh'; 73 dòng giả định (4 nguon_cap, 38 tham_so_thiet_ke, 9 quy_tac_phong, 20 lop_phu_tai, 2 quy_tac_doi_tuong). Integration (--run-cloud) tests/integration/playbook/test_playbook_migration.py 9 passed: test_calc_tables_numeric_columns (AC1, mọi cột hậu tố đơn vị là numeric/integer), test_legacy_rows_migrated_with_status (AC2), test_module_table_removed_and_merged, test_assumed_values_are_flagged (khớp docs), test_calc_tables_rls_read_only, test_phase01_seed_available. Edge case: test_status_domain_rejects_unknown_value (giá trị lạ → CheckViolation), test_row_missing_numbers_cannot_be_approved (dòng thiếu số không lên 'Đã phê duyệt' được), test_assumption_requires_unverified_status. Toàn bộ mức 2: 38 passed; unit 142 passed. E2E: không áp dụng (migration dữ liệu, không có luồng API; tests/e2e chưa có test).",
+      "notes": "2026-12-01: chỉ áp lên project test (U3). Lệch so với DDL §14.6 (ghi ở docs/architecture.md §14.3, §14.6): cột kỹ thuật bảng cấu trúc lại nullable + CHECK *_du_so_lieu; thêm ten_hien_thi/ghi_chu; loai thêm spd/meter; quy_tac_doi_tuong.lop_dau_cuoi_ma nullable; dien_ap_goi_y_v → dien_ap_goi_y. Code cũ Phase 2 tools/ifc_read.py đọc tu_phan_phoi/mo_dun_thiet_bi/thiet_bi_dong_cat theo cột cũ sẽ không chạy với project test (ngoài phạm vi, F017/F032)."
+    },
+    {
+      "id": "F007",
+      "title": "PlaybookRepository, snapshot và import",
+      "phase": "playbook",
+      "arch_refs": [
+        "§14.2",
+        "§14.7"
+      ],
+      "depends_on": [
+        "F006",
+        "F003"
+      ],
+      "description": "PlaybookRepository.snapshot()/load(), lưu playbook-snapshots, trộn thiết bị tùy chỉnh; bỏ PLAYBOOK_PATH, đọc Excel ở runtime và dependency openpyxl (dữ liệu playbook chỉ qua migration, không có script import — quyết định người dùng 2026-12-01).",
+      "acceptance_criteria": [
+        "Cùng dữ liệu → cùng playbook_revision",
+        "Giá trị chưa 'Đã phê duyệt' sinh PLAYBOOK_UNVERIFIED",
+        "Không còn import openpyxl trong mã nguồn; openpyxl bị gỡ khỏi pyproject.toml"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_playbook_snapshot.py"
+        ],
+        "integration": [
+          "tests/integration/playbook/test_repository.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "PlaybookRepository.snapshot()/load() trong database/playbook_store.py: đọc 22 bảng SNAPSHOT_TABLES (phân trang 500, song song), build_snapshot() sắp xếp theo khóa chính, trộn project_custom_devices thành LoadClass CUSTOM-*, snapshot_revision() = canonical_hash(nội dung); lưu bucket playbook-snapshots/{revision}.json upsert=false (object đã có → tải lại, kiểm hash; lệch → PlaybookSnapshotError); LRU trong process. Contract contracts/playbook.py (PlaybookSnapshot, SupplyProfile, DesignParameter, LoadClass, TerminalClass, ObjectRule, RoomRule, CircuitRule, RcdRule, PanelLocationRule, PanelEnvelope, CatalogItem, Get/QueryCatalog I/O). Tool agent playbook_get_parameters, playbook_query_catalog (tools/common/playbook_tools.py, register_playbook_tools() bind snapshot đã ghim). Orchestrator.run_stage() trong agent/orchestrator.py gọi playbook_source → RunContext.playbook_revision; DevicesRunner/PlacementBackend.record_draft() (agent/runtime.py) ghi SourceRefs.playbook_revision thật, bỏ UNPINNED_PLAYBOOK. Gỡ openpyxl (pyproject.toml, uv.lock, requirements-load.txt), Settings.playbook_path, PLAYBOOK_PATH; read_load_catalog → load_catalog_from_snapshot() (tools/calc_preliminary_load.py), read_checklist_catalog → checklist_catalog_from_snapshot() (tools/phase1/questionnaire_get_template.py); api/routes/questionnaire.py và api/app.py dùng PlaybookRepository; baseline kiến trúc 4 → 2 dòng. Blocker sửa hẹp: migration supabase/migrations/20261202000002_playbook_grants.sql cấp select cho service_role (trước đó 42501 trên mọi bảng playbook). Kiểm chứng: unit tests/unit/database/test_playbook_snapshot.py 19 passed (AC1 test_snapshot_revision_stable_under_row_order, test_custom_device_changes_revision; AC2 test_get_parameters_unverified_issue, test_get_parameters_missing_key (PLAYBOOK_MISSING_DATA); AC3 test_no_excel_dependency; AC4 test_orchestrator_pins_playbook_revision; idempotent test_snapshot_upload_existing_same_sha_ok; edge test_load_detects_tampered_snapshot, test_query_catalog_rejects_unknown_filter, test_missing_table_raises). Integration (--run-cloud) tests/integration/playbook/test_repository.py 4 passed (test_snapshot_twice_same_revision_cloud, test_snapshot_reads_migrated_playbook: 4 nguồn, 38 tham số, 21 lớp tải, catalog 86/42/40/24, test_custom_device_changes_revision_cloud, test_backend_can_read_all_playbook_tables); tests/integration/agent/test_phase1_flow_fake_llm.py: design_revisions.source_refs.playbook_revision load() được từ Storage. Mức 2 toàn bộ: 42 passed; unit 161 passed. E2E: chưa có test (F011).",
+      "notes": "2026-12-01: siết quy tắc kiểm chứng theo U2 — scripts/check_architecture.py cấm openpyxl ở mọi nơi (trước miễn scripts/tests). Tool playbook_get_parameters/query_catalog chưa đăng ký vào runtime devices (toolset §7.2 devices không có); Phase 2/3 dùng register_playbook_tools(). Catalog bảng hỏi đổi revision = playbook_revision snapshot (trước: hash items); viết lại ở F009."
+    },
+    {
+      "id": "F008",
+      "title": "Phase 0: upload IFC4 và tool đọc IFC",
+      "phase": "phase0",
+      "arch_refs": [
+        "§9.2",
+        "§9.3"
+      ],
+      "depends_on": [
+        "F005",
+        "F003"
+      ],
+      "description": "ifc_upload_architecture (chỉ IFC4), model_revision; IfcInspection trả contract §9.3 (có ceiling_z_m, shaft_space_ids).",
+      "acceptance_criteria": [
+        "IFC2X3 bị từ chối với IFC_SCHEMA_UNSUPPORTED",
+        "Thiếu trần sinh GEOMETRY_MISSING (warning)"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase0/test_ifc_inspect_contracts.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_upload.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "contracts/project.py (Storey, Space, SpaceGeometry có ceiling_z_m, WallFace, Opening, Adjacency, ElementRef, BuildingSummary có shaft_space_ids, IfcUploadInput/Output). BuildingReader trong ifc_engine/reader.py (+ footprint_from_mesh(), wall_contact() ở ifc_engine/geometry.py) đọc IFC theo mét thế giới; space_type từ ObjectRule playbook. Tool agent IfcInspection.ifc_get_building_summary()/ifc_get_storeys()/ifc_get_spaces()/ifc_get_space_geometry()/ifc_get_doors_windows()/ifc_get_space_adjacency()/ifc_search_elements() (tools/phase0/ifc_inspect.py, đăng ký trong agent/runtime.py; xóa tools/ifc_inspect.py). Tool system ifc_upload_architecture() + check_ifc_file() (tools/phase0/ifc_upload.py): API POST /projects (api/routes/project.py) kiểm tra IFC4 trước khi tạo project, ghi project_files (id uuid5), bucket ifc-files/{project_id}/architecture/{file_id}.ifc (ArtifactStore.upload upsert=false), RPC project_state_save tạo project_state. database/project_store.py bỏ import ifc_engine.reader (baseline 2 → 1 dòng). Kiểm chứng: unit tests/unit/phase0/test_ifc_inspect_contracts.py 12 passed — test_inspect_sample_house_storeys_spaces (2 tầng, 4 phòng, Roof 2,5 m từ mm), test_space_geometry_has_ceiling_z (2,2 m, footprint chữ L 6 đỉnh), test_inspect_outputs_validate_against_contracts, test_doors_and_adjacency, test_summary_deterministic_and_shaft_from_playbook_rule, test_upload_same_file_twice_same_revision (fake). Integration (--run-cloud) tests/integration/phase0/test_upload.py 3 passed. Edge: test_upload_rejects_ifc2x3 (IFC_SCHEMA_UNSUPPORTED, không tạo project/project_state/object, API 422), test_upload_without_ceiling_warns (GEOMETRY_MISSING warning, upload vẫn ok), test_upload_rejects_model_without_spaces (IFC_VALIDATION_FAILED), test_upload_different_model_conflicts (VERSION_CONFLICT). Mức 2 toàn bộ 45 passed; unit 173 passed. E2E: chưa có test (F011).",
+      "notes": "2026-12-01: fixture IFC2X3/thiếu trần sinh trong tmp_path (U5). Fixture không có hộp kỹ thuật → upload luôn có GEOMETRY_MISSING(shaft). Fixture không có IfcRelSpaceBoundary nên tường/cửa/kề nhau suy từ hình học (dung sai hình học ở ifc_engine/geometry.py). Tool đọc IFC cũ trong tools/ifc_read.py vẫn còn (F010/F032)."
+    },
+    {
+      "id": "F009",
+      "title": "Phase 0: bảng hỏi trên playbook Supabase",
+      "phase": "phase0",
+      "arch_refs": [
+        "§9.4"
+      ],
+      "depends_on": [
+        "F007",
+        "F008"
+      ],
+      "description": "questionnaire_* chuyển sang tools/phase0, đọc playbook qua repository, có câu hỏi nguồn cấp → supply_profile_id.",
+      "acceptance_criteria": [
+        "Submit sai expected_revision trả conflict",
+        "requirement_id ổn định qua revision"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase0/test_questionnaire.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_questionnaire_store.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "contracts/questionnaire.py (QuestionnaireTemplate, Question, RoomGroup, Answer, QuestionnaireSubmitInput/Output, LoadRequirement, LoadContext, SupplyAnswer, CustomDeviceInput/Output). Tool questionnaire_get_template(), questionnaire_create_custom_device(), questionnaire_submit() + build_load_context(), questionnaire_get_load_context() trong tools/phase0/questionnaire_*.py, đọc playbook qua PlaybookRepository.snapshot(); QuestionnaireStore.save()/read() (database/questionnaire_store.py) gọi RPC questionnaire_save, bảng questionnaire_revisions, project_custom_devices. API GET/POST /projects/{id}/questionnaire/template|submit|custom-devices|load-context (api/routes/questionnaire.py); Orchestrator.sync_questionnaire() ghi project_state.supply_profile_id. Xóa tools/phase1/questionnaire_*.py, checklist_*.py. Kiểm chứng: unit tests/unit/phase0/test_questionnaire.py 14 passed — test_submit_wrong_expected_revision_conflicts (AC1, VERSION_CONFLICT), test_requirement_ids_stable_across_resubmit (AC2), test_submit_without_supply_answer_rejected (AC3, không lưu revision), test_submit_selects_supply_profile, test_custom_device_appears_in_load_context, test_resubmit_identical_is_idempotent; edge test_unknown_earthing_leaves_supply_profile_open, test_missing_phases_in_playbook_reports_issue (PLAYBOOK_MISSING_DATA), test_template_wrong_model_revision_is_stale (STALE_SOURCE), test_invalid_answers_rejected. Integration (--run-cloud) tests/integration/phase0/test_questionnaire_store.py 2 passed (supply_profile_id=LUOI-1P-TT ghi vào project_state, 409 VERSION_CONFLICT, 422 thiếu nguồn cấp). Mức 2 toàn bộ 47 passed; unit 187 passed. E2E: chưa có (F011).",
+      "notes": "2026-12-01: API bảng hỏi đổi body theo §9.4 (bỏ checklist-template/checklist-submit/load-groups/demo); frontend demo electrical_design/web dùng endpoint cũ sẽ hỏng tới F031. tests/integration/agent/test_phase1_flow_fake_llm.py sửa helper nộp bảng hỏi theo API mới (lý do: contract §9.4)."
+    },
+    {
+      "id": "F010",
+      "title": "Phase 1: chuyển tool đặt thiết bị sang mô hình mới",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10"
+      ],
+      "depends_on": [
+        "F009",
+        "F004"
+      ],
+      "description": "Đổi tên tool (placement_*), PlacementPayload v2, design_revisions, DraftOperation, khóa trường khi kỹ sư sửa.",
+      "acceptance_criteria": [
+        "Agent sửa trường khóa nhận LOCK_CONFLICT",
+        "Lưu draft thiếu thiết bị cũ = xóa thiết bị đó, có diff"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase1/test_placement_validate.py"
+        ],
+        "integration": [
+          "tests/integration/phase1/test_placement_drafts.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "contracts/placement.py (PlacedDevice, PlacementPayload v2, PlacementProposal, PlacementContext, PreliminaryLoadOutput); PlacementService.placement_validate()/placement_save_draft()/placement_get_draft()/placement_modify_draft()/modify()/calc_preliminary_load() trong tools/phase1/placement_drafts.py ghi thẳng design_revisions qua RevisionStore.save() (RPC design_save_revision, schema_version 2, SourceRefs ghim model/playbook/questionnaire); engine thuần validate_placements(), select_mounting_rule() (engines/validation/placements.py), preliminary_load() (engines/load/preliminary.py); PlaybookPhase1Tools (tools/phase1/playbook_tools.py, thêm playbook_get_mounting_rule), PlacementContextTools (ifc_get_placement_context, ifc_list_placed_devices). Cao độ theo loại thiết bị: bảng quy_tac_cao_do_lap_dat (migration supabase/migrations/20261202000003_mounting_heights.sql, 10 dòng giả định MVP) → PlaybookSnapshot.mounting_rules. agent/pipeline.py TOOLSETS[devices] dùng tên placement_*; agent/runtime.py viết lại (PlacementBackend.service(), DevicesRunner, DevicesEditor), API POST /projects/{id}/review/operations; bỏ cầu nối phien_ban_phuong_an_bo_tri, xóa tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py. Kiểm chứng: unit tests/unit/phase1/test_placement_validate.py 8 passed — test_agent_modify_locked_field_conflicts (AC1, LOCK_CONFLICT qua modify, save, xóa; qua ToolRegistry giữ mã), test_save_draft_missing_device_is_removal_with_diff (AC2), test_validate_uses_mounting_rule_per_device_type, test_modify_draft_stale_version_conflicts (VERSION_CONFLICT), test_validate_missing_room_rule_reports_playbook_missing_data (PLAYBOOK_MISSING_DATA); tests/unit/engines/test_placements.py 6 passed; tests/unit/agent/test_toolsets.py::test_devices_toolset_uses_placement_names + test_toolsets_exclude_privileged_tools (AC3). Integration (--run-cloud) tests/integration/phase1/test_placement_drafts.py 1 passed (3 version trên design_revisions, created_by agent/agent/engineer), tests/integration/agent/test_phase1_flow_fake_llm.py 2 passed với tool placement_save_draft. Mức 2 toàn bộ 53 passed.",
+      "notes": "2026-12-01: người dùng quyết định cao độ lắp đặt theo từng loại thiết bị (bảng mới quy_tac_cao_do_lap_dat). Mã lỗi mới PLACEMENT_INVALID, REQUIREMENT_UNPLACED (§8.5). Đổi test cũ có lý do: test_devices_toolset_keeps_phase1_tools_until_f010 → test_devices_toolset_uses_placement_names; test_phase1_flow_fake_llm dùng tool/route mới; test_playbook_migration đếm 83 dòng giả định. Tool chung pipeline_get_status/pipeline_propose_change chưa hiện thực (F019/F030)."
+    },
+    {
+      "id": "F011",
+      "title": "IFC: GlobalId tất định, layer devices, merger, validator",
+      "phase": "ifc",
+      "arch_refs": [
+        "§6"
+      ],
+      "depends_on": [
+        "F010"
+      ],
+      "description": "ifc_engine/ids.py, writers/devices.py, layers.py, merger.py, validator.py; placement_apply sinh layer_devices và working model.",
+      "acceptance_criteria": [
+        "Gộp hai lần cho cùng SHA-256",
+        "Mọi GlobalId của base còn nguyên sau gộp",
+        "ifcopenshell.validate không lỗi"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_ids.py"
+        ],
+        "integration": [
+          "tests/integration/ifc_engine/test_layers_merge.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_phase1_flow.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "deterministic_global_id() (ifc_engine/ids.py); new_layer()/property_set() (ifc_engine/writers/common.py), write_devices() (ifc_engine/writers/devices.py: IfcExtrudedAreaSolid Body, IfcDistributionPort qua IfcRelNests, Pset_MVP_Link, Pset_MVP_Design, IfcRelContainedInSpatialStructure); build_layer() (ifc_engine/layers.py), merge_layers() → MergeReport (ifc_engine/merger.py, contracts/artifacts.py), validate_model() → IfcValidationReport (ifc_engine/validator.py). Tool system placement_apply() (tools/phase1/placement_apply.py) gọi từ DevicesApplier.apply() trong Orchestrator.approve(): upload bucket ifc-files {project_id}/layers/devices/{plan_id}-v{version}.ifc (project_files layer_devices) và mô hình gộp working_model object devices-{plan_id}-v{version}.ifc (đường dẫn tất định, xem docs/architecture.md §10.4) (working_model), RPC stage_mark_applied ghi artifacts ifc_layer ready, stage_states(devices)=approved. Kiểm chứng: unit tests/unit/ifc_engine/test_ids.py 3 passed (test_global_id_deterministic, test_global_id_unique_across_entities), tests/unit/ifc_engine/test_layers_devices.py 4 passed (layer tất định byte-by-byte); integration tests/integration/ifc_engine/test_layers_merge.py 5 passed — test_merge_twice_same_sha256 (AC1), test_merge_preserves_base_global_ids (AC2), test_merged_model_validates (AC3: 0 lỗi ở thực thể hệ thống; 15 lỗi có sẵn của base IfcStyledItem trùng → warning), test_merge_rebuilds_spatial_relations_from_pset_link, edge test_placement_apply_rerun_same_artifacts (crash sau upload → chạy lại cùng file_id/object, idempotent). E2E (AC4): uv run pytest tests/e2e → tests/e2e/test_phase1_flow.py 1 passed (fake Supabase + LLM giả lập: upload → bảng hỏi → agent placement_save_draft → kỹ sư sửa khóa trường → duyệt → layer + mô hình gộp working_model tải về có IfcOutlet đúng vị trí và IfcSpace). Cloud: tests/integration/agent/test_phase1_flow_fake_llm.py kiểm project_files layer_devices/working_model ready. Checklist thủ công tests/acceptance/revit.md.",
+      "notes": "2026-12-01: e2e dùng fake store (để chạy bằng `uv run pytest tests/e2e` không cần --run-cloud); luồng tương ứng trên Supabase project test có ở tests/integration/agent. ifc_engine/writer.py cũ chưa xóa vì tools/routing.py (code Phase 3 cũ) còn import (F032). Kiểm tra mở bằng Revit chưa chạy (thủ công)."
+    },
+    {
+      "id": "F012",
+      "title": "Phase 2: tổng hợp tải và cây cấp điện",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.4"
+      ],
+      "depends_on": [
+        "F011"
+      ],
+      "description": "panel_get_load_summary, panel_suggest_topology (3 mode).",
+      "acceptance_criteria": [
+        "Thiếu demand_factor → partial + missing_data, không gán 1,0",
+        "per_storey tạo đúng một tủ main"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_load_summary.py",
+          "tests/unit/engines/test_topology.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "summarize_loads()/device_loads() trong engines/load/summary.py: Ptt = p_w × CircuitRule.demand_factor (quy_tac_phan_mach theo circuit_group), S = Ptt/cosφ, total_ib_a = S/U0 (1 pha) hoặc S/(√3·Un) (3 pha), bucket theo storey/space/circuit_group/load_class, LoadCenter trọng số Ptt (thiếu thì Pb), exceeds_supply_max_demand. suggest_topology() trong engines/topology/suggest.py dựng TopologyOption 3 mode (centralized/per_storey/service_groups): Panel location=None, envelope_m từ panel_envelopes, Feeder (upstream None = nguồn), storey_to_panel, metrics chiều dài ước lượng, panel_id UUID5 tất định. Contract contracts/panels.py (LoadDevice, PanelDesignContext, Panel, Feeder, LoadSummary*, SuggestTopology*). Tool agent panel_get_load_summary và panel_suggest_topology trong PanelTopologyTools (tools/phase2/load_summary.py) bind PanelDesignContext, trả ToolResult. Kiểm chứng: uv run pytest tests/unit/engines/test_load_summary.py tests/unit/engines/test_topology.py → 21 passed. AC1: test_missing_demand_factor_is_partial_not_one (thiếu demand_factor → p_demand_w=None, missing_data demand_factor nguồn playbook, tool status=partial, không gán 1,0), test_missing_demand_factor_partial_in_feeders. AC2: test_per_storey_exactly_one_main_combined (TU_TONG_KIEM_TU_TANG=true → 1 main + tủ tầng T2, T1 dùng tủ tổng), test_per_storey_exactly_one_main_not_combined. Edge: thiếu tham số TU_TONG_KIEM_TU_TANG → status=blocked + PLAYBOOK_MISSING_DATA (test_per_storey_missing_parameter_blocks); thiếu envelope → TopologyBlocked (test_missing_envelope_blocks); id tất định và tủ tổng cùng id giữa các mode (test_deterministic_ids_stable_across_modes). verification.integration/e2e của F012 rỗng; chưa nối vào toolset stage panels (PanelDesignContext do orchestrator dựng ở feature sau).",
+      "notes": ""
+    },
+    {
+      "id": "F013",
+      "title": "Phase 2: phân mạch, dòng thiết kế, cân pha, nhóm RCD",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.4",
+        "§13.1"
+      ],
+      "depends_on": [
+        "F012"
+      ],
+      "description": "panel_propose_circuits, panel_calc_currents, panel_balance_phases, panel_group_rcd.",
+      "acceptance_criteria": [
+        "Mỗi device cần cấp điện thuộc đúng một mạch",
+        "Nguồn 1 pha: mọi mạch L1",
+        "Mạch có phases bị khóa không bị cân lại"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_circuits.py",
+          "tests/unit/engines/test_phase_balance.py",
+          "tests/unit/engines/test_rcd_groups.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "propose_circuits() trong engines/circuits/proposer.py, calc_currents()/feeder_loads() trong engines/circuits/currents.py, balance_phases() trong engines/circuits/phase_balance.py, group_rcd() trong engines/circuits/rcd_groups.py; tool Agent panel_propose_circuits, panel_calc_currents, panel_balance_phases, panel_group_rcd (lớp PanelCircuitTools, tools/phase2/circuits.py); contract Circuit/RcdGroup/PhaseLoad/ProposeCircuitsInput... trong contracts/panels.py. Quan sát: mỗi device cần cấp điện thuộc đúng một mạch, công tắc theo mạch đèn, mạch dự phòng theo SO_MACH_DU_PHONG_MOI_TU (tests/unit/engines/test_circuits.py::test_every_supply_device_in_exactly_one_circuit_and_switch_follows_light); Ptt=ΣPb×ks, Ib feeder cộng dồn với HE_SO_DONG_THOI_TU_TANG/_TU_TONG (test_calc_currents_circuits_and_feeders); nguồn 1 pha mọi mạch L1 (tests/unit/engines/test_phase_balance.py::test_single_phase_supply_puts_every_circuit_on_l1); mạch khóa phases giữ nguyên (test_locked_phases_are_not_rebalanced); nhóm shared_rccb tối đa SO_MACH_TOI_DA_MOI_RCCB và RCBO riêng (tests/unit/engines/test_rcd_groups.py::test_shared_rccb_groups_respect_max_circuits_and_rcbo_is_separate). Edge case: thiếu SO_MACH_TOI_DA_MOI_RCCB → status blocked + PLAYBOOK_MISSING_DATA (test_missing_max_circuits_parameter_blocks); thiếu kđt → feeder p_demand_w=None + missing_data (test_calc_currents_missing_simultaneity_and_locked_demand_factor); thiết bị 3 pha trên nguồn 1 pha → DEVICE_UNASSIGNED; lệch pha > LECH_PHA_MAX_PCT → PHASE_UNBALANCED (test_three_phase_circuit_and_unbalance_warning).",
+      "notes": "ProposeCircuitsInput bổ sung circuit_group_to_panel (ghi ở §11.4 'Hiện thực F013'). Chưa nối vào TOOLSETS[panels]."
+    },
+    {
+      "id": "F014",
+      "title": "Phase 2: vị trí tủ",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.4"
+      ],
+      "depends_on": [
+        "F011"
+      ],
+      "description": "panel_suggest_location với envelope dự kiến, phòng cấm, va chạm cửa, độ dày tường.",
+      "acceptance_criteria": [
+        "Không trả ứng viên trong phòng cấm",
+        "Tủ âm tường bị loại khi tường mỏng hơn chiều sâu"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_panel_location.py"
+        ],
+        "integration": [
+          "tests/integration/phase2/test_location_on_fixture.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "suggest_location() trong engines/location/panel_location.py (engine thuần, input StoreyGeometry: phòng, SpaceGeometry, Opening, PlacedDevice, điểm trục hop_ky_thuat) bọc bởi tool agent panel_suggest_location trong PanelLocationTools (tools/phase2/panel_location.py, dựng hình học bằng storey_geometry() từ BuildingReader); contract SuggestLocationInput/LocationCandidate/SuggestLocationOutput (contracts/panels.py). Tham số playbook CAO_DO_DAY_TU_M, BUOC_QUET_VI_TRI_TU_M, LOP_TRAT_TOI_THIEU_M (tham_so_thiet_ke), quy tắc quy_tac_vi_tri_tu → PanelLocationRule. Kết quả quan sát: unit tests/unit/engines/test_panel_location.py 12 passed — AC1 test_forbidden_space_never_returned (WC cấm không bao giờ xuất hiện dù gần tâm tải nhất; bỏ quy tắc thì WC đứng đầu), test_forbidden_rule_for_other_role_does_not_apply; AC2 test_recessed_rejected_when_wall_thinner_than_depth_plus_plaster (chỉ tường 0,25 m ≥ 0,12 + 0,03 làm host; tâm mặt sau lùi 0,12 m vào tường, z = 1,5 + h/2, yaw quay vào phòng), test_all_walls_too_thin_gives_no_candidate_and_error (PANEL_LOCATION_INVALID, data.rejected.wall_too_thin), test_surface_mounting_accepts_thin_walls; va chạm: test_door_on_host_wall_and_clearance_excluded (min_door_clearance_m), test_door_swing_on_adjacent_wall_excluded, test_placed_device_collision_excluded; test_ranking_deterministic_diverse_and_limited (tất định, ≤ max_candidates, cách nhau ≥ bề rộng tủ trên cùng tường, geometry_revision = model_revision); edge PLAYBOOK_MISSING_DATA: test_missing_parameter_blocks (PlaybookBlocked; tủ nổi không cần LOP_TRAT), test_tool_on_fixture_respects_wall_thickness (Ifc4_SampleHouse: tủ sâu 5 m → 0 ứng viên + PANEL_LOCATION_INVALID; reader lệch model_revision → status=error STALE_SOURCE; thiếu tham số → status=blocked). CHƯA chạy integration tests/integration/phase2/test_location_on_fixture.py (chưa viết, theo chỉ dẫn người dùng không chạy integration) nên giữ in_progress. Integration (Supabase project test, --run-cloud): tests/integration/phase2/test_location_on_fixture.py 3 passed — snapshot playbook thật qua PlaybookRepository.snapshot(), Ifc4_SampleHouse.ifc: AC1 test_forbidden_space_type_never_returned_on_fixture (cấm loại phòng của ứng viên đứng đầu → không ứng viên nào thuộc loại đó, vẫn còn ứng viên phòng khác); AC2 test_recessed_panel_rejected_on_walls_thinner_than_depth_plus_plaster (chiều sâu > tường dày nhất − lớp trát → candidates rỗng, PANEL_LOCATION_INVALID data.rejected.wall_too_thin > 0; chiều sâu nhỏ hơn → mọi tường chủ dày ≥ depth + LOP_TRAT_TOI_THIEU_M; lắp nổi vẫn có ứng viên); edge test_real_playbook_missing_location_parameters_blocks: playbook test thiếu BUOC_QUET_VI_TRI_TU_M/LOP_TRAT_TOI_THIEU_M → status blocked, PLAYBOOK_MISSING_DATA đúng các mã thiếu.",
+      "notes": "Playbook chưa seed BUOC_QUET_VI_TRI_TU_M, LOP_TRAT_TOI_THIEU_M, quy_tac_vi_tri_tu; integration bổ sung trong ngữ cảnh test. IFC mẫu đặt tên phòng tiếng Anh nên test thêm ObjectRule nhận diện phòng."
+    },
+    {
+      "id": "F015",
+      "title": "Phase 2: validate, draft, sửa",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.3",
+        "§11.4"
+      ],
+      "depends_on": [
+        "F013",
+        "F014"
+      ],
+      "description": "panel_validate, panel_save_draft, panel_get_draft, panel_modify_draft.",
+      "acceptance_criteria": [
+        "Mọi nhóm kiểm tra trong bảng panel_validate có test",
+        "modify tính lại phần bị ảnh hưởng, giữ trường khóa"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_panel_validation.py"
+        ],
+        "integration": [
+          "tests/integration/phase2/test_panel_drafts.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "validate_panel_plan() trong engines/validation/panels.py (8 nhóm, CHECKED_RULES panels.topology…panels.locks; verify_location() mới trong engines/location/panel_location.py kiểm lại vị trí tủ với hình học model kiến trúc hiện tại) và PanelDraftService (tools/phase2/panel_drafts.py) với tool agent panel_validate, panel_save_draft, panel_get_draft, panel_modify_draft + modify(actor='engineer') cho API; ghi bảng design_revisions qua RPC design_save_revision (RevisionStore.save, stage panels, schema_version 3); contract PanelPlanPayload (contracts/panels.py), mã PANEL_PLAN_INVALID (contracts/common.py, §8.5). Kết quả quan sát (unit, không chạm cloud): AC1 tests/unit/engines/test_panel_validation.py 15 passed — topology (test_topology_single_main_feeder_reference_and_disconnected_panel, test_topology_cycle_and_stale_context: chu trình Q↔R → panel_disconnected, context cũ → STALE_SOURCE), gán thiết bị (test_device_unassigned_duplicated_and_unknown → DEVICE_UNASSIGNED), quy tắc mạch (test_circuit_rule_max_points_max_power_and_mixing, test_dedicated_circuit_shared_and_missing_rule → CIRCUIT_OVERLOADED), pha (test_three_phase_circuit_on_single_phase_panel_is_rejected, test_phase_unbalance_warning_and_missing_threshold → PHASE_UNBALANCED warning), RCD (test_rcd_required_missing_wrong_panel_and_too_many_circuits), dòng (test_currents_incomplete_and_supply_exceeded), hình học (test_geometry_location_missing_forbidden_room_and_no_geometry, test_geometry_rechecks_collision_with_current_working_model → door_collision/outside_wall), khóa (test_lock_conflict_against_previous_revision). AC2 tests/unit/tools/test_panel_drafts.py 6 passed — test_modify_recomputes_only_affected_panels_and_keeps_locked_fields: move_to dev-006 sang c-Q-01 tính lại Pb=2000 W cho tủ Q, pha khóa L3 của c-Q-01 giữ nguyên, tủ R không đổi pha/meta và không vào diff, nhóm RCD chỉ gom lại ở Q; test_save_draft_recomputes_currents_and_is_idempotent (Ib mạch + feeder, cùng request_id không tạo version mới). Edge case: Agent sửa/xóa/mở khóa trường đã khóa → LOCK_CONFLICT, không lưu (test_agent_cannot_change_or_remove_locked_fields); sai expected_version → VERSION_CONFLICT (test_modify_version_conflict_and_circuit_move_between_panels); thiếu LECH_PHA_MAX_PCT / LOP_TRAT_TOI_THIEU_M → PLAYBOOK_MISSING_DATA (test_geometry_recessed_needs_plaster_parameter); render SLD lỗi → artifact failed, revision còn (test_render_sld_failure_keeps_revision). Integration (Supabase project test, --run-cloud): tests/integration/phase2/test_panel_drafts.py::test_panel_drafts_on_design_revisions 1 passed — vị trí từ panel_suggest_location trên Ifc4_SampleHouse được panel_validate kiểm lại không có PANEL_LOCATION_INVALID; RPC design_save_revision ghi bảng design_revisions stage panels schema_version 3: v1 agent (lưu lại cùng request_id vẫn v1), v2 engineer khóa phases, v3 agent move_to → review_status superseded/superseded/pending_review, stage_states(panels).draft_version=3; LOCK_CONFLICT và VERSION_CONFLICT không tạo version mới.",
+      "notes": "Chưa nối PanelDraftService vào TOOLSETS[panels]/API; SLD (F016) chưa có nên render_sld là tham số tiêm."
+    },
+    {
+      "id": "F016",
+      "title": "SLD sơ bộ",
+      "phase": "phase2",
+      "arch_refs": [
+        "§15.2"
+      ],
+      "depends_on": [
+        "F015"
+      ],
+      "description": "sld/renderer.py sinh SVG tất định mỗi tủ + cây tủ; artifact lỗi không mất revision.",
+      "acceptance_criteria": [
+        "Cùng payload → cùng byte SVG",
+        "Nhiều mạch hơn một trang thì chia trang"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/sld/test_renderer.py"
+        ],
+        "integration": [
+          "tests/integration/phase2/test_sld_artifact.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "render_preliminary_sld() trong sld/renderer.py sinh SVG tất định: cùng payload (kể cả đảo thứ tự list) → cùng byte; > MAX_CIRCUITS_PER_PAGE mạch → chia trang P-p1..p3, nhóm RCD không bị cắt hoặc ghi '(tiếp)' (tests/unit/sld/test_renderer.py, 9 passed). PanelSldRenderer trong tools/phase2/panel_sld.py được PanelDraftService.panel_save_draft() (tools/phase2/panel_drafts.py, tool Agent panel_save_draft, RPC design_save_revision) gọi sau khi lưu: upload SVG lên bucket artifacts, ghi bảng project_files (file_kind sld_svg) và bảng artifacts (kind sld_preliminary, status ready) qua RPC artifact_set — test tests/integration/phase2/test_save_draft_renders_sld_artifacts trên Supabase project test (tests/integration/phase2/test_sld_artifact.py::test_save_draft_renders_sld_artifacts, --run-cloud, passed 2026-12-01). Edge case: render lại idempotent (không thêm dòng), revision thiếu → artifact status failed mà revision vẫn giữ (tests/unit/tools/test_panel_sld.py).",
+      "notes": "2026-12-01: integration --run-cloud đạt (toàn bộ tests/integration --run-cloud: 61 passed)."
+    },
+    {
+      "id": "F017",
+      "title": "Phase 2 end-to-end: Agent, duyệt, layer_panels",
+      "phase": "phase2",
+      "arch_refs": [
+        "§11.1"
+      ],
+      "depends_on": [
+        "F016",
+        "F005"
+      ],
+      "description": "Prompt panels, context, chạy Agent (LLM giả lập), duyệt, panel_apply.",
+      "acceptance_criteria": [
+        "Không có draft thì không chuyển REVIEW_PANELS",
+        "layer_panels có IfcElectricDistributionBoard đúng tầng"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/tools/test_panel_context.py",
+          "tests/unit/ifc_engine/test_layers_panels.py"
+        ],
+        "integration": [
+          "tests/integration/phase2/test_panel_apply.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_phase2_flow.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "PanelsRunner.run() trong agent/runtime_panels.py dựng và ghim PanelDesignContext qua build_panel_design_context() (tools/phase2/panel_context.py, RPC context_register, bảng design_contexts) rồi chạy Agent với toolset_for(panels) (không có panel_apply); Orchestrator._finish_run() (agent/orchestrator.py) chỉ chuyển stage_states(panels) sang in_review khi draft_version tăng. Endpoint POST /projects/{id}/agent/run {stage:'panels'} và POST /projects/{id}/review/approve?stage=panels gọi PanelsApplier → panel_apply() (tools/phase2/panel_apply.py) + write_panels() (ifc_engine/writers/panels.py): sinh layer_panels có IfcElectricDistributionBoard SWITCHBOARD trong đúng IfcBuildingStorey, file working_model lên Storage, dòng project_files (layer_panels, working_model) và artifacts (ifc_layer ready) qua RPC stage_mark_applied — tests/e2e/test_phase2_flow.py::test_phase2_flow và tests/integration/phase2/test_panel_apply.py::test_panel_apply_writes_layer_panels (Supabase project test, --run-cloud, passed 2026-12-01). Edge case: Agent không lưu draft → panels giữ not_started, last_error NO_DRAFT_SAVED; duyệt version cũ → 409 VERSION_CONFLICT; chạy lại panel_apply idempotent (cùng file_id, không thêm dòng project_files).",
+      "notes": "2026-12-01: integration --run-cloud đạt (toàn bộ tests/integration --run-cloud: 61 passed); F016 pass."
+    },
+    {
+      "id": "F018",
+      "title": "Rollback và chạy lại một phần",
+      "phase": "infra",
+      "arch_refs": [
+        "§5"
+      ],
+      "depends_on": [
+        "F017"
+      ],
+      "description": "stage_reopen, fingerprint, ChangeSet, reconcile cho panels (và khung chung cho routing/sizing), khôi phục version cũ.",
+      "acceptance_criteria": [
+        "Reopen devices → panels/routing/sizing STALE",
+        "Thực thể không đổi đầu vào được giữ nguyên",
+        "Khóa mâu thuẫn sinh LOCK_CONFLICT",
+        "Restore version N tạo version mới, không xóa"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_fingerprint.py",
+          "tests/unit/engines/test_reconcile.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_reopen_reconcile.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_rollback_flow.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "Fingerprint đầu vào phụ thuộc §5.3: plan_fingerprints()/circuit_inputs()/feeder_inputs()/rcd_group_inputs()/panel_inputs() trong engines/reconcile/fingerprint.py, ghi vào meta.inputs_fingerprint bởi PanelDraftService.stamp() (tools/phase2/panel_drafts.py); ChangeSet (contracts/reconcile.py) từ device_changeset() (engines/reconcile/changeset.py); classify() và reconcile_panels() trong engines/reconcile/merge.py. Endpoint POST /projects/{id}/review/reopen?stage=devices gọi Orchestrator.reopen() → RPC stage_reopen: devices in_review, stage_states(panels) approved → stale. Duyệt lại devices (POST /projects/{id}/review/approve) → Orchestrator._auto_reconcile() → PanelsRunner.reconcile() (agent/runtime_panels.py) → PanelDraftService.save_reconciled() lưu design_revisions panels v2 created_by=system, các circuit không đổi đầu vào giữ nguyên byte-for-byte, panels in_review (tests/e2e/test_rollback_flow.py::test_rollback_flow). Restore from_version=1 tạo devices v4 với restored_from.version=1, v1–v3 vẫn còn. Thiết bị mới → Agent với toolset_for(panels, reconcile=True) (không panel_save_draft) gán bằng panel_modify_draft (tests/integration/agent/test_reopen_reconcile.py::test_new_device_assigned_by_agent_with_reconcile_toolset). Edge case: mạch khóa device_ids chứa device đã xóa → issue LOCK_CONFLICT mức error, validation invalid, approve bị từ chối 409 (test_locked_circuit_with_removed_device_is_lock_conflict, tests/unit/engines/test_reconcile.py::test_locked_device_ids_with_removed_device_is_lock_conflict); restore from_version=99 → 409 VERSION_CONFLICT, không tạo version mới.",
+      "notes": "2026-12-01: unit (13), integration (fake store; cả bộ tests/integration --run-cloud 61 passed), e2e đạt. Giới hạn: vị trí tủ khi tâm tải đổi chỉ cảnh báo; đối soát routing/sizing mới có khung classify()."
+    },
+    {
+      "id": "F019",
+      "title": "Agent đề xuất thay đổi",
+      "phase": "infra",
+      "arch_refs": [
+        "§5.5",
+        "§8.6"
+      ],
+      "depends_on": [
+        "F018"
+      ],
+      "description": "pipeline_propose_change, change_proposals, accept/reject qua API.",
+      "acceptance_criteria": [
+        "Proposal đã quyết định không đổi lại được",
+        "Accept gọi reopen stage đích kèm feedback"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/tools/test_propose_change.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_proposals.py",
+          "tests/integration/database/test_proposal_store_cloud.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "PipelineTools.pipeline_propose_change() trong tools/common/pipeline_tools.py (tool Agent pipeline_propose_change, contract ProposeChangeInput/ProposeChangeOutput trong contracts/pipeline.py; cùng pipeline_get_status trả PipelineStatusOutput.pending_proposals) đăng ký cho mọi stage qua PlacementBackend.add_pipeline_tools() (agent/runtime.py, runtime_panels.py, runtime_routing.py, runtime_sizing.py) và ghi một dòng created_by=agent, status=pending vào bảng change_proposals qua ProposalStore.create() (database/proposal_store.py) mà không đổi stage_states (tests/unit/tools/test_propose_change.py::test_propose_change_creates_pending_without_state_change). Kỹ sư quyết định qua API mới api/routes/proposals.py: GET /projects/{id}/proposals?status=, POST /projects/{id}/proposals/{pid}/accept → Orchestrator.accept_proposal() (agent/orchestrator.py) gọi RPC stage_reopen(target, reason=proposal:<id>) → stage đích in_review, stage sau stale, proposal accepted; POST .../reject → Orchestrator.reject_proposal(). AC2 (accept gọi reopen kèm feedback): run_stage(S) ghép reason + suggested_actions của proposal accepted chưa dùng (ProposalStore.pending_feedback) vào RunContext.feedback qua proposal_feedback(), chỉ khi lượt chạy lưu được draft mới mới ghi consumed_run_id/consumed_at (migration supabase/migrations/20261202000004_change_proposal_feedback.sql, đã push lên project test) — test unit test_accept_reopens_target_and_feeds_next_run (lượt không lưu draft giữ feedback, lượt sau dùng rồi không lặp lại) và integration tests/integration/agent/test_proposals.py::test_agent_proposal_accept_reopens_and_feeds_next_run (IFC mẫu, fake Supabase, LLM giả lập: Agent panels đề xuất mở lại devices, accept → devices in_review, prompt lượt devices kế tiếp chứa suggested_actions, proposal có consumed_run_id = run_id). AC1 (proposal đã quyết định không đổi lại được): accept/reject lần hai trả 409 INVALID_TRANSITION (test_agent_proposal_accept_reopens_and_feeds_next_run, test_decided_proposal_cannot_change_again); trên Supabase project test trigger change_proposals_guard chặn đổi status (P0001), check constraint chặn đánh dấu feedback cho proposal chưa accepted, consumed chỉ đặt một lần (tests/integration/database/test_proposal_store_cloud.py::test_decided_proposal_is_final_and_feedback_consumed_once, --run-cloud, passed 2026-12-02). Edge case: target_stage sau stage hiện tại / questionnaire / export / chưa từng duyệt, reason < 10 ký tự, evidence rỗng → INVALID_TOOL_CALL, không tạo dòng (test_propose_change_rejects_invalid_input, test_propose_change_rejects_never_approved_target); gọi lại cùng lý do trả proposal cũ (idempotent); proposal id lạ → 404, sai định dạng UUID → 422 (test_unknown_or_malformed_proposal_id); accept proposal nhắm stage chưa từng duyệt → INVALID_TRANSITION, proposal vẫn pending (test_accept_rejects_never_approved_target).",
+      "notes": "2026-12-02: thêm migration 20261202000004_change_proposal_feedback.sql (cột consumed_run_id/consumed_at) để hiện thực 'gắn suggested_actions làm feedback cho lượt chạy tiếp theo' (§3.4) bền vững trên Supabase — CHƯA áp lên project chính. Đổi test cũ có lý do: tests/unit/agent/test_toolsets.py::test_devices_toolset_uses_placement_names nay yêu cầu cả tool chung pipeline_* được đăng ký. Chưa phát sự kiện WebSocket type=proposal (F030/F031)."
+    },
+    {
+      "id": "F020",
+      "title": "Đồ thị đi tuyến",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.3"
+      ],
+      "depends_on": [
+        "F017"
+      ],
+      "description": "engines/routing/graph.py dựng đồ thị trực giao từ working model.",
+      "acceptance_criteria": [
+        "Mọi cạnh song song một trục",
+        "Không cạnh xuyên dầm/cột",
+        "Thiếu trần → dự phòng + GEOMETRY_MISSING",
+        "routing_graph_revision tất định"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_routing_graph.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_graph_on_fixture.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "build_routing_graph() và _Builder trong engines/routing/graph.py dựng networkx Graph trực giao theo §12.3: lưới bước BUOC_LUOI_TUYEN_M trong đa giác sàn co CACH_TUONG_M (shapely), đường lưới qua đỉnh đa giác co (nút sát tường), cạnh xuyên tường trong chỉ phía trên cửa đi (tường không cửa: giữa đoạn chung; is_external=True không tạo cạnh), đoạn wall_chase/device_entry xuống thiết bị, panel_entry từ đỉnh tủ, cạnh trục đứng giữa z_route các tầng; trọng số = length_m × hệ số vùng × hệ số space:<loại> từ quy_tac_tuyen_day; dầm/cột (IfcBeam/IfcColumn) và cửa nới KHOANG_CACH_VAT_CAN_M loại nút/cạnh giao; routing_graph_revision() = canonical_hash(model_revision, layer_hashes, tham số tuyến, quy tắc vùng, trục); GraphCache LRU theo revision. Contract §12.2 thêm ở contracts/routing.py (SegmentZone, RiserCandidate, Route, RoutingPayload). Adapter tools/phase3/routing_graph.py::routing_model()/build_graph() đọc BuildingReader và PlaybookSnapshot (tham số tham_so_thiet_ke nhóm tuyen_day, bảng quy_tac_tuyen_day). Unit tests/unit/engines/test_routing_graph.py 11 passed: test_every_edge_is_axis_parallel_and_panel_reaches_devices, test_crossing_only_through_internal_wall_above_door, test_no_edge_through_beam_or_column, test_missing_ceiling_falls_back_to_slab_with_geometry_missing (z_route = slab_above_bottom − CACH_DAY_SAN, issue GEOMETRY_MISSING warning), test_riser_connects_route_planes_of_consecutive_storeys, test_weight_is_length_times_zone_and_space_cost, test_revision_is_deterministic (đổi thứ tự đầu vào giữ revision; đổi tham số/layer/model_revision đổi revision), test_cache_reuses_graph_by_revision. Integration (--run-cloud, snapshot playbook của project test) tests/integration/phase3/test_graph_on_fixture.py 3 passed: Ifc4_SampleHouse z_route tầng trệt = trần 2,2 + KHOANG_HO_TRAN_M, có cạnh xuyên tường trong có cửa, tầng mái báo GEOMETRY_MISSING(storey), dựng lại cho cùng revision và cùng tập cạnh; ctr.ifc (21 dầm, 10 cột, không trần) mọi phòng báo GEOMETRY_MISSING, z_route = min đáy sàn trên − CACH_DAY_SAN_M, không cạnh nào giao bbox dầm/cột đã nới trong khi đồ thị bỏ vật cản có cạnh giao. Edge case: thiếu tham số → PlaybookBlocked PLAYBOOK_MISSING_DATA (test_missing_parameter_blocks_with_playbook_missing_data); thiếu hệ số vùng (playbook test chưa seed quy_tac_tuyen_day) → PlaybookBlocked routing_rule/he_so_chi_phi (test_missing_zone_cost_blocks, test_real_playbook_has_routing_parameters_and_blocks_on_missing_zone_costs); loại phòng cho_phep=false không có nút (test_forbidden_space_type_has_no_nodes). E2E: không có (verification.e2e rỗng).",
+      "notes": "Thêm dependency networkx. routing_graph_revision gồm cả trục đứng (RiserCandidate) để cache không lẫn đồ thị khi đổi trục. Playbook chưa seed quy_tac_tuyen_day: dựng đồ thị bị chặn PLAYBOOK_MISSING_DATA cho tới khi có hệ số vùng."
+    },
+    {
+      "id": "F021",
+      "title": "Trục đứng và tuyến feeder",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.4"
+      ],
+      "depends_on": [
+        "F020"
+      ],
+      "description": "routing_list_riser_candidates, routing_route_feeders.",
+      "acceptance_criteria": [
+        "Feeder cùng trục chung một containment",
+        "Không có đường → NO_ROUTE"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_risers.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_route_feeders.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "list_riser_candidates() trong engines/routing/risers.py (_Finder) sinh RiserCandidate §12.2 qua ≥ 2 tầng: shaft_space (Space.space_type 'hop_ky_thuat' từ quy_tac_doi_tuong, một trục cho hộp kỹ thuật chồng nhiều tầng), stair_wall (tường trong kề phòng 'cau_thang'), wall_chase (tường trong chồng thẳng hàng qua các tầng liên tiếp, sai số GEOMETRY_TOL_M); điểm trục lệch thickness/2 + CACH_TUONG_M vào phía phủ nhiều tầng nhất để nằm trong lưới §12.3; score = tổng Manhattan XY tới các tủ + chiều cao trục × he_so_chi_phi vùng shaft/wall_chase (quy_tac_tuyen_day), riser_id uuid5 tất định. route_feeders()/FeederRouter trong engines/routing/router.py: A* (networkx.astar_path, heuristic Manhattan × hệ số nhỏ nhất) tủ trên → nút trục tầng trên → chuỗi cạnh kind='riser' → nút trục tầng dưới → tủ dưới; feeder cùng tầng đi thẳng (riser_id=None); mọi đoạn trong trục dùng chung containment_id riser_containment_id(riser_id), phần còn lại conduit_containment_id(route_id); length_allowance_m = 2 × DU_PHONG_DAU_TU_M + length_geometric_m × DU_PHONG_CHIEU_DAI_PCT/100 từ playbook. Contract ListRiserInput/ListRiserOutput/RouteFeedersInput/RouteFeedersOutput thêm vào contracts/routing.py. Tool agent routing_list_riser_candidates và routing_route_feeders trong tools/phase3/routing_tools.py (RoutingTools, dựng đồ thị qua build_graph với trục đã chọn, GraphCache). Unit tests/unit/engines/test_risers.py 9 passed: test_candidates_cover_shaft_stair_wall_and_stacked_walls, test_wall_candidate_axis_sits_inside_routable_room_beside_wall, test_score_is_panel_distance_plus_rule_penalty, test_feeders_through_same_riser_share_one_containment (hai feeder T1→T2 có đoạn shaft 3,0 m cùng containment_id, route liên tục, trực giao, chạy lại tất định), test_same_storey_feeder_goes_direct_without_riser. Integration (--run-cloud, playbook project test) tests/integration/phase3/test_route_feeders.py 3 passed trên ctr.ifc: routing_list_riser_candidates trả candidates=[] + NO_ROUTE warning (fixture không có hộp kỹ thuật/cầu thang/tường đọc được); test_route_feeders_share_riser_containment_and_report_no_route: với trục wall_chase đặt trong test giữa BẾP + ĂN (TẦNG 1) và P. NGỦ 01 (TẦNG 2), f-t2a và f-t2b có đoạn wall_chase cùng riser_containment_id, dự phòng theo DU_PHONG_* thật, gọi lại dùng cache (1 đồ thị). Edge case: tủ trong phòng BỂ không có đường → issue NO_ROUTE error, status partial, feeder khác vẫn đi (cả unit test_unreachable_panel_gives_no_route_and_others_still_routed); trục không qua tầng hoặc không chọn trục → NO_ROUTE (test_riser_not_reaching_storey_or_no_riser_gives_no_route); feeder từ điểm đấu nối nguồn → NO_ROUTE warning; riser_id/feeder_id lạ → ValueError (INVALID_TOOL_CALL qua ToolRegistry); thiếu DU_PHONG_DAU_TU_M → status blocked PLAYBOOK_MISSING_DATA (test_missing_allowance_parameter_blocks_routing); thiếu hệ số vùng shaft → PlaybookBlocked routing_rule (test_single_storey_has_no_candidate_and_missing_zone_cost_blocks). E2E: không có (verification.e2e rỗng); tests/e2e 3 passed không đổi.",
+      "notes": "Quyết định: feeder cùng tầng không qua trục; dự phòng feeder = 2 đầu tủ; ContainmentRun của trục (tray/trunking) chưa được materialize vì RouteFeedersOutput §12.4 chỉ có routes/issues — để F022 (containment_paths) gom theo containment_id."
+    },
+    {
+      "id": "F022",
+      "title": "Tuyến mạch nhánh và đường ống/máng",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.4"
+      ],
+      "depends_on": [
+        "F020"
+      ],
+      "description": "routing_route_circuits: thứ tự stops (NN + 2-opt), ghép đường, chiều dài + dự phòng, gán conduit/tray.",
+      "acceptance_criteria": [
+        "Công tắc đứng trước đèn nó điều khiển",
+        "Đoạn ≥ SO_MACH_TOI_THIEU_DUNG_MANG mạch được gom máng"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_route_circuits.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_route_circuits.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "route_circuits() và CircuitRouter trong engines/routing/router.py (§12.4 routing_route_circuits): ma trận khoảng cách bằng Dijkstra có trọng số trên RoutingGraph (_Paths/_dijkstra, dừng khi đủ đích, hòa → nút nhỏ hơn) giữa tủ và thiết bị của mạch; thứ tự stops = láng giềng gần nhất từ tủ + 2-opt (_order); mỗi công tắc (controls_device_ids) cùng các đèn nó điều khiển trong mạch tạo một nhóm cố định [công tắc, đèn…] nên công tắc đứng ngay trước nhóm đèn; ghép đường tủ→stop₁→stop₂… qua path_segments() (gộp cạnh cùng trục, cùng chiều, cùng zone/host/containment → đi xuống rồi lên rãnh tường tính hai lần); length_allowance_m = DU_PHONG_DAU_TU_M + n_stops × DU_PHONG_DAU_THIET_BI_M + length_geometric_m × DU_PHONG_CHIEU_DAI_PCT/100 từ playbook. plan_containments()/_Planner trong engines/routing/containment_paths.py: mặc định ống riêng conduit mỗi mạch, cắt theo install suy từ zone (INSTALL_BY_ZONE); cạnh zone ceiling/shaft có ≥ SO_MACH_TOI_THIEU_DUNG_MANG route khác nhau → máng dùng chung (ceiling → tray/above_ceiling, shaft → trunking/in_shaft), cắt thành polyline tại nút rẽ nhánh/đổi zone/đổi tập route nên mỗi ContainmentRun.route_ids đúng bằng các route đi qua nó; id uuid5 tất định. Contract RouteCircuitsInput/RouteCircuitsOutput thêm vào contracts/routing.py. Tool agent routing_route_circuits trong tools/phase3/routing_tools.py (RoutingTools, circuit_ids=None = mọi mạch không phải spare, có thiết bị, route draft không có locked_fields). Unit tests/unit/engines/test_route_circuits.py 10 passed: test_switch_precedes_the_lights_it_controls (stops = [light-c, sw-1, light-a, light-b]), test_nearest_neighbour_order_and_length_allowance (wall_chase tường nam = 3 × 2 × 2,5 + 2,5 m), test_ceiling_shared_by_enough_circuits_becomes_tray (4 mạch → tray above_ceiling chứa đủ 4 route_id, phần tách khỏi máng là conduit), test_below_threshold_keeps_separate_conduits (3 mạch hoặc ngưỡng 5 → chỉ conduit), test_dedicated_circuit_has_one_stop_and_own_conduit, test_run_is_deterministic. Integration (--run-cloud, playbook project test) tests/integration/phase3/test_route_circuits.py 3 passed trên ctr.ifc: test_route_circuits_orders_switch_and_groups_tray (SO_MACH_TOI_THIEU_DUNG_MANG thật = n mạch c-far-* đi chung tray; sw-1 đứng trước light-0/light-1; dự phòng theo DU_PHONG_* thật; mạch spare bỏ qua; gọi lại kết quả giống hệt, GraphCache 1 đồ thị). Edge case: thiết bị ở phòng BỂ không có đường → issue NO_ROUTE error cho c-tank, status partial, mạch khác vẫn đi (cả unit test_unreachable_device_gives_no_route_and_others_still_routed, thiết bị không có trong layer devices → NO_ROUTE); thiếu DU_PHONG_DAU_THIET_BI_M hoặc SO_MACH_TOI_THIEU_DUNG_MANG → PlaybookBlocked (test_missing_parameter_blocks), qua tool → status blocked PLAYBOOK_MISSING_DATA (test_missing_device_allowance_blocks); circuit_id lạ → ValueError (INVALID_TOOL_CALL). E2E: không có (verification.e2e rỗng); tests/e2e 3 passed không đổi.",
+      "notes": "Ngưỡng gom máng chỉ tính trên các mạch của một lần gọi routing_route_circuits. Quy ước zone → (kind, install) trong containment_paths.py cần kỹ sư xác nhận."
+    },
+    {
+      "id": "F023",
+      "title": "Stage routing: validate, draft, duyệt",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.4"
+      ],
+      "depends_on": [
+        "F021",
+        "F022",
+        "F018"
+      ],
+      "description": "routing_validate, routing_*_draft, prompt routing, duyệt chỉ DB và tự chạy sizing.",
+      "acceptance_criteria": [
+        "Route không liên tục bị bắt lỗi",
+        "Sửa via_points tính lại đường"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_routing_validation.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_routing_stage.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_routing_flow.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "RoutingDraftService (tools/phase3/routing_drafts.py) cung cấp tool Agent routing_validate, routing_save_draft, routing_get_draft, routing_modify_draft; lưu qua RPC design_save_revision (bảng design_revisions, stage routing, schema_version=1, source_refs.upstream = devices+panels đã duyệt, source_refs.routing_graph_revision do backend gán). validate_routing() trong engines/validation/routing.py kiểm phủ tuyến (NO_ROUTE), liên tục 1 mm/trực giao/độ dài (ROUTE_INVALID data.check), vật cản/zone cấm từ RoutingGraph.obstacles/forbidden_zones (ROUTE_THROUGH_FORBIDDEN_ZONE), stops, containment, via_points, khóa (LOCK_CONFLICT). Sửa via_points/stops: CircuitRouter.path(stops, via) + route_circuits(fixed=...) (engines/routing/router.py) tính lại đường và gom lại ống/máng; feeder có ContainmentRun qua plan_feeder_containments() (engines/routing/containment_paths.py). Runtime RoutingRunner/RoutingEditor (agent/runtime_routing.py), prompt agent/prompts/phase_routing.py; API POST /projects/{id}/agent/run (stage=routing), POST /projects/{id}/review/operations?stage=routing, POST /projects/{id}/review/approve?stage=routing; Orchestrator.approve(routing) chỉ ghi DB, tự chạy sizing khi có runner. Kết quả: tests/e2e/test_routing_flow.py::test_routing_flow — routing_validate trả ROUTE_INVALID discontinuous cho route hở 5 cm, draft v1 valid, kỹ sư đặt via_points → v2 có route đi qua điểm via với locked_fields=[via_points], duyệt v2 → stage_states(routing) approved, phase ROUTING_APPROVED, không thêm project_files; tests/integration/phase3/test_routing_stage.py::test_save_validate_and_modify_via_points (--run-cloud, ctr.ifc) đạt; unit tests/unit/engines/test_routing_validation.py 10 passed. Edge case: duyệt bản cũ v1 → 409 VERSION_CONFLICT; Agent sửa/lưu đè via_points đã khóa → LOCK_CONFLICT; modify với expected_version cũ → VERSION_CONFLICT; lưu lại cùng request_id idempotent (cùng version/payload_hash); feeder từ điểm đấu nối nguồn → NO_ROUTE warning.",
+      "notes": "Thay đổi contract: Route.via_points, RouteFeedersOutput.containments, ErrorCode.ROUTE_INVALID (docs §8.5, §12.2, §12.4 đã cập nhật). route_feeders trả 3 giá trị; test F021 (test_risers, test_route_feeders) cập nhật theo ống riêng dạng ContainmentRun."
+    },
+    {
+      "id": "F024",
+      "title": "Sizing: lắp đặt, chọn In và tiết diện",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§13.2"
+      ],
+      "depends_on": [
+        "F023",
+        "F007"
+      ],
+      "description": "sizing_assign_installation, sizing_select_cable_protection.",
+      "acceptance_criteria": [
+        "Đoạn có k_total nhỏ nhất là governing",
+        "Ib ≤ In ≤ Iz trên dữ liệu mẫu",
+        "Thiếu bảng Iz → PLAYBOOK_MISSING_DATA"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_installation.py",
+          "tests/unit/engines/test_cable_selection.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "assign_installation()/assign_route()/grouped_counts() trong engines/sizing/installation.py và select_cable_protection()/size_line()/select_cable() trong engines/sizing/cable.py + select_protection() trong engines/sizing/protection.py; contract mới contracts/sizing.py (§12.5: InstallationCondition, CableSpec, ProtectionSpec, OverloadCheck, LineSizing, SizingPayload, SizingWorkspace, Assign/SelectCableProtection I/O). Tool Agent sizing_assign_installation, sizing_select_cable_protection (tools/phase3/sizing_tools.py::SizingTools, bind SizingWorkspace; đọc snapshot playbook đã ghim: phuong_phap_lap_dat, kha_nang_mang_dong_cap, he_so_hieu_chinh_nhiet_do, he_so_nhom_mach, quy_tac_tuyen_day.nhiet_do_moi_truong_c, catalog thiet_bi_dong_cat/danh_muc_day_cap). Kết quả: unit tests/unit/engines/test_installation.py 11 passed + tests/unit/engines/test_cable_selection.py 14 passed (toàn unit 380 passed). AC1 test_governing_segment_has_smallest_k_total: route R-C1 governing = đoạn máng trần C1-b (E, 35 °C k_t 0,94 × 3 mạch k_g 0,82) thay vì ống âm tường k=1; test_grouping_counts_only_overlapping_routes (đếm route chồng hình học trong cùng containment). AC2 test_ib_le_in_le_iz_on_sample: F1/C1/C2/C3 đều Ib ≤ In ≤ Iz và I2 ≤ 1,45·Iz; test_expected_selection_values (C3 Ib 18 → MCB 20 A cong C, 2,5 mm², Iz 30×0,94×0,88; F1 Ib 32 → 32 A, 6 mm²); test_per_circuit_rcbo_group_gets_rcbo; test_rule_minimum_section_and_curve; test_override_upsizes_section. AC3 test_missing_iz_rows_reports_playbook_missing_data (thiếu dòng Iz phương pháp E → PLAYBOOK_MISSING_DATA data.table=kha_nang_mang_dong_cap, mạch bị bỏ) và test_empty_iz_table_blocks_tool (bảng Iz rỗng → ToolResult status=blocked, missing_data kha_nang_mang_dong_cap). Edge: test_no_section_large_enough_reports_overload_failure (OVERLOAD_COORDINATION_FAILED), test_missing_ambient_reports_playbook_missing_data, test_cable_catalog_without_specs_reports_missing, test_unrouted_owner_is_warning (NO_ROUTE warning), test_deterministic_ids_and_meta (chạy lại tất định). Integration/e2e: feature không khai báo (verification.integration/e2e rỗng), chưa chạy.",
+      "notes": "Contract mở rộng InstallationCondition.insulation (docs §12.5). Chưa nối runner/agent sizing (F025+). Playbook thật chưa seed các bảng Iz/hệ số → runtime sẽ blocked PLAYBOOK_MISSING_DATA."
+    },
+    {
+      "id": "F025",
+      "title": "Sizing: sụt áp, ngắn mạch, vòng lặp",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§13.3",
+        "§13.4"
+      ],
+      "depends_on": [
+        "F024"
+      ],
+      "description": "sizing_check_voltage_drop, sizing_check_short_circuit, run_sizing.",
+      "acceptance_criteria": [
+        "Sụt áp cộng dồn từ nguồn",
+        "Vượt tiết diện tối đa → VOLTAGE_DROP_UNRESOLVABLE",
+        "TT kiểm tra RA·IΔn ≤ 50 V",
+        "Trường khóa không bị tự tăng"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_voltage_drop.py",
+          "tests/unit/engines/test_short_circuit.py",
+          "tests/unit/engines/test_sizing_runner.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "check_voltage_drop()/VoltageDropContext trong engines/sizing/voltage_drop.py, check_short_circuit()/ShortCircuitContext/source_impedance() trong engines/sizing/short_circuit.py, run_sizing() (vòng lặp 3.3→3.6, _Planner) trong engines/sizing/runner.py, chuỗi feeder Network.chain_to_panel() trong engines/sizing/network.py; contract mới trong contracts/sizing.py (VoltageDropResult, CheckVoltageDropInput/Output, ShortCircuitResult, BusbarFault, CheckShortCircuitInput/Output). Tool Agent sizing_check_voltage_drop, sizing_check_short_circuit (tools/phase3/sizing_tools.py::SizingTools, đọc snapshot playbook đã ghim: tham_so_thiet_ke SUT_AP_*, RHO_*, HE_SO_C_MAX/MIN, HE_SO_RHO_NGAN_MACH, HE_SO_CAT_TUC_THOI_*, TIET_DIEN_TOI_DA_*, SO_VONG_LAP_TOI_DA; nguon_cap; lop_dau_cuoi.gioi_han_sut_ap_pct). Kết quả: unit tests/unit/engines/test_voltage_drop.py 10 passed, test_short_circuit.py 9 passed, test_sizing_runner.py 9 passed (toàn unit 408 passed). AC1 test_cumulative_from_source + test_cumulative_through_feeder_chain (C3 ở tủ P2: du_upstream = du_own F1 + F2), test_formula_matches_hand_calculation (C1 ΔU 0,5804 %). AC2 test_beyond_max_section_is_unresolvable (200 m → suggested None + VOLTAGE_DROP_UNRESOLVABLE; TIET_DIEN_TOI_DA_MACH_NHANH_MM2=4 làm 60 m không giải được) và test_unresolvable_voltage_drop_goes_to_unresolved (runner). AC3 test_tt_requires_rcd_and_touch_voltage (RCBO 30 mA, RA 100 Ω → 3 V đạt; RA 2000 Ω → 60 V > 50 V DISCONNECTION_NOT_ASSURED; tuyến không RCD → add_rcd) và test_tt_shared_rccb_group_and_ra_parameter_fallback. AC4 test_locked_cable_is_not_upsized (C3 khóa cable.phase_mm2 giữ 2,5 mm², iterations 0, VOLTAGE_DROP_EXCEEDED error data.locked_fields). Vòng lặp: test_runner_upsizes_branch_circuit_for_voltage_drop (C3 60 m → 6 mm²), test_runner_prefers_feeder_when_feeder_share_exceeds_allocation (F1 30 m → 16 mm², C1 giữ 1,5), test_runner_raises_breaking_capacity (Ik 10 kA → thiết bị 10 kA). Edge: test_missing_parameter_blocks (thiếu SUT_AP_MAX_KHAC_PCT → ToolResult blocked PLAYBOOK_MISSING_DATA), test_missing_supply_short_circuit_data_blocks_tool, test_missing_power_factor_reports_playbook_missing_data, test_breaking_capacity_without_catalog_option_is_unresolved, test_iteration_limit_from_playbook, test_runner_is_deterministic_and_fills_checks. Integration/e2e: feature không khai báo, chưa chạy.",
+      "notes": "Hằng tiêu chuẩn 50 V (RA·IΔn) trong code giống 1,45 của F024. SizingRunInput/Output (payload đầy đủ) chưa thêm vì cần 3.7/3.8 (F026). change_curve/add_rcd chỉ gợi ý, không tự áp dụng."
+    },
+    {
+      "id": "F026",
+      "title": "Sizing: RCD, tủ, ống/máng",
+      "phase": "phase3",
+      "arch_refs": [
+        "§13.5",
+        "§13.6"
+      ],
+      "depends_on": [
+        "F025"
+      ],
+      "description": "sizing_select_rcd_and_cabinets, sizing_size_containment.",
+      "acceptance_criteria": [
+        "Tủ có dự phòng module",
+        "Không có tủ đủ → CABINET_NOT_FOUND",
+        "Vượt lấp đầy → CONTAINMENT_OVERFILL"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_rcd_cabinet.py",
+          "tests/unit/engines/test_containment_sizing.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "select_rcd_and_cabinets() trong engines/sizing/cabinet.py (3.7) và size_containment() trong engines/sizing/containment.py (3.8), nối vào run_sizing() (engines/sizing/runner.py; run_sizing_loop() giữ 3.3–3.6, attach_checks() tính lại 3.5/3.6 khi CB feeder đổi); tool Agent sizing_select_rcd_and_cabinets, sizing_size_containment (tools/phase3/sizing_tools.py, contract SelectRcdCabinetsInput/Output, SizeContainmentInput/Output trong contracts/sizing.py). Kết quả quan sát: tủ P1 dùng 5 module, cần ceil(5×1,2)=6 → chọn TU-1P-6M (bỏ tủ 5 module), spare_pct 20 (tests/unit/engines/test_rcd_cabinet.py::test_cabinet_keeps_module_spare); RCCB nhóm shared_rccb 40 A ≥ CB tổng 32 A, cộng 2 module → tủ 12 (test_shared_rccb_sized_from_upstream_breaker_and_counted_in_modules); CB đầu feeder F1 nâng 32→63 A, cáp 6→16 mm² theo TI_LE_CHON_LOC (test_feeder_breaker_raised_for_selectivity); máng T1 tính tại đoạn C1+C3 nặng nhất, ống K3 tăng D16→D20 khi lấp đầy > 40 % (tests/unit/engines/test_containment_sizing.py::test_tray_sized_at_section_with_most_cables, test_conduit_grows_when_fill_exceeded). Edge case: catalog thiếu tủ đủ module → CABINET_NOT_FOUND, tool trả status partial (test_no_cabinet_large_enough_gives_cabinet_not_found); không có ống đủ → CONTAINMENT_OVERFILL (test_no_size_large_enough_gives_containment_overfill, test_tray_overfill); thiếu HE_SO_DONG_THOI_NHOM_RCD → PLAYBOOK_MISSING_DATA, tool status blocked (test_missing_rcd_simultaneity_parameter_blocks); vượt catalog → SELECTIVITY_NOT_MET warning (test_selectivity_not_met_is_warning); CB feeder khóa không đổi (test_locked_feeder_breaker_not_changed); chạy lại tất định (test_rerun_is_deterministic, test_containment_rerun_is_idempotent). 21 unit test mới, toàn bộ unit 429 passed.",
+      "notes": "Integration/e2e: feature không khai báo. Va chạm tủ thật tại vị trí chỉ báo warning PANEL_LOCATION_INVALID (cần hình học IFC)."
+    },
+    {
+      "id": "F027",
+      "title": "Stage sizing: validate, draft, giải thích, SLD hoàn chỉnh",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§15.2"
+      ],
+      "depends_on": [
+        "F026",
+        "F016"
+      ],
+      "description": "sizing_validate, sizing_explain_entity, sizing_*_draft, sizing_rerun, SLD stage sizing.",
+      "acceptance_criteria": [
+        "SLD hoàn chỉnh có CB, cáp, ΔU%, Ik",
+        "Sửa catalog tay tự khóa trường và kiểm tra lại"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_sizing_validation.py"
+        ],
+        "integration": [
+          "tests/integration/phase3/test_sizing_stage.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_sizing_flow.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "SizingDraftService trong tools/phase3/sizing_drafts.py: sizing_run() (system, không có trong toolset Agent) chạy run_sizing() (engines/sizing/runner.py) và lưu revision stage sizing qua RevisionStore.save() (RPC design_save_revision, bảng design_revisions, created_by=system, source_refs.upstream = panels + routing); tool Agent sizing_validate (validate_sizing() trong engines/validation/sizing.py), sizing_get_draft, sizing_explain_entity (explain_entity() trong engines/sizing/explain.py), sizing_modify_draft, sizing_rerun; SizingRunner/SizingEditor/SizingBackend (agent/runtime_sizing.py) cắm vào Orchestrator (api/app.py), duyệt routing tự chạy sizing → stage_states(sizing) in_review; API GET/POST /projects/{id}/review?stage=sizing (operations, approve). SLD hoàn chỉnh: render_final_sld() (sld/renderer.py) qua PanelSldRenderer(stage=\"sizing\") (tools/phase2/panel_sld.py) upload SVG lên bucket artifacts, ghi project_files (sld_svg) + artifacts kind sld_final qua RPC artifact_set. Kết quả quan sát: AC1 SVG tủ chứa CB (MCB C.. 1P), Icn, cáp Cu/PVC, L, PP lắp, ΔU cộng dồn, Ik max/min, vỏ tủ + mô đun, RCCB thật (tests/unit/sld/test_final_sld.py::test_final_sld_shows_devices_cables_voltage_drop_and_fault_levels; e2e tests/e2e/test_sizing_flow.py::test_sizing_flow); trên Supabase project test SVG tải về trùng byte renderer, chạy lại không thêm version/artifact (tests/integration/phase3/test_sizing_stage.py::test_run_save_final_sld_and_engineer_catalog_edit, --run-cloud, passed 2026-12-02). AC2 kỹ sư set cable.catalog_id → version 2, meta.locked_fields=[cable.catalog_id], origin engineer, Iz tăng/ΔU giảm, SLD v2 sinh lại; rerun full vẫn giữ cáp khóa (tests/unit/tools/test_sizing_drafts.py::test_engineer_catalog_edit_locks_field_and_rechecks, e2e test_sizing_flow). Edge case: Agent ghi đè trường kỹ sư khóa → LOCK_CONFLICT, sửa bản cũ → VERSION_CONFLICT/409, catalog không tồn tại → 422, duyệt bản cũ → 409; vỏ tủ khóa thiếu mô đun → CABINET_NOT_FOUND nhưng giữ lựa chọn (test_locked_cabinet_is_kept_and_rechecked, test_locked_cabinet_edit_too_small_is_flagged_not_replaced); ống khóa quá đầy → CONTAINMENT_OVERFILL, mục khóa không có → PLAYBOOK_MISSING_DATA (test_locked_containment_kept_and_overfill_flagged); thiếu DU_PHONG_MO_DUN_PCT → PLAYBOOK_MISSING_DATA (test_missing_spare_parameter_gives_playbook_missing_data); thiếu SO_VONG_LAP_TOI_DA → SizingBlocked, không lưu draft (test_missing_playbook_parameter_blocks_run); playbook e2e routing không có dữ liệu sizing → duyệt routing vẫn 200, last_error PLAYBOOK_MISSING_DATA (tests/e2e/test_routing_flow.py). Unit 449 passed, e2e 5 passed.",
+      "notes": "Quyết định: trường sửa catalog luôn tự khóa (cả Agent) để engine giữ khi kiểm tra lại; Agent chỉ bị chặn với khóa của thực thể origin=engineer. sizing_run không tạo version khi kết quả trùng draft mới nhất. Mở rộng ReviewStage của api/routes/review.py thêm sizing (F030 làm API đầy đủ). Orchestrator.approve bắt lỗi auto sizing (không hủy duyệt routing). Duyệt sizing chưa có applier (F028)."
+    },
+    {
+      "id": "F028",
+      "title": "design_apply: layer_routing và layer_panels cuối",
+      "phase": "phase3",
+      "arch_refs": [
+        "§6.2",
+        "§6.3",
+        "§12.6"
+      ],
+      "depends_on": [
+        "F027",
+        "F011"
+      ],
+      "description": "Ghi IfcCableSegment, IfcCableCarrierSegment, fitting, IfcProtectiveDevice, IfcDistributionCircuit, port.",
+      "acceptance_criteria": [
+        "Chỉ dùng IfcExtrudedAreaSolid/IfcTriangulatedFaceSet",
+        "ifcopenshell.validate không lỗi",
+        "Apply lại idempotent"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_routing_writer.py"
+        ],
+        "integration": [
+          "tests/integration/ifc_engine/test_design_apply.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "design_apply() trong tools/phase3/design_apply.py (applier SizingApplier.apply() ở agent/runtime_sizing.py, đăng ký Stage.SIZING trong api/app.py) gọi build_design_layers() (ifc_engine/layers.py): write_panels() bản final (ifc_engine/writers/panels.py) sinh IfcElectricDistributionBoard theo PanelSelection.cabinet_dimensions_m + IfcProtectiveDevice (CB tổng/mạch/feeder, RCCB, RCBO) aggregate vào tủ, port in/out; write_routing() (ifc_engine/writers/routing.py) sinh IfcCableSegment, IfcCableFitting(JUNCTION), IfcCableCarrierSegment (CONDUIT/CABLETRAY/CABLETRUNKING), IfcCableCarrierFitting (BEND/TEE), IfcDistributionCircuit + IfcRelAssignsToGroup/IfcRelServicesBuildings, IfcRelConnectsPorts CB→cáp→thiết bị/tủ dưới; merge_layers() (ifc_engine/merger.py) ánh xạ cuống tham chiếu chéo layer (MVP_EXTERNAL_REF). Khi POST /projects/{id}/review/approve?stage=sizing: file layer_panels + layer_routing + working_model lên bucket ifc-files (bảng project_files, đường dẫn {project}/layers/routing/sizing-{plan}-v{ver}.ifc), RPC stage_mark_applied ghi hai artifacts kind=ifc_layer (tests/e2e/test_sizing_flow.py::test_sizing_flow). Chỉ IfcExtrudedAreaSolid/IfcTriangulatedFaceSet, Body/MODEL_VIEW (tests/unit/ifc_engine/test_routing_writer.py::test_only_extruded_solids_and_triangulated_face_sets); model gộp qua ifcopenshell.validate không lỗi hệ thống và apply lại sau crash giữa upload cho cùng file_id/SHA-256 (tests/integration/ifc_engine/test_design_apply.py::test_design_apply_validates_and_is_idempotent). Edge: gộp layer_routing thiếu layer_panels → MergeError (test_merge_without_referenced_layer_is_rejected); catalog máng thiếu width_mm → PLAYBOOK_MISSING_DATA (test_carrier_sections_require_catalog_dimensions); tủ thiếu PanelSelection → CABINET_NOT_FOUND, không ghi file (test_design_apply_rejects_panel_without_cabinet).",
+      "notes": "Tiêu chí mở trong Revit là kiểm tra thủ công (tests/acceptance/revit.md)."
+    },
+    {
+      "id": "F029",
+      "title": "Export: IFC gộp, cable_schedule.csv, boq.csv",
+      "phase": "phase3",
+      "arch_refs": [
+        "§12.6",
+        "§15"
+      ],
+      "depends_on": [
+        "F028"
+      ],
+      "description": "export_build, ExportManifest, CSV UTF-8 BOM.",
+      "acceptance_criteria": [
+        "CSV đúng cột §15.3–15.4",
+        "IFC gộp hợp lệ",
+        "Xuất lại cho cùng nội dung"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/exports/test_cable_schedule.py",
+          "tests/unit/exports/test_boq.py"
+        ],
+        "integration": [
+          "tests/integration/exports/test_export_build.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "export_build() trong tools/phase3/export_build.py (system, không có trong toolset Agent) được ProjectExporter.__call__() (agent/runtime_export.py) gọi từ Orchestrator.export() qua API POST /projects/{id}/export: đóng dấu Pset_MVP_Design §15.1 (ProjectId, ExportId, Stage, EntityId, CircuitId, PanelName, Ib_A, In_A, Iz_A, CableDesignation, Length_m, VoltageDrop_pct, VerificationStatus) bằng stamp_layer() (ifc_engine/export_model.py) rồi merge_layers(base, [layer_devices, layer_panels, layer_routing]) + validate_model(); sinh cable_schedule.csv bằng build_cable_schedule() (exports/cable_schedule.py) và boq.csv bằng build_boq() (exports/boq.py), UTF-8 có BOM (exports/csv_format.py::write_csv). Upload ifc-files/{project}/exports/{export_id}/model.ifc (project_files.file_kind=export_ifc) và artifacts/{project}/exports/{export_id}/cable_schedule.csv|boq.csv, dòng bảng artifacts stage=export kind ifc_export/cable_schedule/boq qua RPC artifact_set; ExportManifest (contracts/exports.py) lưu thành design_revisions(stage=export, created_by=system) qua RPC design_save_revision; stage_states(export) RUNNING → APPROVED, phase EXPORTED. Unit: tests/unit/exports/test_cable_schedule.py 5 passed (test_columns_match_spec_and_one_row_per_line_sizing, test_feeder_and_circuit_values, test_same_input_same_bytes_regardless_of_line_order), tests/unit/exports/test_boq.py 6 passed (test_columns_and_quantities_follow_spec: cáp dây đơn × 3 ruột, ống Σpath × 1,05; test_fittings_match_phu_kien_tuyen_and_per_unit_rule; test_fittings_without_catalog_are_listed_with_warning); toàn unit 482 passed. Integration (IFC mẫu + fake Supabase, không chạm cloud): tests/integration/exports/test_export_build.py 3 passed — test_export_build_writes_valid_model_and_csv_idempotently (model.ifc IFC4 qua ifcopenshell.validate không lỗi ở phần tử hệ thống, IfcCableSegment có Pset_MVP_Design.ExportId; xuất lại cùng export_id, cùng SHA-256, không thêm project_files/artifacts), test_other_sources_give_other_export_id. E2E: tests/e2e/test_full_pipeline.py::test_full_pipeline_exports_ifc_csv_and_sld (bảng hỏi → devices → panels → routing → sizing → duyệt → export: manifest có ifc/cable_schedule/boq ready + sld_final, CSV đủ dòng LineSizing; xuất lại → cùng manifest, vẫn 1 revision export); toàn e2e 6 passed. Edge: playbook thiếu DU_PHONG_CHIEU_DAI_PCT → StoreConflict PLAYBOOK_MISSING_DATA, không upload (test_missing_playbook_parameter_blocks_export_without_upload, test_missing_length_allowance_parameter_blocks_export); xuất khi sizing chưa duyệt → 409, export giữ not_started (test_full_pipeline).",
+      "notes": "2026-12-02: Exporter đổi kiểu thành Callable[[str], Any]; Orchestrator.export() trả state kèm 'export' (manifest) khi exporter trả dict (test cũ test_export_positive_after_sizing_approved vẫn đạt). Thêm POST /projects/{id}/export tối thiểu ở api/routes/project.py (API đầy đủ F030). download_url /projects/{id}/artifacts/{artifact_id}/download chưa có endpoint (F030). phu_kien_tuyen chưa có dữ liệu trên playbook → BOQ ghi phụ kiện góc/nhánh không mã + cảnh báo PLAYBOOK_MISSING_DATA."
+    },
+    {
+      "id": "F030",
+      "title": "API local và sự kiện WebSocket",
+      "phase": "app",
+      "arch_refs": [
+        "§16.1"
+      ],
+      "depends_on": [
+        "F005"
+      ],
+      "description": "Routes projects, questionnaire, stages, proposals, artifacts; WS events + pipeline_events.",
+      "acceptance_criteria": [
+        "Mã lỗi HTTP theo §16.1",
+        "Sự kiện có seq tăng dần, đọc lại được sau reload"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/api/test_error_mapping.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_stage_routes.py"
+        ],
+        "e2e": []
+      },
+      "status": "pass",
+      "evidence": "Router `create_stage_router()` (`api/routes/stages.py`) cài đủ §16.1: `POST /projects/{id}/stages/{stage}/run` trả 202 + `run_id` qua `Orchestrator.start_stage()` (`agent/orchestrator.py`, chạy nền), `/cancel`, `GET .../draft?section&offset&limit`, `POST .../draft/operations` (`ModifyDraftInput`), `/approve` (người duyệt `settings.local_reviewer_id`), `/reopen`, `/reconcile`, `/revisions`, `/revisions/{version}` (`RevisionStore.history()`); `create_artifact_router()` (`api/routes/artifacts.py`): list, `/download` (`ArtifactStore.read()` stream từ Storage), `/retry` (`ArtifactRetrier.retry()` trong `agent/runtime_artifacts.py`); `GET /projects` (`ProjectStore.list_projects()`), `GET /readiness`. `install_error_handlers()` (`api/errors.py`) trả `{error:{code,message,issues}}`: 400/404/409/422/500 (test `tests/unit/api/test_error_mapping.py::test_error_status_and_body`, `test_request_validation_is_400_with_issues`). Sự kiện: `Orchestrator._event()` dựng `PipelineEvent` (`contracts/events.py`), ghi bảng `pipeline_events` rồi phát qua `EventBus` (`api/events.py`) tới WS `/projects/{id}/events` (`api/websocket.py`), đọc lại bằng `EventStore.replay()`. Test `tests/integration/api/test_stage_routes.py::test_stage_run_events_draft_and_approve`: seq 0..n cùng `run_id`, `tool_result` chỉ tóm tắt, kết nối lại với `run_id`/`after_seq=2` nhận lại đúng seq; layer `ifc_layer` tải về bắt đầu `ISO-10303-21`. Edge: sửa bản cũ → `409 VERSION_CONFLICT`, duyệt lại → `409 INVALID_TRANSITION`, chạy trước khi nộp bảng hỏi → 409, project lạ → 404, stage/body sai → 400 (`test_stage_route_errors`), thiếu/sai Bearer → 401 (`test_bearer_token_required_when_configured`), retry artifact không phải SLD lỗi → 409.",
+      "notes": "Request validation đổi 422 → 400 theo §16.1 (sửa assertion `tests/integration/agent/test_proposals.py::test_unknown_or_malformed_proposal_id`). Lỗi Supabase/mạng 503 → 500. Route cũ /review, /agent/run, /agent/ws, /panels giữ nguyên. Test cloud không chạy lại (thay đổi DB chỉ là đọc + insert pipeline_events đã có)."
+    },
+    {
+      "id": "F031",
+      "title": "Frontend tối giản",
+      "phase": "app",
+      "arch_refs": [
+        "§16.2"
+      ],
+      "depends_on": [
+        "F030"
+      ],
+      "description": "api/static: danh sách project, tiến trình 6 stage, nhật ký, review (bảng, issue, SLD, sửa, duyệt, proposal, tải file).",
+      "acceptance_criteria": [
+        "Nút Duyệt bị khóa khi validation.valid=false",
+        "Hiển thị stale và lock_conflict"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "Trang một màn hình `api/static/index.html` + `app.js` + `ui.js` + `styles.css`, phục vụ bởi `attach_frontend()` (`api/frontend.py`) tại `/` và `/static/*` (thay `electrical_design/web/`): danh sách/tạo project (`POST /projects`), thanh 6 stage với nút Chạy/Mở lại/Đối soát/Huỷ/Xuất (`/stages/{stage}/run|reopen|reconcile|cancel`, `POST /projects/{id}/export`), nhật ký từ WS `/projects/{id}/events` (subprotocol `volt-token.*`) + feedback, khu review (bảng draft phân trang theo `section`, issue theo mức độ, SLD `<img>` từ `/artifacts/{id}/download`, form `draft/operations`, Duyệt, proposals accept/reject, tải artifact). Logic trong `ui.js`: `approveState()`, `staleNotice()`, `changeStatusMap()`, `rowView()`. Test `tests/e2e/test_frontend_smoke.py::test_frontend_smoke`: trang công khai có đủ khu vực, `/projects` vẫn 401 khi thiếu token; chạy devices qua API, sửa (v2), duyệt, nộp lại bảng hỏi → `stage_states(devices)` = `stale`; node chạy `ui.js` trên dữ liệu thật: `approveState` khóa khi `validation.valid=false` / stage không `in_review` / không có draft, `staleNotice` báo stale do Bảng hỏi, dòng thiết bị kỹ sư sửa là `affected` + khóa `position_m`, issue `LOCK_CONFLICT` → `lock_conflict`.",
+      "notes": "Không có test trình duyệt thật (không có Playwright); DOM trong app.js chỉ kiểm qua `node --check` + smoke API. Cần node trên máy chạy e2e (thiếu → test skip có lý do)."
+    },
+    {
+      "id": "F032",
+      "title": "Dọn code cũ",
+      "phase": "infra",
+      "arch_refs": [
+        "§17.1",
+        "§17.2"
+      ],
+      "depends_on": [
+        "F029",
+        "F031"
+      ],
+      "description": "Xóa file theo §17.1, hoàn tất đổi tên §17.2, baseline check-architecture rỗng.",
+      "acceptance_criteria": [
+        "scripts/architecture-baseline.txt không còn dòng vi phạm",
+        "ruff format --check đạt toàn repo"
+      ],
+      "verification": {
+        "unit": [],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "Xóa theo §17.1/§17.2: tools/{panel_calc,panel_contracts,panel_get_load_summary,panel_suggest_topology,panel_suggest_location,panel_validation,panel_write,sld_generator,routing,ifc_read,calc_preliminary_load}.py, database/panel_store.py, ifc_engine/writer.py, electrical_design/, api/routes/{agent,review,panels}.py, route WebSocket /projects/{id}/agent/ws (api/websocket.py), Settings.enable_ifcmcp + extra ifcmcp (pyproject.toml, uv.lock), 12 file lỗi thời trong docs/. create_app() (api/app.py) chỉ mount API chuẩn §16.1: POST /projects/{id}/stages/{stage}/run|reconcile (202, chạy nền qua Orchestrator.start_stage()), GET .../draft, POST .../draft/operations, POST .../approve, POST .../reopen, GET .../revisions. Test chuyển từ /agent/run, /review/* sang helper tests/support/stage_api.py (run_stage() chờ Orchestrator.background, draft(), approve(), operate(), reopen()). scripts/architecture-baseline.txt rỗng: bash scripts/check-architecture.sh → 0 vi phạm, 0 trong baseline; uv run ruff format --check . → mọi file đã format. Test: tests/unit/api/test_legacy_cleanup.py 27 passed (test_removed_module_is_gone x24 qua importlib.util.find_spec, test_settings_have_no_legacy_fields, test_architecture_baseline_is_empty; edge test_legacy_routes_are_not_mounted: POST /projects/{id}/agent/run và /review/approve → 404/405, WebSocket /agent/ws bị đóng, /stages/{stage}/run có trong OpenAPI); unit toàn bộ pass; integration (--run-cloud) test_phase1_flow_fake_llm.py (design_revisions approved + layer_devices/working_model trên Supabase project test, edge 409 VERSION_CONFLICT khi duyệt version 2 không tồn tại), test_panel_apply.py, test_proposals.py (consumed_run_id = run_id của POST .../stages/devices/run), test_reopen_reconcile.py (LOCK_CONFLICT chặn duyệt), tests/integration/api: 11 passed; e2e tests/e2e 7 passed gồm tests/e2e/test_full_pipeline.py::test_full_pipeline_exports_ifc_csv_and_sld (export IFC gộp + cable_schedule.csv + boq.csv, xuất lại idempotent) chạy qua /stages.",
+      "notes": "Giữ docs/PRODUCT.md, docs/RELIABILITY.md (AGENTS.md §1 bắt buộc đọc) và docs/playbook-assumptions.md (migration + test_playbook_migration.py đối chiếu) dù §17.1 ghi xóa mọi file docs/ trừ architecture.md — mâu thuẫn tài liệu, chờ người dùng quyết (ghi ở §17.2a)."
+    },
+    {
+      "id": "F033",
+      "title": "Nén gzip IFC trên Storage (giới hạn 50 MB gói Free)",
+      "phase": "infra",
+      "arch_refs": [
+        "§4.4",
+        "§16.1"
+      ],
+      "depends_on": [
+        "F008",
+        "F032"
+      ],
+      "description": "Object trong bucket ifc-files lưu dạng gzip tất định, giữ đường dẫn .ifc; SHA-256/size_bytes/model_revision theo nội dung gốc; Storage 413 → API 413 STORAGE_OBJECT_TOO_LARGE.",
+      "acceptance_criteria": [
+        "Upload IFC > 50 MB (tests/fixtures/ctr.ifc 55.9 MB) qua POST /projects thành công trên Supabase project test",
+        "GET /projects/{id}/ifc trả nội dung gốc (SHA-256 khớp project_files.sha256)",
+        "Upload lại idempotent; object cũ chưa nén vẫn đọc được",
+        "Storage 413 → HTTP 413 STORAGE_OBJECT_TOO_LARGE"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/database/test_storage_codec.py",
+          "tests/unit/api/test_error_mapping.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_upload.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "pass",
+      "evidence": "encode_object()/decode_object() trong database/storage_codec.py (gzip mtime=0, chỉ bucket ifc-files, đọc theo magic 1f 8b) được gọi từ ArtifactStore.upload()/download() (database/artifact_store.py) và upload_ifc()/download_ifc() (database/ifc_storage.py); install_error_handlers() (api/errors.py) ánh xạ StorageApiError status 413 → HTTP 413 STORAGE_OBJECT_TOO_LARGE. Quan sát trên Supabase project test: tests/integration/phase0/test_upload.py::test_upload_large_ifc_is_stored_gzip_under_object_limit — POST /projects với ctr.ifc 55.9 MB trả 201 (trước đây 500 SUPABASE_STORAGE_UNAVAILABLE do Storage 413), object ifc-files/{project_id}/architecture/{file_id}.ifc bắt đầu bằng magic gzip và < 50 MB (~14.3 MB), bảng project_files ghi size_bytes/sha256 của nội dung gốc, GET /projects/{id}/ifc trả đúng SHA-256 gốc. Edge case (tests/unit/database/test_storage_codec.py): upload lại cùng nội dung → status already_exists, nội dung khác → VERSION_CONFLICT (test_artifact_store_rerun_is_idempotent_and_conflicts_on_other_content); object cũ chưa nén vẫn đọc/so khớp được (test_rerun_over_legacy_uncompressed_object_is_idempotent); bucket artifacts không bị nén. test_error_mapping.py::test_error_status_and_body[too_large] → 413 STORAGE_OBJECT_TOO_LARGE. Unit 538 passed; integration --run-cloud 84 passed, 1 skipped (skip có sẵn trong test_graph_on_fixture.py); e2e 7 passed gồm test_full_pipeline.py (export IFC gộp đọc qua tests/support/storage_read.py::stored_ifc()).",
+      "notes": "Test đọc thẳng object ifc-files chuyển sang helper stored_ifc() để giải nén; assertion nghiệp vụ không đổi."
+    },
+    {
+      "id": "F034",
+      "title": "Mặt bằng 2D theo tầng: thiết bị điện IFC + overlay draft (thiết bị, tủ, tuyến cáp) + kéo thả",
+      "phase": "frontend",
+      "arch_refs": [
+        "§16.1",
+        "§16.2"
+      ],
+      "depends_on": [
+        "F030",
+        "F031"
+      ],
+      "description": "Trích mặt bằng 2D theo tầng từ IFC kiến trúc (port extract_storeys.py) gồm mọi thiết bị điện có trong IFC; frontend tone tối vẽ mặt bằng (port viewer.html), overlay draft devices/panels/routing tự tải lại khi Agent lưu draft, bấm phần tử nào cũng có thông tin, kéo thả thiết bị/tủ (position_m) và tuyến mạch nhánh (via_points) ghi qua draft/operations.",
+      "acceptance_criteria": [
+        "GET /projects/{id}/floor-plan trả mặt bằng theo tầng, gồm mọi phần tử IfcOutlet/IfcLightFixture/IfcElectricDistributionBoard/... (kể cả không có hình học: có point)",
+        "GET /projects/{id}/floor-plan/properties/{guid} trả property set; guid lạ → 404",
+        "Overlay thiết bị/tủ/tuyến theo storey_id hiện trên mặt bằng và tải lại khi có tool_result *_save_draft/*_modify_draft",
+        "Kéo thả → draft/operations (device position_m, panel location.position_m giữ z; route via_points chỉ cho mạch nhánh); version cũ → 409 VERSION_CONFLICT"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_floor_plan.py",
+          "tests/unit/api/test_plan_ui.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_floor_plan_routes.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-07: unit đạt (544 passed). Theo yêu cầu người dùng chưa chạy integration (--run-cloud) và e2e → chưa đủ Definition of Done, giữ in_progress. Đã kiểm tra tay bằng Chrome headless trên server demo (fake store, LLM giả lập): mặt bằng, bấm thông tin thiết bị/tủ/tuyến, kéo tuyến mạch nhánh tạo routing v2."
+    },
+    {
+      "id": "F035",
+      "title": "Mặt bằng 2D: hiển thị mọi phần tử IFC theo lớp (nội thất, thiết bị, sàn/mái…), tách lớp chiếu sáng, lớp nối đất (tầng 1) / chống sét (tầng mái), kéo thu gọn 2 cột bên",
+      "phase": "frontend",
+      "arch_refs": [
+        "§16.2"
+      ],
+      "depends_on": [
+        "F034"
+      ],
+      "description": "Backend gắn `layer` cho mọi IfcElement thuộc tầng (layer_of()) và `role` ground/roof cho tầng (storey_roles()); dấu chân nhanh từ lưới (fast_footprint()) cho nội thất/thiết bị. Frontend: chip lớp động theo tầng (storeyLayers()), bật/tắt giữ khi đổi tầng; lớp Chiếu sáng gồm đèn IFC + đèn draft; lớp Nối đất/Chống sét chỉ để xem dữ liệu IFC (nhận diện theo tên); thanh chia kéo/thu gọn hai cột bên (layout.js), lưu localStorage.",
+      "acceptance_criteria": [
+        "GET /projects/{id}/floor-plan trả mọi IfcElement của tầng (trừ lỗ mở/phần tử ảo) kèm `layer`; tầng có `role` ground/roof",
+        "Nội thất (IfcFurniture…), thiết bị (IfcFlowTerminal, IfcElectricAppliance, proxy tên tủ lạnh/TV…), sàn/mái, trần, kết cấu, proxy khác hiển thị theo lớp riêng, ẩn/hiện được",
+        "Lớp Chiếu sáng tách khỏi thiết bị điện (đèn IFC + đèn draft); công tắc và tuyến cáp giữ lớp cũ",
+        "Lớp Nối đất luôn có chip ở tầng 1, Chống sét ở tầng mái; IFC không có dữ liệu → chip ghi rõ 'không có dữ liệu'",
+        "Kéo thanh chia đổi độ rộng cột bên, kéo hẹp/bấm nút/bấm đúp để thu gọn; mặt bằng giãn theo; trạng thái giữ sau tải lại",
+        "Tường/cột/cửa/kết cấu gán ở tầng thấp hơn nhưng đi qua mặt cắt của tầng đang xem được vẽ ở tầng đó (host_storey); không mượn ngược từ tầng trên"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_floor_plan.py",
+          "tests/unit/api/test_plan_ui.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_floor_plan_routes.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: unit đạt (tests/unit 548 passed, gồm test mới test_floor_plan_layers_every_element, test_storey_roles_ground_and_roof, test_storey_layers_split_lighting_and_role_layers, test_sidebar_drag_width_collapse_and_saved_state). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Kiểm tra tay bằng Chrome headless trên server demo (fake store + LLM giả lập, script trong scratchpad, không commit): chip lớp theo tầng, ẩn lớp nội thất, thu gọn 2 cột (mặt bằng 926 → 1536 px), kéo thanh chia +150 px, giữ sau reload, không lỗi JS. Bổ sung 2026-12-08: phần tử vươn qua nhiều tầng (_add_crossing_elements(), test test_element_crossing_cut_plane_is_drawn_on_every_storey); ctr.ifc TẦNG 1 thêm 11 tường + 10 cột gán tầng SÂN, TẦNG 2 thêm 10 cột."
+    },
+    {
+      "id": "F036",
+      "title": "Bảng hỏi theo phiếu khảo sát thiết kế điện dân dụng (xlsx), điền sẵn từ IFC kiến trúc, trả lời bằng lựa chọn / số nguyên",
+      "phase": "phase0",
+      "arch_refs": [
+        "§9.1",
+        "§9.4",
+        "§14.3",
+        "§16.2"
+      ],
+      "depends_on": [
+        "F009"
+      ],
+      "description": "Phiếu khảo sát (phần đầu phiếu, 23 mục I–VII có trạng thái xác nhận + ghi chú kỹ thuật, bảng kê thiết bị theo phòng) lưu trong playbook (muc_khao_sat, cau_hoi_khao_sat, lua_chon_khao_sat, quy_tac_dien_san). Kiểm kê IFC (read_inventory) + quy tắc playbook điền sẵn câu trả lời với nguồn 'ifc' / 'inferred'. Nộp phiếu → LoadRequirement theo lựa chọn/số lượng; điện nhẹ, nối đất, chống sét, vật tư, hồ sơ chỉ lưu câu trả lời. Frontend form lựa chọn/stepper, nhãn Từ IFC / Gợi ý, tổng hợp tiến độ.",
+      "acceptance_criteria": [
+        "Bảng hỏi hỏi đúng các mục của Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx: phần đầu phiếu, 23 mục 1.1–7.2, 6 cột bảng kê theo phòng",
+        "Câu trả lời dạng lựa chọn / nhiều lựa chọn / số nguyên / số nguyên theo lựa chọn; chữ tự do chỉ ở phần đầu phiếu và ghi chú",
+        "Template điền sẵn từ IFC theo quy tắc playbook (không hard-code thiết bị), phân biệt 'ifc' và 'inferred' kèm GlobalId bằng chứng",
+        "Nộp phiếu sinh LoadRequirement với công suất/số pha từ lựa chọn playbook; ghi đè công suất (bếp từ kW, bơm HP) và số pha (thang máy)",
+        "Mục 'Không áp dụng' không sinh yêu cầu; mục 'Chưa rõ' vẫn nộp được, trả MissingData",
+        "Snapshot playbook ghim trước F036 giữ nguyên playbook_revision và bảng hỏi dạng cũ"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase0/test_survey.py",
+          "tests/unit/api/test_questionnaire_ui.py",
+          "tests/unit/phase0/test_questionnaire.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_questionnaire_store.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: unit đạt (tests/unit 586 passed; mới: tests/unit/phase0/test_survey.py 30 passed — test_migration_asks_exactly_the_xlsx_items, test_inventory_and_prefill_on_ctr_ifc, test_submit_survey_maps_answers_to_load_requirements, test_not_applicable_item_skips_its_loads, test_snapshot_revision_unchanged_when_no_survey_rows; tests/unit/api/test_questionnaire_ui.py 7 passed). Theo yêu cầu người dùng KHÔNG chạy integration/e2e → giữ in_progress. Migration 20261208000000_questionnaire_survey.sql đã áp lên project test (scripts/test-db.sh push; đếm lại: muc_khao_sat 23, cau_hoi_khao_sat 47, lua_chon_khao_sat 132, quy_tac_dien_san 66, lop_phu_tai TẢI-022..029 = 8); CHƯA áp lên project chính: project mới đọc playbook trên project chính sẽ lỗi thiếu bảng cho tới khi áp. Kiểm tra trực quan form bằng Chrome headless trên template thật của ctr.ifc (HTML tĩnh trong scratchpad, không commit)."
+    },
+    {
+      "id": "F037",
+      "title": "Trace Agent (prompt, suy luận, tool, token) trên Supabase + chính sách tool/ngân sách token theo stage + trang dev /dev",
+      "phase": "agent",
+      "arch_refs": [
+        "§7.5",
+        "§8.5",
+        "§16.1",
+        "RELIABILITY §2"
+      ],
+      "depends_on": [
+        "F030"
+      ],
+      "description": "Mỗi lượt Agent ghi agent_runs (prompt hệ thống, tin nhắn, lịch sử, schema tool, chính sách, tổng vòng/tool call/lỗi/token/chi phí) và agent_steps (vòng LLM: text, suy luận, tool call, usage; tool: tham số, kết quả đầy đủ, ký tự kết quả/ký tự gửi LLM, mã lỗi). Usage đọc từ OpenRouter/OpenAI-compatible, Groq, Gemini. Chính sách dev trong agent_stage_policies: tắt tool, max_calls (TOOL_CALL_LIMIT), max_rounds, trần token (AGENT_BUDGET_EXCEEDED); chỉ thu hẹp TOOLSETS. API /dev/agent/*, trang /dev.",
+      "acceptance_criteria": [
+        "Mỗi lượt Agent tạo agent_runs + agent_steps đủ nội dung để xem lại luồng suy luận",
+        "Usage token đọc từ provider; không báo → null",
+        "Tool bị tắt không có trong schema; vượt max_calls → TOOL_CALL_LIMIT; vượt trần token → AGENT_BUDGET_EXCEEDED, draft giữ nguyên",
+        "Chính sách từ chối tool ngoài TOOLSETS[stage] (kể cả tool cấm)",
+        "Ghi trace lỗi không làm hỏng lượt chạy; secret bị che",
+        "Log INFO tóm tắt cuối lượt (vòng, tool call theo tên, lỗi, token, duration_ms)",
+        "Trang /dev: danh sách lượt, chi tiết từng vòng, phân rã chi phí cố định, sửa chính sách"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/agent/test_agent_trace.py",
+          "tests/unit/database/test_agent_trace_store.py",
+          "tests/unit/llm/test_usage.py",
+          "tests/unit/api/test_dev_agent_api.py",
+          "tests/unit/api/test_dev_ui.py"
+        ],
+        "integration": [
+          "tests/integration/database/test_agent_trace_cloud.py",
+          "tests/integration/agent/test_phase1_flow_fake_llm.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_agent_trace_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: unit đạt (tests/unit 611 passed; mới 25: test_trace_records_prompt_rounds_tools_and_usage, test_disabled_tool_hidden_from_schema_and_rejected, test_tool_call_limit_returns_error_without_running_tool, test_token_budget_stops_run_with_agent_budget_exceeded, test_trace_failure_does_not_break_run, test_trace_redacts_secrets, test_policy_rejects_tool_outside_toolset_and_forbidden_tools, test_openai_provider_returns_usage_reasoning_and_sent_chars, ...). Migration 20261209000000_agent_trace.sql đã áp lên project test (scripts/test-db.sh push), CHƯA áp lên project chính (trước khi áp, trace/chính sách trên project chính chỉ log WARNING, lượt chạy không lỗi). Integration --run-cloud: 84 passed, 3 failed, 1 skipped — test F037 (test_agent_trace_cloud.py 2 test, test_phase1_flow_fake_llm.py có kiểm tra trace) đạt; 3 lỗi thuộc F036 (test_questionnaire_api_flow chờ câu hỏi load.TẢI-001 dạng cũ, test_snapshot_reads_migrated_playbook chờ 21 lớp phụ tải nay 29, test_assumed_values_are_flagged thiếu muc_khao_sat trong CALC_TABLES). Theo AGENTS.md §4 mức 2 lỗi nên CHƯA chạy e2e (tests/e2e/test_agent_trace_flow.py đã viết, chưa chạy) → giữ in_progress. Replay lượt đã ghi chuyển sang F040 (sprint-contract.md)."
+    },
+    {
+      "id": "F038",
+      "title": "Tính toán chiếu sáng theo phương pháp quang thông (số liệu playbook giả định, Cần xác minh)",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.5",
+        "§14"
+      ],
+      "depends_on": [
+        "F037"
+      ],
+      "description": "Bảng playbook mới (độ rọi theo loại phòng, hệ số sử dụng theo chỉ số phòng, hệ số suy giảm, catalog đèn, giới hạn LPD) qua migration mới; engines/lighting/ tính số đèn, lưới, E trung bình, W/m², cảnh báo LPD; tool Agent đọc kết quả.",
+      "acceptance_criteria": [
+        "Mọi số liệu đọc từ playbook; thiếu → PLAYBOOK_MISSING_DATA",
+        "Tính tất định (cùng đầu vào → cùng hash); có số đèn, lưới, E đạt được, W/m², cảnh báo vượt LPD"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_lighting.py",
+          "tests/unit/phase1/test_lighting_tool.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_devices_replay.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: migration 20261210000000_lighting_design.sql (tieu_chuan_chieu_sang, den_chieu_sang, he_so_su_dung_den; giả định MVP 'Cần xác minh', docs/playbook-assumptions.md; đã push lên project test). engines/lighting/lumen.py::compute_room_lighting() (K, U nội suy, N = ⌈E·A/(U·MF·Φ)⌉, grid_shape, LPD/SHR), match_standard() qua engines/textmatch.py (khớp theo từ, không dấu). contracts/lighting.py::RoomLighting; PlaybookSnapshot.lighting_standards/luminaires/utilization_factors (OPTIONAL_SNAPSHOT_FIELDS). Tool LightingTools.lighting_calculate_room (tools/phase1/lighting_tools.py), thiếu dữ liệu → blocked + PLAYBOOK_MISSING_DATA (test_lighting_blocked_without_playbook_data). Unit đạt; integration bỏ qua theo người dùng (2026-12-08); e2e chạy qua F040 (test_devices_replay: brief Entrance hall CS-SANH, E ≥ yêu cầu). Giữ in_progress theo người dùng."
+    },
+    {
+      "id": "F039",
+      "title": "Sinh điểm chờ cho mọi thiết bị cần cấp điện (có sẵn trong IFC kiến trúc và do Agent đặt)",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.6"
+      ],
+      "depends_on": [
+        "F038"
+      ],
+      "description": "Bộ sinh điểm chờ tất định: thiết bị có sẵn trong IFC (ghép quy_tac_doi_tuong) và thiết bị Agent đặt không có trong kiến trúc; tường host gần nhất, cao độ theo quy_tac_cao_do_lap_dat; kiểm tra mỗi thiết bị cần cấp điện có đúng một điểm chờ.",
+      "acceptance_criteria": [
+        "Thiết bị IFC có sẵn sinh điểm chờ đúng host/cao độ",
+        "Thiết bị Agent đặt cũng sinh điểm chờ; thiếu → issue error, không duyệt được"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_terminal_points.py",
+          "tests/unit/phase1/test_terminal_points_service.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_devices_replay.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: điểm chờ = junction_box với properties.terminal_point {serves, source}, proposed_id 'tp-<id>' tất định. engines/terminals/points.py (match_ifc_equipment, agent_equipment, place_terminal_points, check_terminal_points → TERMINAL_POINT_MISSING). Chỉ lớp đầu cuối có quy tắc cao độ junction_box riêng (migration 20261210000001_terminal_points.sql: ĐIỂM-006..013) mới sinh từ IFC. ifc_engine/inventory.py::positioned_elements cho điểm đặt. PlacementService._save() luôn sinh lại (with_terminal_points), appliance có tc → requires_supply=False (tải ở điểm chờ). Unit: test_agent_appliance_gets_one_terminal_point (idempotent, bỏ thiết bị → bỏ điểm chờ), test_appliance_without_terminal_class_is_reported. e2e qua F040 (điều hòa phòng ngủ → 1 điểm chờ TẢI-006). Chưa kiểm trên IFC thật có thiết bị kiến trúc (Sample house/ctr.ifc không có phần tử khớp). Giữ in_progress."
+    },
+    {
+      "id": "F040",
+      "title": "Tối ưu tool + prompt Phase 1: room brief, slot ứng viên, lưu từng phòng, toolset gọn, replay, so token với baseline",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.3",
+        "§10.7",
+        "§7.5"
+      ],
+      "depends_on": [
+        "F039"
+      ],
+      "description": "devices_get_room_brief, proposal dạng gọn theo slot, placement_upsert_room (lưu từng phòng), thu gọn TOOLSETS[devices], prompt mới + agent/prompts/common.py, replay lượt đã ghi bằng LLM giả lập, báo cáo so token/vòng với baseline F037.",
+      "acceptance_criteria": [
+        "Toolset devices mới không chứa tool cấm; luồng Phase 1 LLM giả lập đạt e2e",
+        "Lưu từng phòng giữ thiết bị phòng khác; trường khóa vẫn LOCK_CONFLICT",
+        "Báo cáo so sánh token/vòng với baseline F037 trong session-handoff.md"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_device_slots.py",
+          "tests/unit/phase1/test_room_tools.py",
+          "tests/unit/agent/test_toolsets.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_devices_replay.py",
+          "tests/e2e/test_phase1_flow.py",
+          "tests/e2e/test_agent_trace_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: TOOLSETS[devices] 22 → 7 tool (devices_get_room_brief, placement_upsert_room, placement_get_draft, placement_modify_draft, ifc_get_placement_context, pipeline_*). tools/phase1/room_tools.py::RoomTools; engines/devices/slots.py (S*/O*/L*, tham số tham_so_thiet_ke nhóm bo_tri, migration 20261210000002); PlacementService.upsert_room() giữ phòng khác, LOCK_CONFLICT trên thiết bị phòng (test_upsert_keeps_other_rooms_and_respects_locks). Prompt mới agent/prompts/phase_devices.py + common.py; context_builder.room_index(). agent/replay.py (responses_from_trace, ReplayLLM). e2e tests/e2e/test_devices_replay.py: 2 phòng, trace done 5 vòng/4 tool call, replay trên project thứ hai cho cùng bố trí; toàn bộ tests/e2e đạt (9 passed). So token (scripts/compare_devices_tokens.py, Sample house 2 phòng 13 thiết bị, ước lượng ký tự/4): F037 22 tool, 22 482 ký tự tĩnh, 10 vòng, ~80 552 token → F040 7 tool, 10 265 ký tự, 5 vòng, ~14 844 token (0,184). Script e2e/integration đổi placement_save_draft → placement_upsert_room (tests/support/devices_script.py::upsert_call). Integration bỏ qua theo người dùng. Rủi ro: ctr.ifc không có tường bao trong SpaceGeometry → không có slot S*/O*. Giữ in_progress. 2026-12-08 (sửa sau trace thật project test_ctr, run 31730c0a): Agent bỏ PHÒNG KHÁCH/GIAN THỜ/BAN CÔNG vì cột requirements = 0 trong rooms. context_builder.room_index(service, lighting) thêm cột lights (LightingTools.room().luminaire_count, None khi hình học lỗi), rooms_columns = [space_id, name, storey, area_m2, lights, requirements]; prompt chỉ bỏ phòng có lights = 0 VÀ requirements = 0; PlacementBackend.run_agent() dùng chung một LightingTools cho room_index và registry. Test tests/unit/agent/test_device_context.py (3 test); tests/unit 648 passed, tests/e2e 9 passed. Chưa chạy lại Agent thật để xác nhận phòng khách có đèn."
+    },
+    {
+      "id": "F041",
+      "title": "Đèn mang kết quả tính toán chiếu sáng: đèn catalog, công suất, lớp đầu cuối/lớp tải, quy tắc",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.5",
+        "§10.7"
+      ],
+      "depends_on": [
+        "F038",
+        "F040"
+      ],
+      "description": "Đèn đặt qua placement_upsert_room nhận properties.luminaire (mã/tên/công suất/quang thông, tiêu chuẩn, lux yêu cầu), rule_ids của tính toán chiếu sáng, terminal_class_id từ den_chieu_sang.ma_lop_dau_cuoi (migration mới), load_class_id từ lớp đầu cuối và p_w = công suất đèn catalog, để Phase 2 tính tải và xếp nhóm mạch Chiếu sáng.",
+      "acceptance_criteria": [
+        "Đèn đặt theo slot L* hoặc host+pos trong phòng có tính toán chiếu sáng có p_w, load_class_id, terminal_class_id, rule_ids và properties.luminaire",
+        "Đèn catalog chưa nối lớp đầu cuối → brief báo PLAYBOOK_MISSING_DATA, đèn vẫn có p_w",
+        "Snapshot đã ghim trước F041 vẫn khớp hash khi tải lại"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase1/test_room_tools.py",
+          "tests/unit/database/test_playbook_snapshot.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: migration supabase/migrations/20261211000000_luminaire_terminal_class.sql (den_chieu_sang.ma_lop_dau_cuoi → ĐIỂM-001), đã áp lên project test, chưa áp project chính. contracts/playbook.py::Luminaire.terminal_class_id; database/playbook_store.py::_luminaire(), snapshot_revision() bỏ trường mới khi mọi phần tử None (OPTIONAL_ITEM_FIELDS) — test_luminaire_terminal_class_keeps_old_snapshot_hash. tools/phase1/room_tools.py::RoomTools.luminaire()/light_properties()/light_issues(), proposals() gắn tc/rule_ids/properties.luminaire cho mọi item type=light; tools/phase1/placement_drafts.py::PlacementService.build_device()/_luminaire(): p_w từ catalog (không tin properties), load_class_id từ lop_dau_cuoi. Unit: test_lights_carry_lighting_result (p_w 9 W, ĐIỂM-001/TẢI-001, pf 0,9), test_light_without_terminal_class_is_reported (PLAYBOOK_MISSING_DATA). tests/unit 637 passed. Integration và e2e KHÔNG chạy theo yêu cầu người dùng (2026-12-08) → giữ in_progress. Rủi ro: luồng e2e/integration Phase 2 giờ có đèn mang tải (trước p_w=None) nên số mạch/tải có thể đổi."
+    },
+    {
+      "id": "F042",
+      "title": "Tên thiết bị điện: Agent đặt tên gốc, backend bổ sung từ playbook và đánh số trong phòng",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.8",
+        "§10.7"
+      ],
+      "depends_on": [
+        "F041"
+      ],
+      "description": "PlacedDevice.name; RoomItem/PlacementProposal.name tùy chọn cho Agent; engines/devices/names.py gán tên tất định (tên Agent → đèn catalog → lớp phụ tải/lớp đầu cuối → nhãn loại; điểm chờ theo thiết bị được cấp), đánh số khi trùng trong phòng; kỹ sư sửa/khóa tên; IFC Name và mặt bằng dùng tên.",
+      "acceptance_criteria": [
+        "Mọi thiết bị trong draft có tên; thiết bị cố định không còn chỉ hiện 'Thiết bị tiêu thụ'",
+        "Trùng tên gốc trong một phòng được đánh số 1, 2, ...; tên kỹ sư đã khóa giữ nguyên khi Agent lưu lại phòng",
+        "Lưu lại cùng request_id vẫn idempotent"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_device_names.py",
+          "tests/unit/phase1/test_room_tools.py",
+          "tests/unit/phase1/test_placement_validate.py",
+          "tests/unit/api/test_plan_ui.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: engines/devices/names.py::assign_names()/base_name(); PlacementService.with_names() gọi cuối with_terminal_points(); _carry_meta() mang tên cũ (sửa lỗi idempotent test_save_draft_writes_design_revision và giữ tên khóa); contracts/placement.py PlacedDevice.name, PlacementProposal.name, RoomItem.name, EDITABLE_DEVICE_FIELDS + name; prompt agent/prompts/phase_devices.py thêm \"name\"; ifc_engine/writers/devices.py Name = device.name; api/static/ui.js::deviceName(), plan.js tiêu đề/danh sách/dòng Loại. Unit: test_device_names.py (ưu tiên nguồn tên, playbook thiếu tên → nhãn loại, đánh số tự nhiên O2<O10, điểm chờ theo thiết bị IFC/Agent, tên khóa), test_devices_get_names_from_agent_and_playbook (tên Agent 'Điều hòa', 'Điểm chờ – Điều hòa', kỹ sư khóa 'Ổ cắm TV' giữ khi upsert lại), test_device_name_prefers_backend_name. Integration/e2e KHÔNG chạy theo người dùng → in_progress. Chưa kiểm tra bằng trình duyệt."
+    },
+    {
+      "id": "F043",
+      "title": "Tối ưu token Phase 2: tool gộp panel_get_overview + panel_build_plan, toolset panels gọn, prompt chi tiết",
+      "phase": "phase2",
+      "arch_refs": [
+        "§7.2",
+        "§11.1",
+        "§11.4.1"
+      ],
+      "depends_on": [
+        "F017",
+        "F037"
+      ],
+      "description": "Backend chạy chuỗi engine 2.2–2.10 (topology → phân mạch → Ptt/Ib → cân pha → RCD → vị trí tủ → kiểm tra → lưu draft + SLD) trong panel_build_plan; Agent chỉ đưa quyết định (mode, service_groups, dedicated_device_ids, placements). panel_get_overview so sánh cả 3 mode trong một lần gọi. TOOLSETS[panels] 21 → 6 tool; panel_get_draft gọn mặc định; prompt Phase 2 chi tiết (tiêu chí chọn mode, quy trình, xử lý theo mã lỗi). Script so token với luồng trước F043.",
+      "acceptance_criteria": [
+        "Toolset panels chỉ gồm panel_get_overview, panel_build_plan, panel_get_draft, panel_modify_draft và tool chung; đối soát không có panel_build_plan",
+        "panel_build_plan lưu draft đầy đủ (mọi thiết bị có mạch, Ib, RCD, vị trí tủ, SLD), idempotent theo request_id; thiếu dữ liệu playbook → blocked, không lưu; đổi trường khóa → LOCK_CONFLICT",
+        "Kết quả overview/build dưới 6000 ký tự trên dữ liệu test; luồng Phase 2–3 LLM giả lập đạt e2e",
+        "Báo cáo so token/vòng với luồng trước F043 trong session-handoff.md"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/tools/test_panel_plan_builder.py",
+          "tests/unit/agent/test_toolsets.py",
+          "tests/unit/tools/test_panel_drafts.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_phase2_flow.py",
+          "tests/e2e/test_routing_flow.py",
+          "tests/e2e/test_sizing_flow.py",
+          "tests/e2e/test_rollback_flow.py",
+          "tests/e2e/test_full_pipeline.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-08: tools/phase2/panel_plan_builder.py::PanelPlanBuilder.panel_get_overview()/panel_build_plan()/summary(); contracts/panels.py (PanelOverviewOutput, TopologyOverview, BuildPlanInput, BuildPlanOutput, PanelPlacementPreference); PanelDraftService.save_payload()/storey() và panel_get_draft(compact=True) trong tools/phase2/panel_drafts.py; đăng ký trong agent/runtime_panels.py::PanelBackend.registry(); agent/pipeline.py TOOLSETS[panels] = panel_get_overview, panel_build_plan, panel_get_draft, panel_modify_draft + pipeline_*; RECONCILE bỏ panel_build_plan. Prompt agent/prompts/phase_panels.py viết chi tiết theo yêu cầu người dùng. Unit tests/unit/tools/test_panel_plan_builder.py (7 test: overview 3 mode, build lưu draft hợp lệ + idempotent, blocked PLAYBOOK_MISSING_DATA không lưu, dedicated/mounting, LOCK_CONFLICT, get_draft gọn + schema registry, toolset). tests/unit 674 passed; integration không cloud 19 passed/69 skipped (cloud không chạy: còn 3 lỗi F036 đã biết); tests/e2e 9 passed (kịch bản Phase 2 đổi sang overview → build_plan; sizing e2e dùng quy tắc RCD test thay nhóm RCD dựng tay). Token (scripts/compare_panels_tokens.py, Sample house 27 thiết bị): trước 21 tool/11 vòng/~163 281 → 6 tool/3 vòng/~16 091 (0,099×). Giữ in_progress: chưa chạy integration --run-cloud và chưa đo với LLM thật."
+    }
+  ]
+}

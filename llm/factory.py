@@ -37,18 +37,19 @@ def create_llm(
         "api_key": api_key.get_secret_value(),
         "model": selected_model.strip(),
         "system_prompt": system_prompt,
+        "timeout_s": settings.llm_timeout_s,
     }
 
     # Chỉ import SDK của provider được chọn sau khi kiểm tra cấu hình.
     if provider == "groq":
         from .groq_provider import GroqProvider
 
-        return GroqProvider(**kwargs)
+        return GroqProvider(**kwargs, max_retries=settings.llm_max_retries)
 
     if provider == "openai":
         from .openai_provider import OpenAIProvider
 
-        return OpenAIProvider(**kwargs)
+        return OpenAIProvider(**kwargs, max_retries=settings.llm_max_retries)
 
     from .gemini_provider import GeminiProvider
 

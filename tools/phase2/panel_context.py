@@ -1,0 +1,91 @@
+"""Dựng ``PanelDesignContext`` (docs/architecture.md §11.2) — hàm thuần, không I/O.
+
+Nguồn: approved ``devices`` (``PlacementPayload``), tầng + loại phòng của model kiến trúc, nguồn cấp
+đã ghim trong ``project_state`` và snapshot playbook. ``context_id`` là hash nội dung → cùng đầu
+vào cho cùng context (RPC ``context_register`` idempotent).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from contracts.common import MissingData, SourceRefs, canonical_hash
+from contracts.panels import LoadDevice, PanelDesignContext
+from contracts.placement import PlacedDevice
+from contracts.playbook import PlaybookSnapshot, SupplyProfile
+from contracts.project import Storey
+
+
+def circuit_group_for(device: PlacedDevice, snapshot: PlaybookSnapshot) -> str | None:
+    """``lop_dau_cuoi.nhom_mach`` của lớp đầu cuối; không có lớp đầu cuối thì lấy lớp đầu cuối
+    **duy nhất** của lớp phụ tải. Công tắc (không cấp nguồn) không có nhóm mạch."""
+    if not device.requires_supply:
+        return None
+    terminals = snapshot.terminal_classes
+    if device.terminal_class_id is not None:
+        match = next(
+            (t for t in terminals if t.terminal_class_id == device.terminal_class_id), None
+        )
+        return match.circuit_group if match else None
+    if device.load_class_id is None:
+        return None
+    groups = {t.circuit_group for t in terminals if t.load_class_id == device.load_class_id}
+    return groups.pop() if len(groups) == 1 else None
+
+
+def build_panel_design_context(
+    *,
+    source_refs: SourceRefs,
+    supply: SupplyProfile,
+    devices: Sequence[PlacedDevice],
+    storeys: Sequence[Storey],
+    space_types: Mapping[str, str | None],
+    snapshot: PlaybookSnapshot,
+) -> PanelDesignContext:
+    missing: list[MissingData] = []
+    loads: list[LoadDevice] = []
+    for device in sorted(devices, key=lambda d: d.device_id):
+        group = circuit_group_for(device, snapshot)
+        if device.requires_supply and group is None:
+            missing.append(
+                MissingData(
+                    entity_type="device",
+                    entity_id=device.device_id,
+                    field="circuit_group",
+                    source="playbook",
+                    reason="Không xác định được nhóm mạch (lop_dau_cuoi.nhom_mach) của thiết bị",
+                )
+            )
+        loads.append(
+            LoadDevice(
+                device_id=device.device_id,
+                ifc_global_id=device.ifc_global_id,
+                space_id=device.space_id,
+                space_type=space_types.get(device.space_id),
+                storey_id=device.storey_id,
+                position_m=device.position_m,
+                requires_supply=device.requires_supply,
+                load_class_id=device.load_class_id,
+                terminal_class_id=device.terminal_class_id,
+                circuit_group=group,
+                p_w=device.p_w,
+                power_factor=device.power_factor,
+                phases_required=device.phases_required,
+                dedicated_circuit=device.dedicated_circuit,
+                controls_device_ids=list(device.controls_device_ids),
+            )
+        )
+    body = {
+        "source_refs": source_refs,
+        "supply": supply,
+        "devices": loads,
+        "storeys": sorted(storeys, key=lambda s: (s.elevation_m, s.storey_id)),
+        "circuit_rules": snapshot.circuit_rules,
+        "rcd_rules": snapshot.rcd_rules,
+        "panel_location_rules": snapshot.panel_location_rules,
+        "panel_envelopes": snapshot.panel_envelopes,
+        "parameters": sorted(snapshot.parameters.values(), key=lambda p: p.code),
+        "missing_data": missing,
+    }
+    context_id = "ctx-panels-" + canonical_hash(body)[:32]
+    return PanelDesignContext(context_id=context_id, **body)

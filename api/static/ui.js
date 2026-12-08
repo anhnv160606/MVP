@@ -1,0 +1,469 @@
+// Logic thuần của frontend (§16.2), không chạm DOM: dùng trong app.js và kiểm thử bằng node.
+
+export const STAGES = ["questionnaire", "devices", "panels", "routing", "sizing", "export"];
+
+export const STAGE_LABELS = {
+  questionnaire: "Bảng hỏi",
+  devices: "Thiết bị",
+  panels: "Tủ & mạch",
+  routing: "Đi tuyến",
+  sizing: "Tiết diện",
+  export: "Xuất",
+};
+
+// Màu theo §16.2: chưa bắt đầu, đang chạy, chờ duyệt, đã duyệt, stale, lỗi.
+export const STATUS_LABELS = {
+  not_started: "Chưa bắt đầu",
+  running: "Đang chạy",
+  in_review: "Chờ duyệt",
+  applying: "Đang áp dụng",
+  approved: "Đã duyệt",
+  stale: "Lỗi thời (stale)",
+  failed: "Lỗi",
+};
+
+export function statusClass(status) {
+  if (status === "applying") return "status-running";
+  return STATUS_LABELS[status] ? `status-${status.replace("_", "-")}` : "status-not-started";
+}
+
+/** Nút Duyệt: chỉ bật khi stage chờ duyệt và validation.valid === true. */
+export function approveState(draft, stageStatus) {
+  if (!draft) return { disabled: true, reason: "Chưa có bản nháp" };
+  if (stageStatus !== "in_review") {
+    return { disabled: true, reason: `Stage đang ${STATUS_LABELS[stageStatus] || stageStatus}` };
+  }
+  const validation = draft.validation || {};
+  if (validation.valid !== true) {
+    const errors = (validation.issues || []).filter((i) => i.severity === "error").length;
+    return { disabled: true, reason: `Bản nháp chưa hợp lệ (${errors} lỗi)` };
+  }
+  return { disabled: false, reason: "" };
+}
+
+/** Thông báo stale của một stage (stale_reason từ stage_states), null nếu không stale. */
+export function staleNotice(stage) {
+  if (!stage || stage.status !== "stale") return null;
+  const reason = stage.stale_reason || {};
+  const source = reason.changed_stage ? ` do stage ${STAGE_LABELS[reason.changed_stage] || reason.changed_stage} thay đổi` : "";
+  return `${STAGE_LABELS[stage.stage] || stage.stage}: lỗi thời (stale)${source}. Bấm Đối soát để cập nhật.`;
+}
+
+const SECTION_ENTITY = {
+  devices: ["device", "device_id"],
+  panels: ["panel", "panel_id"],
+  circuits: ["circuit", "circuit_id"],
+  rcd_groups: ["rcd_group", "rcd_group_id"],
+  feeders: ["feeder", "feeder_id"],
+  routes: ["route", "route_id"],
+  lines: ["line", "owner_id"],
+  panel_selections: ["panel", "panel_id"],
+  containment_sizings: ["containment", "containment_id"],
+};
+
+/** (entity_type, entity_id) của một dòng trong section draft. */
+export function entityOf(section, item) {
+  const [type, key] = SECTION_ENTITY[section] || [String(section || "").replace(/s$/, ""), null];
+  let id = key && item ? item[key] : undefined;
+  if (id === undefined && item) {
+    const idKey = Object.keys(item).find((k) => k.endsWith("_id"));
+    id = idKey ? item[idKey] : undefined;
+  }
+  return { entity_type: type, entity_id: id === undefined ? "" : String(id) };
+}
+
+/** Trạng thái thay đổi theo thực thể: diff (new/affected/removed) + issue LOCK_CONFLICT (ưu tiên). */
+export function changeStatusMap(draft) {
+  const map = new Map();
+  const mapping = { added: "new", modified: "affected", removed: "removed" };
+  for (const change of (draft && draft.diff && draft.diff.changes) || []) {
+    map.set(`${change.entity_type}:${change.entity_id}`, mapping[change.change] || change.change);
+  }
+  for (const issue of (draft && draft.validation && draft.validation.issues) || []) {
+    if (issue.code === "LOCK_CONFLICT" && issue.entity_id) {
+      map.set(`${issue.entity_type || ""}:${issue.entity_id}`, "lock_conflict");
+      map.set(`*:${issue.entity_id}`, "lock_conflict");
+    }
+  }
+  return map;
+}
+
+/** Một dòng bảng review: id, trạng thái thay đổi, khóa. */
+export function rowView(section, item, changes) {
+  const { entity_type, entity_id } = entityOf(section, item);
+  const status =
+    changes.get(`*:${entity_id}`) || changes.get(`${entity_type}:${entity_id}`) || "";
+  const lockedFields = (item && item.meta && item.meta.locked_fields) || [];
+  return { entity_type, entity_id, status, locked: lockedFields.length > 0, lockedFields };
+}
+
+/** Trường cho chọn trong form sửa: khóa của thực thể trừ meta và id (backend kiểm tra quyền sửa). */
+export function editableFields(section, item) {
+  if (!item) return [];
+  const { entity_id } = entityOf(section, item);
+  return Object.keys(item || {}).filter(
+    (k) => k !== "meta" && !(k.endsWith("_id") && String(item[k]) === entity_id),
+  );
+}
+
+export function parseValue(text) {
+  const trimmed = String(text).trim();
+  if (trimmed === "") return "";
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
+export function groupIssues(issues) {
+  const groups = { error: [], warning: [], info: [] };
+  for (const issue of issues || []) (groups[issue.severity] || groups.info).push(issue);
+  return groups;
+}
+
+/** Một dòng nhật ký từ PipelineEvent. */
+export function describeEvent(event) {
+  const p = event.payload || {};
+  switch (event.type) {
+    case "message":
+      return `Agent: ${p.text || ""}`;
+    case "tool_start":
+      return `→ gọi tool ${p.name}`;
+    case "tool_result":
+      return `← ${p.name}: ${(p.result && p.result.status) || "?"} (${(p.result && p.result.issues) || 0} issue)`;
+    case "stage_status":
+      return `Stage ${p.stage || ""} → ${STATUS_LABELS[p.status] || p.status}`;
+    case "error": {
+      const llm = p.llm ? ` [${p.llm.reason}${p.llm.status ? ` HTTP ${p.llm.status}` : ""}]` : "";
+      return `Lỗi: ${p.code || "?"}${llm}${p.message ? ` — ${p.message}` : ""}`;
+    }
+    case "phase":
+      if (p.phase === "llm_call") return `… gọi model (vòng ${p.round})`;
+      if (p.phase === "llm_wait") return `… vẫn đang chờ model trả lời (vòng ${p.round}, ${p.elapsed_s}s)`;
+      if (p.phase === "llm_done")
+        return `✓ model trả lời sau ${Math.round((p.duration_ms || 0) / 1000)}s (vòng ${p.round}, ${p.tool_calls || 0} tool call, ${p.prompt_tokens ?? "?"}+${p.completion_tokens ?? "?"} token)`;
+      return `phase: ${JSON.stringify(p)}`;
+    case "done":
+      return `Hoàn tất (${STATUS_LABELS[p.status] || p.status || ""})`;
+    default:
+      return `${event.type}: ${JSON.stringify(p)}`;
+  }
+}
+
+/** Subprotocol mang token cho WebSocket (trình duyệt không đặt được header). */
+export function tokenProtocol(token) {
+  const bytes = new TextEncoder().encode(token);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return `volt-token.${btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+}
+
+// Trường hiển thị trước trong cột "Nội dung" (nếu có); các trường còn lại theo thứ tự gốc.
+const PRIORITY_FIELDS = ["ifc_class", "name", "kind", "device_type", "load_class", "p_w", "space_id", "host_id"];
+
+/** Danh sách [trường, giá trị dạng chuỗi] cho cột "Nội dung": bỏ meta và id thực thể, trường quan trọng lên đầu. */
+export function contentFields(section, item) {
+  if (!item) return [];
+  const { entity_id } = entityOf(section, item);
+  const keys = Object.keys(item).filter(
+    (k) => k !== "meta" && !(k.endsWith("_id") && String(item[k]) === entity_id),
+  );
+  const rank = (k) => {
+    const i = PRIORITY_FIELDS.indexOf(k);
+    return i === -1 ? PRIORITY_FIELDS.length : i;
+  };
+  keys.sort((a, b) => rank(a) - rank(b));
+  return keys.map((k) => {
+    const v = item[k];
+    return [k, typeof v === "string" ? v : JSON.stringify(v)];
+  });
+}
+
+
+// --- Mặt bằng 2D theo tầng (logic thuần, dùng trong plan.js) ----------------------------------
+
+/** Nhãn ký hiệu thiết bị trên mặt bằng. */
+export const SYMBOL_LABELS = {
+  outlet: "Ổ cắm",
+  light: "Đèn",
+  switch: "Công tắc",
+  junction_box: "Hộp nối",
+  appliance: "Thiết bị tiêu thụ",
+  isolator: "Cầu dao cách ly",
+  panel: "Tủ điện",
+  cable: "Cáp / máng",
+  earth: "Nối đất",
+  lightning: "Chống sét",
+  other: "Thiết bị điện",
+};
+
+const IFC_SYMBOL = [
+  ["IfcOutlet", "outlet"],
+  ["IfcLightFixture", "light"],
+  ["IfcLamp", "light"],
+  ["IfcSwitchingDevice", "switch"],
+  ["IfcElectricDistributionBoard", "panel"],
+  ["IfcJunctionBox", "junction_box"],
+  ["IfcElectricAppliance", "appliance"],
+  ["IfcProtectiveDevice", "isolator"],
+  ["IfcCableSegment", "cable"],
+  ["IfcCableFitting", "cable"],
+  ["IfcCableCarrierSegment", "cable"],
+  ["IfcCableCarrierFitting", "cable"],
+];
+
+/** Loại ký hiệu: ưu tiên device_type của draft, sau đó lớp IFC (cả lớp con như IfcLightFixtureType…). */
+export function symbolKind(source) {
+  if (source && source.layer === "grounding") return "earth";
+  if (source && source.layer === "lightning") return "lightning";
+  const deviceType = source && source.device_type;
+  if (deviceType && SYMBOL_LABELS[deviceType]) return deviceType;
+  const ifcClass = String((source && (source.ifc_class || source.type || source.category)) || "");
+  const hit = IFC_SYMBOL.find(([cls]) => ifcClass === cls || ifcClass.startsWith(cls));
+  return hit ? hit[1] : "other";
+}
+
+/** Tên thiết bị (F042, backend gán khi lưu draft); draft cũ chưa có tên thì dùng nhãn loại. */
+export function deviceName(item) {
+  return (item && item.name) || SYMBOL_LABELS[symbolKind(item)];
+}
+
+/**
+ * Lớp mặt bằng (thứ tự hiển thị chip). `off`: tắt sẵn; `role`: lớp riêng của tầng 1 (`ground`) /
+ * tầng mái (`roof`), luôn hiện chip ở tầng đó kể cả khi IFC không có dữ liệu; `always`: luôn hiện.
+ * Khóa lớp của phần tử IFC đến từ backend (`layer`, `ifc_engine/floor_plan.py::layer_of()`).
+ */
+export const PLAN_LAYERS = [
+  { key: "slab", label: "Sàn / mái" },
+  { key: "covering", label: "Trần / ốp", off: true },
+  { key: "space", label: "Phòng" },
+  { key: "wall", label: "Tường / cột" },
+  { key: "window", label: "Cửa sổ" },
+  { key: "door", label: "Cửa đi" },
+  { key: "stair", label: "Cầu thang" },
+  { key: "rail", label: "Lan can" },
+  { key: "structure", label: "Dầm / kết cấu" },
+  { key: "furniture", label: "Nội thất" },
+  { key: "equipment", label: "Thiết bị (TV, tủ lạnh…)" },
+  { key: "other", label: "Khác" },
+  { key: "label", label: "Nhãn phòng", always: true },
+  { key: "lighting", label: "Chiếu sáng", always: true },
+  { key: "ifcelec", label: "Thiết bị điện IFC" },
+  { key: "devices", label: "Thiết bị điện (draft)", always: true },
+  { key: "panels", label: "Tủ điện", always: true },
+  { key: "routes", label: "Tuyến cáp", always: true },
+  { key: "containments", label: "Ống / máng", always: true },
+  { key: "grounding", label: "Nối đất", role: "ground" },
+  { key: "lightning", label: "Chống sét", role: "roof" },
+];
+const LAYER_KEYS = new Set(PLAN_LAYERS.map((l) => l.key));
+
+/** Lớp IFC kiến trúc theo lớp IFC (cache mặt bằng cũ chưa có trường `layer`). */
+const LEGACY_LAYER = {
+  IfcSpace: "space", IfcWall: "wall", IfcCurtainWall: "wall", IfcColumn: "wall", IfcWindow: "window",
+  IfcDoor: "door", IfcStair: "stair", IfcStairFlight: "stair", IfcRailing: "rail",
+};
+
+/** Lớp của một phần tử IFC trên mặt bằng; lớp lạ → "other". */
+export function elementLayer(rec) {
+  const layer = rec && rec.layer;
+  if (layer && LAYER_KEYS.has(layer)) return layer;
+  if (rec && rec.electrical) return symbolKind(rec) === "light" ? "lighting" : "ifcelec";
+  return LEGACY_LAYER[rec && rec.category] || "other";
+}
+
+/** Lớp của thiết bị draft: đèn → "lighting", còn lại → "devices". */
+export function deviceLayer(item) {
+  return symbolKind(item) === "light" ? "lighting" : "devices";
+}
+
+/**
+ * Chip lớp của một tầng: [{key, label, count, empty}] theo thứ tự PLAN_LAYERS.
+ * Hiện lớp có phần tử, lớp `always`, và lớp `role` khớp vai trò tầng (empty=true khi 0 phần tử).
+ * `overlay` = kết quả planOverlay() của tầng (đếm thiết bị/tủ/tuyến draft).
+ */
+export function storeyLayers(storey, overlay) {
+  const counts = new Map();
+  const add = (key, n = 1) => counts.set(key, (counts.get(key) || 0) + n);
+  const ov = overlay || {};
+  const hidden = ov.hiddenIfcGuids || new Set();
+  for (const rec of (storey && storey.elements) || []) {
+    if (rec.electrical && hidden.has(rec.guid)) continue;
+    add(elementLayer(rec));
+  }
+  for (const d of ov.devices || []) add(deviceLayer(d.item || d));
+  add("panels", (ov.panels || []).length);
+  add("routes", (ov.routes || []).length + (ov.risers || []).length);
+  add("containments", (ov.containments || []).length);
+  add("label", 0);
+  const role = storey && storey.role;
+  return PLAN_LAYERS.filter((l) => counts.get(l.key) || l.always || (l.role && l.role === role)).map((l) => ({
+    key: l.key,
+    label: l.label,
+    count: counts.get(l.key) || 0,
+    empty: Boolean(l.role) && !counts.get(l.key),
+  }));
+}
+
+/** Lớp tắt sẵn khi mở mặt bằng. */
+export function defaultHiddenLayers() {
+  return new Set(PLAN_LAYERS.filter((l) => l.off).map((l) => l.key));
+}
+
+// --- Bố cục: kéo đổi độ rộng / thu gọn hai cột bên ---------------------------------------------
+
+export const SIDEBAR_LIMITS = { min: 180, max: 640, collapse: 120 };
+
+/**
+ * Độ rộng mới khi kéo thanh chia: cột trái tăng theo dx, cột phải giảm theo dx.
+ * Kéo hẹp hơn `collapse` px → `{collapsed: true}`; không vượt quá 45% bề rộng cửa sổ.
+ */
+export function dragSidebarWidth(side, startWidth, dx, viewportWidth, limits = SIDEBAR_LIMITS) {
+  const raw = side === "left" ? startWidth + dx : startWidth - dx;
+  if (raw < limits.collapse) return { width: startWidth, collapsed: true };
+  const max = Math.max(limits.min, Math.min(limits.max, Math.floor((viewportWidth || Infinity) * 0.45)));
+  return { width: Math.round(Math.min(max, Math.max(limits.min, raw))), collapsed: false };
+}
+
+/** Đọc trạng thái bố cục đã lưu (JSON hỏng/thiếu → mặc định). */
+export function parseLayoutState(text) {
+  const fallback = { left: 270, right: 340, leftCollapsed: false, rightCollapsed: false };
+  try {
+    const s = JSON.parse(text || "null");
+    if (!s || typeof s !== "object") return fallback;
+    const num = (v, d) => (Number.isFinite(v) ? Math.min(SIDEBAR_LIMITS.max, Math.max(SIDEBAR_LIMITS.min, v)) : d);
+    return {
+      left: num(s.left, fallback.left),
+      right: num(s.right, fallback.right),
+      leftCollapsed: Boolean(s.leftCollapsed),
+      rightCollapsed: Boolean(s.rightCollapsed),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** Tool lưu/sửa draft của các stage có thể hiện trên mặt bằng. */
+export const OVERLAY_TOOLS = new Set([
+  "placement_save_draft",
+  "placement_modify_draft",
+  "panel_save_draft",
+  "panel_modify_draft",
+  "routing_save_draft",
+  "routing_modify_draft",
+]);
+
+/** Sự kiện WebSocket làm mặt bằng tải lại overlay (Agent vừa lưu draft, stage đổi trạng thái…). */
+export function isOverlayEvent(event) {
+  if (!event || event.replayed) return false;
+  if (event.type === "tool_result") return OVERLAY_TOOLS.has((event.payload || {}).name);
+  return ["done", "stage_status"].includes(event.type);
+}
+
+const EPS = 1e-6;
+const changeOf = (changes, type, id) =>
+  (changes && (changes.get(`*:${id}`) || changes.get(`${type}:${id}`))) || "";
+const lockedOf = (item) => ((item && item.meta && item.meta.locked_fields) || []).length > 0;
+
+/**
+ * Overlay của một tầng từ draft mới nhất: thiết bị (devices), tủ (panels), tuyến cáp (routing).
+ * `data` = {devices, panels, routes, containments, risers, changes: {devices, panels, routing}}.
+ * `hiddenIfcGuids`: GlobalId thiết bị draft (đã ghi vào IFC sau khi duyệt) → không vẽ trùng từ IFC.
+ */
+export function planOverlay(storeyId, data) {
+  const d = data || {};
+  const changes = d.changes || {};
+  const devices = (d.devices || [])
+    .filter((item) => item.storey_id === storeyId && item.position_m)
+    .map((item) => ({
+      id: item.device_id,
+      kind: symbolKind(item),
+      x: item.position_m.x,
+      y: item.position_m.y,
+      z: item.position_m.z,
+      status: changeOf(changes.devices, "device", item.device_id),
+      locked: lockedOf(item),
+      item,
+    }));
+  const panels = (d.panels || [])
+    .filter((item) => item.storey_id === storeyId && item.location && item.location.position_m)
+    .map((item) => ({
+      id: item.panel_id,
+      kind: "panel",
+      x: item.location.position_m.x,
+      y: item.location.position_m.y,
+      z: item.location.position_m.z,
+      yaw: (item.location.orientation && item.location.orientation.yaw_deg) || 0,
+      status: changeOf(changes.panels, "panel", item.panel_id),
+      locked: lockedOf(item),
+      item,
+    }));
+  const routes = [];
+  for (const route of d.routes || []) {
+    const lines = [];
+    const verticals = [];
+    for (const seg of route.segments || []) {
+      if (seg.storey_id !== storeyId) continue;
+      const { start: a, end: b } = seg;
+      if (Math.abs(a.x - b.x) < EPS && Math.abs(a.y - b.y) < EPS) verticals.push({ x: a.x, y: a.y, segment: seg });
+      else lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, segment: seg });
+    }
+    if (lines.length || verticals.length) {
+      routes.push({
+        id: route.route_id,
+        owner_type: route.owner_type,
+        lines,
+        verticals,
+        status: changeOf(changes.routing, "route", route.route_id),
+        locked: lockedOf(route),
+        item: route,
+      });
+    }
+  }
+  const containments = (d.containments || [])
+    .filter((c) => c.storey_id === storeyId && (c.path || []).length > 1)
+    .map((c) => ({ id: c.containment_id, points: c.path.map((p) => [p.x, p.y]), item: c }));
+  const risers = (d.risers || [])
+    .filter((r) => (r.storey_ids || []).includes(storeyId) && r.axis_point_m)
+    .map((r) => ({ id: r.riser_id, x: r.axis_point_m.x, y: r.axis_point_m.y, item: r }));
+  const hiddenIfcGuids = new Set((d.devices || []).map((item) => item.ifc_global_id).filter(Boolean));
+  return { devices, panels, routes, containments, risers, hiddenIfcGuids };
+}
+
+const round4 = (v) => Math.round(v * 10000) / 10000;
+
+/** Stage chứa thực thể kéo thả được trên mặt bằng. */
+export const DRAG_STAGE = { device: "devices", panel: "panels", route: "routing" };
+
+/**
+ * Thao tác `draft/operations` khi kỹ sư kéo thả: thiết bị → `position_m`, tủ → `location.position_m`
+ * (giữ cao độ z), tuyến mạch nhánh → thêm một điểm `via_points` (backend đi lại tuyến).
+ */
+export function dragOperation(kind, item, point, reason) {
+  const text = String(reason || "").trim() || "Kéo thả trên mặt bằng";
+  if (kind === "device") {
+    const z = item.position_m.z;
+    return { op: "set", entity_type: "device", entity_id: item.device_id, path: "position_m",
+      value: { x: round4(point.x), y: round4(point.y), z }, reason: text };
+  }
+  if (kind === "panel") {
+    const z = item.location.position_m.z;
+    return { op: "set", entity_type: "panel", entity_id: item.panel_id, path: "location.position_m",
+      value: { x: round4(point.x), y: round4(point.y), z }, reason: text };
+  }
+  if (kind === "route") {
+    if (item.owner_type !== "circuit") throw new Error("Chỉ tuyến mạch nhánh nhận điểm đi qua (via_points)");
+    const via = [...(item.via_points || []), { x: round4(point.x), y: round4(point.y), z: round4(point.z) }];
+    return { op: "set", entity_type: "route", entity_id: item.route_id, path: "via_points", value: via, reason: text };
+  }
+  throw new Error(`Không kéo thả được ${kind}`);
+}
+
+/** Mạch chứa một thiết bị (từ draft panels), null nếu chưa phân mạch. */
+export function circuitOfDevice(circuits, deviceId) {
+  return (circuits || []).find((c) => (c.device_ids || []).includes(deviceId)) || null;
+}
+
+export const fmtPoint = (p) =>
+  p ? [p.x, p.y, p.z].map((v) => (typeof v === "number" ? v.toFixed(3) : "?")).join(", ") + " m" : "—";

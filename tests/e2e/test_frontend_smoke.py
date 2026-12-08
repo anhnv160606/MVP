@@ -1,0 +1,209 @@
+"""F031 — smoke test frontend tối giản (§16.2) phục vụ từ ``api/static/``.
+
+1. Trang ``/`` và tài nguyên tĩnh được phục vụ (không cần token), có đủ 4 khu vực.
+2. Chạy luồng thật qua API (IFC mẫu, fake Supabase, LLM giả lập) tới draft ``devices``, sửa, duyệt,
+   rồi nộp lại bảng hỏi → ``devices`` stale.
+3. Logic hiển thị của ``api/static/ui.js`` (chạy bằng node trên dữ liệu thật của API): nút Duyệt
+   khóa khi ``validation.valid=false``; hiển thị stale và ``lock_conflict``; thay đổi + khóa.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.integration.api.test_stage_routes import (
+    create_project,
+    make_app,
+    stage_of,
+    submit_questionnaire,
+)
+from tools.phase1.placement_drafts import device_id_for
+
+STATIC = Path(__file__).resolve().parents[2] / "api" / "static"
+NODE = shutil.which("node")
+
+RUNNER = """
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const [uiPath, inputPath] = process.argv.slice(2);
+const ui = await import(pathToFileURL(uiPath).href);
+const input = JSON.parse(readFileSync(inputPath, "utf8"));
+const draft = input.draft;
+const invalid = {
+  ...draft,
+  validation: { ...draft.validation, valid: false,
+    issues: [{ code: "PLACEMENT_INVALID", severity: "error", message: "x" }] },
+};
+const conflicted = {
+  ...draft,
+  validation: { ...draft.validation, valid: false, issues: [
+    { code: "LOCK_CONFLICT", severity: "error", message: "khóa", entity_type: "device",
+      entity_id: input.conflict_id }] },
+};
+const rows = (d) => {
+  const changes = ui.changeStatusMap(d);
+  return input.items.map((item) => ui.rowView("devices", item, changes));
+};
+console.log(JSON.stringify({
+  approve_valid: ui.approveState(draft, "in_review"),
+  approve_invalid: ui.approveState(invalid, "in_review"),
+  approve_not_in_review: ui.approveState(draft, "approved"),
+  approve_none: ui.approveState(null, "in_review"),
+  stale: input.stages.map((s) => ui.staleNotice(s)),
+  stale_class: ui.statusClass("stale"),
+  rows: rows(draft),
+  conflict_rows: rows(conflicted),
+  fields: ui.editableFields("devices", input.items[0]),
+  event: ui.describeEvent({ type: "tool_result", payload: { name: "t", result: { status: "ok", issues: 0 } } }),
+}));
+"""
+
+
+def run_ui(tmp_path: Path, data: dict) -> dict:
+    runner = tmp_path / "runner.mjs"
+    runner.write_text(RUNNER, encoding="utf-8")
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(data), encoding="utf-8")
+    result = subprocess.run(
+        [NODE, str(runner), str(STATIC / "ui.js"), str(source)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def wait_status(api, project_id: str, stage: str, timeout_s: float = 60) -> str:
+    deadline = time.monotonic() + timeout_s
+    while (status := stage_of(api, project_id, stage)["status"]) == "running":
+        assert time.monotonic() < deadline, "run không kết thúc"
+        time.sleep(0.05)
+    return status
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_frontend_smoke(tmp_path):
+    application, _client, _settings = make_app(tmp_path, api_token="tok-f031")
+    auth = {"Authorization": "Bearer tok-f031"}
+    with TestClient(application) as api:
+        # 1. Trang và tài nguyên tĩnh: công khai, đủ 4 khu vực §16.2.
+        page = api.get("/")
+        assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+        for marker in (
+            'id="project-list"',
+            'id="create-form"',
+            'id="stage-bar"',
+            'id="btn-run"',
+            'id="btn-reopen"',
+            'id="btn-reconcile"',
+            'id="btn-export"',
+            'id="event-log"',
+            'id="feedback-form"',
+            'id="draft-table"',
+            'id="issue-list"',
+            'id="sld-viewer"',
+            'id="edit-form"',
+            'id="btn-approve"',
+            'id="proposal-list"',
+            'id="artifact-list"',
+            'id="stale-banner"',
+            'id="plan"',  # mặt bằng 2D theo tầng
+            'id="storey-tabs"',
+            'id="edit-mode"',
+            'id="info"',
+        ):
+            assert marker in page.text, marker
+        for name in ("app.js", "ui.js", "plan.js", "layout.js", "questionnaire.js", "styles.css"):
+            asset = api.get(f"/static/{name}")
+            assert asset.status_code == 200, name
+        assert "javascript" in api.get("/static/ui.js").headers["content-type"]
+        app_js = api.get("/static/app.js").text
+        # app.js nối các endpoint §16.1 và dùng logic đã kiểm ở ui.js.
+        for snippet in ("/stages/", "/draft/operations", "/approve", "/events", "approveState("):
+            assert snippet in app_js, snippet
+        plan_js = api.get("/static/plan.js").text
+        for snippet in ("/floor-plan", "/draft/operations", "dragOperation(", "planOverlay("):
+            assert snippet in plan_js, snippet
+        assert api.get("/projects").status_code == 401  # dữ liệu vẫn cần token
+
+        # 2. Luồng thật tới draft devices.
+        api.headers.update(auth)
+        project_id = create_project(api)
+        # Nhãn bảng hỏi theo phòng: mỗi space_id của template có tên phòng + tầng.
+        rooms = {r["space_id"]: r for r in api.get(f"/projects/{project_id}/rooms").json()}
+        template = api.get(f"/projects/{project_id}/questionnaire/template").json()["data"]
+        for group in template["room_groups"]:
+            for space_id in group["space_ids"]:
+                assert rooms[space_id]["name"] and rooms[space_id]["storey_name"]
+        assert api.get("/projects/khong-co/rooms").status_code == 404
+        submit_questionnaire(api, project_id)
+        run = api.post(f"/projects/{project_id}/stages/devices/run", json={})
+        assert run.status_code == 202, run.text
+        assert wait_status(api, project_id, "devices") == "in_review"
+        base = f"/projects/{project_id}/stages/devices"
+        op = {
+            "op": "set",
+            "entity_type": "device",
+            "entity_id": device_id_for(project_id, "outlet-hall-1"),
+            "path": "position_m",
+            "value": {"x": 1.6677, "y": -0.9, "z": 0.4},
+            "reason": "Dời xa cửa đi",
+        }
+        edited = api.post(
+            f"{base}/draft/operations", json={"expected_version": 1, "operations": [op]}
+        )
+        assert edited.status_code == 200, edited.text
+        draft = api.get(f"{base}/draft").json()
+        items = api.get(f"{base}/draft", params={"section": "devices"}).json()["items"]
+
+        # Duyệt rồi nộp lại bảng hỏi → devices stale (stale_reason thật từ stage_states).
+        approved = api.post(f"{base}/approve", json={"plan_id": draft["plan_id"], "version": 2})
+        assert approved.status_code == 200, approved.text
+        template = api.get(f"/projects/{project_id}/questionnaire/template").json()["data"]
+        again = api.post(
+            f"/projects/{project_id}/questionnaire/submit",
+            json={
+                "model_revision": template["model_revision"],
+                "expected_revision": template["current_revision"],
+                "answers": [
+                    {"question_id": "supply.phases", "value": "1"},
+                    {"question_id": "supply.earthing_system", "value": "TT"},
+                ],
+            },
+        )
+        assert again.status_code == 200, again.text
+        stages = api.get(f"/projects/{project_id}").json()["stages"]
+        assert stage_of(api, project_id, "devices")["status"] == "stale"
+
+    # 3. Logic hiển thị trên dữ liệu thật.
+    out = run_ui(
+        tmp_path,
+        {"draft": draft, "items": items, "stages": stages, "conflict_id": op["entity_id"]},
+    )
+    assert draft["validation"]["valid"] is True
+    assert out["approve_valid"] == {"disabled": False, "reason": ""}
+    assert out["approve_invalid"]["disabled"] is True
+    assert "chưa hợp lệ" in out["approve_invalid"]["reason"]
+    assert out["approve_not_in_review"]["disabled"] is True
+    assert out["approve_none"]["disabled"] is True
+    notices = [n for n in out["stale"] if n]
+    assert len(notices) == 1 and "stale" in notices[0] and "Bảng hỏi" in notices[0]
+    assert out["stale_class"] == "status-stale"
+    by_id = {r["entity_id"]: r for r in out["rows"]}
+    edited_row = by_id[op["entity_id"]]
+    assert edited_row["status"] == "affected"  # diff v1→v2 của kỹ sư
+    assert edited_row["locked"] and edited_row["lockedFields"] == ["position_m"]
+    conflict = {r["entity_id"]: r for r in out["conflict_rows"]}
+    assert conflict[op["entity_id"]]["status"] == "lock_conflict"
+    assert "position_m" in out["fields"] and "meta" not in out["fields"]
+    assert out["event"] == "← t: ok (0 issue)"

@@ -6,23 +6,50 @@ self.messages vẫn ở dạng OpenAI (system / user / assistant / tool) để
 load_history dùng chung. Trước mỗi lần gọi API, _to_contents() chuyển
 chúng sang định dạng của Gemini.
 """
+
 from __future__ import annotations
 
 import json
 import uuid
 from typing import Any
 
+import httpx
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
-from .base import BaseLLM, LLMResponse, ToolCall
+from .base import BaseLLM, LLMError, LLMResponse, ToolCall, llm_error_from, usage_number
 
 # Gemini dùng một tập con của OpenAPI schema; các khóa lạ (additionalProperties, $schema,
 # title, default...) làm API từ chối request nên phải lọc bỏ.
 _ALLOWED_SCHEMA_KEYS = {
-    "type", "description", "properties", "required", "items", "enum", "format",
-    "nullable", "minimum", "maximum", "minItems", "maxItems", "anyOf",
+    "type",
+    "description",
+    "properties",
+    "required",
+    "items",
+    "enum",
+    "format",
+    "nullable",
+    "minimum",
+    "maximum",
+    "minItems",
+    "maxItems",
+    "anyOf",
 }
+
+
+def gemini_usage(meta: Any) -> dict[str, int | float | None] | None:
+    """``usage_metadata`` của Gemini → khóa usage chung (``LLMResponse.usage``)."""
+    if meta is None:
+        return None
+    return {
+        "prompt_tokens": usage_number(getattr(meta, "prompt_token_count", None)),
+        "completion_tokens": usage_number(getattr(meta, "candidates_token_count", None)),
+        "cached_tokens": usage_number(getattr(meta, "cached_content_token_count", None)),
+        "reasoning_tokens": usage_number(getattr(meta, "thoughts_token_count", None)),
+        "cost_usd": None,
+    }
 
 
 def _sanitize_schema(schema: Any) -> Any:
@@ -69,10 +96,13 @@ class GeminiProvider(BaseLLM):
         system_prompt: str | None = None,
         temperature: float | None = None,
         max_tool_chars: int = 6000,
+        timeout_s: float = 180.0,
     ):
         # temperature=None: dùng mặc định của model (Google khuyến nghị giữ mặc định
         # với các model Gemini mới, hạ thấp có thể làm model lặp hoặc suy luận kém).
-        self.client = genai.Client(api_key=api_key)
+        self.client = genai.Client(
+            api_key=api_key, http_options=types.HttpOptions(timeout=round(timeout_s * 1000))
+        )
         self.model = model
         self.temperature = temperature
         self.max_tool_chars = max_tool_chars
@@ -160,9 +190,14 @@ class GeminiProvider(BaseLLM):
                         args = json.loads(tc["function"]["arguments"] or "{}")
                     except json.JSONDecodeError:
                         args = {}
-                    parts.append(types.Part(function_call=types.FunctionCall(
-                        name=tc["function"]["name"], args=args,
-                    )))
+                    parts.append(
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name=tc["function"]["name"],
+                                args=args,
+                            )
+                        )
+                    )
                 if parts:  # bỏ qua assistant rỗng
                     contents.append(types.Content(role="model", parts=parts))
 
@@ -184,21 +219,29 @@ class GeminiProvider(BaseLLM):
             temperature=self.temperature,
         )
 
-        response = await self.client.aio.models.generate_content(
-            model=self.model, contents=contents, config=config,
-        )
+        try:
+            response = await self.client.aio.models.generate_content(
+                model=self.model,
+                contents=contents,
+                config=config,
+            )
+        except (genai_errors.APIError, httpx.HTTPError) as error:
+            raise llm_error_from(error, "gemini", self.model) from error
 
         candidates = getattr(response, "candidates", None)
         if not candidates:
             feedback = getattr(response, "prompt_feedback", None)
-            raise RuntimeError(f"Gemini không trả về candidate: {feedback or response}")
+            raise LLMError(
+                f"Gemini không trả về candidate: {feedback or response}"[:1500],
+                reason="empty_response",
+                provider="gemini",
+                model=self.model,
+            )
 
         content = candidates[0].content
         parts = list(content.parts or []) if content else []
 
-        text = "".join(
-            p.text for p in parts if p.text and not getattr(p, "thought", False)
-        )
+        text = "".join(p.text for p in parts if p.text and not getattr(p, "thought", False))
 
         calls: list[ToolCall] = []
         serialized_calls: list[dict[str, Any]] = []
@@ -208,15 +251,26 @@ class GeminiProvider(BaseLLM):
                 continue
             call_id = fc.id or f"call_{uuid.uuid4().hex[:10]}"  # Gemini thường không trả id
             arguments = dict(fc.args or {})
-            serialized_calls.append({
-                "id": call_id,
-                "type": "function",
-                "function": {
-                    "name": fc.name,
-                    "arguments": json.dumps(arguments, ensure_ascii=False, default=str),
-                },
-            })
+            serialized_calls.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": fc.name,
+                        "arguments": json.dumps(arguments, ensure_ascii=False, default=str),
+                    },
+                }
+            )
             calls.append(ToolCall(id=call_id, name=fc.name, arguments=arguments))
+
+        if not text and not calls:
+            finish = getattr(candidates[0], "finish_reason", None)
+            raise LLMError(
+                f"Gemini trả lời rỗng (finish_reason={finish}); có thể hết token đầu ra hoặc bị chặn.",
+                reason="context_length" if "MAX_TOKENS" in str(finish) else "empty_response",
+                provider="gemini",
+                model=self.model,
+            )
 
         assistant_message: dict[str, Any] = {"role": "assistant", "content": text}
         if serialized_calls:
@@ -228,7 +282,14 @@ class GeminiProvider(BaseLLM):
         self.messages.append(assistant_message)
         self.pending_calls = {c.id: c.name for c in calls}
 
-        return LLMResponse(text=text, tool_calls=calls)
+        reasoning = "".join(p.text for p in parts if p.text and getattr(p, "thought", False))
+        return LLMResponse(
+            text=text,
+            tool_calls=calls,
+            usage=gemini_usage(getattr(response, "usage_metadata", None)),
+            reasoning=reasoning,
+            model=getattr(response, "model_version", None) or self.model,
+        )
 
     # ------------------------------------------------------------------ #
     # Kết quả tool, lịch sử, đóng
@@ -253,14 +314,18 @@ class GeminiProvider(BaseLLM):
                 f"unexpected={received - expected}"
             )
 
+        self._sent_tool_chars = {}
         for call_id, result in results:
-            content = json.dumps(result, ensure_ascii=False, default=str)
-            self.messages.append({
-                "role": "tool",
-                "name": self.pending_calls[call_id],
-                "tool_call_id": call_id,
-                "content": self._clip(content),
-            })
+            content = self._clip(json.dumps(result, ensure_ascii=False, default=str))
+            self._sent_tool_chars[call_id] = len(content)
+            self.messages.append(
+                {
+                    "role": "tool",
+                    "name": self.pending_calls[call_id],
+                    "tool_call_id": call_id,
+                    "content": content,
+                }
+            )
 
         self.pending_calls.clear()
 

@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Frontend tối giản (§16.2): HTML + JS thuần, không build, không dependency npm."
+}

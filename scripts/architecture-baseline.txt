@@ -1,0 +1,3 @@
+# Vi phạm ranh giới tầng ĐÃ BIẾT của code cũ (trước khi chuyển sang kiến trúc đích).
+# Chỉ được XÓA dòng khi đã sửa. Không thêm dòng mới để né kiểm tra.
+# Định dạng: <file> | <quy tắc> | <module>

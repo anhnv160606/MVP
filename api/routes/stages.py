@@ -1,0 +1,167 @@
+"""API stage chuẩn (docs/architecture.md §16.1): chạy nền, huỷ, đọc/sửa draft, duyệt, mở lại,
+đối soát, lịch sử revision. Duyệt/áp dụng chỉ là hành động của kỹ sư, không bao giờ là tool Agent.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from contracts.common import ModifyDraftInput, Stage
+
+
+class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message: str = Field(default="", max_length=20000)
+    feedback: str = Field(default="", max_length=20000)
+
+
+class StageApproveRequest(BaseModel):
+    """Người duyệt lấy từ ``settings.local_reviewer_id`` (§16.1), không do client gửi."""
+
+    model_config = ConfigDict(extra="forbid")
+    plan_id: UUID
+    version: int = Field(ge=1, strict=True)
+
+
+class StageReopenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_version: int | None = Field(default=None, ge=1, strict=True)
+    reason: str = Field(default="", max_length=500)
+
+
+class ReconcileRequest(BaseModel):
+    """``partial``: đối soát giữ phần không đổi (§5.4); ``full``: chạy lại stage từ đầu."""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["partial", "full"] = "partial"
+    message: str = Field(default="", max_length=20000)
+
+
+def _draft_view(row: dict, stage_status: str) -> dict:
+    payload = row.get("payload") or {}
+    return {
+        "plan_id": str(row["plan_id"]),
+        "version": row["version"],
+        "review_status": row["review_status"],
+        "created_by": row.get("created_by"),
+        "created_at": row.get("created_at"),
+        "stage_status": stage_status,
+        "validation": row.get("validation"),
+        "diff": row.get("diff"),
+        "source_refs": row.get("source_refs"),
+        "sections": {key: len(value) for key, value in payload.items() if isinstance(value, list)},
+    }
+
+
+def create_stage_router() -> APIRouter:
+    router = APIRouter(prefix="/projects/{project_id}/stages/{stage}", tags=["stages"])
+
+    def orchestrator(request: Request):  # noqa: ANN202
+        return request.app.state.orchestrator
+
+    @router.post("/run", status_code=202)
+    async def run(project_id: str, stage: Stage, payload: RunRequest, request: Request):
+        """Chạy Agent/engine nền; tiến trình qua WebSocket ``/projects/{id}/events``."""
+        request.app.state.projects.get_state(project_id)
+        run_id = orchestrator(request).start_stage(
+            project_id, stage, payload.message or f"Chạy stage {stage}", feedback=payload.feedback
+        )
+        return {"run_id": run_id, "project_id": project_id, "stage": str(stage)}
+
+    @router.post("/cancel")
+    async def cancel(project_id: str, stage: Stage, request: Request):
+        return await orchestrator(request).cancel(project_id, stage)
+
+    @router.get("/draft")
+    def draft(
+        project_id: str,
+        stage: Stage,
+        request: Request,
+        section: str | None = None,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=1000),
+    ):
+        """Draft mới nhất; ``section`` = khóa danh sách trong payload (phân trang)."""
+        backend = request.app.state.backend
+        request.app.state.projects.get_state(project_id)
+        row = backend.revisions.latest(project_id, stage)
+        if row is None:
+            raise KeyError(f"{stage}: chưa có draft")
+        status = backend.revisions.stage_state(project_id, stage).status
+        view = _draft_view(row, status)
+        payload = row.get("payload") or {}
+        if section is None:
+            view["payload"] = {k: v for k, v in payload.items() if not isinstance(v, list)}
+            return view
+        if section not in view["sections"]:
+            raise HTTPException(400, f"Không có section {section!r} trong draft {stage}")
+        items = payload[section]
+        return {
+            **view,
+            "section": section,
+            "offset": offset,
+            "limit": limit,
+            "total": len(items),
+            "items": items[offset : offset + limit],
+        }
+
+    @router.post("/draft/operations")
+    async def operations(
+        project_id: str, stage: Stage, payload: ModifyDraftInput, request: Request
+    ):
+        """Kỹ sư sửa draft hiện tại (§8.3); trường được sửa bị khóa."""
+        latest = request.app.state.backend.revisions.latest(project_id, stage)
+        if latest is None:
+            raise KeyError(f"{stage}: chưa có draft")
+        return await orchestrator(request).modify_draft(
+            project_id,
+            stage,
+            str(latest["plan_id"]),
+            payload.expected_version,
+            [op.model_dump(mode="json") for op in payload.operations],
+            actor="engineer",
+        )
+
+    @router.post("/approve")
+    async def approve(
+        project_id: str, stage: Stage, payload: StageApproveRequest, request: Request
+    ):
+        reviewer = str(request.app.state.settings.local_reviewer_id)
+        return await orchestrator(request).approve(
+            project_id, stage, str(payload.plan_id), payload.version, reviewer
+        )
+
+    @router.post("/reopen")
+    async def reopen(project_id: str, stage: Stage, payload: StageReopenRequest, request: Request):
+        return await orchestrator(request).reopen(
+            project_id, stage, payload.from_version, payload.reason
+        )
+
+    @router.post("/reconcile", status_code=202)
+    async def reconcile(project_id: str, stage: Stage, payload: ReconcileRequest, request: Request):
+        request.app.state.projects.get_state(project_id)
+        run_id = orchestrator(request).start_stage(
+            project_id,
+            stage,
+            payload.message or f"Đối soát stage {stage}",
+            reconcile=payload.mode == "partial",
+        )
+        return {"run_id": run_id, "project_id": project_id, "stage": str(stage)}
+
+    @router.get("/revisions")
+    def revisions(project_id: str, stage: Stage, request: Request):
+        request.app.state.projects.get_state(project_id)
+        return {"items": request.app.state.backend.revisions.history(project_id, stage)}
+
+    @router.get("/revisions/{version}")
+    def revision(project_id: str, stage: Stage, version: int, request: Request):
+        row = request.app.state.backend.revisions.get(project_id, stage, version)
+        if row is None:
+            raise KeyError(f"{stage} v{version}")
+        return row
+
+    return router

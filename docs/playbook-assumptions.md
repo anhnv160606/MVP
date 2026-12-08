@@ -1,0 +1,666 @@
+# Giá trị giả định trong playbook (giai đoạn MVP)
+
+> Theo quyết định **U1** của người dùng (2026-12-01, `sprint-contract.md` §3a): ô thiếu số mà engine cần được
+> Agent giả định. Ràng buộc: giá trị chỉ nằm trong migration seed
+> (`supabase/migrations/20261202000001_playbook_target_data.sql`, `20261202000003_mounting_heights.sql`,
+> `20261203000001_playbook_mvp_test_data.sql`), không trong code Python; dòng đó có
+> `tinh_trang_kiem_chung = 'Cần xác minh'` và cột `ghi_chu_gia_dinh` bắt đầu bằng `'Giả định MVP:'` + lý do.
+> Engine dùng các dòng này vẫn chạy nhưng phát `PLAYBOOK_UNVERIFIED`.
+>
+> **Kỹ sư điện phải rà danh sách này** trước khi dùng kết quả thiết kế thật. Muốn phê duyệt/sửa một giá trị:
+> viết migration mới cập nhật giá trị, đổi trạng thái và đặt `ghi_chu_gia_dinh = NULL`, rồi xóa dòng tương ứng ở đây.
+>
+> Test `tests/integration/playbook/test_playbook_migration.py::test_assumed_values_are_flagged` kiểm tra tập
+> (bảng, khóa) ở bảng dưới **khớp đúng** các dòng có `ghi_chu_gia_dinh` khác NULL trên DB.
+
+## Quy ước
+
+- Cột `ghi_chu_gia_dinh` có ở mọi bảng lớp tính toán (§14.2 `docs/architecture.md`). CHECK ở DB: khác NULL ⇒
+  bắt đầu bằng `'Giả định MVP:'` **và** dòng ở trạng thái `'Cần xác minh'`.
+- Ô engine không dùng trong phạm vi hiện tại để `NULL`, không giả định (U1c).
+- Bảng Phase 2/3 (`quy_tac_phan_mach`, `quy_tac_bao_ve_dong_ro`, `quy_tac_vi_tri_tu`, `kich_thuoc_tu_du_kien`,
+  `quy_tac_tuyen_day`, `phuong_phap_lap_dat`, `kha_nang_mang_dong_cap`, `he_so_hieu_chinh_nhiet_do`,
+  `he_so_nhom_mach`, `ong_luon_day`, `mang_cap`, `phu_kien_tuyen`): seed **dữ liệu test** ở migration
+  `20261203000001_playbook_mvp_test_data.sql` (người dùng cho phép 2026-12-03), mọi dòng là giả định.
+- Bảng cấu trúc lại (`thiet_bi_dong_cat`, `tu_phan_phoi`, `danh_muc_day_cap`): migration F006 để `NULL` ô không
+  chuyển được từ text cũ (text gốc giữ ở `ghi_chu`); `20261203000001` điền các ô `NULL` bằng giá trị giả định
+  (không ghi đè ô đã có số) và thêm tủ lắp nổi / tủ phụ / tủ tổng 48 ô. Đường cong cắt (`duong_cong`) vẫn
+  `NULL` = theo `quy_tac_phan_mach.duong_cong_mac_dinh`.
+- Chỉ có phương pháp lắp đặt `B1` (ống/hộp/không ống) và `E` (máng); chưa có A1/A2/C/D (chôn đất).
+
+## Không giả định (cố ý để trống)
+
+| Bảng | Khóa / cột | Lý do |
+|---|---|---|
+| `dau_noi_dien` | `dong_dien_cho_phep_a` | Engine chưa dùng; giữ `NULL` |
+| `quy_tac_phong` | `Giếng trời`.`cao_do_lap_dat_m` | Thường không đặt thiết bị gắn tường; giữ `NULL`, trạng thái `'Tham khảo'` |
+| `lop_phu_tai` | `TẢI-021` (điện mặt trời) | Nguồn phát, ngoài phạm vi MVP |
+| `cau_hinh_cong_trinh` | `ma_nguon_mac_dinh` | Bảng hỏi bắt buộc kỹ sư chọn nguồn cấp (PR-04); không cần mặc định |
+| `lop_dau_cuoi` | `he_so_cong_suat_tam` | Hệ số công suất lấy từ `lop_phu_tai.he_so_cong_suat` |
+
+## Mâu thuẫn đã biết
+
+- `huong_dan` ('Nguồn điện') ghi "Không tự mặc định 220/380 hay 230/400 cho mọi công trình". Các dòng `nguon_cap`
+  dưới đây vẫn dùng 230/400 V vì engine cần số; chúng là **giả định** `'Cần xác minh'`, và bảng hỏi buộc kỹ sư
+  chọn nguồn cấp. Kỹ sư thay bằng số liệu thỏa thuận đấu nối.
+- Cao độ lắp đặt: theo quyết định người dùng 2026-12-01, engine dùng bảng `quy_tac_cao_do_lap_dat` (theo loại thiết bị,
+  tùy chọn theo lớp đầu cuối/loại phòng, migration `20261202000003_mounting_heights.sql`). `quy_tac_phong.cao_do_lap_dat_m`
+  chỉ còn là dữ liệu tham khảo, engine không dùng.
+
+## Danh sách giá trị giả định
+
+| Bảng | Khóa | Cột | Giá trị | Lý do |
+|---|---|---|---|---|
+| `nguon_cap` | `LUOI-1P-TT` | `dien_ap_pha_v`, `dien_ap_day_v`, `tan_so_hz`, `ik3_diem_dau_noi_ka` | 230, 230, 50, 6 | Điện áp danh định TCVN 7995 (IEC 60038); Ik3 điển hình lưới hạ áp khu dân cư |
+| `nguon_cap` | `LUOI-1P-TNCS` | `dien_ap_pha_v`, `dien_ap_day_v`, `tan_so_hz`, `ik3_diem_dau_noi_ka` | 230, 230, 50, 6 | Như trên, hệ TN-C-S |
+| `nguon_cap` | `LUOI-3P-TT` | `dien_ap_pha_v`, `dien_ap_day_v`, `tan_so_hz`, `ik3_diem_dau_noi_ka` | 230, 400, 50, 10 | Điện áp danh định TCVN 7995; Ik3 điển hình lưới hạ áp 3 pha |
+| `nguon_cap` | `LUOI-3P-TNCS` | `dien_ap_pha_v`, `dien_ap_day_v`, `tan_so_hz`, `ik3_diem_dau_noi_ka` | 230, 400, 50, 10 | Như trên, hệ TN-C-S |
+| `tham_so_thiet_ke` | `SUT_AP_MAX_CHIEU_SANG_PCT` | `gia_tri_so` | 3 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `SUT_AP_MAX_KHAC_PCT` | `gia_tri_so` | 5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `SUT_AP_PHAN_BO_TRUC_PCT` | `gia_tri_so` | 1,5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `RHO_CU_LAM_VIEC_OHM_MM2_M` | `gia_tri_so` | 0,0225 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `RHO_AL_LAM_VIEC_OHM_MM2_M` | `gia_tri_so` | 0,036 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `RHO_CU_20_OHM_MM2_M` | `gia_tri_so` | 0,0178 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `RHO_AL_20_OHM_MM2_M` | `gia_tri_so` | 0,0287 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `LAMBDA_MAC_DINH_OHM_M` | `gia_tri_so` | 0,00008 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_C_MAX` | `gia_tri_so` | 1,05 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_C_MIN` | `gia_tri_so` | 0,95 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_RHO_NGAN_MACH` | `gia_tri_so` | 1,5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_CAT_TUC_THOI_B` | `gia_tri_so` | 5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_CAT_TUC_THOI_C` | `gia_tri_so` | 10 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_CAT_TUC_THOI_D` | `gia_tri_so` | 20 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `TIET_DIEN_TOI_DA_MACH_NHANH_MM2` | `gia_tri_so` | 10 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `TIET_DIEN_TOI_DA_FEEDER_MM2` | `gia_tri_so` | 35 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `LECH_PHA_MAX_PCT` | `gia_tri_so` | 15 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `SO_MACH_DU_PHONG_MOI_TU` | `gia_tri_so` | 1 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `SO_MACH_TOI_DA_MOI_RCCB` | `gia_tri_so` | 6 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `TI_LE_CHON_LOC` | `gia_tri_so` | 1,6 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `DU_PHONG_MO_DUN_PCT` | `gia_tri_so` | 20 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `DU_PHONG_DAU_TU_M` | `gia_tri_so` | 0,5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `DU_PHONG_DAU_THIET_BI_M` | `gia_tri_so` | 0,3 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `DU_PHONG_CHIEU_DAI_PCT` | `gia_tri_so` | 5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `CAO_DO_DAY_TU_M` | `gia_tri_so` | 1,5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `BUOC_QUET_VI_TRI_TU_M` | `gia_tri_so` | 0,1 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `LOP_TRAT_TOI_THIEU_M` | `gia_tri_so` | 0,03 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `KHOANG_HO_TRAN_M` | `gia_tri_so` | 0,1 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `CACH_DAY_SAN_M` | `gia_tri_so` | 0,15 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `BUOC_LUOI_TUYEN_M` | `gia_tri_so` | 0,3 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `CACH_TUONG_M` | `gia_tri_so` | 0,1 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `KHOANG_CACH_VAT_CAN_M` | `gia_tri_so` | 0,05 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `SO_MACH_TOI_THIEU_DUNG_MANG` | `gia_tri_so` | 4 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_LAP_DAY_ONG_PCT` | `gia_tri_so` | 40 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_LAP_DAY_MANG_PCT` | `gia_tri_so` | 50 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `HE_SO_DUONG_KINH_ONG` | `gia_tri_so` | 1,5 | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `TU_TONG_KIEM_TU_TANG` | `gia_tri_text` | true | Giá trị đề xuất §14.4 |
+| `tham_so_thiet_ke` | `SO_VONG_LAP_TOI_DA` | `gia_tri_so` | 10 | Giá trị đề xuất §14.4 |
+| `quy_tac_phong` | `Phòng khách` | `cao_do_lap_dat_m` | 0,4 | Cao độ ổ cắm thông dụng nhà ở |
+| `quy_tac_phong` | `Phòng ngủ` | `cao_do_lap_dat_m` | 0,4 | Cao độ ổ cắm thông dụng nhà ở |
+| `quy_tac_phong` | `Phòng bếp` | `cao_do_lap_dat_m` | 1,1 | Ổ cắm trên mặt bàn bếp |
+| `quy_tac_phong` | `Nhà vệ sinh` | `cao_do_lap_dat_m` | 1,5 | Đặt cao, xa vùng ướt (TCVN 7447-7-701) |
+| `quy_tac_phong` | `Cầu thang` | `cao_do_lap_dat_m` | 1,2 | Cao độ công tắc thông dụng |
+| `quy_tac_phong` | `Sân thượng` | `cao_do_lap_dat_m` | 1,2 | Tránh nước đọng |
+| `quy_tac_phong` | `Gara` | `cao_do_lap_dat_m` | 1,2 | Tránh va chạm xe, nước rửa |
+| `quy_tac_phong` | `Phòng thờ` | `cao_do_lap_dat_m` | 0,4 | Cao độ ổ cắm thông dụng nhà ở |
+| `quy_tac_phong` | `Khu giặt` | `cao_do_lap_dat_m` | 1,2 | Tránh nước sàn |
+| `lop_phu_tai` | `TẢI-001` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,9; 1; 1,0 | Đèn LED có driver; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-002` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,9; 1; 0,5 | Ổ cắm sinh hoạt hỗn hợp; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-003` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,9; 1; 0,5 | Ổ cắm sinh hoạt hỗn hợp; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-004` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,9; 1; 0,6 | Ổ cắm bếp nhỏ; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-005` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,9; 1; 0,5 | Ổ cắm thiết bị điện tử; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-006` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,85; 1; 0,8 | Máy nén điều hòa dân dụng; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-007` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 1,0; 1; 0,7 | Tải điện trở thuần; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-008` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,95; 1; 0,7 | Bếp từ; dữ liệu cũ "1 pha hoặc 3 pha" → chọn 1 pha (phổ biến ở nhà phố); hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-009` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 1,0; 1; 0,5 | Tải điện trở thuần; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-010` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,8; 1; 0,5 | Động cơ gia dụng; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-011` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 1,0; 1; 0,5 | Gia nhiệt điện trở chiếm phần lớn; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-012` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,8; 1; 0,7 | Động cơ bơm nhỏ; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-013` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,8; 1; 0,5 | Động cơ gia dụng; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-014` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,8; 1; 1,0 | Máy nén tủ lạnh; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-015` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,9; 1; 1,0 | Nguồn xung thiết bị điện tử; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-016` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,9; 1; 1,0 | Nguồn xung thiết bị điện tử; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-017` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,8; 1; 0,8 | Động cơ quạt nhỏ; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-018` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,8; 1; 0,8 | Động cơ quạt nhỏ; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-019` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,8; 1; 0,5 | Thang máy gia đình; dữ liệu cũ "1 pha hoặc 3 pha" → chọn 1 pha; hệ số nhu cầu thử nghiệm (20261203000001) |
+| `lop_phu_tai` | `TẢI-020` | `he_so_cong_suat`, `so_pha`, `he_so_nhu_cau` | 0,95; 1; 1,0 | Bộ sạc có PFC; dữ liệu cũ "1 pha hoặc 3 pha" → chọn 1 pha (≤ 7,4 kW); hệ số nhu cầu thử nghiệm (20261203000001) |
+| `quy_tac_doi_tuong` | `NHẬN-016` | `tu_khoa_nhan_dien` | hộp kỹ thuật, hộp gen, gen kỹ thuật, trục kỹ thuật, hkt, shaft, riser, technical shaft | Playbook cũ chưa có quy tắc nhận diện hộp kỹ thuật |
+| `quy_tac_doi_tuong` | `NHẬN-017` | `tu_khoa_nhan_dien` | cầu thang, thang bộ, lồng thang, stair, stairs, staircase, stairwell | Playbook cũ chưa có quy tắc nhận diện cầu thang |
+| `quy_tac_cao_do_lap_dat` | `CDL-OUTLET` | `cao_do_lap_dat_m`, `dung_sai_m`, `rong_m`, `cao_m`, `sau_m` | 0,4; 0,05; 0,086×0,086×0,045 | Ổ cắm chung (thông dụng nhà ở) |
+| `quy_tac_cao_do_lap_dat` | `CDL-OUTLET-BEP` | `cao_do_lap_dat_m`, … | 1,1 | Ổ cắm bếp trên mặt bàn bếp |
+| `quy_tac_cao_do_lap_dat` | `CDL-SWITCH` | `cao_do_lap_dat_m`, … | 1,25 | Công tắc (thông dụng nhà ở) |
+| `quy_tac_cao_do_lap_dat` | `CDL-LIGHT` | `vi_tri_lap`, kích thước | trần; 0,3×0,3×0,08 | Đèn gắn trần |
+| `quy_tac_cao_do_lap_dat` | `CDL-JBOX` | `vi_tri_lap`, kích thước | trần; 0,1×0,1×0,06 | Hộp nối trên trần |
+| `quy_tac_cao_do_lap_dat` | `CDL-APPLIANCE` | `cao_do_lap_dat_m`, … | 1,5; 0,4×0,3×0,2 | Điểm cấp nguồn thiết bị cố định chung |
+| `quy_tac_cao_do_lap_dat` | `CDL-AC` | `cao_do_lap_dat_m`, … | 2,2; 0,8×0,3×0,2 | Dàn lạnh điều hòa treo tường (ĐIỂM-006) |
+| `quy_tac_cao_do_lap_dat` | `CDL-WH` | `cao_do_lap_dat_m`, … | 1,8; 0,4×0,4×0,4 | Bình nước nóng (ĐIỂM-007), ngoài vùng ướt |
+| `quy_tac_cao_do_lap_dat` | `CDL-PUMP` | `vi_tri_lap`, `cao_do_lap_dat_m` | sàn; 0 | Máy bơm đặt sàn (ĐIỂM-009) |
+| `quy_tac_cao_do_lap_dat` | `CDL-ISOLATOR` | `cao_do_lap_dat_m`, … | 1,4; 0,1×0,1×0,06 | Cầu dao cách ly tại thiết bị |
+
+Tổng phần trên: 83 dòng (4 `nguon_cap`, 38 `tham_so_thiet_ke`, 9 `quy_tac_phong`, 20 `lop_phu_tai`, 2 `quy_tac_doi_tuong`, 10 `quy_tac_cao_do_lap_dat`).
+
+### Dữ liệu test pipeline (migration `20261203000001_playbook_mvp_test_data.sql`, 2026-12-03)
+
+Người dùng cho phép giả định số liệu để chạy thử full pipeline (bản test, chưa yêu cầu chính xác). Số
+tham khảo IEC 60364-5-52 / IEC 60228 / IEC 60898-1, 61008, 61009, 60947-2, làm tròn; **không** theo hãng.
+Khóa bảng có khóa ghép nối bằng `/` (xem `ASSUMPTION_KEYS` trong
+`tests/integration/playbook/test_playbook_migration.py`). Danh sách sinh từ DB project test.
+
+Tổng mục này: 456 dòng (4 `tham_so_thiet_ke`, 12 `quy_tac_phan_mach`, 13 `quy_tac_bao_ve_dong_ro`,
+11 `quy_tac_vi_tri_tu`, 12 `kich_thuoc_tu_du_kien`, 9 `quy_tac_tuyen_day`, 2 `phuong_phap_lap_dat`,
+80 `kha_nang_mang_dong_cap`, 22 `he_so_hieu_chinh_nhiet_do`, 21 `he_so_nhom_mach`, 40 `danh_muc_day_cap`,
+86 `thiet_bi_dong_cat`, 96 `tu_phan_phoi`, 6 `ong_luon_day`, 6 `mang_cap`, 36 `phu_kien_tuyen`).
+Toàn bộ danh sách: 539 dòng.
+
+| Bảng | Khóa | Cột | Giá trị | Lý do |
+|---|---|---|---|---|
+| `tham_so_thiet_ke` | `DIEN_TRO_NOI_DAT_RA_OHM` | `gia_tri_so` | 30 | RA điển hình cọc nối đất nhà phố (≤ 30 Ω) |
+| `tham_so_thiet_ke` | `HE_SO_DONG_THOI_NHOM_RCD` | `gia_tri_so` | 0,7 | giá trị thử nghiệm; kỹ sư nhập số thật |
+| `tham_so_thiet_ke` | `HE_SO_DONG_THOI_TU_TANG` | `gia_tri_so` | 0,8 | giá trị thử nghiệm (nhà phố, 4–10 mạch/tủ); kỹ sư nhập số thật |
+| `tham_so_thiet_ke` | `HE_SO_DONG_THOI_TU_TONG` | `gia_tri_so` | 0,7 | giá trị thử nghiệm (nhiều tủ tầng); kỹ sư nhập số thật |
+| `quy_tac_phan_mach` | `Bếp điện` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 4; —; C | bếp từ một mạch riêng, dây ≥ 4 mm² |
+| `quy_tac_phan_mach` | `Chiếu sáng` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | lighting; không; 12; 1500; 1; 1,5; —; C | mạch đèn ≤ 12 điểm/1,5 kW, dây 1,5 mm² |
+| `quy_tac_phan_mach` | `Điều hòa` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | mỗi máy lạnh một mạch, dây ≥ 2,5 mm² |
+| `quy_tac_phan_mach` | `Điều khiển` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | lighting; không; 12; 1500; 1; 1,5; —; C | công tắc đi chung mạch đèn |
+| `quy_tac_phan_mach` | `Giặt sấy` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | máy giặt/sấy mỗi máy một mạch |
+| `quy_tac_phan_mach` | `Máy bơm` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | động cơ bơm một mạch riêng, đường cong C |
+| `quy_tac_phan_mach` | `Nguồn phụ trợ` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | socket; không; 6; 1000; 1; 1,5; —; C | nguồn mạng/camera ≤ 6 điểm, công suất nhỏ |
+| `quy_tac_phan_mach` | `Nước nóng` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | mỗi bình nóng lạnh một mạch, dây ≥ 2,5 mm² |
+| `quy_tac_phan_mach` | `Ổ cắm bếp` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | socket; không; 6; 3500; 0,6; 2,5; 16; C | ổ cắm bếp ≤ 6 ổ, CB ≥ 16 A, dây 2,5 mm² |
+| `quy_tac_phan_mach` | `Ổ cắm chung` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | socket; không; 8; 3500; 0,6; 2,5; 16; C | mạch ổ cắm ≤ 8 ổ, CB ≥ 16 A, dây 2,5 mm² |
+| `quy_tac_phan_mach` | `Sạc xe` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 6; —; C | sạc xe một mạch riêng, dây ≥ 6 mm² |
+| `quy_tac_phan_mach` | `Thang máy` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 4; —; C | thang máy gia đình một mạch riêng, dây ≥ 4 mm² |
+| `quy_tac_bao_ve_dong_ro` | `RCD-CHIEU-SANG` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Chiếu sáng; —; khong; —; —; shared_rccb; 10 | mạch đèn trong phòng khô không bắt buộc RCD |
+| `quy_tac_bao_ve_dong_ro` | `RCD-DIEU-KHIEN` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Điều khiển; —; khong; —; —; shared_rccb; 10 | như mạch đèn |
+| `quy_tac_bao_ve_dong_ro` | `RCD-GIAT-SAY` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Giặt sấy; —; bat_buoc; 30; A; shared_rccb; 10 | thiết bị khu ướt |
+| `quy_tac_bao_ve_dong_ro` | `RCD-KHU-GIAT` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | —; Khu giặt; bat_buoc; 30; A; shared_rccb; 25 | khu ướt |
+| `quy_tac_bao_ve_dong_ro` | `RCD-MAC-DINH` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | —; —; khuyen_nghi; 30; A; shared_rccb; 0 | mặc định khuyến nghị RCCB 30 mA dùng chung |
+| `quy_tac_bao_ve_dong_ro` | `RCD-MAY-BOM` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Máy bơm; —; bat_buoc; 30; A; shared_rccb; 10 | thiết bị tiếp xúc nước |
+| `quy_tac_bao_ve_dong_ro` | `RCD-NGUON-PHU` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Nguồn phụ trợ; —; bat_buoc; 30; A; shared_rccb; 10 | như ổ cắm chung |
+| `quy_tac_bao_ve_dong_ro` | `RCD-NUOC-NONG` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Nước nóng; —; bat_buoc; 30; A; per_circuit_rcbo; 20 | bình nóng lạnh dùng RCBO riêng |
+| `quy_tac_bao_ve_dong_ro` | `RCD-O-CAM` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Ổ cắm chung; —; bat_buoc; 30; A; shared_rccb; 10 | ổ cắm ≤ 32 A bảo vệ RCD 30 mA (TCVN 7447-4-41 411.3.3) |
+| `quy_tac_bao_ve_dong_ro` | `RCD-O-CAM-BEP` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Ổ cắm bếp; —; bat_buoc; 30; A; shared_rccb; 10 | như ổ cắm chung |
+| `quy_tac_bao_ve_dong_ro` | `RCD-SAC-XE` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | Sạc xe; —; bat_buoc; 30; A; shared_rccb; 10 | sạc xe dùng RCCB 30 mA loại A (thực tế cần loại B/F hoặc RDC-DD) |
+| `quy_tac_bao_ve_dong_ro` | `RCD-SAN-THUONG` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | —; Sân thượng; bat_buoc; 30; A; shared_rccb; 25 | ngoài trời |
+| `quy_tac_bao_ve_dong_ro` | `RCD-WC` | `nhom_mach`, `loai_khong_gian`, `muc_yeu_cau`, `idn_ma`, `loai_rcd`, `cach_thuc_hien`, `uu_tien` | —; Nhà vệ sinh; bat_buoc; 30; A; per_circuit_rcbo; 30 | mọi mạch trong nhà vệ sinh có RCD 30 mA (TCVN 7447-7-701) |
+| `quy_tac_vi_tri_tu` | `VTT-BEP` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Phòng bếp; có; 3; 0,3 | phạt 3 điểm |
+| `quy_tac_vi_tri_tu` | `VTT-CAU-THANG` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Cầu thang; có; 0; 0,3 | vị trí ưu tiên |
+| `quy_tac_vi_tri_tu` | `VTT-GARA` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Gara; có; 0; 0,3 | vị trí ưu tiên |
+| `quy_tac_vi_tri_tu` | `VTT-GIENG-TROI` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Giếng trời; không; 0; — | không đặt tủ ở giếng trời |
+| `quy_tac_vi_tri_tu` | `VTT-HKT` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Hộp kỹ thuật; có; 0; — | vị trí ưu tiên |
+| `quy_tac_vi_tri_tu` | `VTT-KHACH` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Phòng khách; có; 1; 0,3 | phạt 1 điểm (thẩm mỹ) |
+| `quy_tac_vi_tri_tu` | `VTT-KHU-GIAT` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Khu giặt; có; 4; 0,3 | phạt 4 điểm |
+| `quy_tac_vi_tri_tu` | `VTT-NGU` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Phòng ngủ; có; 5; 0,3 | phạt 5 điểm |
+| `quy_tac_vi_tri_tu` | `VTT-PHONG-THO` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Phòng thờ; không; 0; — | không đặt tủ trong phòng thờ |
+| `quy_tac_vi_tri_tu` | `VTT-SAN-THUONG` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Sân thượng; không; 0; — | không đặt tủ ngoài trời |
+| `quy_tac_vi_tri_tu` | `VTT-WC` | `loai_khong_gian`, `cho_phep`, `diem_phat`, `khoang_cach_toi_thieu_cua_m` | Nhà vệ sinh; không; 0; — | không đặt tủ trong nhà vệ sinh |
+| `kich_thuoc_tu_du_kien` | `main/1/recessed` | `rong_m`, `cao_m`, `sau_m` | 0,4; 0,4; 0,095 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `main/1/surface` | `rong_m`, `cao_m`, `sau_m` | 0,4; 0,4; 0,11 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `main/3/recessed` | `rong_m`, `cao_m`, `sau_m` | 0,4; 0,55; 0,095 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `main/3/surface` | `rong_m`, `cao_m`, `sau_m` | 0,4; 0,55; 0,11 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `storey/1/recessed` | `rong_m`, `cao_m`, `sau_m` | 0,29; 0,25; 0,095 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `storey/1/surface` | `rong_m`, `cao_m`, `sau_m` | 0,29; 0,25; 0,11 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `storey/3/recessed` | `rong_m`, `cao_m`, `sau_m` | 0,4; 0,25; 0,095 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `storey/3/surface` | `rong_m`, `cao_m`, `sau_m` | 0,4; 0,25; 0,11 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `sub/1/recessed` | `rong_m`, `cao_m`, `sau_m` | 0,2; 0,22; 0,095 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `sub/1/surface` | `rong_m`, `cao_m`, `sau_m` | 0,2; 0,22; 0,11 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `sub/3/recessed` | `rong_m`, `cao_m`, `sau_m` | 0,29; 0,25; 0,095 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `kich_thuoc_tu_du_kien` | `sub/3/surface` | `rong_m`, `cao_m`, `sau_m` | 0,29; 0,25; 0,11 | kích thước tủ nhựa/tôn mô đun thông dụng |
+| `quy_tac_tuyen_day` | `ceiling` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 1; 35 | hệ số chi phí 1,0; không gian trần 35 °C |
+| `quy_tac_tuyen_day` | `device_entry` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 1; 30 | hệ số chi phí 1,0; 30 °C |
+| `quy_tac_tuyen_day` | `floor_screed` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 3; 30 | hệ số chi phí 3,0; 30 °C |
+| `quy_tac_tuyen_day` | `panel_entry` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 1; 30 | hệ số chi phí 1,0; 30 °C |
+| `quy_tac_tuyen_day` | `shaft` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 1,2; 35 | hệ số chi phí 1,2; trục kín 35 °C |
+| `quy_tac_tuyen_day` | `space:Giếng trời` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 3; — | tăng chi phí đi qua giếng trời ×3 |
+| `quy_tac_tuyen_day` | `space:Nhà vệ sinh` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 2; — | tăng chi phí đi qua nhà vệ sinh ×2 |
+| `quy_tac_tuyen_day` | `wall_chase` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 1,5; 30 | hệ số chi phí 1,5; 30 °C |
+| `quy_tac_tuyen_day` | `wall_horizontal` | `cho_phep`, `he_so_chi_phi`, `nhiet_do_moi_truong_c` | có; 2; 30 | hệ số chi phí 2,0; 30 °C |
+| `phuong_phap_lap_dat` | `B1` | `kieu_ong_mang` | conduit, trunking, none | gộp mọi tuyến ống/hộp vào B1 (bỏ qua A1 tường cách nhiệt) |
+| `phuong_phap_lap_dat` | `E` | `kieu_ong_mang` | tray | mọi đoạn đi máng dùng phương pháp E |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/1.5` | `iz_a` | 17,5 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/10` | `iz_a` | 57 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/16` | `iz_a` | 76 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/2.5` | `iz_a` | 24 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/25` | `iz_a` | 101 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/35` | `iz_a` | 125 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/4` | `iz_a` | 32 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/50` | `iz_a` | 151 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/6` | `iz_a` | 41 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/B1/70` | `iz_a` | 192 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/1.5` | `iz_a` | 22 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/10` | `iz_a` | 70 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/16` | `iz_a` | 94 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/2.5` | `iz_a` | 30 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/25` | `iz_a` | 119 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/35` | `iz_a` | 148 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/4` | `iz_a` | 40 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/50` | `iz_a` | 180 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/6` | `iz_a` | 51 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/2/E/70` | `iz_a` | 232 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/1.5` | `iz_a` | 15,5 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/10` | `iz_a` | 50 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/16` | `iz_a` | 68 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/2.5` | `iz_a` | 21 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/25` | `iz_a` | 89 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/35` | `iz_a` | 110 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/4` | `iz_a` | 28 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/50` | `iz_a` | 134 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/6` | `iz_a` | 36 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/B1/70` | `iz_a` | 171 | IEC 60364-5-52 bảng B.52.4 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/1.5` | `iz_a` | 18,5 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/10` | `iz_a` | 60 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/16` | `iz_a` | 80 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/2.5` | `iz_a` | 25 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/25` | `iz_a` | 101 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/35` | `iz_a` | 126 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/4` | `iz_a` | 34 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/50` | `iz_a` | 153 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/6` | `iz_a` | 43 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/PVC/3/E/70` | `iz_a` | 196 | IEC 60364-5-52 bảng B.52.10 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/1.5` | `iz_a` | 23 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/10` | `iz_a` | 75 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/16` | `iz_a` | 100 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/2.5` | `iz_a` | 31 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/25` | `iz_a` | 133 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/35` | `iz_a` | 164 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/4` | `iz_a` | 42 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/50` | `iz_a` | 198 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/6` | `iz_a` | 54 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/B1/70` | `iz_a` | 253 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/1.5` | `iz_a` | 26 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/10` | `iz_a` | 86 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/16` | `iz_a` | 115 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/2.5` | `iz_a` | 36 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/25` | `iz_a` | 149 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/35` | `iz_a` | 185 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/4` | `iz_a` | 49 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/50` | `iz_a` | 225 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/6` | `iz_a` | 63 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/2/E/70` | `iz_a` | 289 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/1.5` | `iz_a` | 20 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/10` | `iz_a` | 66 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/16` | `iz_a` | 88 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/2.5` | `iz_a` | 28 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/25` | `iz_a` | 117 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/35` | `iz_a` | 144 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/4` | `iz_a` | 37 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/50` | `iz_a` | 175 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/6` | `iz_a` | 48 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/B1/70` | `iz_a` | 222 | IEC 60364-5-52 bảng B.52.5 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/1.5` | `iz_a` | 23 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/10` | `iz_a` | 75 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/16` | `iz_a` | 100 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/2.5` | `iz_a` | 32 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/25` | `iz_a` | 127 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/35` | `iz_a` | 158 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/4` | `iz_a` | 42 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/50` | `iz_a` | 192 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/6` | `iz_a` | 54 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `kha_nang_mang_dong_cap` | `Cu/XLPE/3/E/70` | `iz_a` | 246 | IEC 60364-5-52 bảng B.52.12 (làm tròn) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/10` | `he_so` | 1,22 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/15` | `he_so` | 1,17 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/20` | `he_so` | 1,12 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/25` | `he_so` | 1,06 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/30` | `he_so` | 1 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/35` | `he_so` | 0,94 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/40` | `he_so` | 0,87 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/45` | `he_so` | 0,79 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/50` | `he_so` | 0,71 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/55` | `he_so` | 0,61 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `PVC/khong_khi/60` | `he_so` | 0,5 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/10` | `he_so` | 1,15 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/15` | `he_so` | 1,12 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/20` | `he_so` | 1,08 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/25` | `he_so` | 1,04 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/30` | `he_so` | 1 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/35` | `he_so` | 0,96 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/40` | `he_so` | 0,91 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/45` | `he_so` | 0,87 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/50` | `he_so` | 0,82 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/55` | `he_so` | 0,76 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_hieu_chinh_nhiet_do` | `XLPE/khong_khi/60` | `he_so` | 0,71 | IEC 60364-5-52 bảng B.52.14 (không khí) |
+| `he_so_nhom_mach` | `bo_chung_ong/1` | `he_so` | 1 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/12` | `he_so` | 0,45 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/16` | `he_so` | 0,41 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/2` | `he_so` | 0,8 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/20` | `he_so` | 0,38 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/3` | `he_so` | 0,7 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/4` | `he_so` | 0,65 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/5` | `he_so` | 0,6 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/6` | `he_so` | 0,57 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/7` | `he_so` | 0,54 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/8` | `he_so` | 0,52 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `bo_chung_ong/9` | `he_so` | 0,5 | IEC 60364-5-52 bảng B.52.17 (bo_chung_ong) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/1` | `he_so` | 1 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/2` | `he_so` | 0,88 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/3` | `he_so` | 0,82 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/4` | `he_so` | 0,77 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/5` | `he_so` | 0,75 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/6` | `he_so` | 0,73 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/7` | `he_so` | 0,73 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/8` | `he_so` | 0,72 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `he_so_nhom_mach` | `mot_lop_tren_mang/9` | `he_so` | 0,72 | IEC 60364-5-52 bảng B.52.17 (mot_lop_tren_mang) |
+| `danh_muc_day_cap` | `DÂY-CU-1_5-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 3; 12,1; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-1_5-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 9,5; 12,1; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-1_5-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 3; 12,1; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-1_5-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 9,5; 12,1; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-10-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 6; 1,83; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-10-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 16; 1,83; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-10-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 6; 1,83; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-10-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 16; 1,83; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-16-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 7; 1,15; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-16-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 18,5; 1,15; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-16-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 7; 1,15; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-16-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 18,5; 1,15; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-2_5-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 3,6; 7,41; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-2_5-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 10,5; 7,41; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-2_5-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 3,6; 7,41; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-2_5-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 10,5; 7,41; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-25-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 8,6; 0,727; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-25-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 23; 0,727; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-25-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 8,6; 0,727; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-25-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 23; 0,727; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-35-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 9,6; 0,524; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-35-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 26; 0,524; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-35-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 9,6; 0,524; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-35-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 26; 0,524; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-4-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 4,2; 4,61; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-4-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 12; 4,61; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-4-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 4,2; 4,61; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-4-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 12; 4,61; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-50-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 11,2; 0,387; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-50-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 30; 0,387; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-50-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 11,2; 0,387; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-50-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 30; 0,387; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-6-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 4,8; 3,08; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-6-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 13,5; 3,08; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-6-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 4,8; 3,08; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-6-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 13,5; 3,08; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-70-LIÊN KẾT-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 13; 0,268; 90; 143; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-70-LIÊN KẾT-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 34; 0,268; 90; 143; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-70-NHỰA-ĐƠN` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 1; 13; 0,268; 70; 115; 450/750 V | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `danh_muc_day_cap` | `DÂY-CU-70-NHỰA-NHIỀU` | `so_loi`, `duong_kinh_ngoai_mm`, `r20_ohm_km`, `nhiet_do_lam_viec_max_c`, `he_so_k`, `dien_ap_danh_dinh` | 3; 34; 0,268; 70; 115; 0,6/1 kV | R20 theo IEC 60228; đường kính ngoài, số lõi, k điển hình (không theo hãng) |
+| `thiet_bi_dong_cat` | `ISOLATOR-2P` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; —; —; 230; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-2P-100A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; —; —; 230; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-2P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; —; —; 230; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-2P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; —; —; 230; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-2P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; —; —; 230; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-2P-80A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; —; —; 230; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-4P` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 400; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-4P-100A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 400; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-4P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 400; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-4P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 400; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-4P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 400; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `ISOLATOR-4P-80A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 400; IEC 60947-3 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-10A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 15000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-16A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 15000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-20A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 25000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 25000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-32A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 25000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 40000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-50A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 40000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 40000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-1P-6A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 15000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-10A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 15000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-16A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 15000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-20A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 25000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 25000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-32A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 25000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 40000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-50A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 40000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 40000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-2P-6A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 15000; —; —; 230; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-10A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 15000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-16A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 15000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-20A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 25000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 25000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-32A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 25000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 40000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-50A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 40000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 40000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-3P-6A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 10; —; 15000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-10A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 15000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-16A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 15000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-20A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 25000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 25000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-32A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 25000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 40000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-50A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 40000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 40000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCB-4P-6A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; 10; —; 15000; —; —; 400; IEC 60898-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-2P-100A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 25; 130; 300000; —; —; 230; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-2P-125A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 25; 162,5; 300000; —; —; 230; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-2P-160A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 25; 208; 300000; —; —; 230; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-2P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 25; 81,9; 300000; —; —; 230; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-2P-80A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 3; 25; 104; 300000; —; —; 230; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-3P-100A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 5; 25; 130; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-3P-125A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 5; 25; 162,5; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-3P-160A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 5; 25; 208; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-3P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 5; 25; 81,9; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-3P-80A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 5; 25; 104; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-4P-100A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 6; 25; 130; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-4P-125A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 6; 25; 162,5; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-4P-160A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 6; 25; 208; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-4P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 6; 25; 81,9; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `MCCB-4P-80A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 6; 25; 104; 300000; —; —; 400; IEC 60947-2 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `METER-2P` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 230; IEC 62053-21 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-1P-10A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 15000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-1P-16A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 15000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-1P-20A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 25000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-1P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 25000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-1P-32A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 25000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-1P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 1; 10; —; 40000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-2P-10A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 15000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-2P-16A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 15000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-2P-20A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 25000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-2P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 25000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-2P-32A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 25000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCBO-2P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; 10; —; 40000; 30; A; 230; IEC 61009-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-2P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; 30; A; 230; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-2P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; 30; A; 230; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-2P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; 30; A; 230; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-2P-80A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; 30; A; 230; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-4P-25A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; 30; A; 400; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-4P-40A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; 30; A; 400; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-4P-63A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; 30; A; 400; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `RCCB-4P-80A` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; 30; A; 400; IEC 61008-1 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `SPD-2P` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 2; —; —; —; —; —; 230; IEC 61643-11 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `thiet_bi_dong_cat` | `SPD-4P` | `so_mo_dun`, `kha_nang_cat_ka`, `i2_a`, `i2t_cho_qua_a2s`, `dong_ro_ma`, `loai_rcd`, `dien_ap_dinh_muc_v`, `tieu_chuan` | 4; —; —; —; —; —; 400; IEC 61643-11 | số mô đun, Icu (MCB/RCBO 10 kA, MCCB 25 kA), I2 = 1,3·In (MCCB), I²t cấp 3 rút gọn, RCD 30 mA loại A — không theo hãng |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-48Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 550; 95; IP40 | tủ tổng 48 mô đun (4 hàng × 12) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-100A-48Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 550; 110; IP40 | tủ tổng 48 mô đun (4 hàng × 12) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-40A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-40A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-40A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-40A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-40A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-40A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-63A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-63A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-63A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-63A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-63A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-63A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-80A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-80A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-80A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-80A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-80A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-1P-80A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-48Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 550; 95; IP40 | tủ tổng 48 mô đun (4 hàng × 12) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-100A-48Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 550; 110; IP40 | tủ tổng 48 mô đun (4 hàng × 12) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-40A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-40A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-40A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-40A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-40A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-40A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-63A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-63A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-63A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-63A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-63A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-63A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-80A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-80A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-80A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-80A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-80A-36Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-CHÍNH-3P-80A-36Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-PHỤ-1P-25A-6Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 180; 220; 95; IP40 | tủ phụ 6 mô đun |
+| `tu_phan_phoi` | `TỦ-PHỤ-1P-25A-6Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 180; 220; 110; IP40 | tủ phụ 6 mô đun |
+| `tu_phan_phoi` | `TỦ-PHỤ-1P-40A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ phụ 12 mô đun |
+| `tu_phan_phoi` | `TỦ-PHỤ-1P-40A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | tủ phụ 12 mô đun |
+| `tu_phan_phoi` | `TỦ-PHỤ-3P-25A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ phụ 3 pha 12 mô đun |
+| `tu_phan_phoi` | `TỦ-PHỤ-3P-25A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | tủ phụ 3 pha 12 mô đun |
+| `tu_phan_phoi` | `TỦ-PHỤ-3P-40A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ phụ 3 pha 18 mô đun |
+| `tu_phan_phoi` | `TỦ-PHỤ-3P-40A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | tủ phụ 3 pha 18 mô đun |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-25A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-25A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-25A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-25A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-25A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-25A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-40A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-40A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-40A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-40A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-40A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-40A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-63A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-63A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-63A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-63A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-63A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-1P-63A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-25A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-25A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-25A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-25A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-25A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-25A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-40A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-40A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-40A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-40A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-40A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-40A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-63A-12Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-63A-12Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-63A-18Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 400; 250; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-63A-18Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 400; 250; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-63A-24Ô` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | recessed; 290; 400; 95; IP40 | tủ âm tường, 12/18 mô đun mỗi hàng, kích thước điển hình (không theo hãng) |
+| `tu_phan_phoi` | `TỦ-TẦNG-3P-63A-24Ô-NỔI` | `kieu_lap_dat`, `rong_mm`, `cao_mm`, `sau_mm`, `cap_bao_ve_ip` | surface; 290; 400; 110; IP40 | bản lắp nổi của tủ cùng mô đun, sâu 110 mm |
+| `ong_luon_day` | `ONG-PVC-D16` | `duong_kinh_ngoai_mm`, `duong_kinh_trong_mm` | 16; 12,2 | ống PVC cứng, đường kính trong điển hình |
+| `ong_luon_day` | `ONG-PVC-D20` | `duong_kinh_ngoai_mm`, `duong_kinh_trong_mm` | 20; 15,8 | ống PVC cứng, đường kính trong điển hình |
+| `ong_luon_day` | `ONG-PVC-D25` | `duong_kinh_ngoai_mm`, `duong_kinh_trong_mm` | 25; 20,6 | ống PVC cứng, đường kính trong điển hình |
+| `ong_luon_day` | `ONG-PVC-D32` | `duong_kinh_ngoai_mm`, `duong_kinh_trong_mm` | 32; 26,6 | ống PVC cứng, đường kính trong điển hình |
+| `ong_luon_day` | `ONG-PVC-D40` | `duong_kinh_ngoai_mm`, `duong_kinh_trong_mm` | 40; 34,4 | ống PVC cứng, đường kính trong điển hình |
+| `ong_luon_day` | `ONG-PVC-D50` | `duong_kinh_ngoai_mm`, `duong_kinh_trong_mm` | 50; 43,2 | ống PVC cứng, đường kính trong điển hình |
+| `mang_cap` | `MANG-TRAY-100x50` | `loai`, `rong_mm`, `cao_mm`, `dien_tich_huu_ich_mm2` | tray; 100; 50; 4000 | diện tích hữu ích = 80 % tiết diện |
+| `mang_cap` | `MANG-TRAY-200x50` | `loai`, `rong_mm`, `cao_mm`, `dien_tich_huu_ich_mm2` | tray; 200; 50; 8000 | diện tích hữu ích = 80 % tiết diện |
+| `mang_cap` | `MANG-TRAY-300x75` | `loai`, `rong_mm`, `cao_mm`, `dien_tich_huu_ich_mm2` | tray; 300; 75; 18000 | diện tích hữu ích = 80 % tiết diện |
+| `mang_cap` | `MANG-TRUNKING-100x50` | `loai`, `rong_mm`, `cao_mm`, `dien_tich_huu_ich_mm2` | trunking; 100; 50; 4000 | diện tích hữu ích = 80 % tiết diện |
+| `mang_cap` | `MANG-TRUNKING-40x20` | `loai`, `rong_mm`, `cao_mm`, `dien_tich_huu_ich_mm2` | trunking; 40; 20; 640 | diện tích hữu ích = 80 % tiết diện |
+| `mang_cap` | `MANG-TRUNKING-60x40` | `loai`, `rong_mm`, `cao_mm`, `dien_tich_huu_ich_mm2` | trunking; 60; 40; 1920 | diện tích hữu ích = 80 % tiết diện |
+| `phu_kien_tuyen` | `PK-CO-MANG-TRAY-100x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; MANG-TRAY-100x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-MANG-TRAY-200x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; MANG-TRAY-200x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-MANG-TRAY-300x75` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; MANG-TRAY-300x75; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-MANG-TRUNKING-100x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; MANG-TRUNKING-100x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-MANG-TRUNKING-40x20` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; MANG-TRUNKING-40x20; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-MANG-TRUNKING-60x40` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; MANG-TRUNKING-60x40; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-ONG-PVC-D16` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; ONG-PVC-D16; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-ONG-PVC-D20` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; ONG-PVC-D20; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-ONG-PVC-D25` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; ONG-PVC-D25; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-ONG-PVC-D32` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; ONG-PVC-D32; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-ONG-PVC-D40` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; ONG-PVC-D40; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-CO-ONG-PVC-D50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | co 90°; ONG-PVC-D50; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-KEP-ONG-PVC-D16` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | kẹp ống; ONG-PVC-D16; 1,7 | định mức 1 kẹp mỗi 0,6 m |
+| `phu_kien_tuyen` | `PK-KEP-ONG-PVC-D20` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | kẹp ống; ONG-PVC-D20; 1,7 | định mức 1 kẹp mỗi 0,6 m |
+| `phu_kien_tuyen` | `PK-KEP-ONG-PVC-D25` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | kẹp ống; ONG-PVC-D25; 1,7 | định mức 1 kẹp mỗi 0,6 m |
+| `phu_kien_tuyen` | `PK-KEP-ONG-PVC-D32` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | kẹp ống; ONG-PVC-D32; 1,7 | định mức 1 kẹp mỗi 0,6 m |
+| `phu_kien_tuyen` | `PK-KEP-ONG-PVC-D40` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | kẹp ống; ONG-PVC-D40; 1,7 | định mức 1 kẹp mỗi 0,6 m |
+| `phu_kien_tuyen` | `PK-KEP-ONG-PVC-D50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | kẹp ống; ONG-PVC-D50; 1,7 | định mức 1 kẹp mỗi 0,6 m |
+| `phu_kien_tuyen` | `PK-TE-MANG-TRAY-100x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; MANG-TRAY-100x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-MANG-TRAY-200x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; MANG-TRAY-200x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-MANG-TRAY-300x75` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; MANG-TRAY-300x75; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-MANG-TRUNKING-100x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; MANG-TRUNKING-100x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-MANG-TRUNKING-40x20` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; MANG-TRUNKING-40x20; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-MANG-TRUNKING-60x40` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; MANG-TRUNKING-60x40; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-ONG-PVC-D16` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; ONG-PVC-D16; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-ONG-PVC-D20` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; ONG-PVC-D20; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-ONG-PVC-D25` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; ONG-PVC-D25; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-ONG-PVC-D32` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; ONG-PVC-D32; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-ONG-PVC-D40` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; ONG-PVC-D40; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-TE-ONG-PVC-D50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | tê; ONG-PVC-D50; — | phụ kiện ống PVC cùng cỡ |
+| `phu_kien_tuyen` | `PK-THAP-MANG-TRAY-100x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRAY-100x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-THAP-MANG-TRAY-200x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRAY-200x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-THAP-MANG-TRAY-300x75` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRAY-300x75; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-THAP-MANG-TRUNKING-100x50` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRUNKING-100x50; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-THAP-MANG-TRUNKING-40x20` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRUNKING-40x20; — | phụ kiện máng cùng cỡ |
+| `phu_kien_tuyen` | `PK-THAP-MANG-TRUNKING-60x40` | `loai`, `kich_thuoc_tham_chieu`, `dinh_muc_so` | thập; MANG-TRUNKING-60x40; — | phụ kiện máng cùng cỡ |
+
+## Phiếu khảo sát (F036, migration `20261208000000_questionnaire_survey.sql`)
+
+Nội dung mục phiếu (`muc_khao_sat`) chép nguyên văn `Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx` → `'Tham khảo'`. Mọi dòng còn lại là giả định MVP (`'Cần xác minh'`), kỹ sư phải rà:
+
+| Bảng | Khóa | Cột | Giá trị | Lý do |
+|---|---|---|---|---|
+| `lop_phu_tai` | `TẢI-022`..`TẢI-029` | toàn dòng | máy rửa bát, máy lọc nước, bồn cầu thông minh, đèn sưởi, gương LED, cửa cuốn, cổng tự động, rèm tự động; 1 pha | thiết bị phiếu hỏi mà playbook cũ chưa có |
+| `lua_chon_khao_sat` | `P.dieu_hoa_cong_suat` | `cong_suat_w`, `dien_tich_toi_da_m2` | 9000 BTU 800 W ≤15 m²; 12000 1100 W ≤20 m²; 18000 1700 W ≤30 m²; 24000 2300 W ≤40 m² | công suất điện điển hình máy 1 chiều; ~600 BTU/m² |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh` | `cong_suat_w` | gián tiếp 2500 W; trực tiếp 3500 W; heat pump 1500 W | thiết bị phổ biến |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_*` | `cong_suat_w` | 0,5/0,75/1/1,5/2 HP → 370/550/750/1100/1500 W | quy đổi 1 HP ≈ 746 W |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac` | `cong_suat_w` | xem migration (bếp từ 4000 W, lò nướng 2500 W, …) | giá trị trong khoảng `lop_phu_tai` |
+| `quy_tac_dien_san` | `ĐS-001`..`ĐS-151` | từ khóa, cách điền, mức độ | xem migration | tên phần tử/phòng IFC thường gặp (Revit, tiếng Việt/Anh) |
+
+## Chiếu sáng, điểm chờ, slot bố trí (F038–F040, migration `20261210000000`..`20261210000002`)
+
+Chưa có số liệu đã kiểm chứng (quyết định U1 sprint 3, 2026-12-08). Tham chiếu: TCVN 7114-1:2008 (độ rọi), QCVN 09:2017/BXD (LPD). Kỹ sư phải rà:
+
+| Bảng | Khóa | Cột | Giá trị | Lý do |
+|---|---|---|---|---|
+| `den_chieu_sang` | `DEN-DL-9W` | `cong_suat_w`, `quang_thong_lm`, `ty_le_khoang_cach_max` | 9 W; 900 lm; 1,5 | downlight LED ~100 lm/W |
+| `den_chieu_sang` | `DEN-DL-12W` | `cong_suat_w`, `quang_thong_lm`, `ty_le_khoang_cach_max` | 12 W; 1200 lm; 1,5 | downlight LED ~100 lm/W |
+| `den_chieu_sang` | `DEN-OP-18W` | `cong_suat_w`, `quang_thong_lm`, `ty_le_khoang_cach_max` | 18 W; 1800 lm; 1,5 | ốp trần LED ~100 lm/W |
+| `he_so_su_dung_den` | `truc_tiep_rong@0.6` | `he_so_su_dung` | 0,43 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@0.8` | `he_so_su_dung` | 0,52 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@1.0` | `he_so_su_dung` | 0,58 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@1.25` | `he_so_su_dung` | 0,64 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@1.5` | `he_so_su_dung` | 0,68 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@2.0` | `he_so_su_dung` | 0,74 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@2.5` | `he_so_su_dung` | 0,78 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@3.0` | `he_so_su_dung` | 0,81 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@4.0` | `he_so_su_dung` | 0,85 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `he_so_su_dung_den` | `truc_tiep_rong@5.0` | `he_so_su_dung` | 0,87 | bảng U điển hình, phản xạ 0,7/0,5/0,2 |
+| `tieu_chuan_chieu_sang` | `CS-KHONG-CHIEU-SANG` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 0 lux | bể, mái, hộp kỹ thuật |
+| `tieu_chuan_chieu_sang` | `CS-BAN-CONG` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 50 lux trên sàn; MF 0,7; LPD 5 | ban công/sân |
+| `tieu_chuan_chieu_sang` | `CS-WC` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux trên sàn; MF 0,7; LPD 7 | vệ sinh |
+| `tieu_chuan_chieu_sang` | `CS-BEP` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 200 lux @0,85 m; LPD 9; DEN-DL-12W | bếp/ăn |
+| `tieu_chuan_chieu_sang` | `CS-NGU` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux @0,75 m; LPD 7 | phòng ngủ |
+| `tieu_chuan_chieu_sang` | `CS-KHACH` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 150 lux @0,75 m; LPD 8; DEN-DL-12W | phòng khách |
+| `tieu_chuan_chieu_sang` | `CS-THO` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux; LPD 7 | phòng thờ |
+| `tieu_chuan_chieu_sang` | `CS-GIAO-THONG` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux trên sàn; LPD 5 | cầu thang/hành lang/sảnh |
+| `tieu_chuan_chieu_sang` | `CS-LAM-VIEC` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 300 lux @0,75 m; LPD 10; DEN-OP-18W | làm việc/học |
+| `tieu_chuan_chieu_sang` | `CS-KHO` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux trên sàn; LPD 5 | kho/gara/giặt |
+| `tieu_chuan_chieu_sang` | `CS-MAC-DINH` | `do_roi_lux`, `do_cao_mat_lam_viec_m`, `he_so_suy_giam`, `mat_do_cong_suat_max_w_m2`, `ma_den` | 100 lux @0,75 m; LPD 7 | phòng không nhận diện được |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-AC` | `cao_do_lap_dat_m` | junction_box ĐIỂM-006 tường 2,2 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-WH` | `cao_do_lap_dat_m` | junction_box ĐIỂM-007 tường 1,8 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-HOB` | `cao_do_lap_dat_m` | junction_box ĐIỂM-008 tường 0,6 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-PUMP` | `cao_do_lap_dat_m` | junction_box ĐIỂM-009 tường 0,4 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-WASH` | `cao_do_lap_dat_m` | junction_box ĐIỂM-010 tường 1,2 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-DRY` | `cao_do_lap_dat_m` | junction_box ĐIỂM-011 tường 1,2 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-NET` | `cao_do_lap_dat_m` | junction_box ĐIỂM-012 tường 0,4 m | điểm chờ thiết bị cố định (F039) |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-EV` | `cao_do_lap_dat_m` | junction_box ĐIỂM-013 tường 1,2 m | điểm chờ thiết bị cố định (F039) |
+| `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_CACH_MEP_CUA_M` | `gia_tri_so` | 0,2 m | tâm công tắc cách mép cửa (F040) |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_BUOC_M` | `gia_tri_so` | 1,5 m | bước slot ổ cắm dọc tường (F040) |
+| `tham_so_thiet_ke` | `BO_TRI_CACH_GOC_M` | `gia_tri_so` | 0,3 m | slot ổ cắm cách góc/mép cửa (F040) |
+| `den_chieu_sang` | `DEN-DL-9W`, `DEN-DL-12W`, `DEN-OP-18W` | `ma_lop_dau_cuoi` | `ĐIỂM-001` | đèn trần → "Điểm đèn trần", nhóm mạch Chiếu sáng, `TẢI-001` (F041, migration `20261211000000`) |

@@ -1,0 +1,254 @@
+"""F017 — e2e Phase 2 qua API: Phase 0–1 trên IFC mẫu → chạy Agent stage ``panels`` (LLM giả lập)
+→ draft + SLD sơ bộ → kỹ sư sửa → duyệt → ``panel_apply`` sinh ``layer_panels`` + working model.
+
+Store: fake Supabase (``tests/fakes/fake_supabase.py``) với playbook giả (giá trị chỉ dùng trong
+test) để ``uv run pytest tests/e2e`` chạy không cần mạng. Cùng luồng apply trên Supabase project
+test: ``tests/integration/phase2/test_panel_apply.py`` (marker cloud).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import ifcopenshell
+import ifcopenshell.util.element
+import pytest
+from fastapi.testclient import TestClient
+
+from agent.runtime import PlacementBackend
+from api.app import create_app
+from config.settings import Settings
+from contracts.common import Stage
+from database.questionnaire_store import QuestionnaireStore
+from tests.fakes.scripted_llm import ScriptedLLM, call, factory, say
+from tests.support.devices_script import upsert_call
+from tests.support.panel_playbook import add_panel_playbook
+from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import approve, draft, operate, run_stage
+from tools.phase0.questionnaire_submit import requirement_id
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "Ifc4_SampleHouse.ifc"
+HALL = "3w0zWKm7n8SB1qbfwUzt0G"
+PARTITION, CEILING = "3cUkl32yn9qRSPvBJVyWXt", "3cUkl32yn9qRSPvBJVyWgM"
+
+
+def device_proposals():
+    return [
+        {
+            "proposed_id": "outlet-hall-1",
+            "device_type": "outlet",
+            "space_id": HALL,
+            "host_id": PARTITION,
+            "position": {"x": 1.6677, "y": -0.8, "z": 0.4},
+            "requirement_id": requirement_id(HALL, "TẢI-002"),
+            "terminal_class_id": "ĐIỂM-003",
+        },
+        {
+            "proposed_id": "light-hall-1",
+            "device_type": "light",
+            "space_id": HALL,
+            "host_id": CEILING,
+            "position": {"x": 3.9, "y": -0.1, "z": 2.2},
+            "requirement_id": requirement_id(HALL, "TẢI-001"),
+            "terminal_class_id": "ĐIỂM-001",
+        },
+    ]
+
+
+def last(llm: ScriptedLLM) -> dict:
+    return llm.tool_results[-1][1]
+
+
+def result_of(llm: ScriptedLLM, name: str) -> dict:
+    return dict(llm.tool_results)[f"call-{name}"]
+
+
+def build(request_id: str):
+    """F043: Agent chọn mode centralized, chỉ định lắp nổi cho tủ tổng (panel_id lấy từ overview)."""
+
+    def step(llm: ScriptedLLM):
+        options = result_of(llm, "panel_get_overview")["data"]["options"]
+        (main,) = next(o for o in options if o["mode"] == "centralized")["panels"]
+        return call(
+            "panel_build_plan",
+            {
+                "mode": "centralized",
+                "placements": [{"panel_id": main[0], "mounting": "surface"}],
+                "request_id": request_id,
+            },
+        )
+
+    return step
+
+
+def overview(context_id: list[str]):
+    def remember(llm: ScriptedLLM):
+        # context_id đã ghim nằm trong prompt hệ thống (không phải chỉ dẫn).
+        marker = '"context_id": "'
+        start = llm.system_prompt.index(marker) + len(marker)
+        context_id.append(llm.system_prompt[start : llm.system_prompt.index('"', start)])
+        return call("panel_get_overview", {})
+
+    return remember
+
+
+def panel_script(context_id: list[str], request_id: str = "e2e-panels-1"):
+    return [
+        overview(context_id),
+        build(request_id),
+        say("Đã lưu bản nháp phân tủ."),
+    ]
+
+
+@pytest.fixture
+def app(tmp_path):
+    client = fake_playbook_client()
+    add_panel_playbook(client)
+    settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"), max_agent_rounds=10)
+    context_ids: list[str] = []
+    llm_factory = factory(
+        [
+            upsert_call(device_proposals(), "d-1"),
+            say("Đã lưu bố trí thiết bị."),
+        ],
+        # Lượt panels thứ nhất: Agent không lưu draft.
+        [call("panel_get_overview", {}), say("Chưa đủ thông tin để lưu.")],
+        panel_script(context_ids),
+    )
+    backend = PlacementBackend(
+        settings, client, QuestionnaireStore(client), llm_factory=llm_factory
+    )
+    application = create_app(settings, backend=backend)
+    with TestClient(application) as api:
+        api.application = application
+        yield api, client, llm_factory
+
+
+def stages(state):
+    return {item["stage"]: item for item in state["stages"]}
+
+
+def approve_devices(api) -> str:
+    with FIXTURE.open("rb") as stream:
+        created = api.post(
+            "/projects",
+            data={"name": "e2e-phase2"},
+            files={"file": (FIXTURE.name, stream, "application/octet-stream")},
+        )
+    assert created.status_code == 201, created.text
+    project_id = created.json()["project_id"]
+    template = api.get(f"/projects/{project_id}/questionnaire/template").json()["data"]
+    submitted = api.post(
+        f"/projects/{project_id}/questionnaire/submit",
+        json={
+            "model_revision": template["model_revision"],
+            "expected_revision": None,
+            "answers": [
+                {"question_id": "supply.phases", "value": "1"},
+                {"question_id": "supply.earthing_system", "value": "TT"},
+                {
+                    "question_id": "load.TẢI-002",
+                    "scope_id": HALL,
+                    "value": {"count": 1, "p_w": 150},
+                },
+                {"question_id": "load.TẢI-001", "scope_id": HALL, "value": {"count": 1, "p_w": 12}},
+            ],
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    run_stage(api, project_id, "devices", "Đặt thiết bị")
+    plan_ = draft(api, project_id, "devices")
+    assert plan_["validation"]["valid"], plan_["validation"]
+    approved = approve(api, project_id, "devices", plan_["plan_id"], 1)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["phase"] == "DEVICES_APPROVED"
+    return project_id
+
+
+def test_phase2_flow(app, tmp_path):
+    api, client, llm_factory = app
+    project_id = approve_devices(api)
+
+    # AC1: Agent không lưu draft → stage panels không sang in_review / REVIEW_PANELS.
+    state = run_stage(api, project_id, "panels", "Phân tủ")["state"]
+    assert stages(state)["panels"]["status"] == "not_started"
+    assert state["phase"] != "REVIEW_PANELS"
+    assert state["last_error"] == {"code": "NO_DRAFT_SAVED", "stage": "panels"}
+
+    state = run_stage(api, project_id, "panels", "Phân tủ")["state"]
+    assert stages(state)["panels"]["status"] == "in_review"
+    assert state["phase"] == "REVIEW_PANELS"
+    llm = llm_factory.created[-1]
+    # F043: Agent dựng + lưu cả phương án bằng panel_build_plan; tool hàm thuần cũ không còn.
+    assert "panel_build_plan" in llm.tool_names and "panel_apply" not in llm.tool_names
+    assert "panel_save_draft" not in llm.tool_names and "panel_validate" not in llm.tool_names
+    saved = result_of(llm, "panel_build_plan")
+    assert saved["status"] == "ok" and saved["data"]["version"] == 1
+    assert saved["data"]["valid"] is True, saved["data"]["issues"]
+    assert saved["data"]["topology_mode"] == "centralized" and len(saved["data"]["panels"]) == 1
+    assert saved["data"]["artifacts"]  # SLD sơ bộ: trang cây tủ + trang của tủ
+    assert set(saved["data"]["artifacts"].values()) == {"ready"}
+    # Context ghim trong design_contexts, tham chiếu revision devices đã duyệt.
+    (context,) = [r for r in client.tables["design_contexts"] if r["stage"] == "panels"]
+    assert context["is_current"] and context["source_refs"]["upstream"][0]["stage"] == "devices"
+
+    review = draft(api, project_id, "panels")
+    plan_id = review["plan_id"]
+    panel = review["payload"]["panels"][0]
+    assert panel["role"] == "main" and panel["location"] is not None
+    edited = operate(
+        api,
+        project_id,
+        "panels",
+        1,
+        [
+            {
+                "op": "set",
+                "entity_type": "panel",
+                "entity_id": panel["panel_id"],
+                "path": "name",
+                "value": "TĐ-TỔNG",
+                "reason": "Đặt tên theo hồ sơ",
+            }
+        ],
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["version"] == 2 and edited.json()["validation"]["valid"]
+
+    stale = approve(api, project_id, "panels", plan_id, 1)
+    assert stale.status_code == 409
+    approved = approve(api, project_id, "panels", plan_id, 2)
+    assert approved.status_code == 200, approved.text
+    assert stages(approved.json())["panels"]["status"] == "approved"
+    assert approved.json()["phase"] == "PANELS_APPROVED"
+
+    kinds = [r["file_kind"] for r in client.tables["project_files"]]
+    assert kinds.count("layer_panels") == 1 and kinds.count("working_model") == 2
+    assert ("panels", "ifc_layer", "ready") in {
+        (a["stage"], a["kind"], a["status"]) for a in client.tables["artifacts"]
+    }
+
+    # AC2: working model có IfcElectricDistributionBoard đúng tầng, giữ thiết bị Phase 1.
+    download = api.get(f"/projects/{project_id}/ifc")
+    assert download.status_code == 200
+    path = tmp_path / "working.ifc"
+    path.write_bytes(download.content)
+    model = ifcopenshell.open(str(path))
+    (board,) = model.by_type("IfcElectricDistributionBoard")
+    assert board.Name == "TĐ-TỔNG" and board.PredefinedType == "SWITCHBOARD"
+    assert [r.RelatingStructure.GlobalId for r in board.ContainedInStructure] == [
+        panel["storey_id"]
+    ]
+    assert ifcopenshell.util.element.get_pset(board, "Pset_MVP_Design")["Status"] == "preliminary"
+    assert not model.by_type("IfcProtectiveDevice")
+    assert len(model.by_type("IfcOutlet")) == 1 and len(model.by_type("IfcLightFixture")) == 1
+
+    # Edge: chạy lại panel_apply (sau crash) → cùng file_id, không thêm dòng project_files.
+    application = api.application
+    revision = application.state.backend.revisions.get(project_id, Stage.PANELS, 2)
+    again = application.state.orchestrator.appliers[Stage.PANELS].apply(
+        project_id, Stage.PANELS, revision, str(application.state.settings.local_reviewer_id)
+    )
+    (layer,) = [r for r in client.tables["project_files"] if r["file_kind"] == "layer_panels"]
+    assert [f["file_id"] for f in again] == [layer["id"]]
+    assert [r["file_kind"] for r in client.tables["project_files"]].count("layer_panels") == 1

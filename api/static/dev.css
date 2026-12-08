@@ -1,0 +1,29 @@
+/* Trang dev kiểm soát Agent (F037). Dùng biến màu của styles.css. */
+.dev-layout { display: grid; grid-template-columns: 320px 1fr; gap: 12px; padding: 12px; flex: 1; min-height: 0; }
+.dev-side { overflow: auto; }
+.dev-detail { overflow: auto; }
+.dev-view.panel { margin: 12px; }
+.run-list li { padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.run-list li.on { background: var(--accent-2); }
+.small { font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }
+.tile { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.tile strong { font-size: 18px; }
+.bars { display: grid; gap: 4px; max-width: 720px; }
+.bar-row { display: grid; grid-template-columns: 40px 1fr 90px; gap: 8px; align-items: center; padding: 2px 0; }
+.bar-row:hover { background: var(--panel-2); }
+.bar-track { height: 12px; }
+.bar { height: 12px; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
+.grid-table { border-collapse: collapse; margin: 6px 0 12px; font-size: 12.5px; }
+.grid-table th, .grid-table td { border-bottom: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+.grid-table th { color: var(--muted); font-weight: 600; }
+.round { border-left: 2px solid var(--line-2); padding: 4px 0 4px 10px; margin: 10px 0; }
+.round-head { margin-bottom: 4px; }
+.tool { margin: 6px 0 6px 8px; padding: 4px 8px; background: var(--panel-2); border-radius: 6px; }
+.tool.err { border-left: 3px solid var(--red); }
+details pre { white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; background: #0e151d; padding: 8px; border-radius: 6px; font-size: 12px; }
+summary { cursor: pointer; color: var(--accent); }
+.policy-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 10px; }
+.pill.st-done { color: var(--green); }
+.pill.st-error, .pill.st-budget, .pill.st-limit { color: var(--red); }
+.pill.st-running { color: var(--amber); }
