@@ -1,5 +1,27 @@
 # Session handoff
 
+## F041 — Đèn mang kết quả tính toán chiếu sáng → `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- Vấn đề: đèn đặt qua `placement_upsert_room` chỉ có vị trí (`p_w`, `load_class_id`, `terminal_class_id`, `rule_ids`, `properties` rỗng) dù backend đã tính đèn catalog/công suất → Phase 2 coi đèn là tải không rõ.
+- Migration `supabase/migrations/20261211000000_luminaire_terminal_class.sql`: cột `den_chieu_sang.ma_lop_dau_cuoi` (FK `lop_dau_cuoi`), 3 đèn catalog → `ĐIỂM-001`. **Đã áp lên project test** (`bash scripts/test-db.sh push`), chưa áp project chính.
+- `Luminaire.terminal_class_id`; `playbook_store._luminaire()`; `snapshot_revision()` bỏ trường mới khi mọi đèn None (`OPTIONAL_ITEM_FIELDS`) để snapshot đã ghim trước F041 vẫn khớp hash.
+- `RoomTools.proposals()` gắn cho mọi item `type="light"`: `terminal_class_id`, `rule_ids` của tính toán chiếu sáng, `properties.luminaire`; brief báo `PLAYBOOK_MISSING_DATA` khi đèn chưa nối lớp đầu cuối. `PlacementService.build_device()`: `p_w` từ catalog (tra theo `properties.luminaire.id`), `load_class_id` từ lớp đầu cuối.
+- Prompt/toolset Agent không đổi (không tốn thêm token).
+- Kiểm chứng: `tests/unit` 637 passed (thêm `test_lights_carry_lighting_result`, `test_light_without_terminal_class_is_reported`, `test_luminaire_terminal_class_keeps_old_snapshot_hash`). Integration và e2e **không chạy** theo yêu cầu người dùng (2026-12-08) → `in_progress`.
+
+### Việc còn lại
+- Chạy e2e/integration: luồng Phase 2 giờ có đèn mang tải 9–18 W và nhóm mạch Chiếu sáng (trước bị bỏ do `p_w=None`), số mạch/tải trong e2e Phase 2/3 có thể đổi.
+- UI `api/static/plan.js` đã hiện Công suất/Lớp phụ tải; thông tin đèn catalog chỉ xem trong "Tất cả trường" (chưa thêm dòng riêng).
+- Áp migration lên project chính khi người dùng cho phép.
+
+### Blocker / quyết định
+- Liên kết đèn → lớp đầu cuối đặt trong playbook (cột mới) thay vì hard-code `ĐIỂM-001` trong code (AGENTS.md §3).
+- Thông tin đèn lưu trong `properties.luminaire` (không thêm trường vào `PlacedDevice`, payload giữ `schema_version=2`).
+
+### File đã sửa / thêm
+supabase/migrations/20261211000000_luminaire_terminal_class.sql; contracts/playbook.py; database/playbook_store.py; tools/phase1/{room_tools,placement_drafts}.py; tests/support/playbook_fixture.py; tests/unit/phase1/test_room_tools.py; tests/unit/database/test_playbook_snapshot.py; docs/architecture.md (§10.5); docs/playbook-assumptions.md; feature_list.json; session-handoff.md.
+
 ## F038 + F039 + F040 — Chiếu sáng, điểm chờ, tool/prompt Phase 1 gọn → cả ba `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

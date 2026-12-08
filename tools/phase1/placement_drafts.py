@@ -44,7 +44,7 @@ from contracts.placement import (
     PreliminaryLoadOutput,
     TerminalPointSpec,
 )
-from contracts.playbook import PlaybookSnapshot
+from contracts.playbook import Luminaire, PlaybookSnapshot
 from contracts.questionnaire import LoadRequirement
 from database.errors import StoreConflict, VersionConflict
 from database.revision_rows import revision_to_row
@@ -83,6 +83,7 @@ def requires_supply(device_type: str, terminal_class_id: str | None) -> bool:
 
 
 SCHEMA_VERSION = 2
+LUMINAIRE_PROPERTY = "luminaire"  # properties của đèn: kết quả tính toán chiếu sáng (F041)
 
 
 class LockConflict(StoreConflict):
@@ -282,9 +283,21 @@ class PlacementService:
             raise ValueError(f"space_id không phải IfcSpace của model: {proposal.space_id}")
         geometry = self.geometry(proposal.space_id)
         requirement = self._requirement(proposal.requirement_id)
+        luminaire = self._luminaire(proposal)
         load_class_id = proposal.load_class_id
         if load_class_id is None and requirement is not None and proposal.device_type != "switch":
             load_class_id = requirement.load_class_id
+        if load_class_id is None and luminaire is not None:
+            # F041: đèn lấy lớp tải từ lớp đầu cuối của nó (lop_dau_cuoi.lop_phu_tai_ma)
+            load_class_id = next(
+                (
+                    t.load_class_id
+                    for t in self.snapshot.terminal_classes
+                    if t.terminal_class_id == proposal.terminal_class_id
+                ),
+                None,
+            )
+        p_w = requirement.p_w if requirement else (luminaire.power_w if luminaire else None)
         load = next(
             (c for c in self.snapshot.load_classes if c.load_class_id == load_class_id), None
         )
@@ -306,7 +319,7 @@ class PlacementService:
             requirement_id=proposal.requirement_id,
             load_class_id=load_class_id,
             terminal_class_id=proposal.terminal_class_id,
-            p_w=requirement.p_w if requirement else None,
+            p_w=p_w,
             power_factor=(requirement.power_factor if requirement else None)
             or (load.power_factor if load else None),
             phases_required=phases,
@@ -322,6 +335,15 @@ class PlacementService:
             ),
         )
         return self._carry_meta(device, previous, version)
+
+    def _luminaire(self, proposal: PlacementProposal) -> Luminaire | None:
+        """Đèn catalog ghi trong ``properties.luminaire.id`` của đèn (F041); công suất lấy từ snapshot,
+        không tin giá trị trong properties."""
+        if proposal.device_type != "light":
+            return None
+        info = proposal.properties.get(LUMINAIRE_PROPERTY)
+        luminaire_id = info.get("id") if isinstance(info, dict) else None
+        return next((x for x in self.snapshot.luminaires if x.luminaire_id == luminaire_id), None)
 
     def _fingerprint(self, space_id: str, requirement: LoadRequirement | None) -> str:
         """§5.3: yêu cầu bảng hỏi liên quan + model_revision của phòng chứa."""

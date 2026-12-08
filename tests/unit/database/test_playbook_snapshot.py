@@ -223,6 +223,39 @@ def test_custom_device_changes_revision():
     assert len(custom) == 1 and custom[0].source == "user_declared"
 
 
+def test_luminaire_terminal_class_keeps_old_snapshot_hash():
+    """F041: snapshot đã ghim trước cột den_chieu_sang.ma_lop_dau_cuoi vẫn khớp hash khi tải lại."""
+    from contracts.common import canonical_hash
+    from contracts.playbook import Luminaire
+    from database.playbook_store import snapshot_revision
+
+    lum = Luminaire(
+        luminaire_id="DEN-1",
+        name="Đèn",
+        distribution="d",
+        power_w=9,
+        flux_lm=900,
+        max_spacing_ratio=1.5,
+        standard_ref=None,
+        verification_status=CXM,
+    )
+    old = build_snapshot(sample_tables()).model_copy(update={"luminaires": [lum]})
+    legacy = old.model_dump(mode="json", exclude={"playbook_revision", "created_at"})
+    for item in legacy["luminaires"]:
+        del item["terminal_class_id"]
+    for name in ("survey_items", "survey_questions", "survey_options", "prefill_rules"):
+        if not legacy[name]:
+            del legacy[name]
+    for name in ("lighting_standards", "utilization_factors"):
+        if not legacy[name]:
+            del legacy[name]
+    assert snapshot_revision(old) == canonical_hash(legacy)
+    linked = old.model_copy(
+        update={"luminaires": [lum.model_copy(update={"terminal_class_id": "ĐIỂM-001"})]}
+    )
+    assert snapshot_revision(linked) != snapshot_revision(old)
+
+
 def test_missing_table_raises():
     tables = sample_tables()
     del tables["nguon_cap"]

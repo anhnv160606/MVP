@@ -21,6 +21,7 @@ from contracts.placement import (
     RoomItem,
     RoomSaveOutput,
 )
+from contracts.playbook import Luminaire
 from engines.devices.slots import (
     faces_room,
     layout_parameters,
@@ -35,7 +36,7 @@ from engines.devices.slots import (
 from engines.terminals.points import serves_of
 from engines.validation.placements import reference_z, select_mounting_rule
 from tools.phase1.lighting_tools import LightingTools
-from tools.phase1.placement_drafts import PlacementService, device_id_for
+from tools.phase1.placement_drafts import LUMINAIRE_PROPERTY, PlacementService, device_id_for
 
 NOISE_CODES = {ErrorCode.PLAYBOOK_UNVERIFIED}
 
@@ -115,6 +116,45 @@ class RoomTools:
         yaw = math.degrees(math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x)) % 360
         return wall.wall_id, wall_point(geometry, wall, at, z), round(yaw, 1)
 
+    # --- đèn (F041) ------------------------------------------------------------------------
+
+    def luminaire(self, space_id: str) -> Luminaire | None:
+        """Đèn của tiêu chuẩn chiếu sáng phòng trong snapshot (None nếu phòng không tính)."""
+        luminaire_id = self.lighting.room(space_id).luminaire_id
+        return next(
+            (x for x in self.service.snapshot.luminaires if x.luminaire_id == luminaire_id), None
+        )
+
+    def light_properties(self, space_id: str) -> dict[str, JsonValue]:
+        """``properties.luminaire`` gắn vào đèn: mã/tên/công suất/quang thông và tiêu chuẩn phòng."""
+        lighting = self.lighting.room(space_id)
+        luminaire = self.luminaire(space_id)
+        if luminaire is None:
+            return {}
+        return {
+            LUMINAIRE_PROPERTY: {
+                "id": luminaire.luminaire_id,
+                "name": luminaire.name,
+                "power_w": luminaire.power_w,
+                "flux_lm": luminaire.flux_lm,
+                "standard_id": lighting.standard_id,
+                "required_lux": lighting.required_lux,
+            }
+        }
+
+    def light_issues(self, space_id: str) -> list[str]:
+        """Đèn của phòng chưa nối được lớp đầu cuối → không có lớp tải/nhóm mạch ở Phase 2."""
+        luminaire = self.luminaire(space_id)
+        if luminaire is None or not self.lighting.room(space_id).points:
+            return []
+        terminals = {t.terminal_class_id for t in self.service.snapshot.terminal_classes}
+        if luminaire.terminal_class_id in terminals:
+            return []
+        return [
+            f"{ErrorCode.PLAYBOOK_MISSING_DATA}: đèn {luminaire.luminaire_id} chưa có lớp đầu cuối"
+            " hợp lệ (den_chieu_sang.ma_lop_dau_cuoi)"
+        ]
+
     # --- brief -----------------------------------------------------------------------------
 
     def brief(self, space_id: str) -> RoomBrief:
@@ -189,7 +229,7 @@ class RoomTools:
             requirements=requirements,
             ifc_equipment=equipment,
             existing=existing,
-            notes=self._notes.get(space_id, []),
+            notes=[*self._notes.get(space_id, []), *self.light_issues(space_id)],
         )
 
     def devices_get_room_brief(self, space_id: str) -> ToolResult[RoomBrief]:
@@ -217,6 +257,8 @@ class RoomTools:
             for ref in (item.id, item.slot, key)
             if ref
         }
+        luminaire = self.luminaire(space_id)
+        light_props = self.light_properties(space_id)
         result = []
         for item, key in resolved:
             host: str | None
@@ -252,6 +294,10 @@ class RoomTools:
             if item.type == "switch":
                 refs = item.ctl if item.ctl is not None else sorted(set(lights.values()))
                 controls = [lights.get(ref, ref) for ref in refs]
+            tc, rule_ids, properties = item.tc, [], {}
+            if item.type == "light":  # F041: đèn mang kết quả tính toán chiếu sáng của phòng
+                tc = tc or (luminaire.terminal_class_id if luminaire else None)
+                rule_ids, properties = list(lighting.rule_ids), dict(light_props)
             result.append(
                 PlacementProposal(
                     proposed_id=key,
@@ -261,9 +307,11 @@ class RoomTools:
                     position=position,
                     orientation=Orientation(yaw_deg=yaw or 0.0),
                     load_class_id=item.load,
-                    terminal_class_id=item.tc,
+                    terminal_class_id=tc,
                     requirement_id=item.req,
                     controls=controls,
+                    rule_ids=rule_ids,
+                    properties=properties,
                 )
             )
         return result

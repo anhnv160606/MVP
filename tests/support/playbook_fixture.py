@@ -137,6 +137,7 @@ def lighting_tables() -> dict[str, list[dict]]:
             "quang_thong_lm": lumen,
             "ty_le_khoang_cach_max": 1.5,
             "so_hieu_van_ban": None,
+            "ma_lop_dau_cuoi": "ĐIỂM-001",  # F041
             **_meta(),
         }
         for key, watt, lumen in (("DEN-DL-9W", 9, 900), ("DEN-DL-12W", 12, 1200))

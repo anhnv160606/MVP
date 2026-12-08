@@ -107,6 +107,10 @@ OPTIONAL_SNAPSHOT_FIELDS = (
     "luminaires",
     "utilization_factors",
 )
+# Trường thêm sau trong phần tử của danh sách snapshot: None ở mọi phần tử thì bỏ khỏi hash.
+OPTIONAL_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
+    "luminaires": ("terminal_class_id",),  # F041
+}
 CUSTOM_TABLE = "project_custom_devices"
 
 Row = Mapping[str, Any]
@@ -576,6 +580,7 @@ def _luminaire(row: Row) -> Luminaire:
         flux_lm=row["quang_thong_lm"],
         max_spacing_ratio=row["ty_le_khoang_cach_max"],
         standard_ref=row.get("so_hieu_van_ban"),
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
         **_meta(row),
     )
 
@@ -640,8 +645,16 @@ def build_snapshot(
 def snapshot_revision(snapshot: PlaybookSnapshot) -> str:
     """``canonical_hash`` của nội dung (bỏ ``playbook_revision``, ``created_at`` và trường
     ``OPTIONAL_SNAPSHOT_FIELDS`` rỗng để snapshot đã ghim trước khi có trường vẫn khớp hash)."""
-    exclude = {"playbook_revision", "created_at"}
-    exclude |= {name for name in OPTIONAL_SNAPSHOT_FIELDS if not getattr(snapshot, name)}
+    names = {"playbook_revision", "created_at"}
+    names |= {name for name in OPTIONAL_SNAPSHOT_FIELDS if not getattr(snapshot, name)}
+    exclude: dict[str, Any] = dict.fromkeys(names, True)
+    for field, item_fields in OPTIONAL_ITEM_FIELDS.items():
+        items = getattr(snapshot, field)
+        if field in exclude or not items:
+            continue
+        unused = {f for f in item_fields if all(getattr(i, f) is None for i in items)}
+        if unused:
+            exclude[field] = {"__all__": unused}
     return canonical_hash(snapshot.model_dump(mode="json", exclude=exclude))
 
 

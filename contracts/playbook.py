@@ -363,6 +363,9 @@ class Luminaire(Contract):
     standard_ref: str | None
     verification_status: str
     assumption_note: str | None = None
+    terminal_class_id: str | None = (
+        None  # den_chieu_sang.ma_lop_dau_cuoi (F041): lớp đầu cuối của đèn
+    )
 
 
 class UtilizationFactor(Contract):

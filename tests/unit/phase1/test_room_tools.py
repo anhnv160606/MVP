@@ -106,6 +106,50 @@ def test_agent_appliance_on_wall_gets_terminal_point(tools):
     assert not [i for i in saved.issues if i["code"] == ErrorCode.TERMINAL_POINT_MISSING]
 
 
+def test_lights_carry_lighting_result(tools):
+    """F041: đèn mang đèn catalog, công suất, lớp đầu cuối/lớp tải và quy tắc của tính toán chiếu sáng."""
+    brief = tools.brief(HALL)
+    items = [*lights(brief), {"id": "free", "type": "light", "host": "h", "pos": [0, 0, 3]}]
+    items[-1]["host"] = tools.service.ceiling_hosts(HALL)[0]
+    tools.placement_upsert_room(HALL, items, "r1")
+    result = tools.lighting.room(HALL)
+    devices = [d for d in tools.service.payload_of(tools.service.latest()).devices]
+    placed = [d for d in devices if d.device_type == "light"]
+    assert len(placed) == len(items)
+    for device in placed:
+        assert device.properties["luminaire"] == {
+            "id": result.luminaire_id,
+            "name": result.luminaire_id,
+            "power_w": 9.0,
+            "flux_lm": 900.0,
+            "standard_id": "CS-SANH",
+            "required_lux": result.required_lux,
+        }
+        assert device.p_w == 9.0 and device.power_factor == 0.9
+        assert device.terminal_class_id == "ĐIỂM-001" and device.load_class_id == "TẢI-001"
+        assert device.rule_ids == result.rule_ids and device.requires_supply
+    assert brief.notes == []
+
+
+def test_light_without_terminal_class_is_reported(reader):  # noqa: F811
+    service = make_service(reader)
+    service.snapshot = service.snapshot.model_copy(
+        update={
+            "luminaires": [
+                x.model_copy(update={"terminal_class_id": None})
+                for x in service.snapshot.luminaires
+            ]
+        }
+    )
+    tools = RoomTools(service)
+    brief = tools.brief(HALL)
+    assert any("PLAYBOOK_MISSING_DATA" in n and "ma_lop_dau_cuoi" in n for n in brief.notes)
+    tools.placement_upsert_room(HALL, lights(brief)[:1], "r1")
+    light = service.payload_of(service.latest()).devices[0]
+    assert light.p_w == 9.0  # công suất vẫn lấy từ catalog
+    assert light.terminal_class_id is None and light.load_class_id is None
+
+
 def test_bad_references_are_rejected(tools):
     with pytest.raises(ValueError, match="slot"):
         tools.placement_upsert_room(HALL, [{"type": "outlet", "slot": "O99"}], "r1")

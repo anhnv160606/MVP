@@ -663,3 +663,4 @@ Chưa có số liệu đã kiểm chứng (quyết định U1 sprint 3, 2026-12-
 | `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_CACH_MEP_CUA_M` | `gia_tri_so` | 0,2 m | tâm công tắc cách mép cửa (F040) |
 | `tham_so_thiet_ke` | `BO_TRI_O_CAM_BUOC_M` | `gia_tri_so` | 1,5 m | bước slot ổ cắm dọc tường (F040) |
 | `tham_so_thiet_ke` | `BO_TRI_CACH_GOC_M` | `gia_tri_so` | 0,3 m | slot ổ cắm cách góc/mép cửa (F040) |
+| `den_chieu_sang` | `DEN-DL-9W`, `DEN-DL-12W`, `DEN-OP-18W` | `ma_lop_dau_cuoi` | `ĐIỂM-001` | đèn trần → "Điểm đèn trần", nhóm mạch Chiếu sáng, `TẢI-001` (F041, migration `20261211000000`) |
