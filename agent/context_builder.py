@@ -8,10 +8,25 @@ from agent.prompts.phase_panels import SYSTEM_PROMPT as PANELS_PROMPT
 from agent.prompts.phase_routing import SYSTEM_PROMPT as ROUTING_PROMPT
 from agent.prompts.phase_sizing import SYSTEM_PROMPT as SIZING_PROMPT
 from contracts.panels import PanelDesignContext
+from tools.phase1.lighting_tools import LightingTools
 
 
-def room_index(service: Any) -> list[list[Any]]:
-    """Danh sách phòng gọn cho prompt devices: [space_id, tên, tầng, diện tích m², số yêu cầu]."""
+def _light_count(lighting: Any, space_id: str) -> int | None:
+    """Số đèn tính được (F038) của phòng; None khi hình học phòng không đọc được."""
+    try:
+        return lighting.room(space_id).luminaire_count or 0
+    except ValueError:
+        return None
+
+
+def room_index(service: Any, lighting: Any = None) -> list[list[Any]]:
+    """Danh sách phòng gọn cho prompt devices:
+    [space_id, tên, tầng, diện tích m², số đèn tính được, số yêu cầu bảng hỏi].
+
+    Số đèn cho Agent thấy phòng không có yêu cầu bảng hỏi (phòng khách, gian thờ...) vẫn cần
+    đèn/công tắc/ổ cắm; trước đây Agent bỏ qua phòng có ``requirements = 0``.
+    """
+    lighting = lighting or LightingTools(service)
     storeys = {s.storey_id: s.name for s in service.reader.storeys()}
     counts: dict[str, int] = {}
     for requirement in service.requirements:
@@ -27,6 +42,7 @@ def room_index(service: Any) -> list[list[Any]]:
                 space.long_name or space.name,
                 storeys.get(space.storey_id),
                 round(space.area_m2 or 0.0, 1),
+                _light_count(lighting, space.space_id),
                 counts.get(space.space_id, 0),
             ]
         )
@@ -44,7 +60,7 @@ def build_device_context(
     ]
     context = {
         "project_id": state["project_id"],
-        "rooms_columns": ["space_id", "name", "storey", "area_m2", "requirements"],
+        "rooms_columns": ["space_id", "name", "storey", "area_m2", "lights", "requirements"],
         "rooms": rooms or [],
         "unallocated_requirements": unallocated,
         "current_plan": state.get("plan"),

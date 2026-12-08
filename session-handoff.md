@@ -1,5 +1,20 @@
 # Session handoff
 
+## F040 (sửa) — Agent bỏ phòng không có yêu cầu bảng hỏi → vẫn `in_progress` — 2026-12-08
+
+### Đã hoàn thành
+- Chẩn đoán từ trace thật (`GET /dev/agent/runs/31730c0a-…`, project `test_ctr`, model nemotron-3-ultra): danh sách `rooms` trong prompt chỉ có cột `requirements` (số yêu cầu bảng hỏi), PHÒNG KHÁCH = 0; prompt "bỏ phòng không cần thiết bị" → Agent suy luận "process each room that has requirements > 0", không gọi `devices_get_room_brief` cho PHÒNG KHÁCH, GIAN THỜ, BAN CÔNG → không có đèn. Lượt đó dùng hết 24/24 vòng.
+- `agent/context_builder.py::room_index(service, lighting)` thêm cột `lights` (số đèn tính được, F038); `rooms_columns` có `lights`. Prompt `agent/prompts/phase_devices.py`: phòng requirements = 0 vẫn cần đèn/công tắc/ổ cắm, chỉ bỏ phòng `lights = 0 VÀ requirements = 0`. `PlacementBackend.run_agent()` / `registry()` dùng chung một `LightingTools` (cache, không tính hai lần).
+- Kiểm chứng: `tests/unit` 648 passed (mới `tests/unit/agent/test_device_context.py`); `tests/e2e` 9 passed; `check-architecture.sh` đạt; `check.sh` chỉ lỗi ruff ở `extract_storeys.py` (file người dùng, có từ trước, cố ý không sửa). Integration không chạy.
+
+### Việc còn lại / rủi ro
+- Chưa chạy lại Agent thật để xác nhận phòng khách có đèn.
+- Vấn đề riêng, chưa xử lý ở đây: mọi phòng của `ctr.ifc` có `walls: {}` → không có slot S*/O*, không đặt được công tắc/ổ cắm/thiết bị cố định (11 `REQUIREMENT_UNPLACED`). Người dùng đang có thay đổi chưa commit ở `ifc_engine/reader.py` và `tests/unit/phase0/test_wall_axis.py` — không đụng tới, không commit.
+- Ngân sách 24 vòng: 11 phòng, mỗi phòng brief + upsert ≈ 22 vòng; thêm phòng có thể chạm giới hạn.
+
+### File đã sửa / thêm
+agent/context_builder.py; agent/prompts/phase_devices.py; agent/runtime.py; tests/unit/agent/test_device_context.py (mới); feature_list.json; session-handoff.md.
+
 ## F042 — Tên thiết bị điện → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành

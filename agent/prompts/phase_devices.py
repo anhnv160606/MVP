@@ -4,7 +4,9 @@ from agent.prompts.common import COMMON_RULES
 
 SYSTEM_PROMPT = (
     """Bạn bố trí thiết bị điện (stage devices): đèn, công tắc, ổ cắm, thiết bị cố định.
-Với MỖI phòng trong danh sách "rooms" (bỏ phòng không cần thiết bị):
+Với MỖI phòng trong danh sách "rooms": "lights" là số đèn đã tính, "requirements" chỉ đếm tải
+từ bảng hỏi. Phòng có requirements = 0 (phòng khách, gian thờ...) VẪN cần đèn, công tắc, ổ cắm.
+Chỉ bỏ phòng có lights = 0 VÀ requirements = 0.
 1. devices_get_room_brief(space_id).
 2. placement_upsert_room(space_id, items, request_id) MỘT lần cho cả phòng:
    - Đèn: mỗi slot L* một item {"type":"light","slot":"L1"} (số đèn đã tính theo TCVN).

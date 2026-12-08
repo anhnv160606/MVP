@@ -188,6 +188,7 @@ class PlacementBackend:
         state: dict[str, Any],
         context: dict[str, Any] | None = None,
         service: PlacementService | None = None,
+        lighting: LightingTools | None = None,
     ) -> ToolRegistry:
         service = service or self.service(state)
         registry = ToolRegistry()
@@ -203,7 +204,7 @@ class PlacementBackend:
             registry.add(tool)
         for tool in service.tools():
             registry.add(tool)
-        lighting = LightingTools(service)
+        lighting = lighting or LightingTools(service)
         for tool in lighting.tools():
             registry.add(tool)
         for tool in RoomTools(service, lighting).tools():
@@ -261,12 +262,12 @@ class PlacementBackend:
     ):
         project_id = state["project_id"]
         service = await asyncio.to_thread(self.service, state)
-        prompt = await asyncio.to_thread(
-            build_device_context, state, context, feedback, room_index(service)
-        )
+        lighting = LightingTools(service)  # dùng chung: room_index và tool đọc cùng cache
+        rooms = await asyncio.to_thread(room_index, service, lighting)
+        prompt = await asyncio.to_thread(build_device_context, state, context, feedback, rooms)
         llm = self.llm_factory(system_prompt=prompt, settings=self.settings)
         try:
-            registry = await asyncio.to_thread(self.registry, state, context, service)
+            registry = await asyncio.to_thread(self.registry, state, context, service, lighting)
             history = await asyncio.to_thread(self.events.turns, project_id, Stage.DEVICES)
             llm.load_history(history)
             self.events.append_turn(project_id, Stage.DEVICES, "user", message)
