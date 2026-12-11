@@ -181,6 +181,55 @@ class OutletCandidates(Contract):
     rejected: list[RejectedCandidate] = Field(default_factory=list)
 
 
+class FurnitureItem(Contract):
+    """Nội thất / thiết bị vệ sinh đọc từ IFC kiến trúc (F045, ``ifc_engine/furniture.py``)."""
+
+    element_id: GlobalId
+    ifc_class: str
+    name: str | None
+    type_name: str | None = None
+    object_type: str | None = None
+    storey_id: GlobalId | None
+    space_id: GlobalId | None
+    outline: list[Point3]  # hình chữ nhật xoay nhỏ nhất bao dấu chân (4 đỉnh), z = cao độ đặt
+
+
+class PlannedOutlet(Contract):
+    """Ổ cắm engine đặt cho một phòng (F045, §10.10)."""
+
+    label: str  # A1..
+    purpose: str  # dau_giuong, tivi, mat_bep... ; "chung" = ổ bổ sung từ ứng viên F044
+    rule_id: str | None  # quy_tac_o_cam.ma_quy_tac; None với ổ bổ sung
+    furniture_id: GlobalId | None
+    wall_ref: str  # "W2@1.20"
+    x_m: float
+    y_m: float
+    height_m: float  # tâm ổ so với sàn hoàn thiện
+    terminal_class_id: str | None
+    socket: Literal["don", "doi"]
+    waterproof: bool
+    shutter: bool  # thấp hơn BO_TRI_O_CAM_MAN_CHE_DUOI_M → ổ có màn che
+    dedicated_circuit: bool
+
+
+class UnplacedOutlet(Contract):
+    purpose: str
+    rule_id: str | None
+    furniture_id: GlobalId | None
+    reason: str  # khong_sat_tuong, bi_chan, ...
+
+
+class OutletPlan(Contract):
+    space_id: GlobalId
+    room_rule_id: str | None
+    min_count: int
+    target_count: int
+    outlets: list[PlannedOutlet] = Field(default_factory=list)
+    unplaced: list[UnplacedOutlet] = Field(default_factory=list)
+    furniture: dict[str, str] = Field(default_factory=dict)  # GlobalId → loại nội thất nhận diện
+    notes: list[str] = Field(default_factory=list)
+
+
 class RoomBrief(Contract):
     """Gói thông tin gọn của một phòng cho Agent (``devices_get_room_brief``, F040)."""
 
@@ -195,6 +244,10 @@ class RoomBrief(Contract):
     lighting: dict[str, JsonValue]
     slots: dict[str, str]  # S*/O*: "W2@0.45"; L*: "ceiling"
     slot_tags: dict[str, str] = Field(default_factory=dict)  # O3: "trong|goc|canh_D1" (F044)
+    # F045: ổ cắm engine đã đặt theo nội thất/quy tắc phòng, lưu kèm khi placement_upsert_room
+    # (A1: "W2@1.20 h0.65 dau_giuong doi"); ổ không đặt được kèm lý do.
+    outlets_auto: dict[str, str] = Field(default_factory=dict)
+    outlets_missing: list[str] = Field(default_factory=list)
     requirements: list[dict[str, JsonValue]]
     ifc_equipment: list[dict[str, JsonValue]]  # thiết bị kiến trúc → điểm chờ tự sinh
     existing: list[dict[str, JsonValue]]  # thiết bị đang có trong draft của phòng

@@ -378,6 +378,61 @@ class UtilizationFactor(Contract):
     assumption_note: str | None = None
 
 
+class FurnitureRule(Contract):
+    """``nhan_dien_noi_that`` (F045): nhận diện nội thất/thiết bị vệ sinh IFC theo từ khóa."""
+
+    rule_id: str
+    furniture_kind: str  # giuong, ke_tivi, bep_nau, lavabo... khóa sang OutletRule
+    name: str
+    keywords: list[str]  # không dấu, khớp theo từ trên Name/ObjectType/tên kiểu
+    priority: int
+    clearance_parameter: str | None = None  # mã tham số: ổ cắm cách nội thất tối thiểu
+    wet_zone: Literal["bon_tam", "sen_khong_khay"] | None = None  # vùng khu tắm
+    tall: bool = False  # nội thất cao che kín tường: không đặt ổ phía sau ở mọi cao độ
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class OutletRoomRule(Contract):
+    """``quy_tac_o_cam_phong`` (F045): số vị trí ổ cắm và lớp đầu cuối theo loại phòng."""
+
+    rule_id: str
+    space_label: str
+    keywords: list[str]  # không dấu, khớp theo từ trên Name/LongName của IfcSpace
+    priority: int
+    is_default: bool
+    min_count: int
+    target_count: int
+    terminal_class_id: str | None
+    waterproof: bool
+    fill_height_m: float | None = None  # cao độ ổ bổ sung; None = quy tắc cao độ lắp đặt
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class OutletRule(Contract):
+    """``quy_tac_o_cam`` (F045): điểm ổ cắm sinh theo một loại nội thất."""
+
+    rule_id: str
+    furniture_kind: str
+    room_rule_id: str | None  # None = mọi phòng
+    purpose: str
+    arrangement: Literal["hai_ben", "mot_ben", "giua"]
+    wall_side: Literal["ngan", "dai", "gan_nhat"]  # cạnh nội thất tựa tường
+    offset_m: float
+    height_m: float
+    socket: Literal["don", "doi"]
+    waterproof: bool
+    dedicated_circuit: bool
+    skip_clearance: bool  # không xét khoảng cách chậu rửa/bếp nấu
+    terminal_class_id: str | None
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
 class PlaybookSnapshot(Contract):
     """Snapshot playbook đã ghim (§14.2.4, §14.7). Lưu ở ``playbook-snapshots/{revision}.json``."""
 
@@ -409,6 +464,10 @@ class PlaybookSnapshot(Contract):
     lighting_standards: list[LightingStandard] = Field(default_factory=list)
     luminaires: list[Luminaire] = Field(default_factory=list)
     utilization_factors: list[UtilizationFactor] = Field(default_factory=list)
+    # Ổ cắm theo nội thất (F045). Snapshot cũ không có → không sinh ổ tự động (PLAYBOOK_MISSING_DATA).
+    furniture_rules: list[FurnitureRule] = Field(default_factory=list)
+    outlet_room_rules: list[OutletRoomRule] = Field(default_factory=list)
+    outlet_rules: list[OutletRule] = Field(default_factory=list)
 
 
 # --- tool §8.6 -------------------------------------------------------------------

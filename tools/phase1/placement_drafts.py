@@ -37,6 +37,7 @@ from contracts.placement import (
     DEVICE_IFC_CLASS,
     EDITABLE_DEVICE_FIELDS,
     Equipment,
+    FurnitureItem,
     Orientation,
     PlacedDevice,
     PlacementPayload,
@@ -49,6 +50,7 @@ from contracts.questionnaire import LoadRequirement
 from database.errors import StoreConflict, VersionConflict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
+from engines.devices.furniture import accepts
 from engines.devices.names import LUMINAIRE_PROPERTY, NAME_BASE_PROPERTY, assign_names
 from engines.load.preliminary import preliminary_load
 from engines.terminals.points import (
@@ -66,6 +68,7 @@ from engines.validation.placements import (
     has_errors,
     validate_placements,
 )
+from ifc_engine.furniture import read_furniture
 from ifc_engine.ids import deterministic_global_id, deterministic_uuid
 from ifc_engine.inventory import positioned_elements
 from ifc_engine.reader import BuildingReader
@@ -140,6 +143,7 @@ class PlacementService:
         self._openings: dict[str, Any] = {}
         self._ceiling: dict[str, set[str]] = {}
         self._ifc_equipment: list[Equipment] | None = None
+        self._furniture: list[FurnitureItem] | None = None
 
     # --- ngữ cảnh hình học ---------------------------------------------------------------
 
@@ -182,6 +186,8 @@ class PlacementService:
             mounting_rules=self.snapshot.mounting_rules,
             requirements=self.requirements,
             rules=rules,
+            outlet_rules=self.snapshot.outlet_rules,
+            outlet_room_rules=self.snapshot.outlet_room_rules,
         )
 
     # --- điểm chờ (F039) ---------------------------------------------------------------
@@ -198,6 +204,16 @@ class PlacementService:
                 if e.space_id in self._spaces
             ]
         return self._ifc_equipment
+
+    def furniture(self) -> list[FurnitureItem]:
+        """Nội thất IFC khớp ``nhan_dien_noi_that`` (F045), đọc một lần cho lượt chạy; snapshot
+        không có quy tắc nội thất → rỗng (không đọc lưới)."""
+        if self._furniture is None:
+            rules = self.snapshot.furniture_rules
+            self._furniture = (
+                read_furniture(self.reader, self.spaces(), accepts(rules)) if rules else []
+            )
+        return self._furniture
 
     def terminal_specs(
         self, devices: Sequence[PlacedDevice]

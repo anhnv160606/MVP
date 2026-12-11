@@ -56,7 +56,7 @@ def test_upsert_room_places_valid_devices(tools):
         {"type": "switch", "slot": "S1"},
         {"type": "outlet", "slot": outlet, "req": "REQ-1"},
     ]
-    saved = tools.placement_upsert_room(HALL, items, "r1").data
+    saved = tools.placement_upsert_room(HALL, items, "r1", auto_outlets=False).data
     assert saved.version == 1 and saved.valid, saved.issues
     assert saved.room_devices == len(items) and saved.issues == []
     devices = {d.proposed_id: d for d in tools.service.payload_of(tools.service.latest()).devices}
@@ -100,7 +100,10 @@ def test_upsert_keeps_other_rooms_and_respects_locks(tools):
 
 def test_agent_appliance_on_wall_gets_terminal_point(tools):
     saved = tools.placement_upsert_room(
-        HALL, [{"id": "ac", "type": "appliance", "wall": "W2@1.50", "tc": "ĐIỂM-006"}], "r1"
+        HALL,
+        [{"id": "ac", "type": "appliance", "wall": "W2@1.50", "tc": "ĐIỂM-006"}],
+        "r1",
+        auto_outlets=False,
     ).data
     assert saved.terminal_points == 1 and saved.room_devices == 1
     assert not [i for i in saved.issues if i["code"] == ErrorCode.TERMINAL_POINT_MISSING]
@@ -144,7 +147,7 @@ def test_light_without_terminal_class_is_reported(reader):  # noqa: F811
     tools = RoomTools(service)
     brief = tools.brief(HALL)
     assert any("PLAYBOOK_MISSING_DATA" in n and "ma_lop_dau_cuoi" in n for n in brief.notes)
-    tools.placement_upsert_room(HALL, lights(brief)[:1], "r1")
+    tools.placement_upsert_room(HALL, lights(brief)[:1], "r1", auto_outlets=False)
     light = service.payload_of(service.latest()).devices[0]
     assert light.p_w == 9.0  # công suất vẫn lấy từ catalog
     assert light.terminal_class_id is None and light.load_class_id is None
@@ -161,7 +164,7 @@ def test_devices_get_names_from_agent_and_playbook(tools):
         {"id": "ac", "type": "appliance", "name": "Điều hòa", "wall": "W2@1.50", "tc": "ĐIỂM-006"},
         {"type": "switch", "slot": "S1"},
     ]
-    tools.placement_upsert_room(HALL, items, "r1")
+    tools.placement_upsert_room(HALL, items, "r1", auto_outlets=False)
     service = tools.service
     devices = {d.proposed_id: d for d in service.payload_of(service.latest()).devices}
     assert all(d.name for d in devices.values())
@@ -174,7 +177,7 @@ def test_devices_get_names_from_agent_and_playbook(tools):
     o1_id = devices[f"{HALL}:{o1}"].device_id
     op = {"op": "set", "entity_type": "device", "entity_id": o1_id, "path": "name"}
     service.modify(1, [{**op, "value": "Ổ cắm TV", "reason": "x"}], "engineer")
-    tools.placement_upsert_room(HALL, items, "r2")
+    tools.placement_upsert_room(HALL, items, "r2", auto_outlets=False)
     again = {d.proposed_id: d for d in service.payload_of(service.latest()).devices}
     assert again[f"{HALL}:{o1}"].name == "Ổ cắm TV"
     assert again[f"{HALL}:{o2}"].name == load_name  # còn một ổ cùng tên gốc → bỏ số
@@ -199,12 +202,36 @@ def test_outlet_slots_carry_tags_and_all_are_placeable(tools):
     assert outlets and set(brief.slot_tags) <= set(outlets)
     assert any("trong" in t or "ngoai" in t for t in brief.slot_tags.values())
     saved = tools.placement_upsert_room(
-        HALL, [{"type": "outlet", "slot": s} for s in outlets], "r-all"
+        HALL, [{"type": "outlet", "slot": s} for s in outlets], "r-all", auto_outlets=False
     ).data
     assert saved.room_devices == len(outlets)
     assert not [i for i in saved.issues if i["sev"] == "error"], saved.issues
     rejected = tools.outlet_candidates(HALL).rejected
     assert all(r.reason for r in rejected)
+
+
+def test_auto_outlets_from_engine_are_saved_valid_and_skippable(tools):
+    """F045: brief báo ổ engine tự đặt (A*); lưu phòng kèm ổ đó, có thể bỏ bằng skip_outlets."""
+    brief = tools.brief(HALL)
+    assert brief.outlets_auto, brief.notes
+    labels = sorted(brief.outlets_auto)
+    saved = tools.placement_upsert_room(HALL, lights(brief), "r1").data
+    assert saved.valid, saved.issues
+    assert saved.room_devices == len(lights(brief)) + len(labels)
+    service = tools.service
+    devices = {d.proposed_id: d for d in service.payload_of(service.latest()).devices}
+    auto = [devices[f"{HALL}:{a}"] for a in labels]
+    for device in auto:
+        info = device.properties["outlet"]
+        assert device.device_type == "outlet" and info["room_rule"] in device.rule_ids
+        assert device.terminal_class_id == "ĐIỂM-003"
+    # chạy lại idempotent: không nhân đôi ổ tự động
+    again = tools.placement_upsert_room(HALL, lights(brief), "r2").data
+    assert again.room_devices == saved.room_devices
+    skipped = tools.placement_upsert_room(HALL, lights(brief), "r3", skip_outlets=labels[:1]).data
+    assert skipped.room_devices == saved.room_devices - 1
+    kept = {d.proposed_id for d in service.payload_of(service.latest()).devices}
+    assert f"{HALL}:{labels[0]}" not in kept
 
 
 def test_room_without_walls_says_so(tools):

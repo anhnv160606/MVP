@@ -16,11 +16,12 @@ from pydantic import JsonValue
 
 from contracts.common import ErrorCode, Issue, Severity
 from contracts.placement import PlacedDevice
-from contracts.playbook import APPROVED_STATUS, MountingHeightRule
+from contracts.playbook import APPROVED_STATUS, MountingHeightRule, OutletRoomRule, OutletRule
 from contracts.project import Opening, SpaceGeometry
 from contracts.questionnaire import LoadRequirement
 
 GEOMETRY_TOL_M = 0.05
+OUTLET_PROPERTY = "outlet"  # properties["outlet"] = {"rule": ma_quy_tac quy_tac_o_cam, ...} (F045)
 CHECKED_RULES = [
     "placement.space",
     "placement.host",
@@ -42,6 +43,8 @@ class PlacementInputs:
     mounting_rules: Sequence[MountingHeightRule]
     requirements: Sequence[LoadRequirement] = ()
     rules: Mapping[str, JsonValue] = field(default_factory=dict)
+    outlet_rules: Sequence[OutletRule] = ()  # F045: cao độ ổ cắm theo nội thất
+    outlet_room_rules: Sequence[OutletRoomRule] = ()  # F045: cao độ ổ bổ sung theo loại phòng
 
 
 def select_mounting_rule(
@@ -117,6 +120,20 @@ def _issue(
     )
 
 
+def _outlet_height(device: PlacedDevice, inputs: PlacementInputs) -> float | None:
+    """Cao độ ổ cắm do quy tắc F045 quyết định (``properties.outlet.rule`` → quy_tac_o_cam, không có
+    rule → ``room_rule`` → cao độ ổ bổ sung của phòng); None = theo quy tắc cao độ lắp đặt."""
+    info = device.properties.get(OUTLET_PROPERTY)
+    if device.device_type != "outlet" or not isinstance(info, dict):
+        return None
+    rule_id, room_id = info.get("rule"), info.get("room_rule")
+    if rule_id:
+        rule = next((r for r in inputs.outlet_rules if r.rule_id == rule_id), None)
+        return rule.height_m if rule else None
+    room = next((r for r in inputs.outlet_room_rules if r.rule_id == room_id), None)
+    return room.fill_height_m if room else None
+
+
 def _check_device(
     device: PlacedDevice, inputs: PlacementInputs, seen_rules: dict[str, MountingHeightRule]
 ) -> list[Issue]:
@@ -182,6 +199,9 @@ def _check_device(
                 )
             )
     expected = reference_z(rule, geometry)
+    outlet_height = _outlet_height(device, inputs)
+    if outlet_height is not None:  # F045: ổ theo nội thất/loại phòng có cao độ riêng
+        expected = geometry.floor_z_m + outlet_height
     if expected is None:
         issues.append(
             _issue(

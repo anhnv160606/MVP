@@ -1,5 +1,43 @@
 # Session handoff
 
+## F045 — Ổ cắm tự động theo nội thất IFC + quy tắc loại phòng → `in_progress` — 2026-12-11
+
+### Đã hoàn thành
+- Người dùng giao toàn quyền sửa phase đặt thiết bị (trước mắt ổ cắm), tham khảo ptdconcept.com và bản vẽ điện `1. DIEN_NUOC.dwg` của ctr.ifc (đã đổi sang DXF bằng LibreDWG trong scratchpad, không commit). Quyết định 2026-12-11: ổ chung 0,4 m; ổ WC chống nước 3 cực theo QCVN 12:2014/BXD; cách chậu rửa 0,6 m, bếp nấu 0,5 m (thông lệ VN).
+- Hướng mới: **engine quyết định, LLM xử lý ngoại lệ** (`docs/architecture.md` §10.10; §10.9 ghi chú thay thế).
+- Migration `20261213000000_outlet_furniture_rules.sql`: bảng `nhan_dien_noi_that`, `quy_tac_o_cam_phong`, `quy_tac_o_cam` + 7 tham số `BO_TRI_O_CAM_*`. Đã áp **project test** (`bash scripts/test-db.sh push`); **chưa áp project chính**.
+- Contract: `FurnitureRule`, `OutletRoomRule`, `OutletRule` (snapshot, trường tuỳ chọn không đổi hash cũ); `FurnitureItem`, `PlannedOutlet`, `UnplacedOutlet`, `OutletPlan`; `RoomBrief.outlets_auto/outlets_missing`.
+- `ifc_engine/furniture.py::read_furniture()`, `engines/devices/furniture.py` (phân loại, tách CamelCase), `engines/devices/outlet_plan.py::plan_room_outlets()`, `outlet_candidates.py` tách `wall_sites()/site_reason()` (hành vi F044 không đổi).
+- `RoomTools.outlet_plan()`, `placement_upsert_room(auto_outlets=True, skip_outlets=None)`; validator lấy cao độ theo `properties.outlet.rule`/`room_rule`; prompt `phase_devices.py`.
+- So với bản vẽ kỹ sư trên ctr.ifc (`scratchpad/scripts/run_plan.py`): phòng ngủ (2 đầu giường 0,65 + 2 ổ 0,4), gian thờ (2 × 1,4 + 1), bếp (tủ lạnh 0,4, hút mùi 1,7, mặt bếp 1,2) khớp; WC 2/3 có ổ 1,2 m chống nước.
+
+### Kiểm chứng
+- Unit 698 passed (mới `tests/unit/engines/test_outlet_plan.py` 9 test; `test_room_tools.py::test_auto_outlets_from_engine_are_saved_valid_and_skippable`).
+- **Đổi kỳ vọng test (AGENTS.md §2)**:
+  - Test F040/F042/F044 cũ trong `tests/unit/phase1/test_room_tools.py` và `tests/unit/api/test_dev_candidates.py` đếm đúng số thiết bị do LLM đặt → truyền `auto_outlets=False`, nội dung kiểm không đổi.
+  - `tests/integration/api/test_stage_routes.py`: số thiết bị draft 2 → 3 (thêm 1 ổ A* do engine).
+  - `tests/unit/database/test_playbook_snapshot.py::test_luminaire_terminal_class_keeps_old_snapshot_hash` bỏ thêm 3 trường rỗng mới khỏi dict cũ.
+- Integration `--run-cloud` (32 phút): 81 passed, 6 failed, 1 skipped. Sau khi sửa `test_stage_routes` (4 passed), còn 5 lỗi **có từ trước, không do F045**:
+  - F036: `test_questionnaire_api_flow`, `test_snapshot_reads_migrated_playbook` (đếm 42 tham số), `test_assumed_values_are_flagged` (`muc_khao_sat`).
+  - F040: `test_phase1_flow_fake_llm.py` chờ khóa `validation` (RoomSaveOutput giờ có `valid`).
+  - F043: `test_orchestrator_fake_llm.py::test_routing_approval...` gọi `panel_save_draft` không còn trong toolset.
+- Theo DoD, integration chưa xanh nên **chưa chạy e2e**. `check.sh`: chỉ ruff/format lỗi ở `extract_storeys.py` (file người dùng). check-architecture đạt.
+
+### Còn lại / rủi ro
+- Sửa 5 test integration cũ (đổi kỳ vọng test của feature khác → cần người dùng đồng ý) → chạy lại integration → e2e → F045 `pass`.
+- Áp migration lên project chính (cần người dùng cho phép).
+- ctr.ifc chưa đạt:
+  - Kệ TV kê cách tường > 0,4 m → `khong_sat_tuong` (LLM bù).
+  - 1 WC nhỏ có lavabo nằm trong vùng sen 1,2 m → 0 ổ + `OUTLET_MIN_COUNT`.
+  - Ổ tủ lạnh và ổ mặt bếp sát nhau.
+- Hiệu năng: ~11 s/phòng, gần hết ở `BuildingReader.openings()` → `create_shape` (141 lần, ~120 s cho ctr.ifc). Có từ F044, chưa tối ưu.
+- Agent chưa chạy với LLM thật.
+
+### File đã sửa
+- Mới: `supabase/migrations/20261213000000_outlet_furniture_rules.sql`, `ifc_engine/furniture.py`, `engines/devices/furniture.py`, `engines/devices/outlet_plan.py`, `tests/unit/engines/test_outlet_plan.py`.
+- Sửa: `contracts/playbook.py`, `contracts/placement.py`, `database/playbook_store.py`, `engines/devices/outlet_candidates.py`, `engines/validation/placements.py`, `tools/phase1/placement_drafts.py`, `tools/phase1/room_tools.py`, `agent/prompts/phase_devices.py`, `tests/support/playbook_fixture.py`, `tests/unit/database/test_playbook_snapshot.py`, `tests/unit/phase1/test_room_tools.py`, `tests/unit/api/test_dev_candidates.py`, `tests/integration/api/test_stage_routes.py`, `docs/architecture.md`, `docs/playbook-assumptions.md`, `feature_list.json`, `session-handoff.md`.
+- Không commit (của người dùng): `ifc_engine/reader.py`, `uv.lock`, `tests/unit/phase0/test_wall_axis.py`, `extract_storeys.py`, dwg/xlsx, `out/`, `.claude/`.
+
 ## F044 — Tab dev "Ứng viên ổ cắm" vẽ cả mặt bằng tầng (như viewer.html) → vẫn `in_progress` — 2026-12-11
 
 ### Đã hoàn thành

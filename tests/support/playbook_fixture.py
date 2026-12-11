@@ -123,12 +123,235 @@ def playbook_tables() -> dict[str, list[dict]]:
             ("BO_TRI_O_CAM_CACH_THIET_BI_M", 0.3),
             ("BO_TRI_O_CAM_GAN_M", 1.0),
             ("BO_TRI_O_CAM_TOI_DA_MOI_TUONG", 6),
+            # F045
+            ("BO_TRI_O_CAM_CACH_CHAU_RUA_M", 0.6),
+            ("BO_TRI_O_CAM_CACH_BEP_NAU_M", 0.5),
+            ("BO_TRI_O_CAM_VUNG_2_M", 0.6),
+            ("BO_TRI_O_CAM_VUNG_1_SEN_M", 1.2),
+            ("BO_TRI_O_CAM_MAN_CHE_DUOI_M", 1.5),
+            ("BO_TRI_O_CAM_SAT_TUONG_M", 0.4),
+            ("BO_TRI_O_CAM_DICH_TOI_DA_M", 1.0),
         )
     ]
     if "quy_tac_cao_do_lap_dat" in tables:
         tables["quy_tac_cao_do_lap_dat"] = mounting_rules()
     tables.update(lighting_tables())
+    tables.update(outlet_tables())
     return tables
+
+
+def outlet_tables() -> dict[str, list[dict]]:
+    """Quy tắc ổ cắm theo nội thất thử nghiệm (F045), cùng giá trị với migration 20261213000000
+    (lớp đầu cuối phòng dùng ĐIỂM-003 vì fixture không có ĐIỂM-004/005)."""
+    furniture = [
+        {
+            "ma_quy_tac": key,
+            "loai_noi_that": kind,
+            "ten": kind,
+            "tu_khoa_nhan_dien": words,
+            "uu_tien": prio,
+            "tham_so_khoang_cach": clearance,
+            "vung_tam": zone,
+            "cao_chan_tuong": kind in ("tu_lanh", "tu_quan_ao"),
+            "so_hieu_van_ban": None,
+            **_meta(),
+        }
+        for key, kind, words, prio, clearance, zone in (
+            (
+                "NT-TAB-DAU-GIUONG",
+                "tab_dau_giuong",
+                ["tab dau giuong", "tad dau giuong"],
+                10,
+                None,
+                None,
+            ),
+            ("NT-GIUONG", "giuong", ["giuong", "bed"], 20, None, None),
+            ("NT-KE-TIVI", "ke_tivi", ["ke tivi", "tivi", "tv"], 30, None, None),
+            ("NT-SOFA", "sofa", ["sofa", "couch", "ban ghe"], 40, None, None),
+            ("NT-BAN-LAM-VIEC", "ban_lam_viec", ["ban lam viec", "desk"], 50, None, None),
+            ("NT-BAN-THO", "ban_tho", ["ban tho", "altar"], 60, None, None),
+            (
+                "NT-BEP-NAU",
+                "bep_nau",
+                ["bep ga", "bep tu", "hob"],
+                70,
+                "BO_TRI_O_CAM_CACH_BEP_NAU_M",
+                None,
+            ),
+            ("NT-LAVABO", "lavabo", ["lavabo", "basin"], 80, "BO_TRI_O_CAM_CACH_CHAU_RUA_M", None),
+            (
+                "NT-CHAU-RUA",
+                "chau_rua",
+                ["chau rua", "sink"],
+                90,
+                "BO_TRI_O_CAM_CACH_CHAU_RUA_M",
+                None,
+            ),
+            ("NT-TU-QUAN-AO", "tu_quan_ao", ["tu quan ao", "wardrobe"], 95, None, None),
+            ("NT-TU-LANH", "tu_lanh", ["tu lanh", "fridge"], 100, None, None),
+            ("NT-BON-TAM", "bon_tam", ["bon tam", "bathtub"], 110, None, "bon_tam"),
+            ("NT-SEN-TAM", "sen_tam", ["sen tam", "shower"], 120, None, "sen_khong_khay"),
+        )
+    ]
+    rooms = [
+        {
+            "ma_quy_tac": key,
+            "loai_khong_gian": key,
+            "tu_khoa_nhan_dien": words,
+            "uu_tien": prio,
+            "mac_dinh": default,
+            "so_o_toi_thieu": low,
+            "so_o_muc_tieu": target,
+            "ma_lop_dau_cuoi": "ĐIỂM-003" if target else None,
+            "chong_nuoc": wet,
+            "cao_do_o_chung_m": 1.2 if wet else None,
+            "so_hieu_van_ban": None,
+            **_meta(),
+        }
+        for key, words, prio, default, low, target, wet in (
+            ("OCP-KHONG", ["be", "roof", "cau thang"], 10, False, 0, 0, False),
+            ("OCP-BAN-CONG", ["ban cong"], 20, False, 0, 1, True),
+            ("OCP-WC", ["wc", "ve sinh"], 30, False, 1, 1, True),
+            ("OCP-BEP", ["bep", "an"], 40, False, 2, 6, False),
+            ("OCP-NGU", ["ngu", "bedroom"], 50, False, 2, 4, False),
+            ("OCP-KHACH", ["khach", "living"], 60, False, 2, 6, False),
+            ("OCP-THO", ["tho"], 70, False, 1, 3, False),
+            ("OCP-GIAO-THONG", ["hanh lang", "hall"], 80, False, 1, 1, False),
+            ("OCP-MAC-DINH", [], 1000, True, 1, 2, False),
+        )
+    ]
+    outlets = [
+        {
+            "ma_quy_tac": key,
+            "loai_noi_that": kind,
+            "quy_tac_phong_ma": room,
+            "muc_dich": purpose,
+            "bo_tri": arrangement,
+            "canh_tua": side,
+            "lech_m": offset,
+            "cao_do_m": height,
+            "loai_o": socket,
+            "chong_nuoc": wet,
+            "mach_rieng": False,
+            "bo_qua_khoang_cach": skip,
+            "ma_lop_dau_cuoi": None,
+            "so_hieu_van_ban": None,
+            **_meta(),
+        }
+        for key, kind, room, purpose, arrangement, side, offset, height, socket, wet, skip in (
+            (
+                "OC-DAU-GIUONG",
+                "giuong",
+                None,
+                "dau_giuong",
+                "hai_ben",
+                "ngan",
+                0.15,
+                0.65,
+                "doi",
+                False,
+                False,
+            ),
+            (
+                "OC-SOFA",
+                "sofa",
+                "OCP-KHACH",
+                "sofa",
+                "hai_ben",
+                "dai",
+                0.15,
+                0.4,
+                "doi",
+                False,
+                False,
+            ),
+            ("OC-TIVI", "ke_tivi", None, "tivi", "giua", "dai", 0.3, 0.4, "doi", False, False),
+            (
+                "OC-TIVI-TREO",
+                "ke_tivi",
+                None,
+                "tivi_treo",
+                "giua",
+                "dai",
+                0.0,
+                1.2,
+                "doi",
+                False,
+                False,
+            ),
+            (
+                "OC-BAN-LAM-VIEC",
+                "ban_lam_viec",
+                None,
+                "ban_lam_viec",
+                "giua",
+                "dai",
+                0.0,
+                0.9,
+                "doi",
+                False,
+                False,
+            ),
+            (
+                "OC-BAN-THO",
+                "ban_tho",
+                None,
+                "ban_tho",
+                "hai_ben",
+                "dai",
+                0.1,
+                1.4,
+                "doi",
+                False,
+                False,
+            ),
+            (
+                "OC-MAT-BEP",
+                "bep_nau",
+                None,
+                "mat_bep",
+                "hai_ben",
+                "dai",
+                0.5,
+                1.2,
+                "doi",
+                False,
+                False,
+            ),
+            ("OC-HUT-MUI", "bep_nau", None, "hut_mui", "giua", "dai", 0.0, 1.7, "don", False, True),
+            (
+                "OC-TU-LANH",
+                "tu_lanh",
+                None,
+                "tu_lanh",
+                "mot_ben",
+                "gan_nhat",
+                0.15,
+                0.4,
+                "don",
+                False,
+                False,
+            ),
+            (
+                "OC-LAVABO",
+                "lavabo",
+                None,
+                "lavabo",
+                "mot_ben",
+                "gan_nhat",
+                0.6,
+                1.2,
+                "doi",
+                True,
+                False,
+            ),
+        )
+    ]
+    return {
+        "nhan_dien_noi_that": furniture,
+        "quy_tac_o_cam_phong": rooms,
+        "quy_tac_o_cam": outlets,
+    }
 
 
 def lighting_tables() -> dict[str, list[dict]]:

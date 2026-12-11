@@ -27,11 +27,14 @@ from contracts.playbook import (
     CatalogItem,
     CircuitRule,
     DesignParameter,
+    FurnitureRule,
     LightingStandard,
     LoadClass,
     Luminaire,
     MountingHeightRule,
     ObjectRule,
+    OutletRoomRule,
+    OutletRule,
     PanelEnvelope,
     PanelLocationRule,
     PlaybookSnapshot,
@@ -96,6 +99,10 @@ SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
     "tieu_chuan_chieu_sang": ("ma_tieu_chuan",),
     "den_chieu_sang": ("ma_den",),
     "he_so_su_dung_den": ("kieu_phan_bo", "chi_so_phong"),
+    # Ổ cắm theo nội thất (F045)
+    "nhan_dien_noi_that": ("ma_quy_tac",),
+    "quy_tac_o_cam_phong": ("ma_quy_tac",),
+    "quy_tac_o_cam": ("ma_quy_tac",),
 }
 # Trường snapshot thêm sau: rỗng thì không tính vào revision (snapshot cũ đã ghim giữ nguyên hash).
 OPTIONAL_SNAPSHOT_FIELDS = (
@@ -106,6 +113,9 @@ OPTIONAL_SNAPSHOT_FIELDS = (
     "lighting_standards",
     "luminaires",
     "utilization_factors",
+    "furniture_rules",
+    "outlet_room_rules",
+    "outlet_rules",
 )
 # Trường thêm sau trong phần tử của danh sách snapshot: None ở mọi phần tử thì bỏ khỏi hash.
 OPTIONAL_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
@@ -594,6 +604,58 @@ def _utilization(row: Row) -> UtilizationFactor:
     )
 
 
+def _furniture_rule(row: Row) -> FurnitureRule:
+    return FurnitureRule(
+        rule_id=row["ma_quy_tac"],
+        furniture_kind=row["loai_noi_that"],
+        name=row["ten"],
+        keywords=list(row.get("tu_khoa_nhan_dien") or []),
+        priority=row["uu_tien"],
+        clearance_parameter=row.get("tham_so_khoang_cach"),
+        wet_zone=row.get("vung_tam"),
+        tall=bool(row.get("cao_chan_tuong")),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _outlet_room_rule(row: Row) -> OutletRoomRule:
+    return OutletRoomRule(
+        rule_id=row["ma_quy_tac"],
+        space_label=row["loai_khong_gian"],
+        keywords=list(row.get("tu_khoa_nhan_dien") or []),
+        priority=row["uu_tien"],
+        is_default=bool(row.get("mac_dinh")),
+        min_count=row["so_o_toi_thieu"],
+        target_count=row["so_o_muc_tieu"],
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        waterproof=bool(row.get("chong_nuoc")),
+        fill_height_m=row.get("cao_do_o_chung_m"),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _outlet_rule(row: Row) -> OutletRule:
+    return OutletRule(
+        rule_id=row["ma_quy_tac"],
+        furniture_kind=row["loai_noi_that"],
+        room_rule_id=row.get("quy_tac_phong_ma"),
+        purpose=row["muc_dich"],
+        arrangement=row["bo_tri"],
+        wall_side=row["canh_tua"],
+        offset_m=row["lech_m"],
+        height_m=row["cao_do_m"],
+        socket=row["loai_o"],
+        waterproof=bool(row.get("chong_nuoc")),
+        dedicated_circuit=bool(row.get("mach_rieng")),
+        skip_clearance=bool(row.get("bo_qua_khoang_cach")),
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
 def build_snapshot(
     tables: Mapping[str, Iterable[Row]], custom_devices: Iterable[Row] = (), *, created_at: str = ""
 ) -> PlaybookSnapshot:
@@ -636,6 +698,9 @@ def build_snapshot(
         lighting_standards=[_lighting_standard(r) for r in rows["tieu_chuan_chieu_sang"]],
         luminaires=[_luminaire(r) for r in rows["den_chieu_sang"]],
         utilization_factors=[_utilization(r) for r in rows["he_so_su_dung_den"]],
+        furniture_rules=[_furniture_rule(r) for r in rows["nhan_dien_noi_that"]],
+        outlet_room_rules=[_outlet_room_rule(r) for r in rows["quy_tac_o_cam_phong"]],
+        outlet_rules=[_outlet_rule(r) for r in rows["quy_tac_o_cam"]],
     )
     return snapshot.model_copy(
         update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}

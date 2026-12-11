@@ -17,13 +17,22 @@ from contracts.common import ErrorCode, Point3, Severity, ToolResult
 from contracts.placement import (
     Orientation,
     OutletCandidates,
+    OutletPlan,
+    PlacedDevice,
     PlacementProposal,
     RoomBrief,
     RoomItem,
     RoomSaveOutput,
 )
 from contracts.playbook import Luminaire
+from engines.devices.names import NAME_BASE_PROPERTY
 from engines.devices.outlet_candidates import outlet_candidates, outlet_parameters
+from engines.devices.outlet_plan import (
+    RoomOutletInputs,
+    match_room_rule,
+    plan_parameters,
+    plan_room_outlets,
+)
 from engines.devices.slots import (
     faces_room,
     layout_parameters,
@@ -35,7 +44,7 @@ from engines.devices.slots import (
     wall_point,
 )
 from engines.terminals.points import serves_of
-from engines.validation.placements import reference_z, select_mounting_rule
+from engines.validation.placements import OUTLET_PROPERTY, reference_z, select_mounting_rule
 from tools.phase1.lighting_tools import LightingTools
 from tools.phase1.placement_drafts import LUMINAIRE_PROPERTY, PlacementService, device_id_for
 
@@ -46,12 +55,31 @@ def _r(value: float | None, digits: int = 2) -> float | None:
     return None if value is None else round(value, digits)
 
 
+def _proposal_from(device: PlacedDevice) -> PlacementProposal:
+    """Giữ nguyên thiết bị đã có (kỹ sư khóa) khi lưu lại phòng."""
+    return PlacementProposal(
+        proposed_id=device.proposed_id,
+        name=base if isinstance(base := device.properties.get(NAME_BASE_PROPERTY), str) else None,
+        device_type=device.device_type,
+        space_id=device.space_id,
+        host_id=device.host_id,
+        position=device.position_m,
+        orientation=device.orientation,
+        load_class_id=device.load_class_id,
+        terminal_class_id=device.terminal_class_id,
+        requirement_id=device.requirement_id,
+        rule_ids=list(device.rule_ids),
+        properties=dict(device.properties),
+    )
+
+
 class RoomTools:
     def __init__(self, service: PlacementService, lighting: LightingTools | None = None):
         self.service = service
         self.lighting = lighting or LightingTools(service)
         self._slots: dict[str, dict[str, str]] = {}
         self._outlets: dict[str, OutletCandidates] = {}
+        self._plans: dict[str, OutletPlan] = {}
         self._notes: dict[str, list[str]] = {}
 
     # --- slot ------------------------------------------------------------------------------
@@ -125,6 +153,126 @@ class RoomTools:
         self._outlets[space_id] = result
         return result
 
+    def outlet_plan(self, space_id: str) -> OutletPlan:
+        """Ổ cắm engine đặt theo nội thất + quy tắc phòng (F045, §10.10), cache theo phòng. Thiếu
+        playbook/hình học → plan rỗng kèm ghi chú (Agent đặt bằng slot O* như F044)."""
+        if space_id in self._plans:
+            return self._plans[space_id]
+        snapshot = self.service.snapshot
+        space = self.service.space(space_id)
+        empty = OutletPlan(space_id=space_id, room_rule_id=None, min_count=0, target_count=0)
+        params, missing = plan_parameters(snapshot.parameters, snapshot.furniture_rules)
+        if not snapshot.outlet_room_rules:
+            plan = empty.model_copy(
+                update={
+                    "notes": [
+                        f"{ErrorCode.PLAYBOOK_MISSING_DATA}: playbook chưa có quy_tac_o_cam_phong"
+                        " → không tự đặt ổ cắm"
+                    ]
+                }
+            )
+        elif missing:
+            plan = empty.model_copy(
+                update={
+                    "notes": [f"{ErrorCode.PLAYBOOK_MISSING_DATA}: thiếu tham số ổ cắm {missing}"]
+                }
+            )
+        else:
+            try:
+                plan = self._plan(space_id, space, params)
+            except ValueError as error:
+                plan = empty.model_copy(update={"notes": [str(error)]})
+        self._plans[space_id] = plan
+        return plan
+
+    def _plan(self, space_id: str, space: Any, params: dict[str, float]) -> OutletPlan:
+        snapshot = self.service.snapshot
+        geometry = self.service.geometry(space_id)
+        room_rule = match_room_rule(space, snapshot.outlet_room_rules)
+        tc = room_rule.terminal_class_id if room_rule else None
+        z, _ = self._mounting_z(space_id, "outlet", tc)
+        rule = select_mounting_rule(snapshot.mounting_rules, "outlet", tc, space.space_type)
+        equipment = [e for e in self.service.ifc_equipment() if e.space_id == space_id]
+        inputs = RoomOutletInputs(
+            space=space,
+            geometry=geometry,
+            openings=self.service.openings(space_id),
+            furniture=[f for f in self.service.furniture() if f.space_id == space_id],
+            candidates=self.outlet_candidates(space_id) if geometry.walls else OutletCandidates(),
+            default_height_m=round(z - geometry.floor_z_m, 3),
+            outlet_half_height_m=rule.size_m.height_m / 2 if rule else 0.0,
+            equipment=[(e.name or "thiet_bi", e.position) for e in equipment],
+            served_ids=frozenset(e.equipment_id for e in equipment),
+        )
+        return plan_room_outlets(
+            inputs,
+            furniture_rules=snapshot.furniture_rules,
+            room_rules=snapshot.outlet_room_rules,
+            outlet_rules=snapshot.outlet_rules,
+            params=params,
+        )
+
+    def auto_outlet_proposals(
+        self, space_id: str, skip: list[str] | None = None
+    ) -> list[PlacementProposal]:
+        """Proposal cho ổ cắm engine đặt (trừ nhãn trong ``skip``). Ổ đã bị kỹ sư khóa giữ nguyên."""
+        plan = self.outlet_plan(space_id)
+        geometry = self.service.geometry(space_id)
+        walls = wall_labels(geometry)
+        terminals = {
+            t.terminal_class_id: t.load_class_id for t in self.service.snapshot.terminal_classes
+        }
+        requirements = [r for r in self.service.requirements if r.space_id == space_id]
+        existing = {
+            d.proposed_id: d
+            for d in self.service.payload_of(self.service.latest()).devices
+            if d.space_id == space_id
+        }
+        unknown = sorted(set(skip or ()) - {o.label for o in plan.outlets})
+        if unknown:
+            raise ValueError(f"skip_outlets: không có ổ {unknown} trong outlets_auto")
+        result = []
+        for outlet in plan.outlets:
+            if outlet.label in set(skip or ()):
+                continue
+            key = f"{space_id}:{outlet.label}"
+            old = existing.get(key)
+            if old is not None and old.meta.locked_fields:
+                result.append(_proposal_from(old))
+                continue
+            label, _, _at = outlet.wall_ref.partition("@")
+            wall = walls[label]
+            yaw = math.degrees(math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x))
+            load = terminals.get(outlet.terminal_class_id or "")
+            requirement = next((r for r in requirements if load and r.load_class_id == load), None)
+            info: dict[str, JsonValue] = {
+                "rule": outlet.rule_id,
+                "purpose": outlet.purpose,
+                "socket": outlet.socket,
+                "waterproof": outlet.waterproof,
+                "shutter": outlet.shutter,
+                "dedicated": outlet.dedicated_circuit,
+                "furniture": outlet.furniture_id,
+                "room_rule": plan.room_rule_id,
+            }
+            result.append(
+                PlacementProposal(
+                    proposed_id=key,
+                    device_type="outlet",
+                    space_id=space_id,
+                    host_id=wall.wall_id,
+                    position=Point3(
+                        x=outlet.x_m, y=outlet.y_m, z=round(geometry.floor_z_m + outlet.height_m, 3)
+                    ),
+                    orientation=Orientation(yaw_deg=round(yaw % 360, 1)),
+                    terminal_class_id=outlet.terminal_class_id,
+                    requirement_id=requirement.requirement_id if requirement else None,
+                    rule_ids=[r for r in (outlet.rule_id, plan.room_rule_id) if r],
+                    properties={OUTLET_PROPERTY: info},
+                )
+            )
+        return result
+
     def _wall_position(
         self, space_id: str, ref: str, device_type: str, tc: str | None
     ) -> tuple[str, Point3, float]:
@@ -190,6 +338,12 @@ class RoomTools:
         space = service.space(space_id)
         geometry = service.geometry(space_id)
         slots = self.slots(space_id)
+        plan = self.outlet_plan(space_id)
+        names = {
+            f.element_id: f.name or f.element_id
+            for f in service.furniture()
+            if f.element_id in plan.furniture
+        }
         lighting = self.lighting.room(space_id)
         walls: dict[str, list[JsonValue]] = {
             label: [_r(wall_length(w)), bool(w.is_external)]
@@ -262,11 +416,25 @@ class RoomTools:
             requirements=requirements,
             ifc_equipment=equipment,
             existing=existing,
-            notes=[*self._notes.get(space_id, []), *self.light_issues(space_id)],
+            outlets_auto={
+                o.label: f"{o.wall_ref} h{o.height_m:g} {o.purpose} {o.socket}"
+                + (" nuoc" if o.waterproof else "")
+                for o in plan.outlets
+            },
+            outlets_missing=[
+                f"{u.purpose}: {u.reason}"
+                + (f" ({names[u.furniture_id]})" if u.furniture_id in names else "")
+                for u in plan.unplaced
+            ],
+            notes=[
+                *self._notes.get(space_id, []),
+                *self.light_issues(space_id),
+                *plan.notes,
+            ],
         )
 
     def devices_get_room_brief(self, space_id: str) -> ToolResult[RoomBrief]:
-        """Compact brief of ONE room for placing devices: walls W1.. [length_m, external], doors D*/windows N* as "W2@from-to" (metres from wall start), lighting result (required lux, luminaire, n, achieved E, W/m²), candidate slots (S* switches beside doors, O* valid outlet positions along walls with slot_tags: ngoai/trong external/internal wall, goc corner, giua wall middle, canh_D1/canh_N1 near door/window, doi_N1 opposite window, duoi_N1 under window, canh_<equipment>; L* ceiling lights from the lighting calculation), questionnaire requirements of the room (req, load class, count, suggested terminal class tc), architectural equipment that gets an automatic terminal point, devices already in the draft (locked fields)."""
+        """Compact brief of ONE room for placing devices: walls W1.. [length_m, external], doors D*/windows N* as "W2@from-to" (metres from wall start), lighting result (required lux, luminaire, n, achieved E, W/m²), outlets_auto (A*: outlets the engine already placed from furniture + room rules, "W2@1.20 h0.65 purpose socket", saved automatically by placement_upsert_room) and outlets_missing (furniture outlets it could not place, with reason), candidate slots (S* switches beside doors, O* valid outlet positions along walls with slot_tags: ngoai/trong external/internal wall, goc corner, giua wall middle, canh_D1/canh_N1 near door/window, doi_N1 opposite window, duoi_N1 under window, canh_<equipment>; L* ceiling lights from the lighting calculation), questionnaire requirements of the room (req, load class, count, suggested terminal class tc), architectural equipment that gets an automatic terminal point, devices already in the draft (locked fields)."""
         return ToolResult[RoomBrief](status="ok", data=self.brief(space_id))
 
     # --- lưu một phòng ---------------------------------------------------------------------
@@ -351,11 +519,20 @@ class RoomTools:
         return result
 
     def placement_upsert_room(
-        self, space_id: str, items: list[RoomItem], request_id: str
+        self,
+        space_id: str,
+        items: list[RoomItem],
+        request_id: str,
+        auto_outlets: bool = True,
+        skip_outlets: list[str] | None = None,
     ) -> ToolResult[RoomSaveOutput]:
-        """Save the devices of ONE room as the next draft version; other rooms are kept. items replace the room's previous devices (missing = removed). Item: {type, slot (from brief) | wall "W2@1.25" | host+pos [x,y,z], id?, tc? (terminal class, required for appliance), req? (requirement id), load?, ctl? (switch: light ids/slots; default all lights saved in this call)}. Height, host and coordinates come from playbook rules. Fixed appliances get a terminal point automatically. Engineer-locked devices must be kept unchanged (LOCK_CONFLICT). Returns only this room's issues."""
+        """Save the devices of ONE room as the next draft version; other rooms are kept. items replace the room's previous devices (missing = removed). Item: {type, slot (from brief) | wall "W2@1.25" | host+pos [x,y,z], id?, tc? (terminal class, required for appliance), req? (requirement id), load?, ctl? (switch: light ids/slots; default all lights saved in this call)}. Height, host and coordinates come from playbook rules. Fixed appliances get a terminal point automatically. auto_outlets (default true): the outlets in brief "outlets_auto" (A*, placed by the engine from furniture + room rules) are saved too — do not repeat them in items; skip_outlets ["A3"] drops some; add extra outlets only for "outlets_missing" or a room needing more. Engineer-locked devices must be kept unchanged (LOCK_CONFLICT). Returns only this room's issues."""
         parsed = [RoomItem.model_validate(i) for i in items]
         proposals = self.proposals(space_id, parsed)
+        if auto_outlets:  # F045: ổ cắm engine đặt (outlets_auto trong brief)
+            auto = self.auto_outlet_proposals(space_id, skip_outlets)
+            taken = {p.proposed_id for p in proposals}
+            proposals += [p for p in auto if p.proposed_id not in taken]
         saved = self.service.upsert_room(space_id, proposals, request_id)
         devices = self.service.payload_of(self.service.latest()).devices
         room = {d.device_id: d for d in devices if d.space_id == space_id}

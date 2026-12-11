@@ -1726,7 +1726,7 @@ class ApplyOutput(Contract):
 
 ### 10.9 Ứng viên ổ cắm (F044)
 
-Nguyên tắc: **engine sinh vị trí hợp lệ, LLM chọn**. Engine không đoán ý đồ (đầu giường, TV...), chỉ đảm bảo mọi ứng viên đặt được và gắn tag mô tả để LLM chọn theo ngữ cảnh phòng.
+Nguyên tắc: **engine sinh vị trí hợp lệ, LLM chọn** (từ F045, ổ theo nội thất do engine đặt — §10.10; ứng viên `O*` dùng để bù). Engine không đoán ý đồ (đầu giường, TV...), chỉ đảm bảo mọi ứng viên đặt được và gắn tag mô tả để LLM chọn theo ngữ cảnh phòng.
 
 - Engine `engines/devices/outlet_candidates.py::outlet_candidates()` (thuần, tất định) → `contracts/placement.py::OutletCandidates` gồm `kept: list[OutletCandidate]` (nhãn `O*`, `wall_ref` "W2@1.20", x/y, `tags`) và `rejected: list[RejectedCandidate]` (vị trí + `reason`).
   1. Điểm thử trên đoạn tường giáp phòng (`room_segment`: hình chiếu các đỉnh mặt bằng sát tường; tường dài chạy qua nhiều phòng chỉ lấy đoạn của phòng): lưới bước `BO_TRI_O_CAM_LUOI_M` + điểm neo (sát hai góc, giữa đoạn, hai bên mỗi cửa đi/cửa sổ thấp ngay ngoài vùng chặn, giữa cửa sổ cao, hai bên thiết bị cố định IFC gần tường). Điểm không giáp phòng (`faces_room`) bỏ qua, không tính là bị loại.
@@ -1741,6 +1741,26 @@ Nguyên tắc: **engine sinh vị trí hợp lệ, LLM chọn**. Engine không �
   - Tab "Ứng viên ổ cắm" trên `/dev` (`api/static/dev_candidates.js`, tab chỉ hiện khi router có mặt): SVG một phòng — vòng rỗng = ứng viên (hover xem tag), chấm đặc = LLM đã chọn, × xám = bị loại (hover xem lý do); bật/tắt từng lớp.
   - `scripts/render_candidates.py <file.ifc> <thư mục>`: SVG mỗi phòng + `index.html`, chỉ từ engine + playbook fixture (fake Supabase), không mạng/LLM.
 - Còn lại (giai đoạn sau): reader đọc hướng mở/bản lề cửa (`IfcDoor.OperationType`, hướng đặt), thiếu thì log `warning` (GlobalId, trường thiếu); đo độ phủ khi có IFC điện mẫu và chọn lại tham số.
+
+### 10.10 Ổ cắm theo nội thất và quy tắc phòng (F045)
+
+Nguyên tắc (thay §10.9 cho ổ cắm): **engine quyết định, LLM xử lý ngoại lệ**. Engine đặt ổ theo nội thất đọc từ IFC và quy tắc loại phòng; ứng viên `O*` của F044 dùng để bù cho đủ số ổ và là lựa chọn của LLM khi engine không đặt được.
+
+- Playbook (migration `20261213000000_outlet_furniture_rules.sql`, `Cần xác minh` trừ khi ghi khác):
+  - `nhan_dien_noi_that` → `FurnitureRule`: loại nội thất theo từ khóa (bỏ dấu, nguyên từ, tách CamelCase), `uu_tien`, tham số khoảng cách (chậu rửa/bếp nấu), `vung_tam` (`bon_tam`, `sen_khong_khay`), `cao_chan_tuong` (tủ lạnh, tủ quần áo che kín tường).
+  - `quy_tac_o_cam_phong` → `OutletRoomRule`: loại phòng theo từ khóa, số ổ tối thiểu/mục tiêu, lớp đầu cuối, chống nước, `cao_do_o_chung_m` (cao độ ổ bổ sung; WC/ban công/gara 1,2 m).
+  - `quy_tac_o_cam` → `OutletRule`: theo loại nội thất (+ loại phòng tuỳ chọn): `bo_tri` (`hai_ben`/`mot_ben`/`giua`), `canh_tua` (`ngan`/`dai`/`gan_nhat`), `lech_m`, `cao_do_m`, ổ đơn/đôi, chống nước, mạch riêng, `bo_qua_khoang_cach` (ổ hút mùi trên cao).
+  - Tham số `BO_TRI_O_CAM_CACH_CHAU_RUA_M` 0,6, `_CACH_BEP_NAU_M` 0,5, `_VUNG_2_M` 0,6 (QCVN 12:2014/BXD), `_VUNG_1_SEN_M` 1,2 (TCVN 7447-7-701), `_MAN_CHE_DUOI_M` 1,5, `_SAT_TUONG_M` 0,4, `_DICH_TOI_DA_M` 1,0.
+- Đọc IFC: `ifc_engine/furniture.py::read_furniture()` → `FurnitureItem` (dấu chân = hình chữ nhật xoay nhỏ nhất, phòng chứa). Chỉ dựng hình học cho phần tử khớp quy tắc hoặc thuộc `IfcFurniture`/`IfcFurnishingElement`/`IfcSystemFurnitureElement` (`engines/devices/furniture.py::accepts()`).
+- Engine `engines/devices/outlet_plan.py::plan_room_outlets()` (thuần, tất định) → `OutletPlan` (`outlets: PlannedOutlet` nhãn `A*`, `unplaced: UnplacedOutlet` + lý do, `notes`):
+  1. Khớp quy tắc phòng (`match_room_rule`, mặc định khi không khớp); `OCP-KHONG` → 0 ổ.
+  2. Mỗi nội thất có quy tắc: tìm cạnh tựa tường (`against_wall`, cách ≤ dày tường + `SAT_TUONG`), điểm neo theo `bo_tri`, dò ra hai phía tới `DICH_TOI_DA`; không được thì dò mọi tường của phòng trong bán kính `DICH_TOI_DA` (`solve_any`).
+  3. Vị trí hợp lệ = lọc F044 (`site_reason`: góc, cửa, cửa sổ, thiết bị) + vùng ướt (`vung_tam`: bồn tắm 0,6 m, sen không khay 1,2 m) + khoảng cách chậu rửa/bếp nấu + không sau nội thất cao (`sau_noi_that`) + không trùng ổ đã đặt. Lý do không đặt: `khong_sat_tuong`, `vung_tam`, `cach_chau_rua`, `cach_bep`, `sau_noi_that`, `goc`...
+  4. Bù tới `so_o_muc_tieu` bằng ứng viên F044 (ưu tiên tag cửa, rồi điểm xa ổ đã có nhất), không đặt sau bất kỳ nội thất nào sát tường; dưới `so_o_toi_thieu` → note `OUTLET_MIN_COUNT`.
+  5. `shutter` = cao độ < `MAN_CHE_DUOI` (QCVN 12). Thiếu quy tắc/tham số → `notes` `PLAYBOOK_MISSING_DATA`, không sinh `A*`.
+- Tool (`tools/phase1/room_tools.py`): `RoomTools.outlet_plan()` cache theo phòng; brief thêm `outlets_auto` (`{"A1": "W2@1.20 h0.65 dau_giuong doi"}`) và `outlets_missing`; `placement_upsert_room(..., auto_outlets=True, skip_outlets=[...])` tự thêm ổ `A*` (`proposed_id = "{space_id}:A*"`, `properties.outlet` = rule, room_rule, purpose, socket, waterproof, shutter, dedicated, furniture; `rule_ids` = [rule, room_rule]); ổ khóa được giữ. Prompt `phase_devices.py`: LLM không thêm lại `A*`, chỉ bù `outlets_missing`/`req`.
+- Validator (`engines/validation/placements.py`): cao độ kỳ vọng của ổ có `properties.outlet.rule` = `cao_do_m` của quy tắc; ổ bổ sung = `cao_do_o_chung_m` của quy tắc phòng (nếu có).
+- Còn lại: hướng mở cửa (§10.9), kệ TV kê cách tường (ctr.ifc: `khong_sat_tuong` → LLM bù), sen tắm trong WC nhỏ chiếm cả phòng (`vung_tam` → `OUTLET_MIN_COUNT`, kỹ sư quyết định), thời gian đọc cửa của reader (~10 s/phòng trên ctr.ifc, `BuildingReader.openings()`).
 
 ## 11. Phase 2 — Phân nhóm tải vào tủ và SLD sơ bộ
 

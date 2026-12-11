@@ -100,6 +100,79 @@ def room_segment(geometry: SpaceGeometry, wall: WallFace) -> tuple[float, float]
     return max(0.0, min(params)), min(length, max(params))
 
 
+@dataclass(frozen=True)
+class WallSite:
+    """Đoạn tường giáp phòng và các khoảng bị chặn (cửa, cánh cửa, cửa sổ thấp) của một tường."""
+
+    label: str
+    wall: WallFace
+    segment: tuple[float, float]
+    blocks: tuple[tuple[float, float, str], ...]
+
+
+def _blocks(
+    label: str,
+    labelled: Mapping[str, tuple[Opening, str, tuple[float, float]]],
+    edge: float,
+    outlet_top_z: float,
+) -> list[tuple[float, float, str]]:
+    blocks: list[tuple[float, float, str]] = []
+    for _name, (opening, wall_label, (a, b)) in labelled.items():
+        if wall_label != label:
+            continue
+        if opening.kind == "door":
+            width = b - a
+            blocks.append((a - edge, b + edge, "cua_di"))
+            # Chưa biết hướng mở/bản lề (§10.9): chặn vùng cánh cửa cả hai phía.
+            blocks.append((a - width - edge, a - edge, "canh_cua"))
+            blocks.append((b + edge, b + width + edge, "canh_cua"))
+        elif opening.bbox.min.z < outlet_top_z:
+            blocks.append((a - edge, b + edge, "cua_so"))
+    return blocks
+
+
+def wall_sites(
+    geometry: SpaceGeometry,
+    openings: Sequence[Opening],
+    params: Mapping[str, float],
+    outlet_top_z: float,
+) -> dict[str, WallSite]:
+    """Mỗi tường của phòng: đoạn giáp phòng + khoảng bị chặn với ổ có đỉnh ở ``outlet_top_z``."""
+    labelled = opening_labels(geometry, openings)
+    return {
+        label: WallSite(
+            label=label,
+            wall=wall,
+            segment=room_segment(geometry, wall),
+            blocks=tuple(_blocks(label, labelled, params[EDGE], outlet_top_z)),
+        )
+        for label, wall in wall_labels(geometry).items()
+        if wall_length(wall) >= EPS
+    }
+
+
+def site_reason(
+    geometry: SpaceGeometry,
+    site: WallSite,
+    at: float,
+    params: Mapping[str, float],
+    equipment: Sequence[tuple[str, Point3]] = (),
+) -> str | None:
+    """Lý do vị trí ``at`` trên tường không đặt được ổ cắm (lọc cứng F044); None = hợp lệ."""
+    if not 0 <= at <= wall_length(site.wall) or not faces_room(geometry, site.wall, at):
+        return "khong_giap_phong"
+    point = wall_point(geometry, site.wall, at, 0.0)
+    return _reason(
+        at,
+        site.segment,
+        params[CORNER_CLEARANCE],
+        site.blocks,
+        point,
+        equipment,
+        params[EQUIPMENT_CLEARANCE],
+    )
+
+
 def outlet_candidates(
     geometry: SpaceGeometry,
     openings: Sequence[Opening],
@@ -122,7 +195,7 @@ def outlet_candidates(
         if length < EPS:
             continue
         s0, s1 = room_segment(geometry, wall)
-        blocks: list[tuple[float, float, str]] = []
+        blocks = _blocks(label, labelled, edge, outlet_top_z)
         probes: list[_Probe] = [_Probe(s0 + clear, True), _Probe(s1 - clear, True)]
         probes.append(_Probe((s0 + s1) / 2, True))
         for _name, (opening, wall_label, (a, b)) in labelled.items():
@@ -130,13 +203,8 @@ def outlet_candidates(
                 continue
             if opening.kind == "door":
                 width = b - a
-                blocks.append((a - edge, b + edge, "cua_di"))
-                # Chưa biết hướng mở/bản lề (§10.9): chặn vùng cánh cửa cả hai phía.
-                blocks.append((a - width - edge, a - edge, "canh_cua"))
-                blocks.append((b + edge, b + width + edge, "canh_cua"))
                 probes += [_Probe(a - width - edge, True), _Probe(b + width + edge, True)]
             elif opening.bbox.min.z < outlet_top_z:
-                blocks.append((a - edge, b + edge, "cua_so"))
                 probes += [_Probe(a - edge, True), _Probe(b + edge, True)]
             else:
                 probes.append(_Probe((a + b) / 2, True))  # dưới cửa sổ cao (bàn làm việc)

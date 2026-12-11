@@ -135,9 +135,10 @@ def test_stage_run_events_draft_and_approve(app):
     base = f"/projects/{project_id}/stages/devices"
     draft = api.get(f"{base}/draft").json()
     assert draft["version"] == 1 and draft["stage_status"] == "in_review"
-    assert draft["sections"]["devices"] == 2 and "devices" not in draft["payload"]
+    # 2 thiết bị do LLM giả lưu + 1 ổ cắm A* engine tự đặt khi lưu phòng (F045, §10.10)
+    assert draft["sections"]["devices"] == 3 and "devices" not in draft["payload"]
     page = api.get(f"{base}/draft", params={"section": "devices", "offset": 1, "limit": 1}).json()
-    assert page["total"] == 2 and len(page["items"]) == 1
+    assert page["total"] == 3 and len(page["items"]) == 1
     missing = api.get(f"{base}/draft", params={"section": "khong-co"})
     assert missing.status_code == 400 and missing.json()["error"]["code"] == "INVALID_INPUT"
 

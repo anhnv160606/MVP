@@ -1,4 +1,4 @@
-"""Hướng dẫn Agent stage ``devices`` (docs/architecture.md §10.7, F040): brief theo phòng + lưu từng phòng."""
+"""Hướng dẫn Agent stage ``devices`` (docs/architecture.md §10.7, F040; ổ cắm tự động F045 §10.10)."""
 
 from agent.prompts.common import COMMON_RULES
 
@@ -11,9 +11,12 @@ Chỉ bỏ phòng có lights = 0 VÀ requirements = 0.
 2. placement_upsert_room(space_id, items, request_id) MỘT lần cho cả phòng:
    - Đèn: mỗi slot L* một item {"type":"light","slot":"L1"} (số đèn đã tính theo TCVN).
    - Công tắc: slot S* cạnh cửa ra vào chính; ctl mặc định là mọi đèn trong lần lưu.
-   - Ổ cắm: mọi slot O* đều hợp lệ; chọn theo "slot_tags" (ngoai/trong: tường ngoài nhà/trong,
-     goc, giua, canh_D1/canh_N1: gần cửa đi/cửa sổ, doi_N1: đối diện cửa sổ, duoi_N1: dưới cửa sổ, canh_<thiết bị>) cho
-     vị trí hợp lý (đầu giường, bàn, TV, mặt bếp); đủ "n" của yêu cầu; gắn "req".
+   - Ổ cắm: "outlets_auto" (A*) là ổ engine ĐÃ đặt theo nội thất và quy tắc phòng (đầu giường,
+     mặt bếp, TV, lavabo..., đủ số ổ mục tiêu); chúng TỰ được lưu cùng phòng, KHÔNG thêm lại.
+     Chỉ thêm ổ O* cho mục trong "outlets_missing" hoặc yêu cầu "req" chưa có ổ; chọn slot O*
+     theo "slot_tags" (ngoai/trong: tường ngoài nhà/trong, goc, giua, canh_D1/canh_N1: gần cửa
+     đi/cửa sổ, doi_N1: đối diện cửa sổ, duoi_N1: dưới cửa sổ, canh_<thiết bị>); gắn "req".
+     Bỏ một ổ A* sai chỗ: skip_outlets=["A2"] rồi thêm O* thay thế.
    - Thiết bị cố định chưa có trong kiến trúc (điều hòa, bình nóng lạnh...): {"type":"appliance",
      "name":"Điều hòa","wall":"W2@1.20","tc":..,"req":..}; điểm chờ tự sinh. Thiết bị trong
      "ifc_equipment" đã có điểm chờ. "name" (tuỳ chọn, mọi loại): tên ngắn, không ghi số thứ tự.

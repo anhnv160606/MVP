@@ -664,3 +664,20 @@ Chưa có số liệu đã kiểm chứng (quyết định U1 sprint 3, 2026-12-
 | `tham_so_thiet_ke` | `BO_TRI_O_CAM_BUOC_M` | `gia_tri_so` | 1,5 m | bước slot ổ cắm dọc tường (F040) |
 | `tham_so_thiet_ke` | `BO_TRI_CACH_GOC_M` | `gia_tri_so` | 0,3 m | slot ổ cắm cách góc/mép cửa (F040) |
 | `den_chieu_sang` | `DEN-DL-9W`, `DEN-DL-12W`, `DEN-OP-18W` | `ma_lop_dau_cuoi` | `ĐIỂM-001` | đèn trần → "Điểm đèn trần", nhóm mạch Chiếu sáng, `TẢI-001` (F041, migration `20261211000000`) |
+
+## Ổ cắm theo nội thất (F045, migration `20261213000000_outlet_furniture_rules.sql`, 2026-12-11)
+
+Quyết định người dùng 2026-12-11: ổ chung cao 0,4 m; ổ WC chống nước 3 cực theo QCVN 12:2014/BXD; cách chậu rửa 0,6 m, cách bếp nấu 0,5 m (thông lệ VN). Đối chiếu bản vẽ điện `1. DIEN_NUOC.dwg` của ctr.ifc.
+
+| Giá trị | Trạng thái | Nguồn / lý do |
+|---|---|---|
+| `BO_TRI_O_CAM_CACH_CHAU_RUA_M` = 0,6 | Cần xác minh | thông lệ VN (người dùng chọn) |
+| `BO_TRI_O_CAM_CACH_BEP_NAU_M` = 0,5 | Cần xác minh | thông lệ VN (người dùng chọn) |
+| `BO_TRI_O_CAM_VUNG_2_M` = 0,6 | Tham khảo | QCVN 12:2014/BXD 2.10.2 (vùng 2 quanh bồn tắm) |
+| `BO_TRI_O_CAM_VUNG_1_SEN_M` = 1,2 | Tham khảo | TCVN 7447-7-701:2011 (sen không khay); IFC không cho biết khay → coi là không khay |
+| `BO_TRI_O_CAM_MAN_CHE_DUOI_M` = 1,5 | Tham khảo | QCVN 12:2014/BXD: ổ thấp hơn 1,5 m có màn che |
+| `BO_TRI_O_CAM_SAT_TUONG_M` = 0,4 | Cần xác minh | khe tối đa coi nội thất là kê sát tường |
+| `BO_TRI_O_CAM_DICH_TOI_DA_M` = 1,0 | Cần xác minh | dịch ổ tối đa khỏi điểm neo |
+| Ổ đầu giường 0,65 m hai bên, ổ mặt bếp 1,2 m, hút mùi 1,7 m, bàn thờ 1,4 m, lavabo 1,2 m, tủ lạnh 0,4 m | Cần xác minh | bản vẽ ctr.ifc |
+| Số ổ mục tiêu: ngủ 4, khách 6, bếp 6, thờ 3, WC 1, hành lang 1, mặc định 2 | Cần xác minh | bản vẽ ctr.ifc, TCVN 9206:2012 mục 9 |
+| Ổ WC/ban công/gara cao 1,2 m, chống nước | Cần xác minh | thông lệ VN |

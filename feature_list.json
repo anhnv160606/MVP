@@ -1393,6 +1393,43 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-08: engines/devices/outlet_candidates.py::outlet_candidates() (lưới + điểm neo trên đoạn tường giáp phòng, lọc cứng goc/cua_di/canh_cua/cua_so/gan_thiet_bi, gộp trong tường và giữa các tường, giới hạn mỗi tường → vuot_so_luong, tag ngoai/trong/goc/giua/canh_*/duoi_N*/doi_N*); RoomTools.outlet_candidates() + RoomBrief.slot_tags; brief báo GEOMETRY_MISSING khi phòng không có tường; migration 20261212000000 (5 tham số bo_tri giả định); chế độ dev DEV_TOOLS_ENABLED: GET /dev/devices/rooms|candidates (agent/dev_candidates.py, api/routes/dev_devices.py), tab dev_candidates.js; scripts/render_candidates.py. Unit 686 passed, e2e 9 passed. Chưa: integration --run-cloud, migration đã áp project test (test-db.sh push), chưa áp project chính (draft ghim playbook cũ sẽ báo PLAYBOOK_MISSING_DATA cho ổ cắm tới khi áp), Agent chưa chạy thật, chưa có IFC điện mẫu để đo độ phủ, reader chưa đọc hướng mở cửa. 2026-12-11: tab dev vẽ cả mặt bằng tầng chứa phòng (GET /projects/{id}/floor-plan, logic như viewer.html: zoom/kéo/vừa tầng, bấm phòng để đổi phòng, bấm ký hiệu xem chi tiết) và chồng ứng viên/slot LLM/nhãn W*/D*/N* theo tọa độ thế giới (dev_candidates.js::archShapes/overlayMarks/storeyBox; test_dev_candidates_js_draws_full_storey_with_overlay). Chỉ chạy unit theo yêu cầu UI; còn in_progress."
+    },
+    {
+      "id": "F045",
+      "title": "Ổ cắm tự động theo nội thất IFC và quy tắc loại phòng (engine quyết định, LLM xử lý ngoại lệ)",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.7",
+        "§10.9",
+        "§10.10"
+      ],
+      "depends_on": [
+        "F044"
+      ],
+      "description": "Playbook thêm nhan_dien_noi_that, quy_tac_o_cam_phong, quy_tac_o_cam và 7 tham số bo_tri (khoảng cách chậu rửa/bếp, vùng ướt QCVN 12/TCVN 7447-7-701, màn che, sát tường, dịch tối đa). ifc_engine/furniture.py đọc nội thất có dấu chân; engines/devices/outlet_plan.py đặt ổ A* theo nội thất (đầu giường, sofa, TV, bàn thờ, mặt bếp, hút mùi, tủ lạnh, lavabo) và bù tới số ổ mục tiêu của loại phòng từ ứng viên F044, tránh vùng ướt, khoảng cách chậu rửa/bếp, nội thất cao; brief có outlets_auto/outlets_missing; placement_upsert_room tự lưu ổ A* (skip_outlets để bỏ); validator dùng cao độ theo quy tắc.",
+      "acceptance_criteria": [
+        "Ổ theo nội thất đúng cao độ/bố trí của quy tắc; ổ không nằm trong vùng ướt, cách chậu rửa/bếp đúng tham số, không sau nội thất cao; kết quả tất định",
+        "Phòng được bù tới so_o_muc_tieu; dưới so_o_toi_thieu → note OUTLET_MIN_COUNT; nội thất không đặt được → outlets_missing kèm lý do",
+        "Thiếu quy tắc/tham số → PLAYBOOK_MISSING_DATA, không sinh A*",
+        "placement_upsert_room lưu A* hợp lệ (validator chấp nhận cao độ quy tắc), lưu lại không nhân đôi, skip_outlets bỏ được ổ",
+        "LLM không thêm lại A* (prompt phase_devices)"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_outlet_plan.py",
+          "tests/unit/phase1/test_room_tools.py",
+          "tests/unit/database/test_playbook_snapshot.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_stage_routes.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_phase1_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-11: migration 20261213000000_outlet_furniture_rules.sql (đã áp project test, chưa áp project chính); FurnitureRule/OutletRoomRule/OutletRule (contracts/playbook.py), FurnitureItem/PlannedOutlet/OutletPlan (contracts/placement.py); ifc_engine/furniture.py::read_furniture(); engines/devices/furniture.py::classify(); engines/devices/outlet_plan.py::plan_room_outlets(); RoomTools.outlet_plan()/auto_outlet_proposals(), placement_upsert_room(auto_outlets, skip_outlets); validator _outlet_height(). Unit 698 passed (test_outlet_plan.py 9 test: đầu giường hai bên + bù, vùng sen 1,2 m, lavabo 0,6 m, tủ lạnh chặn ổ mặt bếp, khong_sat_tuong, OCP-KHONG, PLAYBOOK_MISSING_DATA; test_auto_outlets_from_engine_are_saved_valid_and_skippable). Integration --run-cloud: test_stage_routes.py 4 passed; 5 lỗi có từ trước (F036 x3, F040 'validation', F043 panel_save_draft) → chưa chạy e2e. ctr.ifc: phòng ngủ/thờ/bếp khớp bản vẽ kỹ sư; còn TV (khong_sat_tuong), 1 WC lavabo trong vùng sen, ~10 s/phòng đọc cửa."
     }
   ]
 }
