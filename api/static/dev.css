@@ -1,4 +1,5 @@
 /* Trang dev kiểm soát Agent (F037). Dùng biến màu của styles.css. */
+.dev-view[hidden] { display: none; } /* .dev-layout (display: grid) đè thuộc tính hidden */
 .dev-layout { display: grid; grid-template-columns: 320px 1fr; gap: 12px; padding: 12px; flex: 1; min-height: 0; }
 .dev-side { overflow: auto; }
 .dev-detail { overflow: auto; }
