@@ -53,22 +53,32 @@
         <tbody id="p-tools"></tbody>
       </table>
     </main>
-    <main id="candidates-view" class="dev-view panel" hidden>
-      <p class="muted">Chế độ dev (DEV_TOOLS_ENABLED). Vòng rỗng xanh = ứng viên (rê chuột xem tag) · chấm đỏ = LLM đã chọn · × xám = bị loại (rê chuột xem lý do) · ô vàng/xanh dương = đèn/công tắc.</p>
-      <div class="policy-head">
+    <main id="candidates-view" class="dev-view cand-view" hidden>
+      <div class="cand-toolbar">
         <input id="c-project" placeholder="project_id" />
         <button id="c-load" class="primary">Tải phòng</button>
         <select id="c-room" aria-label="Phòng"></select>
-        <label><input id="c-layer-kept" type="checkbox" checked /> Ứng viên</label>
-        <label><input id="c-layer-chosen" type="checkbox" checked /> LLM chọn</label>
-        <label><input id="c-layer-rejected" type="checkbox" checked /> Bị loại</label>
-        <label><input id="c-layer-others" type="checkbox" checked /> Thiết bị khác</label>
+        <button id="c-fit-room" type="button">Về phòng</button>
+        <button id="c-fit-storey" type="button">Vừa tầng</button>
+        <span id="c-storey" class="muted"></span>
+      </div>
+      <div class="cand-toolbar small">
+        <span class="muted">Engine:</span>
+        <label title="Vòng rỗng = ứng viên (chấm giữa = điểm neo); rê chuột xem tag"><input id="c-layer-kept" type="checkbox" checked /> <span class="lg lg-kept"></span> Ứng viên</label>
+        <label title="Ổ cắm LLM đặt theo slot O*"><input id="c-layer-chosen" type="checkbox" checked /> <span class="lg lg-chosen"></span> LLM chọn</label>
+        <label title="Rê chuột xem lý do loại"><input id="c-layer-rejected" type="checkbox" checked /> <span class="lg lg-rejected">×</span> Bị loại</label>
+        <label title="Đèn, công tắc… trong draft của phòng"><input id="c-layer-others" type="checkbox" checked /> <span class="lg lg-others"></span> Thiết bị khác</label>
+        <label title="Nhãn tường W* và cửa D*/N* như brief gửi LLM"><input id="c-layer-engine" type="checkbox" checked /> W*/D*/N*</label>
+        <span class="muted">· Kiến trúc:</span>
+        <span id="c-arch-layers" class="cand-arch"></span>
       </div>
       <p id="c-error" class="error"></p>
-      <p id="c-info" class="muted"></p>
-      <p id="c-notes" class="muted"></p>
-      <div id="c-svg" style="max-width: 900px"></div>
-      <details><summary>Tag của ứng viên</summary><ul id="c-tags"></ul></details>
+      <p id="c-info" class="muted small"></p>
+      <div class="cand-body">
+        <div class="cand-stage"><svg id="c-plan" xmlns="http://www.w3.org/2000/svg"></svg></div>
+        <aside id="c-side" class="panel cand-side"></aside>
+      </div>
+      <div id="c-tip" class="cand-tip"></div>
     </main>
   </body>
 </html>

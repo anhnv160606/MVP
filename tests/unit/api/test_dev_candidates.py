@@ -85,29 +85,54 @@ RUNNER = """
 import { pathToFileURL } from "node:url";
 const d = await import(pathToFileURL(process.argv[2]).href);
 const view = {
+  space_id: "R1", storey_id: "S2",
   footprint: [[0, 0], [4, 0], [4, 3], [0, 3]],
-  walls: [{ label: "W1", start: [0, -0.1], end: [4, -0.1], thickness_m: 0.2, external: false }],
+  walls: [{ label: "W1", start: [0, -0.1], end: [4, -0.1], thickness_m: 0.2, external: true }],
   openings: [{ label: "D1", kind: "door", wall: "W1", span_m: [1, 1.9], min: [1, -0.2, 0], max: [1.9, 0, 2.1] }],
-  kept: [{ label: "O1", wall_ref: "W1@0.30", x_m: 0.3, y_m: 0, tags: ["trong", "goc"] }],
+  kept: [{ label: "O1", wall_ref: "W1@0.30", x_m: 0.3, y_m: 0, anchor: true, tags: ["trong", "goc"] }],
   rejected: [{ wall_ref: "W1@1.20", x_m: 1.2, y_m: 0, reason: "cua_di" }],
   devices: [
     { id: "s:O1", type: "outlet", slot: "O1", x_m: 0.3, y_m: 0 },
     { id: "s:S1", type: "switch", slot: "S1", x_m: 0.8, y_m: 0 },
   ],
 };
-const full = d.candidateSvg(view);
-const noRejected = d.candidateSvg(view, { rejected: false });
+const sq = (x0, y0, x1, y1) => [{ exterior: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], holes: [] }];
+const plan = { storeys: [
+  { guid: "S1", name: "T1", elevation: 0, elements: [] },
+  { guid: "S2", name: "T2", elevation: 3.3, bounds: [-1, -2, 9, 8], elements: [
+    { guid: "R1", category: "IfcSpace", layer: "space", long_name: "Ngủ", area_m2: 12, label_point: [2, 1.5], geometry: sq(0, 0, 4, 3) },
+    { guid: "R2", category: "IfcSpace", layer: "space", long_name: "WC", label_point: [6, 1.5], geometry: sq(4, 0, 8, 3) },
+    { guid: "W", category: "IfcWall", layer: "wall", geometry: sq(0, -0.2, 8, 0) },
+    { guid: "N", category: "IfcWindow", layer: "window", geometry: sq(5, -0.2, 6, 0) },
+    { guid: "E", category: "IfcOutlet", electrical: true, point: [1, 1], geometry: [] },
+    { guid: "X", category: "IfcDoor", layer: "door", geometry: [] },
+  ] },
+] };
+const i = d.storeyIndex(plan, view.storey_id);
+const arch = d.archShapes(plan.storeys[i]);
+const marks = d.overlayMarks(view);
 console.log(JSON.stringify({
   summary: d.summary(view),
   split: Object.fromEntries(Object.entries(d.splitDevices(view.devices)).map(([k, v]) => [k, v.map((x) => x.id)])),
-  counts: ["kept", "rejected", "chosen", "other"].map((c) => full.split(`class="${c}"`).length - 1),
-  hidden: noRejected.includes('class="rejected"'),
-  tag: full.includes("trong|goc"),
+  storey: [i, d.storeyIndex(plan, "nope")],
+  shapes: arch.shapes.map((s) => [s.layer, s.guid]),
+  path: arch.shapes[0].d,
+  labels: arch.labels,
+  layers: arch.layers.map((l) => [l.key, l.count]),
+  marks: marks.map((m) => [m.layer, m.kind, m.label, m.x, m.y]),
+  titles: marks.map((m) => m.title),
+  wallLine: marks[0].line, doorBox: marks[1].box,
+  room: d.viewBoxOf(view.footprint, 1),
+  storeyBox: d.storeyBox(plan.storeys[i], 1),
+  storeyBoxNoBounds: d.storeyBox({ elements: plan.storeys[1].elements.slice(0, 2) }, 0),
+  empty: d.viewBoxOf([], 1),
 }));
 """
 
 
-def test_dev_candidates_js_draws_layers(tmp_path):
+def test_dev_candidates_js_draws_full_storey_with_overlay(tmp_path):
+    """Tab dev vẽ cả mặt bằng tầng chứa phòng (dữ liệu floor-plan như viewer.html, bỏ thiết bị điện IFC
+    và phần tử không có hình) và chồng lớp phủ engine theo tọa độ thế giới."""
     if NODE is None:
         pytest.skip("cần node để chạy logic api/static/dev_candidates.js")
     runner = tmp_path / "runner.mjs"
@@ -122,8 +147,38 @@ def test_dev_candidates_js_draws_layers(tmp_path):
     out = json.loads(done.stdout)
     assert out["summary"] == {"kept": 1, "rejected": 1, "chosen": 1, "reasons": {"cua_di": 1}}
     assert out["split"] == {"chosen": ["s:O1"], "others": ["s:S1"]}
-    assert out["counts"] == [1, 1, 1, 1]
-    assert out["hidden"] is False and out["tag"] is True
+    assert out["storey"] == [1, -1]
+    assert out["shapes"] == [["space", "R1"], ["space", "R2"], ["wall", "W"], ["window", "N"]]
+    assert out["path"] == "M0 0L4 0L4 -3L0 -3Z"  # trục y lật như viewer.html
+    assert out["labels"][0] == {"x": 2, "y": 1.5, "text": "Ngủ", "area": 12}
+    assert out["layers"] == [["space", 2], ["wall", 1], ["window", 1]]
+    assert out["marks"] == [
+        ["engine", "wall-ext", "W1", 2, -0.1],
+        ["engine", "door", "D1", 1.45, -0.1],
+        ["rejected", "rejected", "", 1.2, 0],
+        ["kept", "kept-anchor", "O1", 0.3, 0],
+        ["others", "switch", "S1", 0.8, 0],
+        ["chosen", "chosen", "O1", 0.3, 0],
+    ]
+    assert "cua_di" in out["titles"][2] and "trong|goc" in out["titles"][3]
+    assert out["wallLine"] == [[0, -0.1], [4, -0.1]] and out["doorBox"] == [1, -0.2, 1.9, 0]
+    assert out["room"] == {"x": -1, "y": -4, "w": 6, "h": 5}
+    assert out["storeyBox"] == {"x": -2, "y": -9, "w": 12, "h": 12}
+    assert out["storeyBoxNoBounds"] == {"x": 0, "y": -3, "w": 8, "h": 3}
+    assert out["empty"] is None
+
+
+def test_dev_html_has_plan_stage_and_layer_toggles():
+    html = (ROOT / "api" / "static" / "dev.html").read_text(encoding="utf-8")
+    for element_id in (
+        "c-plan",
+        "c-side",
+        "c-fit-room",
+        "c-fit-storey",
+        "c-arch-layers",
+        *(f"c-layer-{k}" for k in ("engine", "rejected", "kept", "others", "chosen")),
+    ):
+        assert f'id="{element_id}"' in html
 
 
 def test_static_assets_are_revalidated_and_hide_inactive_dev_views(tmp_path):

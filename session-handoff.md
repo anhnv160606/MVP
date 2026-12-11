@@ -1,5 +1,26 @@
 # Session handoff
 
+## F044 — Tab dev "Ứng viên ổ cắm" vẽ cả mặt bằng tầng (như viewer.html) → vẫn `in_progress` — 2026-12-11
+
+### Đã hoàn thành
+- Yêu cầu người dùng: thay SVG chỉ-một-phòng bằng mặt bằng đầy đủ như `viewer.html`. Đã xác nhận kế hoạch trước khi code.
+- `api/static/dev_candidates.js` viết lại: tải `GET /projects/{id}/floor-plan` (endpoint có sẵn, cùng dữ liệu với viewer.html/plan.js) và vẽ cả tầng chứa phòng (`storey_id` = GlobalId tầng): sàn, phòng (nhãn + diện tích), tường, cửa, cầu thang, lan can, nội thất…; bỏ thiết bị điện IFC. Zoom cuộn, kéo, bấm đúp/“Vừa tầng”, “Về phòng”; phòng đang chọn tô viền vàng nét đứt; bấm phòng khác 2 lần → nạp ứng viên phòng đó; bấm ký hiệu → bảng chi tiết bên phải; tooltip tag/lý do loại.
+- Lớp phủ engine theo tọa độ thế giới, ký hiệu cỡ cố định trên màn hình: ứng viên (vòng xanh, chấm giữa = neo), LLM chọn (chấm đỏ), bị loại (×), thiết bị khác (ô vuông), tường W* (nét đứt cam) và cửa D*/N* như brief. Bật/tắt từng lớp engine và lớp kiến trúc.
+- Hàm thuần mới: `storeyIndex()`, `archShapes()`, `viewBoxOf()`, `storeyBox()`, `overlayMarks()`; bỏ `candidateSvg()`. Không đổi backend.
+- `dev.html` (bố cục mới của tab), `dev.css` (style `#c-plan`).
+
+### Kiểm chứng
+- Thay đổi test (ghi theo AGENTS.md §2): `tests/unit/api/test_dev_candidates.py::test_dev_candidates_js_draws_layers` (kiểm `candidateSvg`, đã bỏ) → `test_dev_candidates_js_draws_full_storey_with_overlay` (tầng, hình kiến trúc, bỏ thiết bị điện IFC/phần tử không hình, lớp phủ, viewBox lật trục y) + `test_dev_html_has_plan_stage_and_layer_toggles`.
+- `check.sh`: unit 688 passed; ruff/format chỉ lỗi ở `extract_storeys.py` (file người dùng, có từ trước). check-architecture đạt.
+- Chrome headless trên dữ liệu thật của `Ifc4_SampleHouse.ifc` (candidate_view + extract_floor_plan, fetch giả lập; script trong scratchpad, không commit): Entrance hall hiện cả tầng trệt, O1/O2 LLM chọn, bấm ký hiệu hiện chi tiết.
+- **Không chạy** integration/e2e (việc UI, theo yêu cầu thường trực).
+
+### Lưu ý
+- Shell của phiên có `DEV_TOOLS_ENABLED=1` trong biến môi trường → `test_router_only_mounted_when_dev_tools_enabled` lỗi nếu chạy trong shell đó (Settings đọc env). Chạy với `env -u DEV_TOOLS_ENABLED`. Không phải lỗi code; có thể cân nhắc cho test monkeypatch.delenv.
+
+### File đã sửa
+`api/static/dev_candidates.js`, `api/static/dev.html`, `api/static/dev.css`, `tests/unit/api/test_dev_candidates.py`, `feature_list.json`, `session-handoff.md`.
+
 ## F044 — Ứng viên ổ cắm (engine sinh, LLM chọn) + chế độ dev xem trực quan → `in_progress` — 2026-12-08
 
 ### Đã hoàn thành
