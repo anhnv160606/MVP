@@ -18,6 +18,16 @@ FLOOR_PLAN_VERSION = 3  # tăng khi đổi cấu trúc đầu ra để bỏ cach
 _plan_lock = threading.Lock()
 
 
+class RevalidatedStaticFiles(StaticFiles):
+    """Tĩnh với ``Cache-Control: no-cache``: trình duyệt luôn hỏi lại (ETag → 304 nếu không đổi), nên
+    sửa JS/CSS có hiệu lực ngay khi tải lại trang thay vì dùng bản cache cũ theo heuristic."""
+
+    def file_response(self, *args, **kwargs):  # noqa: ANN002, ANN003, ANN201
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def floor_plan_cache(architecture_path: str, model_revision: str) -> tuple[Path, Path]:
     """Cache mặt bằng cạnh file IFC kiến trúc trong ``workspace_dir`` (xóa được, tái tạo được)."""
     base = Path(architecture_path)
@@ -46,7 +56,7 @@ def load_floor_plan(architecture_path: str, model_revision: str) -> tuple[dict, 
 
 def attach_frontend(app: FastAPI, *, preview_only: bool = False):
     """Assets are public; project data and diagnostics retain API authentication."""
-    app.mount("/static", StaticFiles(directory=WEB_ROOT), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=WEB_ROOT), name="static")
 
     @app.get("/", include_in_schema=False)
     def index():

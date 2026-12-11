@@ -124,3 +124,14 @@ def test_dev_candidates_js_draws_layers(tmp_path):
     assert out["split"] == {"chosen": ["s:O1"], "others": ["s:S1"]}
     assert out["counts"] == [1, 1, 1, 1]
     assert out["hidden"] is False and out["tag"] is True
+
+
+def test_static_assets_are_revalidated_and_hide_inactive_dev_views(tmp_path):
+    """Trình duyệt luôn hỏi lại file tĩnh (sửa CSS/JS có hiệu lực khi tải lại); tab không chọn bị ẩn
+    dù ``.dev-layout`` đặt ``display: grid``."""
+    app = app_with(Settings(_env_file=None, workspace_dir=str(tmp_path / "ws")))
+    with TestClient(app) as api:
+        response = api.get("/static/dev.css")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+    assert ".dev-view[hidden] { display: none; }" in response.text
