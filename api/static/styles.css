@@ -190,6 +190,8 @@ line.route.change-new { stroke-dasharray: 6 3; }
 .ring { fill: none; stroke-width: 1.4px; }
 .ring-new { stroke: #4ade80; } .ring-affected { stroke: #fbbf24; } .ring-lock_conflict { stroke: #f87171; stroke-width: 2.2px; } .ring-removed { stroke: #9ca3af; }
 .lock-dot { fill: #fbbf24; stroke: #0a1016; stroke-width: 1px; }
+#plan.adding, #plan.adding * { cursor: crosshair; }
+#plan-add-outlet.on { background: var(--accent, #f59e0b); color: #111; }
 #plan.editing .layer.devices .marker, #plan.editing .layer.lighting .marker:not(.from-ifc), #plan.editing .layer.panels .marker, #plan.editing .hit-line { cursor: move; }
 #plan.editing .layer.devices .marker .sym-body, #plan.editing .layer.lighting .marker:not(.from-ifc) .sym-body, #plan.editing .layer.panels .marker .sym-body { filter: drop-shadow(0 0 2px rgba(251, 191, 36, 0.55)); }
 .tip { position: fixed; pointer-events: none; background: #05090ddd; border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 9px; font-size: 12px; display: none; z-index: 20; max-width: 360px; }

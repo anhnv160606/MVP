@@ -76,6 +76,8 @@ from ifc_engine.reader import BuildingReader
 log = logging.getLogger(__name__)
 
 Actor = Literal["agent", "engineer", "system"]
+# F046: Agent không đặt/sửa ổ cắm (engine đặt A*, kỹ sư bổ sung trên mặt bằng).
+NO_AGENT_OUTLETS = "Ổ cắm do engine và kỹ sư đặt; Agent không thêm/sửa/xóa ổ cắm"
 
 
 def requires_supply(device_type: str, terminal_class_id: str | None) -> bool:
@@ -576,6 +578,38 @@ class PlacementService:
             {},
         )
 
+    def replace_outlets(
+        self, proposals: Sequence[PlacementProposal], request_id: str
+    ) -> SaveDraftOutput:
+        """Thay toàn bộ ổ cắm của draft bằng ``proposals`` (F046, revision ``system``, ổ engine có
+        ``origin="rule"``): ổ engine đặt (A*)
+        + ổ kỹ sư thêm/khóa; giữ nguyên thiết bị khác. Một version mới; ổ khóa không được đổi/xóa."""
+        latest = self.latest()
+        previous = self.payload_of(latest).devices
+        by_id = {d.device_id: d for d in previous}
+        version = (latest["version"] + 1) if latest else 1
+        outlets = [
+            self.build_device(
+                p,
+                by_id.get(device_id_for(self.project_id, p.proposed_id)),
+                version,
+                "rule",  # type: ignore[arg-type]  # EntityMeta.origin: ổ do quy tắc/engine đặt
+            )
+            for p in proposals
+            if p.device_type == "outlet"
+        ]
+        new_ids = {d.device_id for d in outlets}
+        others = [
+            d
+            for d in previous
+            if not serves_of(d) and d.device_type != "outlet" and d.device_id not in new_ids
+        ]
+        old = [d for d in previous if d.device_type == "outlet" and not serves_of(d)]
+        self._check_locks_for_agent(old, outlets)
+        return self._save(
+            [*others, *outlets], previous, latest, f"outlets:{request_id}", "system", {}
+        )
+
     def _check_locks_for_agent(
         self, previous: Sequence[PlacedDevice], devices: Sequence[PlacedDevice]
     ) -> None:
@@ -689,7 +723,17 @@ class PlacementService:
                 raise ValueError("entity_type hợp lệ: device")
             if op.op == "add":
                 proposal = PlacementProposal.model_validate(op.value)
+                if actor == "agent" and proposal.device_type == "outlet":
+                    raise ValueError(NO_AGENT_OUTLETS)
                 device = self.build_device(proposal, None, version, actor)  # type: ignore[arg-type]
+                if (
+                    actor == "engineer"
+                ):  # F046: kỹ sư thêm → khóa vị trí, Agent/engine không dời/xóa
+                    device = device.model_copy(
+                        update={
+                            "meta": device.meta.model_copy(update={"locked_fields": ["position_m"]})
+                        }
+                    )
                 if device.device_id in devices:
                     raise ValueError(f"proposed_id đã tồn tại: {proposal.proposed_id}")
                 devices[device.device_id] = device
@@ -704,6 +748,8 @@ class PlacementService:
                         f"Thiết bị {target.proposed_id} có trường đã khóa; Agent không được xóa",
                         {"device_id": target.device_id},
                     )
+                if actor == "agent" and target.device_type == "outlet":
+                    raise ValueError(NO_AGENT_OUTLETS)
                 del devices[target.device_id]
             elif op.op == "set":
                 path = op.path or ""
@@ -716,6 +762,8 @@ class PlacementService:
                         f"Trường {path} của {target.proposed_id} đã được kỹ sư khóa",
                         {"device_id": target.device_id, "path": path},
                     )
+                if actor == "agent" and target.device_type == "outlet":
+                    raise ValueError(NO_AGENT_OUTLETS)
                 data = target.model_dump(mode="json")
                 node = data
                 parts = path.split(".")

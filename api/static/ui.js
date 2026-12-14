@@ -460,6 +460,37 @@ export function dragOperation(kind, item, point, reason) {
   throw new Error(`Không kéo thả được ${kind}`);
 }
 
+/** Điểm (x, y) nằm trong vòng đa giác [[x, y], ...] (ray casting). */
+function inRing(ring, x, y) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Phòng (IfcSpace của bản ghi floor-plan) chứa điểm (x, y) trên một tầng; null nếu không có (F046). */
+export function spaceAt(storey, x, y) {
+  for (const rec of (storey && storey.elements) || []) {
+    if (rec.type !== "IfcSpace" && rec.layer !== "space") continue;
+    for (const poly of rec.geometry || []) {
+      if (inRing(poly.exterior, x, y) && !(poly.holes || []).some((h) => inRing(h, x, y))) return rec;
+    }
+  }
+  return null;
+}
+
+/** Thao tác `draft/operations` khi kỹ sư bấm thêm ổ cắm (F046): dạng gọn, backend bắt vào tường
+ * gần nhất của phòng, cao độ theo playbook và khóa vị trí. */
+export function addOutletOperation(spaceId, point, reason) {
+  if (!spaceId) throw new Error("Bấm vào bên trong một phòng để thêm ổ cắm");
+  const text = String(reason || "").trim() || "Kỹ sư thêm ổ cắm trên mặt bằng";
+  return { op: "add", entity_type: "device", reason: text,
+    value: { device_type: "outlet", space_id: spaceId, point: { x: round4(point.x), y: round4(point.y) } } };
+}
+
 /** Mạch chứa một thiết bị (từ draft panels), null nếu chưa phân mạch. */
 export function circuitOfDevice(circuits, deviceId) {
   return (circuits || []).find((c) => (c.device_ids || []).includes(deviceId)) || null;

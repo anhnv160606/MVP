@@ -131,6 +131,7 @@ def playbook_tables() -> dict[str, list[dict]]:
             ("BO_TRI_O_CAM_MAN_CHE_DUOI_M", 1.5),
             ("BO_TRI_O_CAM_SAT_TUONG_M", 0.4),
             ("BO_TRI_O_CAM_DICH_TOI_DA_M", 1.0),
+            ("BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M", 1.2),
         )
     ]
     if "quy_tac_cao_do_lap_dat" in tables:

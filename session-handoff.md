@@ -1,5 +1,39 @@
 # Session handoff
 
+## F046 — Rút LLM khỏi đặt ổ cắm; kỹ sư thêm/kéo ổ trên mặt bằng; khe hở nội thất–tường riêng → `in_progress` — 2026-12-15
+
+### Đã hoàn thành
+- Phân tích trace Agent của test4 (`/dev/agent/runs`): 4 ổ `O*` phòng khách = O9/O10 (lần chạy 02:37) + O11/O12 (lần chạy 02:55) cho **cùng kệ TV**, vì brief không cho biết ổ nào đã phục vụ mục thiếu và không có vị trí nội thất; O12 trùng A2. Kệ TV cách mặt tường W1 ~1,0 m → `khong_sat_tuong`.
+- Quyết định người dùng 2026-12-15: (1) rút LLM khỏi ổ cắm; (2) ổ thiếu để kỹ sư thêm tay (không cho engine tự lấp); (3) kỹ sư bấm lên mặt bằng để thêm ổ; (4) tham số khe hở riêng, giữ `SAT_TUONG` 0,4 m cho việc chặn ổ sau nội thất.
+- `docs/architecture.md` §10.11 mới; `docs/playbook-assumptions.md`.
+- Migration `20261215000000_outlet_wall_reach.sql` (`BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M` = 1,2 m): **đã áp project test**, chưa áp project chính. Tham số tuỳ chọn (thiếu → dùng `SAT_TUONG` + note `PLAYBOOK_MISSING_DATA`).
+- Backend: `RoomTools.seed_outlets()` → `PlacementService.replace_outlets()` (gọi trong `PlacementBackend.run_agent()` trước Agent); brief/prompt/`placement_upsert_room` bỏ ổ cắm; `placement_modify_draft` của Agent không đụng ổ cắm; `RoomTools.engineer_operations()` (add dạng gọn `point` → bắt tường gần nhất, cao độ/lớp đầu cuối theo quy tắc phòng, khóa `position_m`; kéo ổ bắt vào tường + đổi `host_id`), gọi từ `DevicesEditor.modify()`.
+- UI: nút "Thêm ổ cắm" (bật khi "Kéo thả"), bấm lên mặt bằng → tìm phòng (`ui.js::spaceAt`) → bảng xác nhận → `draft/operations`.
+
+### Kiểm chứng
+- Unit 708 passed. Test mới: 6 test F046 trong `tests/unit/phase1/test_room_tools.py`, 2 test trong `tests/unit/engines/test_outlet_plan.py`, `tests/unit/api/test_plan_add_outlet_ui.py` (2).
+- **Đổi kỳ vọng test (AGENTS.md §2)** vì hành vi mới:
+  - `test_room_tools.py`: test F040–F045 đặt ổ theo slot `O*` dùng `save_room(..., allow_outlets=True)`; brief không còn slot `O*`/`REQ-1` (ổ cắm); khóa ổ: Agent lưu phòng thiếu ổ khóa giờ **giữ** ổ đó thay vì `LockConflict`.
+  - `test_outlet_plan.py::test_not_against_wall_...`: kệ TV dời ra giữa phòng (cách tường 1,4 m) vì 1,0 m giờ đã được coi là tựa tường.
+  - `test_placement_validate.py::test_engineer_unlock_then_agent_may_edit`: Agent không được xóa ổ cắm dù đã mở khóa; phần "Agent sửa sau khi mở khóa" chuyển sang hộp nối.
+  - `test_dev_candidates.py`: lấy slot `O*` từ `RoomTools.slots()`.
+- `check.sh`: chỉ ruff/format lỗi ở `extract_storeys.py` (file người dùng, có từ trước). check-architecture đạt.
+- Trình duyệt (server 8000 của người dùng, project test4, TẦNG 1): nút "Thêm ổ cắm", bấm trong phòng khách nhận đúng "PHÒNG KHÁCH", bảng xác nhận; **đã bấm Hủy, không ghi**.
+- Dữ liệu thật test4 với tham số mới (script chỉ đọc): phòng khách A3 `tivi` W1@10.03 0,4 m, A4 `tivi_treo` W1@9.73 1,2 m, không còn mục thiếu, đủ 6 ổ.
+- **Không chạy** integration/e2e (lô backend + UI, theo cách làm thường trực).
+
+### Còn lại / rủi ro
+- **Server 8000 phải khởi động lại** mới có code backend mới (seed, add dạng gọn); draft test4 hiện ghim snapshot playbook cũ → chạy lại stage devices để lấy tham số mới.
+- Kỹ sư xóa một ổ `A*` thì lần Agent chạy lại seed đặt lại ổ đó (chưa ghi nhớ ổ bị bỏ).
+- Yêu cầu bảng hỏi loại ổ cắm (gồm máy giặt/máy sấy "Ổ cắm hoặc đấu cố định") giờ do kỹ sư xử lý → `REQUIREMENT_UNPLACED` cho tới khi kỹ sư thêm.
+- Integration `tests/integration/agent/test_phase1_flow_fake_llm.py` có thể cần cập nhật (LLM giả đặt ổ O*) — chưa chạy; 5 lỗi integration cũ của F045 vẫn còn.
+- Áp migration lên project chính (cần người dùng cho phép).
+
+### File đã sửa
+- Mới: `supabase/migrations/20261215000000_outlet_wall_reach.sql`, `tests/unit/api/test_plan_add_outlet_ui.py`.
+- Sửa: `engines/devices/outlet_plan.py`, `engines/devices/slots.py`, `tools/phase1/room_tools.py`, `tools/phase1/placement_drafts.py`, `agent/runtime.py`, `agent/context_builder.py`, `agent/prompts/phase_devices.py`, `api/static/{index.html,plan.js,ui.js,styles.css}`, `tests/support/playbook_fixture.py`, `tests/unit/engines/test_outlet_plan.py`, `tests/unit/phase1/test_room_tools.py`, `tests/unit/phase1/test_placement_validate.py`, `tests/unit/api/test_dev_candidates.py`, `docs/architecture.md`, `docs/playbook-assumptions.md`, `feature_list.json`, `session-handoff.md`.
+- Không commit (của người dùng): `ifc_engine/reader.py`, `uv.lock`, `tests/unit/phase0/test_wall_axis.py`, `extract_storeys.py`, dwg/xlsx, `out/`, `.claude/`.
+
 ## F045 — Ổ cắm tự động theo nội thất IFC + quy tắc loại phòng → `in_progress` — 2026-12-11
 
 ### Đã hoàn thành

@@ -1430,6 +1430,43 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-11: migration 20261213000000_outlet_furniture_rules.sql (đã áp project test, chưa áp project chính); FurnitureRule/OutletRoomRule/OutletRule (contracts/playbook.py), FurnitureItem/PlannedOutlet/OutletPlan (contracts/placement.py); ifc_engine/furniture.py::read_furniture(); engines/devices/furniture.py::classify(); engines/devices/outlet_plan.py::plan_room_outlets(); RoomTools.outlet_plan()/auto_outlet_proposals(), placement_upsert_room(auto_outlets, skip_outlets); validator _outlet_height(). Unit 698 passed (test_outlet_plan.py 9 test: đầu giường hai bên + bù, vùng sen 1,2 m, lavabo 0,6 m, tủ lạnh chặn ổ mặt bếp, khong_sat_tuong, OCP-KHONG, PLAYBOOK_MISSING_DATA; test_auto_outlets_from_engine_are_saved_valid_and_skippable). Integration --run-cloud: test_stage_routes.py 4 passed; 5 lỗi có từ trước (F036 x3, F040 'validation', F043 panel_save_draft) → chưa chạy e2e. ctr.ifc: phòng ngủ/thờ/bếp khớp bản vẽ kỹ sư; còn TV (khong_sat_tuong), 1 WC lavabo trong vùng sen, ~10 s/phòng đọc cửa."
+    },
+    {
+      "id": "F046",
+      "title": "Rút LLM khỏi đặt ổ cắm; kỹ sư thêm/kéo ổ trên mặt bằng; khe hở nội thất–tường riêng",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.10",
+        "§10.11",
+        "§8.3"
+      ],
+      "depends_on": [
+        "F045"
+      ],
+      "description": "Quyết định người dùng 2026-12-15: Agent không đặt/sửa/xóa ổ cắm. Backend seed ổ A* cho mọi phòng trước khi Agent chạy (RoomTools.seed_outlets → PlacementService.replace_outlets); brief/prompt/placement_upsert_room bỏ ổ cắm và yêu cầu loại ổ cắm; ổ kỹ sư thêm/khóa được giữ. Kỹ sư bấm 'Thêm ổ cắm' trên mặt bằng → draft/operations add dạng gọn, backend bắt vào tường gần nhất, cao độ/lớp đầu cuối theo playbook, khóa vị trí; kéo ổ bắt vào tường. Tham số BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M (1,2 m) cho tìm tường tựa, SAT_TUONG 0,4 m chỉ còn chặn ổ sau nội thất.",
+      "acceptance_criteria": [
+        "Agent không thấy slot O*/ổ cắm/yêu cầu loại ổ cắm trong brief; placement_upsert_room từ chối outlet; placement_modify_draft của Agent không đụng ổ cắm",
+        "Trước khi Agent chạy, draft có ổ A* của mọi phòng; ổ Agent đặt cũ bị bỏ; chạy lại không nhân đôi",
+        "Kỹ sư thêm ổ bằng điểm bấm: ổ nằm trên mặt tường gần nhất, cao độ playbook, khóa position_m, còn nguyên sau khi Agent lưu lại phòng và seed lại; phòng không có tường → GEOMETRY_MISSING",
+        "Nội thất cách tường ≤ BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M có ổ theo quy tắc; thiếu tham số → dùng SAT_TUONG + PLAYBOOK_MISSING_DATA"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_outlet_plan.py",
+          "tests/unit/phase1/test_room_tools.py",
+          "tests/unit/phase1/test_placement_validate.py",
+          "tests/unit/api/test_plan_add_outlet_ui.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_phase1_flow_fake_llm.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_phase1_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-15: migration 20261215000000_outlet_wall_reach.sql (BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M=1,2; đã áp project test, chưa áp project chính); outlet_plan.py::wall_reach() trong _place_rule; RoomTools.seed_outlets()/kept_outlets()/save_room()/outlet_requirement_ids()/engineer_outlet()/engineer_operations(); PlacementService.replace_outlets(), modify() chặn Agent với ổ cắm (NO_AGENT_OUTLETS) và khóa position_m khi kỹ sư add; PlacementBackend.run_agent() seed trước Agent; DevicesEditor.modify() chuẩn hóa thao tác kỹ sư; engines/devices/slots.py::nearest_wall_ref(); UI nút 'Thêm ổ cắm' (plan.js, ui.js::spaceAt/addOutletOperation). Unit 708 passed (test_room_tools.py: test_agent_tools_reject_outlets_and_hide_outlet_requirements, test_seed_outlets_places_engine_outlets_and_drops_agent_ones, test_engineer_adds_outlet_by_clicking_plan_and_it_survives_agent_and_seed, test_engineer_drag_outlet_snaps_to_wall_and_updates_host, test_engineer_click_in_room_without_walls_is_rejected (GEOMETRY_MISSING), test_room_index_does_not_count_outlet_requirements; test_outlet_plan.py: test_furniture_set_back_from_wall_gets_outlet_within_wall_reach (+ thiếu tham số → PLAYBOOK_MISSING_DATA); test_plan_add_outlet_ui.py 2 test). Dữ liệu thật test4 PHÒNG KHÁCH với tham số mới: A3 tivi W1@10.03 0,4 m, A4 tivi_treo W1@9.73 1,2 m, unplaced rỗng. Chưa chạy integration/e2e (làm theo lô + UI)."
     }
   ]
 }

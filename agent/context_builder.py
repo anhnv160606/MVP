@@ -19,18 +19,21 @@ def _light_count(lighting: Any, space_id: str) -> int | None:
         return None
 
 
-def room_index(service: Any, lighting: Any = None) -> list[list[Any]]:
+def room_index(
+    service: Any, lighting: Any = None, skip_requirements: set[str] | None = None
+) -> list[list[Any]]:
     """Danh sách phòng gọn cho prompt devices:
     [space_id, tên, tầng, diện tích m², số đèn tính được, số yêu cầu bảng hỏi].
 
     Số đèn cho Agent thấy phòng không có yêu cầu bảng hỏi (phòng khách, gian thờ...) vẫn cần
-    đèn/công tắc/ổ cắm; trước đây Agent bỏ qua phòng có ``requirements = 0``.
+    đèn/công tắc; trước đây Agent bỏ qua phòng có ``requirements = 0``. ``skip_requirements``: yêu cầu
+    loại ổ cắm (F046, engine/kỹ sư xử lý) không đếm.
     """
     lighting = lighting or LightingTools(service)
     storeys = {s.storey_id: s.name for s in service.reader.storeys()}
     counts: dict[str, int] = {}
     for requirement in service.requirements:
-        if requirement.space_id:
+        if requirement.space_id and requirement.requirement_id not in (skip_requirements or ()):
             counts[requirement.space_id] = counts.get(requirement.space_id, 0) + 1
     rows = []
     for space in sorted(

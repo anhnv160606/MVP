@@ -108,6 +108,25 @@ def wall_point(geometry: SpaceGeometry, wall: WallFace, at: float, z: float) -> 
     return Point3(x=round(x, 3), y=round(y, 3), z=round(z, 3))
 
 
+def nearest_wall_ref(geometry: SpaceGeometry, x: float, y: float) -> tuple[str, float] | None:
+    """(nhãn tường, at): đoạn tường giáp phòng gần điểm (x, y) nhất (F046, kỹ sư bấm thêm ổ cắm);
+    ``at`` = hình chiếu của điểm lên tường (m từ đầu tường). None khi phòng không có tường giáp."""
+    best: tuple[float, int, str, float] | None = None
+    for index, (label, wall) in enumerate(wall_labels(geometry).items()):
+        length = wall_length(wall)
+        if length <= 0:
+            continue
+        ux, uy = (wall.end.x - wall.start.x) / length, (wall.end.y - wall.start.y) / length
+        at = max(0.0, min(length, (x - wall.start.x) * ux + (y - wall.start.y) * uy))
+        if not faces_room(geometry, wall, at):
+            continue
+        px, py = _wall_xy(wall, at)
+        key = (math.hypot(x - px, y - py), index, label, round(at, 3))
+        if best is None or key < best:
+            best = key
+    return None if best is None else (best[2], best[3])
+
+
 def _fmt(label: str, at: float) -> str:
     return f"{label}@{round(at, ROUND_CM):.2f}"
 

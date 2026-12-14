@@ -58,9 +58,9 @@ class FakeBackend:
 def test_candidates_view_marks_llm_chosen_slots(reader):  # noqa: F811
     service = make_service(reader)
     tools = RoomTools(service)
-    outlet = next(s for s in tools.brief(HALL).slots if s.startswith("O"))
-    tools.placement_upsert_room(
-        HALL, [{"type": "outlet", "slot": outlet}], "r1", auto_outlets=False
+    outlet = next(s for s in tools.slots(HALL) if s.startswith("O"))
+    tools.save_room(
+        HALL, [{"type": "outlet", "slot": outlet}], "r1", auto_outlets=False, allow_outlets=True
     )
 
     app = FastAPI()

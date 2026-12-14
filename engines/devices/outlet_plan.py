@@ -5,7 +5,7 @@ Engine quyết định vị trí ổ cắm; LLM chỉ xử lý ngoại lệ (ph�
 1. Loại phòng: ``quy_tac_o_cam_phong`` (từ khóa trên tên IfcSpace, theo ưu tiên; không khớp → dòng
    mặc định) → số vị trí tối thiểu/mục tiêu, lớp đầu cuối, chống nước.
 2. Nội thất của phòng đã phân loại (``nhan_dien_noi_that``) → ``quy_tac_o_cam``: tìm cạnh nội thất tựa
-   tường (cạnh ngắn/dài/gần nhất, khe hở ≤ ``BO_TRI_O_CAM_SAT_TUONG_M``), chiếu lên tường thành khoảng
+   tường (cạnh ngắn/dài/gần nhất, khe hở ≤ ``BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M``; F046), chiếu lên tường thành khoảng
    [a, b], điểm neo: hai bên (a − lệch, b + lệch), một bên, hoặc giữa (+ lệch).
 3. Điểm neo bị chặn → dò dọc tường (ra xa nội thất với hai bên/một bên) tối đa
    ``BO_TRI_O_CAM_DICH_TOI_DA_M``. Hợp lệ = lọc cứng F044 (góc, cửa, cánh cửa, cửa sổ thấp hơn đỉnh
@@ -53,6 +53,10 @@ SHUTTER_BELOW = "BO_TRI_O_CAM_MAN_CHE_DUOI_M"
 WET_ZONE_2 = "BO_TRI_O_CAM_VUNG_2_M"
 SHOWER_ZONE_1 = "BO_TRI_O_CAM_VUNG_1_SEN_M"
 PLAN_PARAMETERS = (AGAINST_WALL, MAX_SHIFT, SHUTTER_BELOW, WET_ZONE_2, SHOWER_ZONE_1)
+# F046: khe hở tối đa nội thất – mặt tường khi tìm tường tựa (tách khỏi AGAINST_WALL, giờ chỉ dùng để
+# chặn ổ đặt sau nội thất). Tuỳ chọn: thiếu → dùng AGAINST_WALL kèm ghi chú PLAYBOOK_MISSING_DATA.
+WALL_REACH = "BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M"
+OPTIONAL_PLAN_PARAMETERS = (WALL_REACH,)
 SEARCH_STEP_M = 0.05  # bước dò dọc tường (độ phân giải hình học, không phải giá trị thiết kế)
 EPS = 1e-6
 FILL_PURPOSE = "chung"
@@ -61,15 +65,21 @@ FILL_PURPOSE = "chung"
 def plan_parameters(
     parameters: Mapping[str, DesignParameter], furniture_rules: Sequence[FurnitureRule]
 ) -> tuple[dict[str, float], list[str]]:
-    """(giá trị, mã thiếu): tham số F044 + F045 + tham số khoảng cách mà quy tắc nội thất tham chiếu."""
+    """(giá trị, mã thiếu): tham số F044 + F045 + tham số khoảng cách mà quy tắc nội thất tham chiếu.
+    Tham số tuỳ chọn (``OPTIONAL_PLAN_PARAMETERS``) có thì lấy, thiếu không tính là thiếu."""
     codes = [*OUTLET_PARAMETERS, *PLAN_PARAMETERS]
     codes += sorted({r.clearance_parameter for r in furniture_rules if r.clearance_parameter})
     found = {
         code: float(p.value_num)
-        for code in codes
+        for code in [*codes, *OPTIONAL_PLAN_PARAMETERS]
         if (p := parameters.get(code)) is not None and p.value_num is not None
     }
     return found, [c for c in dict.fromkeys(codes) if c not in found]
+
+
+def wall_reach(params: Mapping[str, float]) -> float:
+    """Khe hở tối đa nội thất – mặt tường khi tìm tường tựa (F046)."""
+    return params.get(WALL_REACH, params[AGAINST_WALL])
 
 
 def match_room_rule(space: Space, rules: Sequence[OutletRoomRule]) -> OutletRoomRule | None:
@@ -416,10 +426,14 @@ def plan_room_outlets(
     _fill(planner, inputs.candidates, params)
     outlets = [o for o, _label, _at in planner.outlets]
     notes: list[str] = []
+    if WALL_REACH not in params:
+        notes.append(
+            f"{ErrorCode.PLAYBOOK_MISSING_DATA}: thiếu {WALL_REACH}, tìm tường tựa theo {AGAINST_WALL}"
+        )
     if len(outlets) < room_rule.min_count:
         notes.append(
             f"OUTLET_MIN_COUNT: {len(outlets)}/{room_rule.min_count} vị trí ổ cắm tối thiểu"
-            f" ({room_rule.rule_id}); bổ sung bằng slot O* hoặc wall"
+            f" ({room_rule.rule_id}); kỹ sư bổ sung trên mặt bằng"
         )
     return plan.model_copy(update={"outlets": outlets, "unplaced": unplaced, "notes": notes})
 
@@ -431,7 +445,7 @@ def _place_rule(planner: _Planner, item: FurnitureItem, rule: OutletRule) -> lis
         )
 
     side = against_wall(
-        planner.geometry, _xy(item.outline), rule.wall_side, planner.params[AGAINST_WALL]
+        planner.geometry, _xy(item.outline), rule.wall_side, wall_reach(planner.params)
     )
     if side is None:
         return [missing("khong_sat_tuong")]

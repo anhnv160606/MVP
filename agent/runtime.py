@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,7 @@ class PlacementBackend:
         context: dict[str, Any] | None = None,
         service: PlacementService | None = None,
         lighting: LightingTools | None = None,
+        rooms: RoomTools | None = None,
     ) -> ToolRegistry:
         service = service or self.service(state)
         registry = ToolRegistry()
@@ -207,7 +209,7 @@ class PlacementBackend:
         lighting = lighting or LightingTools(service)
         for tool in lighting.tools():
             registry.add(tool)
-        for tool in RoomTools(service, lighting).tools():
+        for tool in (rooms or RoomTools(service, lighting)).tools():
             registry.add(tool)
         project_id, revision = state["project_id"], state.get("questionnaire_revision")
         store = self.questionnaires
@@ -263,11 +265,17 @@ class PlacementBackend:
         project_id = state["project_id"]
         service = await asyncio.to_thread(self.service, state)
         lighting = LightingTools(service)  # dùng chung: room_index và tool đọc cùng cache
-        rooms = await asyncio.to_thread(room_index, service, lighting)
+        room_tools = RoomTools(service, lighting)
+        # F046: ổ cắm do engine đặt cho mọi phòng trước khi Agent chạy (Agent không đặt ổ cắm).
+        await asyncio.to_thread(room_tools.seed_outlets, f"seed:{run_id or uuid.uuid4()}")
+        skip = await asyncio.to_thread(room_tools.outlet_requirement_ids)
+        rooms = await asyncio.to_thread(room_index, service, lighting, skip)
         prompt = await asyncio.to_thread(build_device_context, state, context, feedback, rooms)
         llm = self.llm_factory(system_prompt=prompt, settings=self.settings)
         try:
-            registry = await asyncio.to_thread(self.registry, state, context, service, lighting)
+            registry = await asyncio.to_thread(
+                self.registry, state, context, service, lighting, room_tools
+            )
             history = await asyncio.to_thread(self.events.turns, project_id, Stage.DEVICES)
             llm.load_history(history)
             self.events.append_turn(project_id, Stage.DEVICES, "user", message)
@@ -347,6 +355,8 @@ class DevicesEditor:
         if revision is None or str(revision["plan_id"]) != str(plan_id):
             raise ValueError("Không tìm thấy draft devices cần sửa")
         service = backend.service(backend.state_for_revision(project_id, revision))
+        if actor == "engineer":  # F046: thêm ổ cắm bằng bấm mặt bằng, kéo ổ bắt vào tường
+            operations = RoomTools(service).engineer_operations(list(operations))
         return service.modify(version, operations, actor).model_dump(mode="json")
 
 

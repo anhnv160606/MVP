@@ -676,8 +676,9 @@ Quyết định người dùng 2026-12-11: ổ chung cao 0,4 m; ổ WC chống n
 | `BO_TRI_O_CAM_VUNG_2_M` = 0,6 | Tham khảo | QCVN 12:2014/BXD 2.10.2 (vùng 2 quanh bồn tắm) |
 | `BO_TRI_O_CAM_VUNG_1_SEN_M` = 1,2 | Tham khảo | TCVN 7447-7-701:2011 (sen không khay); IFC không cho biết khay → coi là không khay |
 | `BO_TRI_O_CAM_MAN_CHE_DUOI_M` = 1,5 | Tham khảo | QCVN 12:2014/BXD: ổ thấp hơn 1,5 m có màn che |
-| `BO_TRI_O_CAM_SAT_TUONG_M` = 0,4 | Cần xác minh | khe tối đa coi nội thất là kê sát tường |
+| `BO_TRI_O_CAM_SAT_TUONG_M` = 0,4 | Cần xác minh | khoảng chặn ổ đặt sau nội thất (từ F046 không còn dùng để tìm tường tựa) |
 | `BO_TRI_O_CAM_DICH_TOI_DA_M` = 1,0 | Cần xác minh | dịch ổ tối đa khỏi điểm neo |
+| `BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M` = 1,2 | Cần xác minh | F046: khe tối đa nội thất – mặt tường để đặt ổ theo nội thất (kệ TV ctr.ifc cách tường ~1,0 m); `SAT_TUONG` 0,4 m chỉ còn chặn ổ sau nội thất |
 | Ổ đầu giường 0,65 m hai bên, ổ mặt bếp 1,2 m, hút mùi 1,7 m, bàn thờ 1,4 m, lavabo 1,2 m, tủ lạnh 0,4 m | Cần xác minh | bản vẽ ctr.ifc |
 | Số ổ mục tiêu: ngủ 4, khách 6, bếp 6, thờ 3, WC 1, hành lang 1, mặc định 2 | Cần xác minh | bản vẽ ctr.ifc, TCVN 9206:2012 mục 9 |
 | Ổ WC/ban công/gara cao 1,2 m, chống nước | Cần xác minh | thông lệ VN |

@@ -3,6 +3,7 @@
 import {
   DRAG_STAGE,
   PLAN_LAYERS,
+  addOutletOperation,
   STAGE_LABELS,
   SYMBOL_LABELS,
   changeStatusMap,
@@ -15,6 +16,7 @@ import {
   elementLayer,
   fmtPoint,
   planOverlay,
+  spaceAt,
   storeyLayers,
   symbolKind,
 } from "./ui.js";
@@ -129,7 +131,7 @@ export function createPlan({ api, report, onEdited }) {
     rooms: new Map(), storeyNames: new Map(), props: new Map(),
     drafts: {}, overlay: {}, entries: new Map(), markers: [], sel: null,
     hidden: defaultHiddenLayers(), groups: {},
-    editMode: false, pending: null, ptr: null, reloadTimer: null,
+    editMode: false, addMode: false, pending: null, ptr: null, reloadTimer: null,
   };
 
   // --- Thanh công cụ, chú giải -----------------------------------------------------------------
@@ -174,11 +176,23 @@ export function createPlan({ api, report, onEdited }) {
     h("span", { class: "legend-item" }, h("i", { class: "swatch route-feeder" }), "Cáp trục"),
     h("span", { class: "legend-item" }, h("i", { class: "swatch ifc-dash" }), "Có sẵn trong IFC"),
   );
+  const addBtn = $("plan-add-outlet");
+  function setAddMode(on) {
+    st.addMode = on && st.editMode;
+    addBtn.classList.toggle("on", st.addMode);
+    svg.classList.toggle("adding", st.addMode);
+  }
   $("edit-mode").addEventListener("change", (e) => {
     st.editMode = e.target.checked;
     svg.classList.toggle("editing", st.editMode);
-    if (!st.editMode) cancelPending();
+    addBtn.disabled = !st.editMode;
+    if (!st.editMode) {
+      setAddMode(false);
+      cancelPending();
+    }
   });
+  // F046: kỹ sư bấm "Thêm ổ cắm" rồi bấm lên mặt bằng; backend bắt vào tường gần nhất của phòng.
+  addBtn.addEventListener("click", () => setAddMode(!st.addMode));
   $("plan-fit").addEventListener("click", fit);
   svg.addEventListener("dblclick", fit);
   window.addEventListener("resize", () => st.vb && applyVB());
@@ -492,7 +506,7 @@ export function createPlan({ api, report, onEdited }) {
     const node = e.target.closest && e.target.closest("[data-key]");
     const key = node ? node.getAttribute("data-key") : null;
     const entry = key ? st.entries.get(key) : null;
-    let drag = st.editMode && entry && entry.drag && !st.pending ? entry : null;
+    let drag = st.editMode && !st.addMode && entry && entry.drag && !st.pending ? entry : null;
     let z = null;
     if (drag && drag.kind === "route") {
       const seg = node._segment;
@@ -528,6 +542,10 @@ export function createPlan({ api, report, onEdited }) {
     st.ptr = null;
     svg.classList.remove("drag");
     if (!ptr) return;
+    if (!ptr.moved && st.addMode && !st.pending) {
+      const p = toSvg(e);
+      return startAddOutlet({ x: p.x, y: -p.y });
+    }
     if (!ptr.moved) return select(ptr.key);
     if (ptr.drag && ptr.ghost) {
       const p = toSvg(e);
@@ -814,6 +832,49 @@ export function createPlan({ api, report, onEdited }) {
       draft ? null : h("p", { class: "sub error-text" }, "Stage chưa có draft để sửa."),
       draft && draft.stage_status !== "in_review"
         ? h("p", { class: "sub warn-text" }, `Stage ${STAGE_LABELS[stage]} đang ở trạng thái "${draft.stage_status}": thường phải bấm "Mở lại" stage này trước khi sửa.`)
+        : null,
+      msg,
+    );
+    reason.focus();
+  }
+
+  function startAddOutlet(point) {
+    const storey = st.data && st.data.storeys[st.cur];
+    const space = spaceAt(storey, point.x, point.y);
+    const draft = st.drafts.devices;
+    st.pending = { entry: null, point, key: null };
+    marker(svg.querySelector(".layer.ghost"), "outlet", point.x, point.y, "ghost");
+    const reason = h("input", { value: "Kỹ sư thêm ổ cắm trên mặt bằng", maxlength: "500" });
+    const msg = h("p", { class: "sub" });
+    const save = h("button", { type: "button", class: "primary" }, "Lưu vào draft");
+    const cancel = h("button", { type: "button" }, "Hủy");
+    cancel.addEventListener("click", cancelPending);
+    save.disabled = !space || !draft;
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      try {
+        const op = addOutletOperation(space && space.guid, point, reason.value);
+        await submitOps("devices", [op], null);
+        setAddMode(false);
+      } catch (error) {
+        msg.textContent = `Không lưu được: ${error.message}`;
+        msg.classList.add("error-text");
+        save.disabled = false;
+      }
+    });
+    put(
+      h("h2", {}, "Thêm ổ cắm"),
+      h("div", { class: "sub" }, `${draftBadge("devices")}`),
+      table([
+        ["Phòng", space ? space.long_name || space.name || space.guid : "— (bấm vào bên trong một phòng)"],
+        ["Điểm bấm (x, y)", `${point.x.toFixed(3)}, ${point.y.toFixed(3)} m`],
+        ["Vị trí lưu", "bắt vào mặt tường gần nhất; cao độ, lớp đầu cuối theo playbook; khóa vị trí"],
+      ]),
+      h("label", { class: "field" }, "Lý do", reason),
+      h("div", { class: "actions" }, save, cancel),
+      draft ? null : h("p", { class: "sub error-text" }, "Stage đặt thiết bị chưa có draft để sửa."),
+      draft && draft.stage_status !== "in_review"
+        ? h("p", { class: "sub warn-text" }, `Stage ${STAGE_LABELS.devices} đang ở trạng thái "${draft.stage_status}": thường phải bấm "Mở lại" stage này trước khi sửa.`)
         : null,
       msg,
     );

@@ -177,7 +177,8 @@ def test_tall_furniture_blocks_counter_outlet_and_reason_is_reported():
 
 
 def test_not_against_wall_is_reported_and_min_count_note_when_no_room():
-    tv = item("V", "Kệ tivi", 1.0, 1.0, 3.0, 1.4)  # giữa phòng
+    # Giữa phòng: cạnh dài cách mặt tường A/C 1,4 m (> BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M 1,2 m, F046)
+    tv = item("V", "Kệ tivi", 1.0, 1.4, 3.0, 1.6)
     door_wide = [door(0.4, 3.6)]  # cửa chiếm gần hết tường A
     result = plan("Phòng khách", [tv], door_wide)
     reasons = {(u.purpose, u.reason) for u in result.unplaced}
@@ -211,3 +212,49 @@ def test_missing_room_rules_note_playbook_missing():
         params=PARAMS,
     )
     assert result.outlets == [] and "PLAYBOOK_MISSING_DATA" in result.notes[0]
+
+
+def test_furniture_set_back_from_wall_gets_outlet_within_wall_reach():
+    """F046: kệ TV kê cách mặt tường 1,0 m (> 0,4 m sát tường) vẫn có ổ trên tường đó nhờ
+    ``BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M``; thiếu tham số → dùng ``BO_TRI_O_CAM_SAT_TUONG_M`` + ghi chú."""
+    tv = item(
+        "K", "Kệ tivi1:K-Kệ tivi", 1.0, 1.6, 3.0, 2.0
+    )  # cạnh trên cách mặt tường C (W3) 1,0 m
+    result = plan("PHÒNG KHÁCH", [tv])
+    tv_outlets = [o for o in result.outlets if o.purpose in ("tivi", "tivi_treo")]
+    assert {o.purpose for o in tv_outlets} == {"tivi", "tivi_treo"}
+    assert all(o.wall_ref.startswith("W3@") for o in tv_outlets)
+    assert all(1.0 <= parse_wall_ref(o.wall_ref)[1] <= 3.0 for o in tv_outlets)
+    assert result.unplaced == []
+    assert not any("PLAYBOOK_MISSING_DATA" in n for n in result.notes)
+
+    # Edge: playbook cũ chưa có tham số → khe hở 0,4 m → khong_sat_tuong, có ghi chú thiếu dữ liệu.
+    params = {k: v for k, v in PARAMS.items() if k != "BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M"}
+    geo = geometry()
+    inputs = RoomOutletInputs(
+        space=space("PHÒNG KHÁCH"),
+        geometry=geo,
+        openings=[],
+        furniture=[tv],
+        candidates=outlet_candidates(geo, [], params, 0.45),
+        default_height_m=0.4,
+        outlet_half_height_m=0.043,
+    )
+    old = plan_room_outlets(
+        inputs,
+        furniture_rules=SNAPSHOT.furniture_rules,
+        room_rules=SNAPSHOT.outlet_room_rules,
+        outlet_rules=SNAPSHOT.outlet_rules,
+        params=params,
+    )
+    assert {u.reason for u in old.unplaced} == {"khong_sat_tuong"}
+    assert any("BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M" in n for n in old.notes)
+
+
+def test_wall_reach_is_optional_parameter():
+    _values, missing = plan_parameters(
+        {k: v for k, v in SNAPSHOT.parameters.items() if k != "BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M"},
+        SNAPSHOT.furniture_rules,
+    )
+    assert missing == []
+    assert PARAMS["BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M"] == 1.2
