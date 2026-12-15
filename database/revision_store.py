@@ -138,6 +138,19 @@ class RevisionStore:
             for row in rows
         ]
 
+    def edit_log(self, project_id: str, stage: Stage) -> list[dict[str, Any]]:
+        """Dòng tối thiểu để suy ra Undo/Redo (F047): version, người tạo, request_id."""
+        return (
+            self.client.table("design_revisions")
+            .select("version,created_by,request_id")
+            .eq("project_id", project_id)
+            .eq("stage", str(stage))
+            .order("version")
+            .execute()
+            .data
+            or []
+        )
+
     def latest(self, project_id: str, stage: Stage) -> dict[str, Any] | None:
         rows = (
             self.client.table("design_revisions")

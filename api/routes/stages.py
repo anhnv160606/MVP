@@ -4,13 +4,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from contracts.common import ModifyDraftInput, Stage
+from contracts.editing import RestoreDraftInput
 
 
 class RunRequest(BaseModel):
@@ -39,6 +41,12 @@ class ReconcileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["partial", "full"] = "partial"
     message: str = Field(default="", max_length=20000)
+
+
+class EntityFormRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entity_id: str | None = Field(default=None, max_length=200)
+    values: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 def _draft_view(row: dict, stage_status: str) -> dict:
@@ -96,6 +104,9 @@ def create_stage_router() -> APIRouter:
         payload = row.get("payload") or {}
         if section is None:
             view["payload"] = {k: v for k, v in payload.items() if not isinstance(v, list)}
+            view["history"] = (
+                orchestrator(request).draft_history(project_id, stage).model_dump(mode="json")
+            )
             return view
         if section not in view["sections"]:
             raise HTTPException(400, f"Không có section {section!r} trong draft {stage}")
@@ -124,6 +135,27 @@ def create_stage_router() -> APIRouter:
             payload.expected_version,
             [op.model_dump(mode="json") for op in payload.operations],
             actor="engineer",
+        )
+
+    @router.post("/draft/form")
+    async def form(project_id: str, stage: Stage, payload: EntityFormRequest, request: Request):
+        """Form thêm (``entity_id=null``) / sửa phần tử: ô nhập, lựa chọn, giá trị điền sẵn (§8.3.1).
+        Chỉ đọc; ``values`` là giá trị đang nhập."""
+        return await asyncio.to_thread(
+            orchestrator(request).edit_form, project_id, stage, payload.entity_id, payload.values
+        )
+
+    @router.post("/draft/undo")
+    async def undo(project_id: str, stage: Stage, payload: RestoreDraftInput, request: Request):
+        """Hoàn tác lần kỹ sư sửa gần nhất: tạo version mới từ bản trước (§8.3.2)."""
+        return await orchestrator(request).restore_draft(
+            project_id, stage, payload.expected_version, "undo"
+        )
+
+    @router.post("/draft/redo")
+    async def redo(project_id: str, stage: Stage, payload: RestoreDraftInput, request: Request):
+        return await orchestrator(request).restore_draft(
+            project_id, stage, payload.expected_version, "redo"
         )
 
     @router.post("/approve")

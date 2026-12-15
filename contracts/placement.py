@@ -84,6 +84,8 @@ class PlacedDevice(Contract):
 class PlacementPayload(Contract):
     schema_version: Literal[2] = 2
     devices: list[PlacedDevice] = Field(max_length=2000)
+    # F047: proposed_id thiết bị engine/Agent đặt mà kỹ sư đã xóa → lần chạy lại không đặt lại.
+    removed_ids: list[str] = Field(default_factory=list)
 
 
 class PlacementProposal(Contract):

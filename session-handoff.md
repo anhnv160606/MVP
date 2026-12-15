@@ -1,5 +1,35 @@
 # Session handoff
 
+## F047 — Kỹ sư thêm, sửa, xóa thiết bị bằng form; Hoàn tác/Làm lại mọi stage → `in_progress` — 2026-12-15
+
+### Đã hoàn thành
+- Quyết định người dùng 2026-12-15: kỹ sư sửa/thêm/xóa được mọi phần tử hệ thống thiết kế, có undo/redo và ô nhập thông tin; sửa vị trí ngay trên mặt bằng; form thêm đầy đủ như form sửa. Chia F047 (nền chung + Thiết bị), F048 (Tủ & mạch), F049 (Đi tuyến), F050 (Tiết diện).
+- Đề xuất đã nêu với người dùng, người dùng không phản đối: cao độ kỹ sư nhập khác playbook → cảnh báo; tuyến/cáp 1–1 với mạch nên chỉ thêm/xóa ở Tủ & mạch; xóa điểm chờ của thiết bị còn tồn tại → cảnh báo.
+- `docs/architecture.md` §8.3.1, §8.3.2, §10.12 mới; §10.11, §16.1, §16.2 cập nhật.
+- Backend: `tools/phase1/device_form.py`, `agent/draft_history.py`, `contracts/editing.py`, `Orchestrator.restore_draft()/edit_form()`, 3 route `draft/form|undo|redo`, `PlacementPayload.removed_ids`. Không cần migration.
+- Sửa kèm: thiết bị kỹ sư đã khóa không còn mất/bị `LOCK_CONFLICT` khi Agent lưu lại phòng mà không gửi nó; xóa đèn gỡ luôn khỏi công tắc.
+- UI: nút Sửa/Xóa (mặt bằng và bảng Review), "Thêm thiết bị" thay "Thêm ổ cắm", kéo thiết bị mở form, Hoàn tác/Làm lại, "Mở lại để sửa", danh sách "Kỹ sư đã xóa".
+
+### Kiểm chứng
+- Unit 726 passed; `tests/integration/api/test_device_edit_routes.py` 2 passed (fake store, không cloud). check-architecture đạt. `check.sh`: chỉ ruff/format lỗi ở `extract_storeys.py` (có từ trước).
+- Chrome headless, server tạm với fake store trên `Ifc4_SampleHouse.ifc`: sửa cao độ 0,4→0,55, Ctrl+Z, Ctrl+Y, kéo/bấm/gõ x, thêm điều hòa, xóa, duyệt, mở lại để sửa; 0 lỗi JS.
+- **Đổi kỳ vọng test (AGENTS.md §2)**: `test_plan_add_outlet_ui.py` → `test_plan_edit_ui.py` vì nút "Thêm ổ cắm"/`addOutletOperation()` bị thay bằng form đầy đủ; phần `spaceAt()` giữ nguyên.
+- **Không chạy** integration cloud/e2e.
+
+### Còn lại / rủi ro
+- **Server 8000 của người dùng phải khởi động lại** mới có API mới.
+- `ctr.ifc`: đọc cửa ~168 s, một lần mỗi tiến trình server. Form mở được sớm hơn nhưng lần **lưu** đầu tiên phải chờ phần còn lại. Chưa thử form trên `ctr.ifc` qua trình duyệt.
+- `tests/integration/api/test_stage_routes.py::test_stage_run_events_draft_and_approve` lỗi từ F046 (chờ 3 thiết bị, seed ổ cắm cho 11), đã xác nhận trên commit e3195f0; chưa sửa.
+- F048–F050: form cho tủ/mạch, tuyến, tiết diện (hiện vẫn dùng form theo trường). Undo/redo đã chạy cho các stage này.
+
+### Hiệu năng
+- `ctr.ifc` (11 phòng): mở IFC 4,0 s; hình học phòng 2,4 s; cửa 168 s; đọc lại từ cache ~0 s.
+
+### File đã sửa
+- Mới: `agent/draft_history.py`, `contracts/editing.py`, `tools/phase1/device_form.py`, `api/static/entity_form.js`, `tests/unit/agent/test_draft_history.py`, `tests/unit/phase1/test_device_form.py`, `tests/integration/api/test_device_edit_routes.py`.
+- Sửa: `agent/{orchestrator,runtime,runtime_panels,runtime_sizing}.py`, `api/routes/stages.py`, `api/static/{app.js,index.html,plan.js,styles.css,ui.js}`, `contracts/placement.py`, `database/revision_store.py`, `engines/devices/slots.py`, `engines/terminals/points.py`, `engines/validation/placements.py`, `tools/phase1/placement_drafts.py`, `tests/unit/api/test_plan_edit_ui.py` (đổi tên), `docs/architecture.md`, `feature_list.json`, `session-handoff.md`.
+- Không commit (không do phiên này sửa): `api/frontend.py`, `tests/unit/api/test_frontend_ui.py`, `ifc_engine/reader.py`, `uv.lock`, `tests/unit/phase0/test_wall_axis.py`, dwg/xlsx, `out/`, `.claude/`.
+
 ## F046 — Rút LLM khỏi đặt ổ cắm; kỹ sư thêm/kéo ổ trên mặt bằng; khe hở nội thất–tường riêng → `in_progress` — 2026-12-15
 
 ### Đã hoàn thành

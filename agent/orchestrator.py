@@ -19,9 +19,10 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from agent.agent import emit
+from agent.draft_history import draft_history, payload_diff
 from agent.pipeline import (
     STAGE_ORDER,
     Action,
@@ -31,12 +32,14 @@ from agent.pipeline import (
     derive_phase,
 )
 from config.logging import log_context
-from contracts.common import ErrorCode, Stage
+from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage, ValidationReport
+from contracts.editing import DraftHistory
 from contracts.events import PipelineEvent
 from database.errors import VersionConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
 from database.proposal_store import ProposalStore
+from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore, StageStateRecord
 
 log = logging.getLogger(__name__)
@@ -85,6 +88,9 @@ class DraftEditor(Protocol):
         operations: Sequence[Mapping[str, Any]],
         actor: str,
     ) -> dict[str, Any]: ...
+
+    # Tùy chọn: ``form(project_id, entity_id, values)`` (§8.3.1) và ``restored(project_id, plan_id,
+    # version)`` — sinh lại artifact phụ sau Undo/Redo (§8.3.2).
 
 
 # (project_id) -> ExportManifest dạng JSON (F029 ``ProjectExporter``); kết quả khác dict bị bỏ qua.
@@ -461,6 +467,86 @@ class Orchestrator:
             )
             self._sync_phase(project_id)
             return result
+
+    def edit_form(
+        self, project_id: str, stage: Stage, entity_id: str | None, values: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Form thêm/sửa phần tử của draft (§8.3.1); stage chưa có form → ``TransitionError``."""
+        form = getattr(self.editors.get(stage), "form", None)
+        if form is None:
+            raise TransitionError(f"Stage {stage} chưa có form sửa", reason="no_form")
+        return form(project_id, entity_id, values)
+
+    def draft_history(self, project_id: str, stage: Stage) -> DraftHistory:
+        return draft_history(self.revisions.edit_log(project_id, stage))
+
+    async def restore_draft(
+        self,
+        project_id: str,
+        stage: Stage,
+        expected_version: int,
+        direction: Literal["undo", "redo"],
+    ) -> dict[str, Any]:
+        """Undo/Redo lần kỹ sư sửa gần nhất (§8.3.2): lưu version mới mang payload của version nguồn."""
+        async with self._lock(project_id):
+            latest = self.revisions.latest(project_id, stage)
+            if latest is None:
+                raise KeyError(f"{stage}: chưa có draft")
+            check_transition(
+                Action.MODIFY_DRAFT,
+                stage,
+                self._states(project_id),
+                plan_id=str(latest["plan_id"]),
+                version=expected_version,
+            )
+            history = self.draft_history(project_id, stage)
+            source_version = history.undo_version if direction == "undo" else history.redo_version
+            if source_version is None:
+                raise TransitionError(
+                    "Không còn thao tác nào để hoàn tác"
+                    if direction == "undo"
+                    else "Không còn thao tác nào để làm lại",
+                    reason=f"nothing_to_{direction}",
+                )
+            source = self.revisions.get(project_id, stage, source_version)
+            if source is None:
+                raise KeyError(f"{stage} v{source_version}")
+            row = revision_to_row(
+                request_id=f"{direction}:{expected_version}:{source_version}",
+                payload=source["payload"],
+                schema_version=int(source["schema_version"]),
+                source_refs=SourceRefs.model_validate(source["source_refs"]),
+                validation=ValidationReport.model_validate(source["validation"]),
+                diff=payload_diff(latest["payload"], source["payload"], expected_version),
+                created_by="engineer",
+                restored_from=RevisionRef(
+                    stage=stage,
+                    plan_id=str(source["plan_id"]),
+                    version=source_version,
+                    payload_hash=source["payload_hash"],
+                ),
+            )
+            saved = self.revisions.save(project_id, stage, row, expected_version)["row"]
+            self._sync_phase(project_id)
+            version = int(saved["version"])
+            restored = getattr(self.editors.get(stage), "restored", None)
+            if restored is not None:
+                try:  # artifact phụ lỗi không làm mất revision (§8.4)
+                    await asyncio.to_thread(restored, project_id, str(saved["plan_id"]), version)
+                except Exception:  # noqa: BLE001
+                    log.exception("artifact after %s failed", direction)
+            log.info(
+                "draft restored",
+                extra={"project_id": project_id, "stage": str(stage), "version": version},
+            )
+            return {
+                "plan_id": str(saved["plan_id"]),
+                "version": version,
+                "restored_from": source_version,
+                "validation": row["validation"],
+                "diff": row["diff"],
+                "history": self.draft_history(project_id, stage).model_dump(mode="json"),
+            }
 
     async def approve(
         self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str

@@ -3,7 +3,6 @@
 import {
   DRAG_STAGE,
   PLAN_LAYERS,
-  addOutletOperation,
   STAGE_LABELS,
   SYMBOL_LABELS,
   changeStatusMap,
@@ -13,13 +12,17 @@ import {
   deviceLayer,
   deviceName,
   dragOperation,
+  editBlock,
   elementLayer,
   fmtPoint,
+  formOperation,
   planOverlay,
+  removeOperation,
   spaceAt,
   storeyLayers,
   symbolKind,
 } from "./ui.js";
+import { openEntityForm } from "./entity_form.js";
 
 const NS = "http://www.w3.org/2000/svg";
 // Lớp (chip) do ui.js::PLAN_LAYERS/storeyLayers() quyết định; đây là thứ tự vẽ (dưới → trên).
@@ -121,7 +124,7 @@ function drawSymbol(g, kind) {
   S("circle", { r: 1.9, class: "hit" }, g);
 }
 
-export function createPlan({ api, report, onEdited }) {
+export function createPlan({ api, report, onEdited, onReopen }) {
   const $ = (id) => document.getElementById(id);
   const svg = $("plan");
   const info = $("info");
@@ -176,30 +179,42 @@ export function createPlan({ api, report, onEdited }) {
     h("span", { class: "legend-item" }, h("i", { class: "swatch route-feeder" }), "Cáp trục"),
     h("span", { class: "legend-item" }, h("i", { class: "swatch ifc-dash" }), "Có sẵn trong IFC"),
   );
-  const addBtn = $("plan-add-outlet");
+  const addBtn = $("plan-add-device");
+  const deviceStatus = () => st.drafts.devices && st.drafts.devices.stage_status;
+  function updateAddButton() {
+    addBtn.disabled = deviceStatus() !== "in_review";
+    if (addBtn.disabled) setAddMode(false);
+  }
   function setAddMode(on) {
-    st.addMode = on && st.editMode;
+    st.addMode = on && !addBtn.disabled;
     addBtn.classList.toggle("on", st.addMode);
     svg.classList.toggle("adding", st.addMode);
   }
   $("edit-mode").addEventListener("change", (e) => {
     st.editMode = e.target.checked;
     svg.classList.toggle("editing", st.editMode);
-    addBtn.disabled = !st.editMode;
-    if (!st.editMode) {
-      setAddMode(false);
-      cancelPending();
+    if (!st.editMode) cancelPending();
+  });
+  // F047: kỹ sư bấm "Thêm thiết bị" rồi bấm lên mặt bằng → form đầy đủ, điền sẵn từ playbook.
+  addBtn.addEventListener("click", () => {
+    cancelPending();
+    setAddMode(!st.addMode);
+    if (st.addMode) {
+      put(h("h2", {}, "Thêm thiết bị"), h("p", { class: "sub" }, "Bấm vào vị trí cần đặt, bên trong một phòng. Nhấn Esc để thôi."));
     }
   });
-  // F046: kỹ sư bấm "Thêm ổ cắm" rồi bấm lên mặt bằng; backend bắt vào tường gần nhất của phòng.
-  addBtn.addEventListener("click", () => setAddMode(!st.addMode));
   $("plan-fit").addEventListener("click", fit);
   svg.addEventListener("dblclick", fit);
   window.addEventListener("resize", () => st.vb && applyVB());
   // Khung mặt bằng đổi kích thước khi kéo/thu gọn cột bên: vẽ lại ký hiệu theo tỉ lệ mới.
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => st.vb && applyVB()).observe($("plan-stage"));
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && st.pending) cancelPending();
+    if (e.key !== "Escape") return;
+    if (st.pending) cancelPending();
+    else if (st.addMode) {
+      setAddMode(false);
+      select(st.sel);
+    }
   });
 
   const put = (...nodes) => info.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
@@ -289,6 +304,7 @@ export function createPlan({ api, report, onEdited }) {
       routes: rou.routes, containments: rou.containments, risers: rou.risers,
       changes: { devices: dev.changes, panels: pan.changes, routing: rou.changes },
     };
+    updateAddButton();
     if (rerender && st.data && !st.pending) render(st.cur, true);
   }
 
@@ -507,6 +523,7 @@ export function createPlan({ api, report, onEdited }) {
     const key = node ? node.getAttribute("data-key") : null;
     const entry = key ? st.entries.get(key) : null;
     let drag = st.editMode && !st.addMode && entry && entry.drag && !st.pending ? entry : null;
+    if (key === "ghost" && st.pending && st.pending.form) drag = entry; // ký hiệu của form đang mở
     let z = null;
     if (drag && drag.kind === "route") {
       const seg = node._segment;
@@ -544,11 +561,18 @@ export function createPlan({ api, report, onEdited }) {
     if (!ptr) return;
     if (!ptr.moved && st.addMode && !st.pending) {
       const p = toSvg(e);
-      return startAddOutlet({ x: p.x, y: -p.y });
+      return openAddForm({ x: p.x, y: -p.y });
     }
-    if (!ptr.moved) return select(ptr.key);
+    if (st.pending && st.pending.form && (!ptr.moved || ptr.drag)) {
+      const p = toSvg(e);
+      return moveFormPoint({ x: p.x, y: -p.y });
+    }
+    if (!ptr.moved) return st.pending ? undefined : select(ptr.key);
     if (ptr.drag && ptr.ghost) {
       const p = toSvg(e);
+      if (ptr.drag.kind === "device") {
+        return openDeviceForm(ptr.drag.item, formPoint({ x: p.x, y: -p.y }));
+      }
       startPending(ptr.drag, { x: p.x, y: -p.y, z: ptr.z }, ptr.key);
     }
   });
@@ -599,6 +623,7 @@ export function createPlan({ api, report, onEdited }) {
   };
   function titleOf(entry) {
     if (entry.kind === "ifc") return entry.rec.long_name || entry.rec.name || entry.rec.type;
+    if (entry.kind === "ghost") return "Vị trí đang nhập · kéo để đổi";
     if (entry.kind === "device") return `${deviceName(entry.item)} · ${roomLabel(entry.item.space_id)}`;
     if (entry.kind === "panel") return `Tủ ${entry.item.name}`;
     if (entry.kind === "route") return `Tuyến ${ownerName(entry.item)}`;
@@ -628,6 +653,7 @@ export function createPlan({ api, report, onEdited }) {
     const lines = [
       "Bấm vào phòng, tường, cửa, nội thất, thiết bị, tủ điện hoặc tuyến cáp để xem thông tin. Bấm chip lớp để ẩn/hiện.",
       "Cuộn chuột để zoom, kéo để di chuyển, bấm đúp để vừa khung.",
+      "Bấm một thiết bị rồi chọn Sửa hoặc Xóa; bấm “Thêm thiết bị” để đặt thiết bị mới. Ctrl+Z hoàn tác, Ctrl+Y làm lại.",
       "Bật “Kéo thả” rồi kéo thiết bị/tủ để dời vị trí, hoặc kéo một tuyến mạch nhánh để thêm điểm đi qua. Mỗi lần thả cần xác nhận trước khi ghi vào draft.",
     ];
     put(h("h2", {}, "Thông tin"), ...lines.map((t) => h("p", { class: "sub" }, t)));
@@ -646,6 +672,34 @@ export function createPlan({ api, report, onEdited }) {
   }
   function allFields(section, item) {
     return h("details", {}, h("summary", {}, "Tất cả trường"), table(contentFields(section, item)));
+  }
+
+  /** Lỗi/cảnh báo của một phần tử trong lần kiểm tra draft gần nhất. */
+  function issueList(stage, entityId) {
+    const draft = st.drafts[stage];
+    const issues = ((draft && draft.validation && draft.validation.issues) || []).filter((i) => i.entity_id === entityId);
+    if (!issues.length) return null;
+    return h("ul", { class: "entity-issues" }, ...issues.map((i) => h("li", { class: `sev-${i.severity}` }, i.message)));
+  }
+
+  function deviceActions(item) {
+    const block = editBlock(deviceStatus());
+    if (!block) {
+      return h(
+        "div",
+        { class: "actions entity-actions" },
+        h("button", { type: "button", class: "primary", "data-act": "edit", onclick: () => openDeviceForm(item) }, "Sửa"),
+        h("button", { type: "button", class: "danger", "data-act": "remove", onclick: () => confirmRemove(item) }, "Xóa"),
+      );
+    }
+    return h(
+      "div",
+      { class: "entity-actions" },
+      h("p", { class: "sub warn-text" }, block.text),
+      block.canReopen && onReopen
+        ? h("button", { type: "button", "data-act": "reopen", onclick: () => onReopen("devices") }, "Mở lại để sửa")
+        : null,
+    );
   }
 
   function showInfo(entry) {
@@ -673,6 +727,8 @@ export function createPlan({ api, report, onEdited }) {
           lockRow,
           ["GlobalId", item.ifc_global_id],
         ].filter(([k]) => k)),
+        issueList("devices", item.device_id),
+        deviceActions(item),
         allFields("devices", item),
       );
     } else if (entry.kind === "panel") {
@@ -838,60 +894,124 @@ export function createPlan({ api, report, onEdited }) {
     reason.focus();
   }
 
-  function startAddOutlet(point) {
-    const storey = st.data && st.data.storeys[st.cur];
-    const space = spaceAt(storey, point.x, point.y);
-    const draft = st.drafts.devices;
-    st.pending = { entry: null, point, key: null };
-    marker(svg.querySelector(".layer.ghost"), "outlet", point.x, point.y, "ghost");
-    const reason = h("input", { value: "Kỹ sư thêm ổ cắm trên mặt bằng", maxlength: "500" });
-    const msg = h("p", { class: "sub" });
-    const save = h("button", { type: "button", class: "primary" }, "Lưu vào draft");
-    const cancel = h("button", { type: "button" }, "Hủy");
-    cancel.addEventListener("click", cancelPending);
-    save.disabled = !space || !draft;
-    save.addEventListener("click", async () => {
-      save.disabled = true;
+  // --- Form thêm/sửa/xóa thiết bị (§8.3.1, F047) -------------------------------------------------
+  const currentStorey = () => st.data && st.data.storeys[st.cur];
+  function formPoint(point) {
+    const space = spaceAt(currentStorey(), point.x, point.y);
+    const values = { x_m: Math.round(point.x * 1000) / 1000, y_m: Math.round(point.y * 1000) / 1000 };
+    return space ? { ...values, space_id: space.guid } : values;
+  }
+
+  /** Ký hiệu vàng tại vị trí trong form; chỉ vẽ khi phòng đang chọn thuộc tầng đang xem. */
+  function previewForm(values) {
+    const layer = svg.querySelector(".layer.ghost");
+    if (!layer || !st.pending || !st.pending.form) return;
+    layer.replaceChildren();
+    st.markers = st.markers.filter((m) => m !== st.pending.ghost);
+    st.entries.delete("ghost");
+    st.pending.ghost = null;
+    const here = ((currentStorey() || {}).elements || []).some((rec) => rec.guid === values.space_id);
+    if (!here || typeof values.x_m !== "number" || typeof values.y_m !== "number") return;
+    const ghost = marker(layer, values.device_type || "outlet", values.x_m, values.y_m, "ghost form-ghost");
+    addEntry("ghost", { kind: "ghost", drag: true }, ghost);
+    st.pending.ghost = ghost;
+  }
+
+  function openForm(entityId, initial, key, defaultReason) {
+    st.pending = { entry: null, key, form: null, ghost: null };
+    const pending = st.pending;
+    pending.form = openEntityForm(info, {
+      initial,
+      defaultReason,
+      load: (values) =>
+        api(`/projects/${st.projectId}/stages/devices/draft/form`, { method: "POST", json: { entity_id: entityId, values } }),
+      onPreview: (values) => st.pending === pending && previewForm(values),
+      onCancel: cancelPending,
+      onSave: async (values, reason, form) => {
+        const saved = await submitOps(
+          "devices", [formOperation("device", entityId, values, reason)], key, form.draft_version,
+        );
+        if (entityId) return;
+        // Thiết bị tiêu thụ thêm kèm điểm chờ tự sinh: chọn đúng thiết bị kỹ sư vừa thêm.
+        const added = new Set(((saved.diff && saved.diff.changes) || []).filter((c) => c.change === "added").map((c) => c.entity_id));
+        const device = (st.overlay.devices || []).find((d) => added.has(d.device_id) && /:K\d+$/.test(d.proposed_id));
+        if (device) select("device:" + device.device_id);
+      },
+    });
+  }
+
+  function openDeviceForm(item, moved = {}) {
+    openForm(item.device_id, moved, "device:" + item.device_id, "Kỹ sư sửa thông tin thiết bị");
+  }
+
+  function openAddForm(point) {
+    const values = formPoint(point);
+    if (!values.space_id) {
+      put(h("h2", {}, "Thêm thiết bị"), h("p", { class: "sub warn-text" }, "Điểm vừa bấm không nằm trong phòng nào. Bấm vào bên trong một phòng."));
+      return;
+    }
+    setAddMode(false);
+    openForm(null, { device_type: "outlet", ...values }, null, "Kỹ sư thêm thiết bị");
+  }
+
+  function moveFormPoint(point) {
+    const { space_id: spaceId } = formPoint(point);
+    return st.pending.form.setPoint(point, spaceId);
+  }
+
+  function confirmRemove(item) {
+    const key = "device:" + item.device_id;
+    st.pending = { entry: null, key };
+    const circuit = circuitOfDevice(st.overlay.circuits, item.device_id);
+    const reason = h("input", { value: "Kỹ sư xóa thiết bị", maxlength: "500" });
+    const msg = h("p", { class: "sub", role: "status" });
+    const remove = h("button", { type: "button", class: "danger", "data-act": "confirm-remove" }, "Xóa thiết bị");
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      msg.textContent = "Đang kiểm tra và lưu…";
       try {
-        const op = addOutletOperation(space && space.guid, point, reason.value);
-        await submitOps("devices", [op], null);
-        setAddMode(false);
+        await submitOps("devices", [removeOperation("device", item.device_id, reason.value)], null);
       } catch (error) {
-        msg.textContent = `Không lưu được: ${error.message}`;
+        msg.textContent = `Không xóa được: ${error.message}`;
         msg.classList.add("error-text");
-        save.disabled = false;
+        remove.disabled = false;
       }
     });
     put(
-      h("h2", {}, "Thêm ổ cắm"),
-      h("div", { class: "sub" }, `${draftBadge("devices")}`),
-      table([
-        ["Phòng", space ? space.long_name || space.name || space.guid : "— (bấm vào bên trong một phòng)"],
-        ["Điểm bấm (x, y)", `${point.x.toFixed(3)}, ${point.y.toFixed(3)} m`],
-        ["Vị trí lưu", "bắt vào mặt tường gần nhất; cao độ, lớp đầu cuối theo playbook; khóa vị trí"],
-      ]),
+      h("h2", {}, `Xóa ${deviceName(item)}?`),
+      h("p", { class: "sub" }, `${roomLabel(item.space_id)}. Chạy lại giai đoạn sẽ không đặt lại thiết bị này. Có thể hoàn tác bằng Ctrl+Z.`),
+      circuit ? h("p", { class: "sub warn-text" }, `Đang thuộc mạch ${circuit.name}: cần đối soát Tủ & mạch sau khi duyệt.`) : null,
       h("label", { class: "field" }, "Lý do", reason),
-      h("div", { class: "actions" }, save, cancel),
-      draft ? null : h("p", { class: "sub error-text" }, "Stage đặt thiết bị chưa có draft để sửa."),
-      draft && draft.stage_status !== "in_review"
-        ? h("p", { class: "sub warn-text" }, `Stage ${STAGE_LABELS.devices} đang ở trạng thái "${draft.stage_status}": thường phải bấm "Mở lại" stage này trước khi sửa.`)
-        : null,
+      h("div", { class: "actions entity-actions" }, remove, h("button", { type: "button", onclick: cancelPending }, "Hủy")),
       msg,
     );
-    reason.focus();
   }
 
-  async function submitOps(stage, operations, key) {
+  /** Mở form/xác nhận xóa một thiết bị từ bảng Review: chuyển đúng tầng rồi chọn. */
+  function openDevice(deviceId, action) {
+    const item = (st.overlay.devices || []).find((d) => d.device_id === deviceId);
+    const storey = item && st.data ? st.data.storeys.findIndex((s) => s.guid === item.storey_id) : -1;
+    if (storey < 0) return false;
+    cancelPending();
+    st.sel = "device:" + deviceId;
+    render(storey, true);
+    if (action === "remove") confirmRemove(item);
+    else openDeviceForm(item);
+    return true;
+  }
+
+  async function submitOps(stage, operations, key, version) {
     const draft = st.drafts[stage];
     if (!draft) throw new Error("Stage chưa có draft");
-    await api(`/projects/${st.projectId}/stages/${stage}/draft/operations`, {
+    const saved = await api(`/projects/${st.projectId}/stages/${stage}/draft/operations`, {
       method: "POST",
-      json: { expected_version: draft.version, operations },
+      json: { expected_version: version || draft.version, operations },
     });
     st.pending = null;
     st.sel = key;
     await reloadOverlays();
     if (onEdited) await onEdited(stage);
+    return saved;
   }
 
   function cancelPending() {
@@ -914,5 +1034,8 @@ export function createPlan({ api, report, onEdited }) {
   }
 
   reset();
-  return { load, reloadOverlays, scheduleReload, reset, fit: () => st.vb && applyVB() };
+  return {
+    load, reloadOverlays, scheduleReload, reset, openDevice, isEditing: () => Boolean(st.pending),
+    fit: () => st.vb && applyVB(),
+  };
 }

@@ -2,7 +2,7 @@
   "$schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py",
   "project": "MVP thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/architecture.md",
-  "updated_at": "2026-12-08",
+  "updated_at": "2026-12-15",
   "features": [
     {
       "id": "F000",
@@ -1455,7 +1455,7 @@
           "tests/unit/engines/test_outlet_plan.py",
           "tests/unit/phase1/test_room_tools.py",
           "tests/unit/phase1/test_placement_validate.py",
-          "tests/unit/api/test_plan_add_outlet_ui.py"
+          "tests/unit/api/test_plan_edit_ui.py"
         ],
         "integration": [
           "tests/integration/agent/test_phase1_flow_fake_llm.py"
@@ -1466,7 +1466,46 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "2026-12-15: migration 20261215000000_outlet_wall_reach.sql (BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M=1,2; đã áp project test, chưa áp project chính); outlet_plan.py::wall_reach() trong _place_rule; RoomTools.seed_outlets()/kept_outlets()/save_room()/outlet_requirement_ids()/engineer_outlet()/engineer_operations(); PlacementService.replace_outlets(), modify() chặn Agent với ổ cắm (NO_AGENT_OUTLETS) và khóa position_m khi kỹ sư add; PlacementBackend.run_agent() seed trước Agent; DevicesEditor.modify() chuẩn hóa thao tác kỹ sư; engines/devices/slots.py::nearest_wall_ref(); UI nút 'Thêm ổ cắm' (plan.js, ui.js::spaceAt/addOutletOperation). Unit 708 passed (test_room_tools.py: test_agent_tools_reject_outlets_and_hide_outlet_requirements, test_seed_outlets_places_engine_outlets_and_drops_agent_ones, test_engineer_adds_outlet_by_clicking_plan_and_it_survives_agent_and_seed, test_engineer_drag_outlet_snaps_to_wall_and_updates_host, test_engineer_click_in_room_without_walls_is_rejected (GEOMETRY_MISSING), test_room_index_does_not_count_outlet_requirements; test_outlet_plan.py: test_furniture_set_back_from_wall_gets_outlet_within_wall_reach (+ thiếu tham số → PLAYBOOK_MISSING_DATA); test_plan_add_outlet_ui.py 2 test). Dữ liệu thật test4 PHÒNG KHÁCH với tham số mới: A3 tivi W1@10.03 0,4 m, A4 tivi_treo W1@9.73 1,2 m, unplaced rỗng. Chưa chạy integration/e2e (làm theo lô + UI)."
+      "notes": "2026-12-15: migration 20261215000000_outlet_wall_reach.sql (BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M=1,2; đã áp project test, chưa áp project chính); outlet_plan.py::wall_reach() trong _place_rule; RoomTools.seed_outlets()/kept_outlets()/save_room()/outlet_requirement_ids()/engineer_outlet()/engineer_operations(); PlacementService.replace_outlets(), modify() chặn Agent với ổ cắm (NO_AGENT_OUTLETS) và khóa position_m khi kỹ sư add; PlacementBackend.run_agent() seed trước Agent; DevicesEditor.modify() chuẩn hóa thao tác kỹ sư; engines/devices/slots.py::nearest_wall_ref(); UI nút 'Thêm ổ cắm' (plan.js, ui.js::spaceAt/addOutletOperation). Unit 708 passed (test_room_tools.py: test_agent_tools_reject_outlets_and_hide_outlet_requirements, test_seed_outlets_places_engine_outlets_and_drops_agent_ones, test_engineer_adds_outlet_by_clicking_plan_and_it_survives_agent_and_seed, test_engineer_drag_outlet_snaps_to_wall_and_updates_host, test_engineer_click_in_room_without_walls_is_rejected (GEOMETRY_MISSING), test_room_index_does_not_count_outlet_requirements; test_outlet_plan.py: test_furniture_set_back_from_wall_gets_outlet_within_wall_reach (+ thiếu tham số → PLAYBOOK_MISSING_DATA); test_plan_add_outlet_ui.py 2 test). Dữ liệu thật test4 PHÒNG KHÁCH với tham số mới: A3 tivi W1@10.03 0,4 m, A4 tivi_treo W1@9.73 1,2 m, unplaced rỗng. Chưa chạy integration/e2e (làm theo lô + UI). 2026-12-15 (F047): nút 'Thêm ổ cắm' thay bằng 'Thêm thiết bị'; test_plan_add_outlet_ui.py đổi tên thành test_plan_edit_ui.py."
+    },
+    {
+      "id": "F047",
+      "title": "Kỹ sư thêm, sửa, xóa thiết bị bằng form; Hoàn tác/Làm lại cho mọi stage",
+      "phase": "phase1",
+      "arch_refs": [
+        "§8.3.1",
+        "§8.3.2",
+        "§10.12",
+        "§16.1",
+        "§16.2"
+      ],
+      "depends_on": [
+        "F046"
+      ],
+      "description": "Quyết định người dùng 2026-12-15: kỹ sư sửa, thêm, xóa được mọi phần tử hệ thống thiết kế, có undo/redo, có ô nhập thông tin (ví dụ cao độ ổ cắm), sửa vị trí ngay trên mặt bằng. F047 làm nền chung (form do backend mô tả, undo/redo mọi stage) và giai đoạn Thiết bị; F048 tủ & mạch, F049 đi tuyến, F050 tiết diện.",
+      "acceptance_criteria": [
+        "Form thêm/sửa thiết bị có đủ trường (vị trí, cao độ, tường/trần, lớp đầu cuối/tải, công suất, cosφ, pha, mạch riêng, yêu cầu, ghi chú, trường riêng theo loại), điền sẵn từ playbook/IFC",
+        "Đổi vị trí bằng kéo/bấm trên mặt bằng hoặc gõ x, y, cao độ; hai chiều đồng bộ; chỉ ghi khi bấm Lưu",
+        "Cao độ kỹ sư nhập khác playbook → WARNING, vẫn duyệt được; lỗi hình học vẫn chặn",
+        "Thiết bị kỹ sư xóa không bị đặt lại khi chạy lại; thiết bị/trường kỹ sư sửa được giữ",
+        "Undo/redo tạo version mới (restored_from), không sửa lịch sử; sửa mới xóa nhánh redo; hết bước → INVALID_TRANSITION; sai version → VERSION_CONFLICT"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase1/test_device_form.py",
+          "tests/unit/agent/test_draft_history.py",
+          "tests/unit/api/test_plan_edit_ui.py"
+        ],
+        "integration": [
+          "tests/integration/api/test_device_edit_routes.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-15: DeviceForms.form()/operations() (tools/phase1/device_form.py) qua DevicesEditor.form()/modify() (agent/runtime.py, cache PlacementService); POST /stages/{stage}/draft/form|undo|redo (api/routes/stages.py); Orchestrator.restore_draft() + draft_history() (agent/draft_history.py) lưu qua RPC design_save_revision với restored_from; PlacementPayload.removed_ids; check_terminal_points(removed_ids) và cao độ kỹ sư nhập → WARNING. UI entity_form.js, plan.js, app.js, ui.js. Unit 726 passed; test_device_edit_routes.py 2 passed (fake store). Trình duyệt headless trên IFC mẫu: sửa cao độ, Ctrl+Z/Ctrl+Y, kéo/bấm/gõ x, thêm điều hòa, xóa, duyệt, mở lại để sửa; 0 lỗi JS. Chưa chạy integration cloud/e2e (theo cách làm với UI). test_stage_routes.py::test_stage_run_events_draft_and_approve lỗi từ F046 (chờ 3 thiết bị, seed cho 11), xác nhận trên e3195f0."
     }
   ]
 }

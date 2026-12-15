@@ -215,6 +215,13 @@ class SizingEditor:
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
 
+    def restored(self, project_id: str, plan_id: str, version: int) -> None:
+        """Undo/Redo (§8.3.2): SLD gắn theo version nên phải render lại cho version mới."""
+        base = self.backend.base
+        PanelSldRenderer(base.client, project_id, base.revisions, stage="sizing").render(
+            plan_id, version
+        )
+
 
 class SizingApplier:
     """StageApplier cho ``sizing`` (§12.6 bước 3.10): ``design_apply`` sinh layer cuối (idempotent)."""

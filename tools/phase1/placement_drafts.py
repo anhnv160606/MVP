@@ -10,6 +10,7 @@ trước mà thiếu ở bản mới là bị xóa (ghi trong ``RevisionDiff``).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
@@ -89,6 +90,9 @@ def requires_supply(device_type: str, terminal_class_id: str | None) -> bool:
 
 
 SCHEMA_VERSION = 2
+_ENGINEER_ID = re.compile(r":K\d+$")  # id thiết bị kỹ sư thêm trên giao diện
+# Trường Agent/engine nêu trực tiếp trong proposal: khác giá trị kỹ sư khóa → LOCK_CONFLICT.
+_PROPOSAL_FIELDS = frozenset({"position_m", "host_id", "space_id", "device_type", "orientation"})
 
 
 class LockConflict(StoreConflict):
@@ -163,13 +167,14 @@ class PlacementService:
         return sorted(self._ceiling.get(space_id, set()))
 
     def openings(self, space_id: str) -> list[Any]:
-        self.geometry(space_id)
-        return list(self._openings.get(space_id, []))
+        """Cửa của phòng, đọc khi cần: dựng hình cửa là phần chậm nhất với IFC lớn (F047)."""
+        if space_id not in self._openings:
+            self._openings[space_id] = self.reader.openings(space_id)
+        return list(self._openings[space_id])
 
     def geometry(self, space_id: str) -> Any:
         if space_id not in self._geometry:
             self._geometry[space_id] = self.reader.space_geometry(space_id)
-            self._openings[space_id] = self.reader.openings(space_id)
             self._ceiling[space_id] = set(self.reader.ceiling_host_ids(space_id))
         return self._geometry[space_id]
 
@@ -180,6 +185,7 @@ class PlacementService:
         spaces |= {r.space_id for r in self.requirements if r.space_id in self._spaces}
         for space_id in sorted(s for s in spaces if s):
             self.geometry(space_id)
+            self.openings(space_id)
         return PlacementInputs(
             geometries=self._geometry,
             openings=self._openings,
@@ -237,16 +243,23 @@ class PlacementService:
         return equipment, specs, issues + more
 
     def with_terminal_points(
-        self, devices: Sequence[PlacedDevice], previous: Sequence[PlacedDevice], version: int
+        self,
+        devices: Sequence[PlacedDevice],
+        previous: Sequence[PlacedDevice],
+        version: int,
+        removed_ids: Iterable[str] = (),
     ) -> list[PlacedDevice]:
         """Thay mọi điểm chờ sinh tự động bằng bộ mới (tất định, id ổn định theo thiết bị phục vụ).
-        Điểm chờ có trường kỹ sư đã khóa được giữ nguyên."""
+        Điểm chờ có trường kỹ sư đã khóa được giữ nguyên; điểm chờ kỹ sư đã xóa không sinh lại."""
+        removed = set(removed_ids)
         base = [d for d in devices if not (d.device_type == TERMINAL_POINT_TYPE and serves_of(d))]
         _equipment, specs, _issues = self.terminal_specs(base)
         old = {d.device_id: d for d in previous}
         current = {d.device_id: d for d in devices}
         points = []
         for spec in specs:
+            if spec.key in removed:
+                continue
             device_id = device_id_for(self.project_id, spec.key)
             kept = current.get(device_id) or old.get(device_id)
             if kept is not None and kept.meta.locked_fields:
@@ -285,7 +298,9 @@ class PlacementService:
         issues = validate_placements(payload.devices, self.inputs(payload.devices, rules))
         equipment, _specs, generation = self.terminal_specs(payload.devices)
         issues += generation
-        issues += check_terminal_points(payload.devices, [e.equipment_id for e in equipment])
+        issues += check_terminal_points(
+            payload.devices, [e.equipment_id for e in equipment], payload.removed_ids
+        )
         return ValidationReport(
             valid=not has_errors(issues),
             validated_payload_hash=canonical_hash(payload),
@@ -466,10 +481,17 @@ class PlacementService:
         request_id: str,
         actor: Actor,
         rules: Mapping[str, JsonValue],
+        removed_ids: Iterable[str] | None = None,
     ) -> SaveDraftOutput:
+        """``removed_ids=None``: giữ danh sách thiết bị kỹ sư đã xóa của bản trước (F047)."""
         version = (int(latest["version"]) + 1) if latest else 1
-        devices = self.with_terminal_points(devices, previous, version)
-        payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
+        removed = sorted(
+            set(self.payload_of(latest).removed_ids if removed_ids is None else removed_ids)
+        )
+        devices = self.with_terminal_points(devices, previous, version, removed)
+        payload = PlacementPayload(
+            devices=sorted(devices, key=lambda d: d.device_id), removed_ids=removed
+        )
         validation = self.validation(payload, rules)
         diff = self.diff(previous, payload.devices, latest["version"] if latest else None)
         row = revision_to_row(
@@ -512,8 +534,11 @@ class PlacementService:
             )
             for p in parsed
         ]
-        devices = self.with_terminal_points(devices, list(previous.values()), version)
-        payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
+        removed = self.payload_of(latest).removed_ids
+        devices = self.with_terminal_points(devices, list(previous.values()), version, removed)
+        payload = PlacementPayload(
+            devices=sorted(devices, key=lambda d: d.device_id), removed_ids=removed
+        )
         report = self.validation(payload, rules or {})
         return ToolResult[ValidationReport](
             status="ok",
@@ -556,10 +581,18 @@ class PlacementService:
         by_id = {d.device_id: d for d in previous}
         version = (latest["version"] + 1) if latest else 1
         room_new = [
-            self.build_device(
-                p, by_id.get(device_id_for(self.project_id, p.proposed_id)), version, "agent"
-            )
-            for p in proposals
+            self._build_keeping_locks(p, by_id, version, "agent")
+            for p in self._without_removed(proposals, latest)
+        ]
+        new_ids = {d.device_id for d in room_new}
+        # F047: thiết bị kỹ sư đã thêm/sửa (có trường khóa) được giữ dù lượt chạy không gửi lại.
+        room_new += [
+            d
+            for d in previous
+            if d.space_id == space_id
+            and d.meta.locked_fields
+            and not serves_of(d)
+            and d.device_id not in new_ids
         ]
         new_ids = {d.device_id for d in room_new}
         others = [
@@ -589,13 +622,13 @@ class PlacementService:
         by_id = {d.device_id: d for d in previous}
         version = (latest["version"] + 1) if latest else 1
         outlets = [
-            self.build_device(
+            self._build_keeping_locks(
                 p,
-                by_id.get(device_id_for(self.project_id, p.proposed_id)),
+                by_id,
                 version,
                 "rule",  # type: ignore[arg-type]  # EntityMeta.origin: ổ do quy tắc/engine đặt
             )
-            for p in proposals
+            for p in self._without_removed(proposals, latest)
             if p.device_type == "outlet"
         ]
         new_ids = {d.device_id for d in outlets}
@@ -608,6 +641,43 @@ class PlacementService:
         self._check_locks_for_agent(old, outlets)
         return self._save(
             [*others, *outlets], previous, latest, f"outlets:{request_id}", "system", {}
+        )
+
+    def _without_removed(
+        self, proposals: Sequence[PlacementProposal], latest: Mapping[str, Any] | None
+    ) -> list[PlacementProposal]:
+        """Bỏ thiết bị kỹ sư đã xóa (F047), kể cả tham chiếu điều khiển tới đèn đã xóa."""
+        removed = set(self.payload_of(latest).removed_ids)
+        return [
+            p.model_copy(update={"controls": [c for c in p.controls if c not in removed]})
+            for p in proposals
+            if p.proposed_id not in removed
+        ]
+
+    def _build_keeping_locks(
+        self,
+        proposal: PlacementProposal,
+        by_id: Mapping[str, PlacedDevice],
+        version: int,
+        origin: Actor,
+    ) -> PlacedDevice:
+        """Dựng thiết bị khi engine/Agent chạy lại. Trường kỹ sư đã khóa mà proposal không diễn đạt
+        được (công suất, cosφ, ghi chú…) lấy từ bản trước; vị trí/host/loại khác bản khóa vẫn bị
+        ``_check_locks_for_agent`` từ chối."""
+        previous = by_id.get(device_id_for(self.project_id, proposal.proposed_id))
+        device = self.build_device(proposal, previous, version, origin)
+        if previous is None or not previous.meta.locked_fields:
+            return device
+        locked = {path.split(".")[0] for path in previous.meta.locked_fields}
+        kept = {
+            f: getattr(previous, f)
+            for f in (locked & set(EDITABLE_DEVICE_FIELDS)) - _PROPOSAL_FIELDS
+        }
+        device = device.model_copy(update=kept)
+        return device.model_copy(
+            update={
+                "requires_supply": requires_supply(device.device_type, device.terminal_class_id)
+            }
         )
 
     def _check_locks_for_agent(
@@ -717,10 +787,19 @@ class PlacementService:
             )
         previous = self.payload_of(latest).devices
         devices = {d.device_id: d for d in previous}
+        removed = set(self.payload_of(latest).removed_ids)
         version = expected_version + 1
         for op in ops:
             if op.entity_type != "device":
                 raise ValueError("entity_type hợp lệ: device")
+            if op.op == "add" and isinstance(op.value, dict) and "restore" in op.value:
+                # F047: bỏ ghi nhớ "kỹ sư đã xóa"; điểm chờ sinh lại ngay, thiết bị khác ở lượt chạy sau
+                if actor != "engineer":
+                    raise ValueError("Chỉ kỹ sư được khôi phục thiết bị đã xóa")
+                if op.value["restore"] not in removed:
+                    raise ValueError(f"Thiết bị {op.value['restore']} không nằm trong mục đã xóa")
+                removed.discard(str(op.value["restore"]))
+                continue
             if op.op == "add":
                 proposal = PlacementProposal.model_validate(op.value)
                 if actor == "agent" and proposal.device_type == "outlet":
@@ -737,6 +816,7 @@ class PlacementService:
                 if device.device_id in devices:
                     raise ValueError(f"proposed_id đã tồn tại: {proposal.proposed_id}")
                 devices[device.device_id] = device
+                removed.discard(proposal.proposed_id)
                 continue
             target = devices.get(op.entity_id or "")
             if target is None:
@@ -751,6 +831,10 @@ class PlacementService:
                 if actor == "agent" and target.device_type == "outlet":
                     raise ValueError(NO_AGENT_OUTLETS)
                 del devices[target.device_id]
+                if actor == "engineer":
+                    if not _ENGINEER_ID.search(target.proposed_id):  # thiết bị tự thêm: khỏi nhớ
+                        removed.add(target.proposed_id)
+                    self._drop_control_refs(devices, target.device_id, version)
             elif op.op == "set":
                 path = op.path or ""
                 if path.split(".")[0] not in EDITABLE_DEVICE_FIELDS:
@@ -803,13 +887,27 @@ class PlacementService:
                 }
             )[:40]
         )
-        saved = self._save(list(devices.values()), previous, latest, request_id, actor, {})
+        saved = self._save(list(devices.values()), previous, latest, request_id, actor, {}, removed)
         return ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,
             validation=saved.validation,
             diff=saved.diff,
         )
+
+    @staticmethod
+    def _drop_control_refs(devices: dict[str, PlacedDevice], light_id: str, version: int) -> None:
+        """Xóa đèn → gỡ đèn khỏi mọi công tắc đang điều khiển nó (tránh tham chiếu treo)."""
+        for key, device in devices.items():
+            if light_id in device.controls_device_ids:
+                devices[key] = device.model_copy(
+                    update={
+                        "controls_device_ids": [
+                            i for i in device.controls_device_ids if i != light_id
+                        ],
+                        "meta": device.meta.model_copy(update={"updated_in_version": version}),
+                    }
+                )
 
     def tools(self) -> list[Any]:
         return [

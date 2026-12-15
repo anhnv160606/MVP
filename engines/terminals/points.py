@@ -208,8 +208,12 @@ def serves_of(device: PlacedDevice) -> str | None:
     return None
 
 
-def check_terminal_points(devices: Sequence[PlacedDevice], required: Iterable[str]) -> list[Issue]:
-    """Mỗi id trong ``required`` có đúng một điểm chờ (junction_box mang properties.terminal_point)."""
+def check_terminal_points(
+    devices: Sequence[PlacedDevice], required: Iterable[str], removed_ids: Iterable[str] = ()
+) -> list[Issue]:
+    """Mỗi id trong ``required`` có đúng một điểm chờ (junction_box mang properties.terminal_point).
+    Điểm chờ kỹ sư đã xóa (``removed_ids``, F047) chỉ cảnh báo, không chặn duyệt."""
+    removed = set(removed_ids)
     counts: dict[str, int] = {}
     for device in devices:
         serves = serves_of(device)
@@ -218,7 +222,16 @@ def check_terminal_points(devices: Sequence[PlacedDevice], required: Iterable[st
     issues = []
     for equipment_id in sorted(set(required)):
         count = counts.get(equipment_id, 0)
-        if count != 1:
+        if count == 0 and point_key(equipment_id) in removed:
+            issues.append(
+                _issue(
+                    equipment_id,
+                    f"Thiết bị {equipment_id} chưa có điểm cấp điện: kỹ sư đã xóa điểm chờ",
+                    count=0,
+                    removed_by_engineer=True,
+                ).model_copy(update={"severity": Severity.WARNING})
+            )
+        elif count != 1:
             issues.append(
                 _issue(
                     equipment_id,

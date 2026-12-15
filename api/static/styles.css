@@ -191,7 +191,7 @@ line.route.change-new { stroke-dasharray: 6 3; }
 .ring-new { stroke: #4ade80; } .ring-affected { stroke: #fbbf24; } .ring-lock_conflict { stroke: #f87171; stroke-width: 2.2px; } .ring-removed { stroke: #9ca3af; }
 .lock-dot { fill: #fbbf24; stroke: #0a1016; stroke-width: 1px; }
 #plan.adding, #plan.adding * { cursor: crosshair; }
-#plan-add-outlet.on { background: var(--accent, #f59e0b); color: #111; }
+#plan-add-device.on { background: var(--accent, #f59e0b); color: #111; }
 #plan.editing .layer.devices .marker, #plan.editing .layer.lighting .marker:not(.from-ifc), #plan.editing .layer.panels .marker, #plan.editing .hit-line { cursor: move; }
 #plan.editing .layer.devices .marker .sym-body, #plan.editing .layer.lighting .marker:not(.from-ifc) .sym-body, #plan.editing .layer.panels .marker .sym-body { filter: drop-shadow(0 0 2px rgba(251, 191, 36, 0.55)); }
 .tip { position: fixed; pointer-events: none; background: #05090ddd; border: 1px solid var(--line-2); border-radius: 6px; padding: 3px 9px; font-size: 12px; display: none; z-index: 20; max-width: 360px; }
@@ -335,3 +335,39 @@ tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
 .survey-actions .progress .st-unknown { color: var(--amber); }
 .survey-actions .progress .st-na { color: var(--muted); }
 .survey-actions .primary { margin-left: auto; }
+
+/* --- Form thêm/sửa phần tử, Hoàn tác/Làm lại (F047) ----------------------------------------- */
+.view-tabs .history { display: inline-flex; gap: 6px; }
+.entity-form { display: grid; gap: 8px; }
+.entity-form .sub { margin: 0; }
+.entity-fields { display: grid; gap: 10px; }
+.entity-fields fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; min-width: 0; margin: 0; padding: 6px 10px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.entity-fields legend { padding: 0 4px; color: var(--accent); font-size: 12px; }
+.entity-field { display: grid; gap: 3px; align-content: start; min-width: 0; grid-column: 1 / -1; font-size: 12.5px; }
+.entity-field.kind-number { grid-column: auto; }
+.entity-field > label { color: var(--muted); font-size: 12px; }
+.entity-field small { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.entity-field input:not([type="checkbox"]), .entity-field select, .entity-field textarea { width: 100%; min-width: 0; box-sizing: border-box; }
+.entity-field.kind-bool { grid-template-columns: auto 1fr; align-items: center; gap: 8px; }
+.entity-field.kind-bool input { order: -1; width: auto; }
+.entity-field.changed > label { color: var(--sel); }
+.entity-field .invalid { border-color: var(--red); }
+.entity-field .checks { display: grid; gap: 4px; max-height: 160px; overflow: auto; }
+.entity-field .checks label { display: flex; gap: 6px; align-items: center; }
+.entity-form .entity-actions { position: sticky; bottom: 0; margin-top: 0; padding: 8px 0 12px; background: var(--panel); }
+.entity-actions { margin-top: 10px; }
+.entity-issues { margin: 8px 0 0; padding-left: 16px; font-size: 12.5px; }
+button.danger { border-color: var(--red); color: #fca5a5; }
+button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, 0.16); }
+.row-actions { display: flex; gap: 6px; margin-top: 6px; }
+#plan .form-ghost { cursor: move; pointer-events: auto; opacity: 1; }
+#plan .form-ghost .sym-body { fill: var(--sel); stroke: #111; }
+#plan .form-ghost .sym-fill { fill: #111; }
+#plan .form-ghost .sym-line { stroke: #111; }
+#plan .form-ghost .hit { stroke: var(--sel); stroke-width: 2px; }
+/* Đang nhập form: nhường chỗ cho form, thu nhật ký lại */
+.inspector:has(.entity-form) { flex: 1 1 auto; max-height: none; padding-bottom: 0; }
+.sidebar.right:has(.entity-form) .log-panel { flex: 0 0 130px; min-height: 0; overflow: hidden; }
+.sidebar.right:has(.entity-form) #feedback-form { display: none; }
+#draft-table td > strong + code { display: block; }
+[hidden] { display: none !important; }

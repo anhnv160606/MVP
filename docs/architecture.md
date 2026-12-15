@@ -1037,6 +1037,22 @@ class ModifyDraftOutput(Contract):
 - `move_to` dùng để chuyển thực thể con (ví dụ device sang circuit khác: `entity_type="device"`, `path="circuit_id"`).
 - Sai `expected_version` → `VERSION_CONFLICT`.
 
+#### 8.3.1 Form sửa của kỹ sư (F047)
+
+Quyết định người dùng 2026-12-15: kỹ sư sửa, thêm, xóa được **mọi phần tử hệ thống thiết kế**, qua ô nhập đúng nghĩa (nhãn, đơn vị, lựa chọn), không phải gõ JSON.
+
+- `POST /projects/{id}/stages/{stage}/draft/form` `{entity_id|null, values}` → `EntityForm` (`contracts/editing.py`): `fields` (`key`, `label`, `kind`, `unit`, `group`, `options` kèm `fill`, `required`, `minimum`/`maximum`, `help`, `refresh`) và `values` điền sẵn. Chỉ đọc. `values` gửi lên là giá trị đang nhập; trường `refresh=true` đổi thì frontend gọi lại. Stage chưa có form → `409 INVALID_TRANSITION` (`reason="no_form"`).
+- Lưu vẫn qua `draft/operations`, dạng gọn: sửa = `op="set", path="form", value={chỉ trường đã đổi}`; thêm = `op="add", value={device_type, space_id, x_m, y_m, …}`; xóa = `op="remove"`. Backend đổi thành thao tác chuẩn, nên khóa trường, validation, version như cũ.
+- Frontend **không** tự biết trường nào sửa được và không tính hình học.
+- Đã có: `devices` (§10.12). `panels`, `routing`, `sizing` dùng thao tác theo trường cho tới F048–F050.
+
+#### 8.3.2 Undo/Redo (F047, mọi stage)
+
+- `POST …/draft/undo` | `…/draft/redo` `{expected_version}`: lưu **version mới** mang payload, `source_refs`, validation của version nguồn, ghi `restored_from`; không sửa/xóa revision cũ. Cùng điều kiện với sửa draft (stage `in_review`, đúng version mới nhất).
+- Không có bảng riêng: `agent/draft_history.py::draft_history()` suy ra ngăn xếp từ `version`, `created_by`, `request_id` (`modify:`/`sizing:modify:` của kỹ sư = một bước; `undo:`/`redo:` = di chuyển). Sửa mới sau khi undo → bỏ nhánh redo. Revision của Agent/hệ thống hoặc `stage_reopen` là mốc mới: không undo qua được.
+- `GET …/draft` (không `section`) trả `history {undo_version, redo_version, undo_count, redo_count}`. Hết bước → `409 INVALID_TRANSITION` (`reason="nothing_to_undo"|"nothing_to_redo"`).
+- SLD gắn theo version: sau undo/redo ở `panels`/`sizing`, backend render lại (`DraftEditor.restored()`); render lỗi không làm mất revision (§8.4).
+
 ### 8.4 Mẫu tool lưu và đọc draft (dùng chung)
 
 ```python
@@ -1772,7 +1788,18 @@ Quyết định người dùng 2026-12-15 (thay phần "LLM xử lý ngoại l�
 - **Kỹ sư thêm ổ** (`POST /projects/{id}/stages/devices/draft/operations`): `op="add"` dạng gọn `value={"device_type":"outlet","space_id":…,"point":{"x","y"}}`. `DevicesEditor.modify()` gọi `RoomTools.engineer_operations()` → `engineer_outlet()`: bắt vào mặt tường giáp phòng gần nhất (`engines/devices/slots.py::nearest_wall_ref`), cao độ `cao_do_o_chung_m` của quy tắc phòng (không có → quy tắc cao độ lắp đặt), lớp đầu cuối/chống nước theo quy tắc phòng, `properties.outlet = {purpose:"ky_su", room_rule, wall_ref, shutter…}`, id `<space_id>:K<n>`. Thiết bị kỹ sư `add` được khóa `position_m` (`origin="engineer"`). Kéo ổ cắm (`set position_m`) cũng bắt vào mặt tường gần nhất (giữ cao độ) và đổi `host_id` nếu sang tường khác. Validator vẫn chạy (ví dụ trùng cửa → `PLACEMENT_INVALID` cho kỹ sư thấy).
 - **UI** (`api/static/plan.js`, `ui.js::spaceAt()/addOutletOperation()`): nút "Thêm ổ cắm" (bật khi "Kéo thả"), bấm lên mặt bằng → tìm `IfcSpace` chứa điểm (bỏ lỗ) → bảng xác nhận (phòng, điểm, lý do) → `draft/operations`.
 - **Khe hở nội thất – tường**: tham số mới `BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M` = 1,2 m (migration `20261215000000_outlet_wall_reach.sql`, `Cần xác minh`) chỉ dùng trong `against_wall` (`outlet_plan.py::wall_reach`); `BO_TRI_O_CAM_SAT_TUONG_M` 0,4 m giữ cho việc chặn ổ sau nội thất. Tham số tuỳ chọn: thiếu → dùng `SAT_TUONG` + note `PLAYBOOK_MISSING_DATA`.
-- Còn lại: kỹ sư xóa một ổ `A*` thì seed lần sau (Agent chạy lại) đặt lại ổ đó (chưa ghi nhớ ổ bị kỹ sư bỏ); ổ đã gắn yêu cầu bảng hỏi theo lớp tải vẫn thô như §10.10.
+- Nút "Thêm ổ cắm" được F047 (§10.12) thay bằng "Thêm thiết bị"; ổ `A*` kỹ sư xóa được ghi nhớ, không đặt lại.
+- Còn lại: ổ đã gắn yêu cầu bảng hỏi theo lớp tải vẫn thô như §10.10.
+
+### 10.12 Kỹ sư thêm, sửa, xóa thiết bị (F047)
+
+- **Form** (`tools/phase1/device_form.py::DeviceForms`): loại, tên, phòng, x, y, cao độ so với sàn, tường/trần gắn, góc quay, yêu cầu bảng hỏi, lớp đầu cuối, lớp phụ tải, công suất, cosφ, số pha, mạch riêng, ghi chú; thêm loại đèn (đèn), đèn điều khiển (công tắc), kiểu ổ/chống nước/màn che (ổ cắm). Giá trị điền sẵn và lựa chọn lấy từ snapshot playbook, bảng hỏi, IFC. Chọn yêu cầu/lớp đầu cuối/loại đèn điền theo các trường liên quan (`EditOption.fill`).
+- **Vị trí**: kéo hoặc bấm trên mặt bằng, hoặc gõ x, y; hai chiều đồng bộ, chỉ ghi khi bấm Lưu. Loại lắp `tuong` bắt vào mặt tường giáp phòng gần nhất (hoặc tường kỹ sư chọn); `tran` gắn trần/sàn trên. Chỉ đổi cao độ → giữ nguyên x, y, host. Chỉ trường thật sự đổi mới bị khóa.
+- **Cao độ khác playbook** do kỹ sư nhập (`position_m` bị khóa) → `WARNING`, vẫn duyệt được. Lỗi hình học (ngoài phòng, trùng cửa, không nằm trên tường…) vẫn là `ERROR`.
+- **Xóa**: `PlacementPayload.removed_ids` ghi `proposed_id` đã xóa; engine/Agent chạy lại không đặt lại. Không ghi với thiết bị kỹ sư tự thêm (`<space_id>:K<n>`). Xóa đèn → gỡ khỏi `controls_device_ids` của công tắc. Xóa điểm chờ của thiết bị còn tồn tại → `TERMINAL_POINT_MISSING` mức `WARNING`. Khôi phục: `op="add", value={"restore": proposed_id}` (điểm chờ sinh lại ngay, thiết bị khác ở lượt chạy sau).
+- **Chạy lại engine/Agent**: thiết bị có trường khóa được giữ dù lượt chạy không gửi lại; trường đã khóa mà proposal không diễn đạt (công suất, tên, ghi chú…) lấy từ bản trước; vị trí/host/loại khác bản khóa → `LOCK_CONFLICT`.
+- **Hiệu năng**: `DevicesEditor` giữ tối đa 3 `PlacementService` theo nguồn đã ghim (cache hình học tái tạo được; draft luôn đọc lại từ Supabase), có khóa vì ifcopenshell không an toàn đa luồng. Cửa đọc khi cần (`PlacementService.openings()`); mở form lần đầu thì đọc trước ở nền. `ctr.ifc`: hình học phòng ~2,4 s, cửa ~168 s cho 11 phòng (một lần mỗi tiến trình server).
+- **UI**: `api/static/entity_form.js` (dựng form từ `EntityForm`), `plan.js` (Sửa/Xóa ở bảng thông tin, "Thêm thiết bị", kéo thiết bị mở form), `app.js` (Hoàn tác/Làm lại + Ctrl+Z/Ctrl+Y, Sửa/Xóa ở bảng Review, "Kỹ sư đã xóa"), logic thuần trong `ui.js`. Stage đã duyệt → nút "Mở lại để sửa".
 
 ## 11. Phase 2 — Phân nhóm tải vào tủ và SLD sơ bộ
 
@@ -3468,6 +3495,8 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | POST | `/projects/{id}/stages/{stage}/cancel` | Huỷ lượt chạy |
 | GET | `/projects/{id}/stages/{stage}/draft?section&offset&limit` | Đọc draft |
 | POST | `/projects/{id}/stages/{stage}/draft/operations` `ModifyDraftInput` | Sửa |
+| POST | `/projects/{id}/stages/{stage}/draft/form` `{entity_id?, values}` | Form thêm/sửa phần tử (§8.3.1, chỉ đọc) |
+| POST | `/projects/{id}/stages/{stage}/draft/undo` \| `/draft/redo` `{expected_version}` | Hoàn tác / làm lại (§8.3.2) |
 | POST | `/projects/{id}/stages/{stage}/approve` `{plan_id, version}` | Duyệt |
 | POST | `/projects/{id}/stages/{stage}/reopen` `{from_version?, reason}` | Rollback |
 | POST | `/projects/{id}/stages/{stage}/reconcile` `{mode: "partial"\|"full"}` | Đối soát stage stale |
@@ -3538,7 +3567,8 @@ HTML + JS thuần, không build, phục vụ tĩnh từ `api/static/` (chuyển 
    - Bảng draft phân trang theo `section` (thiết bị / mạch / tuyến / sizing) với cột trạng thái thay đổi (`new`, `affected`, `removed`, `lock_conflict`) và biểu tượng khóa.
    - Danh sách issue theo mức độ.
    - **SLD viewer** (panels, sizing).
-   - Form sửa tối giản: chọn thực thể → chọn trường cho phép → nhập giá trị + lý do → gửi `draft/operations`.
+   - Sửa thiết bị bằng form đầy đủ trên mặt bằng (§10.12); stage khác tạm dùng form tối giản: chọn thực thể → chọn trường cho phép → nhập giá trị + lý do → gửi `draft/operations`.
+   - Nút **Hoàn tác** / **Làm lại** cho stage đang chọn (§8.3.2).
    - Nút **Duyệt** (khóa khi `validation.valid=false`), **Yêu cầu sửa** (gửi feedback và chạy lại).
    - Hộp **Đề xuất của Agent** (change proposals) với nút Chấp nhận/Từ chối.
    - Tải xuống artifact (SVG, CSV, IFC).

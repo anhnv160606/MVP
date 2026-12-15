@@ -10,7 +10,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import threading
+import time
 import uuid
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +37,7 @@ from tools.common.pipeline_tools import PipelineTools, register_pipeline_tools
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase0.questionnaire_get_load_context import questionnaire_get_load_context
+from tools.phase1.device_form import DeviceForms
 from tools.phase1.lighting_tools import LightingTools
 from tools.phase1.placement_apply import placement_apply
 from tools.phase1.placement_context import PlacementContextTools
@@ -344,20 +348,77 @@ class DevicesRunner:
 
 
 class DevicesEditor:
-    """DraftEditor cho ``devices``: kỹ sư sửa draft qua API (khóa trường đã sửa, §5.2)."""
+    """DraftEditor cho ``devices``: kỹ sư sửa draft qua API (khóa trường đã sửa, §5.2).
+
+    ``PlacementService`` được giữ giữa các lần sửa theo nguồn đã ghim (model, playbook, bảng hỏi): chỉ
+    cache hình học IFC tái tạo được, draft luôn đọc lại từ Supabase (F047). IFC lớn mất hàng phút để
+    dựng hình cửa; ``form()`` đọc trước ở nền để lần lưu đầu tiên không phải chờ.
+    """
+
+    MAX_SERVICES = 3
 
     def __init__(self, backend: PlacementBackend):
         self.backend = backend
+        self._guard = threading.Lock()
+        self._services: OrderedDict[tuple[Any, ...], tuple[PlacementService, Any]] = OrderedDict()
+
+    def _service(self, project_id: str, revision: dict[str, Any]) -> tuple[PlacementService, Any]:
+        """(service, khóa): ifcopenshell không an toàn đa luồng nên mọi lượt dùng giữ khóa này."""
+        state = self.backend.state_for_revision(project_id, revision)
+        key = (
+            project_id,
+            state["architecture_file_id"],
+            state["model_revision"],
+            state["playbook_revision"],
+            state["questionnaire_revision"],
+        )
+        with self._guard:
+            found = self._services.get(key)
+            if found is None:
+                found = (self.backend.service(state), threading.RLock())
+                self._services[key] = found
+                while len(self._services) > self.MAX_SERVICES:
+                    self._services.popitem(last=False)
+            self._services.move_to_end(key)
+        return found
+
+    @staticmethod
+    def _warm(service: PlacementService, lock: Any) -> None:
+        """Đọc trước hình học cần cho bước kiểm tra; nhả khóa giữa các phòng để form không bị chặn."""
+        try:
+            for space in service.spaces():
+                with lock:
+                    service.openings(space.space_id)
+                time.sleep(0.05)  # nhường khóa cho form/lưu đang chờ
+        except Exception:  # noqa: BLE001 — chỉ là đọc trước; lần lưu sẽ báo lỗi thật nếu có
+            log.warning("device editor warm-up failed", exc_info=True)
+
+    def form(self, project_id: str, entity_id: str | None, values: dict[str, Any]) -> dict:
+        """Form thêm/sửa thiết bị trên draft mới nhất (§8.3.1, chỉ đọc)."""
+        revision = self.backend.revisions.latest(project_id, Stage.DEVICES)
+        if revision is None:
+            raise KeyError("devices: chưa có draft")
+        with self._guard:
+            known = set(self._services)
+        service, lock = self._service(project_id, revision)
+        with lock:
+            result = DeviceForms(RoomTools(service)).form(entity_id, values)
+        with self._guard:
+            fresh = set(self._services) - known
+        if fresh:
+            threading.Thread(target=self._warm, args=(service, lock), daemon=True).start()
+        return result.model_dump(mode="json")
 
     def modify(self, project_id, stage, plan_id, version, operations, actor):  # noqa: ANN001, ANN201
         backend = self.backend
         revision = backend.revisions.get(project_id, Stage.DEVICES, version)
         if revision is None or str(revision["plan_id"]) != str(plan_id):
             raise ValueError("Không tìm thấy draft devices cần sửa")
-        service = backend.service(backend.state_for_revision(project_id, revision))
-        if actor == "engineer":  # F046: thêm ổ cắm bằng bấm mặt bằng, kéo ổ bắt vào tường
-            operations = RoomTools(service).engineer_operations(list(operations))
-        return service.modify(version, operations, actor).model_dump(mode="json")
+        service, lock = self._service(project_id, revision)
+        with lock:
+            if actor == "engineer":  # F047: form thêm/sửa; F046: kéo ổ cắm bắt vào tường
+                operations = DeviceForms(RoomTools(service)).operations(list(operations))
+            return service.modify(version, operations, actor).model_dump(mode="json")
 
 
 class DevicesApplier:

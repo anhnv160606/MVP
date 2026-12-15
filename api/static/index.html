@@ -55,6 +55,11 @@
         <nav class="view-tabs" role="tablist">
           <button type="button" class="on" data-view="plan-view">Mặt bằng</button>
           <button type="button" data-view="review-view">Review &amp; duyệt <span id="review-stage-tab" class="muted"></span></button>
+          <span class="spacer"></span>
+          <span class="history" role="group" aria-label="Hoàn tác và làm lại">
+            <button id="btn-undo" type="button" disabled title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
+            <button id="btn-redo" type="button" disabled title="Làm lại (Ctrl+Y)">↷ Làm lại</button>
+          </span>
         </nav>
 
         <!-- 5. Mặt bằng 2D theo tầng -->
@@ -65,8 +70,8 @@
             <label class="switch" title="Kéo thiết bị/tủ để dời vị trí, kéo tuyến mạch nhánh để thêm điểm đi qua">
               <input type="checkbox" id="edit-mode" /><span class="slider"></span>Kéo thả
             </label>
-            <button id="plan-add-outlet" type="button" disabled
-                    title="Bật Kéo thả rồi bấm nút này, sau đó bấm sát tường trong phòng để thêm ổ cắm">Thêm ổ cắm</button>
+            <button id="plan-add-device" type="button" disabled
+                    title="Bấm nút này rồi bấm vị trí trong phòng để thêm ổ cắm, đèn, công tắc…">Thêm thiết bị</button>
             <button id="plan-fit" type="button">Vừa khung</button>
           </div>
           <div id="plan-layers" class="chips"></div>
@@ -111,7 +116,12 @@
             <h3>SLD</h3>
             <div id="sld-viewer" class="sld"></div>
 
-            <h3>Sửa draft</h3>
+            <div id="removed-box" hidden>
+              <h3>Kỹ sư đã xóa</h3>
+              <ul id="removed-list" class="list"></ul>
+            </div>
+
+            <h3 id="edit-form-h">Sửa draft</h3>
             <form id="edit-form" class="edit-form">
               <select name="entity" required></select>
               <select name="path" required></select>

@@ -213,12 +213,16 @@ def _check_device(
             )
         )
     elif abs(pos.z - expected) > rule.tolerance_m + 1e-9:
+        # F047: cao độ do chính kỹ sư nhập (position_m bị khóa) lệch playbook → cảnh báo, vẫn duyệt được.
+        by_engineer = "position_m" in device.meta.locked_fields
         issues.append(
             _issue(
                 device,
                 "mounting_height",
                 f"{device.proposed_id} ở cao độ {pos.z - geometry.floor_z_m:.2f} m so với sàn; "
-                f"quy tắc {rule.rule_id} yêu cầu {expected - geometry.floor_z_m:.2f} ± {rule.tolerance_m} m",
+                f"quy tắc {rule.rule_id} yêu cầu {expected - geometry.floor_z_m:.2f} ± {rule.tolerance_m} m"
+                + (" (kỹ sư đã đặt cao độ này)" if by_engineer else ""),
+                severity=Severity.WARNING if by_engineer else Severity.ERROR,
                 rule_id=rule.rule_id,
                 expected_z_m=round(expected, 4),
             )

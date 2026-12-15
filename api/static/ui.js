@@ -482,13 +482,113 @@ export function spaceAt(storey, x, y) {
   return null;
 }
 
-/** Thao tác `draft/operations` khi kỹ sư bấm thêm ổ cắm (F046): dạng gọn, backend bắt vào tường
- * gần nhất của phòng, cao độ theo playbook và khóa vị trí. */
-export function addOutletOperation(spaceId, point, reason) {
-  if (!spaceId) throw new Error("Bấm vào bên trong một phòng để thêm ổ cắm");
-  const text = String(reason || "").trim() || "Kỹ sư thêm ổ cắm trên mặt bằng";
-  return { op: "add", entity_type: "device", reason: text,
-    value: { device_type: "outlet", space_id: spaceId, point: { x: round4(point.x), y: round4(point.y) } } };
+// --- Form thêm/sửa phần tử, Undo/Redo (§8.3.1, §8.3.2, F047) ------------------------------------
+
+const sameValue = (a, b) => {
+  const norm = (v) => (v === undefined || v === "" ? null : v);
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+};
+
+/** Giá trị một ô nhập (chuỗi) → kiểu của trường; số nhận cả dấu phẩy thập phân. Sai → Error. */
+export function parseFieldValue(field, raw) {
+  if (field.kind === "bool") return Boolean(raw);
+  if (field.kind === "multiselect") return [...raw];
+  if (field.kind === "select") {
+    if (raw === "" || raw === null || raw === undefined) return null;
+    const option = field.options[Number(raw)];
+    return option ? option.value : null;
+  }
+  const text = String(raw ?? "").trim();
+  if (text === "") return null;
+  if (field.kind !== "number") return text;
+  const number = Number(text.replace(",", "."));
+  if (!Number.isFinite(number)) throw new Error(`${field.label}: "${text}" không phải là số`);
+  return number;
+}
+
+/** Lỗi nhập thấy được ngay ở form (backend vẫn kiểm tra lại): [{key, message}]. */
+export function fieldErrors(fields, values) {
+  const errors = [];
+  for (const field of fields) {
+    const value = values[field.key];
+    const empty = value === null || value === undefined || value === "";
+    const unit = field.unit ? ` ${field.unit}` : "";
+    if (empty) {
+      if (field.required) errors.push({ key: field.key, message: `${field.label}: không được để trống` });
+    } else if (field.kind === "number") {
+      if (field.minimum !== null && field.minimum !== undefined && value < field.minimum)
+        errors.push({ key: field.key, message: `${field.label}: tối thiểu ${field.minimum}${unit}` });
+      if (field.maximum !== null && field.maximum !== undefined && value > field.maximum)
+        errors.push({ key: field.key, message: `${field.label}: tối đa ${field.maximum}${unit}` });
+    }
+  }
+  return errors;
+}
+
+// Backend tự suy khi bắt vào tường: chỉ gửi khi kỹ sư tự nhập, nếu không sẽ ghim nhầm tường/góc cũ.
+const DERIVED_KEYS = new Set(["host_id", "yaw_deg"]);
+
+/**
+ * Giá trị gửi đi của form. Sửa (`original` có): chỉ trường khác giá trị gốc. Thêm (`original` = null):
+ * loại, phòng, x, y và các trường kỹ sư đã chạm vào; trường còn lại để backend lấy từ playbook.
+ */
+export function formChanges(fields, original, values, touched) {
+  const out = {};
+  for (const { key, readonly } of fields) {
+    if (readonly) continue;
+    const always = !original && ["device_type", "space_id", "x_m", "y_m"].includes(key);
+    const changed = original && !DERIVED_KEYS.has(key) ? !sameValue(values[key], original[key]) : touched.has(key);
+    if (always || changed) out[key] = values[key] ?? null;
+  }
+  return out;
+}
+
+/** Thao tác `draft/operations` của form: thêm (`entityId` null) hoặc sửa phần tử. */
+export function formOperation(entityType, entityId, values, reason) {
+  const text = String(reason || "").trim();
+  if (entityId) {
+    return { op: "set", entity_type: entityType, entity_id: entityId, path: "form", value: values,
+      reason: text || "Kỹ sư sửa thông tin" };
+  }
+  if (!values.space_id) throw new Error("Bấm vào bên trong một phòng để đặt thiết bị");
+  return { op: "add", entity_type: entityType, value: values, reason: text || "Kỹ sư thêm thiết bị" };
+}
+
+export function removeOperation(entityType, entityId, reason) {
+  return { op: "remove", entity_type: entityType, entity_id: entityId,
+    reason: String(reason || "").trim() || "Kỹ sư xóa" };
+}
+
+/** Trạng thái nút Undo/Redo theo draft (`history` của GET draft) và trạng thái stage. */
+export function historyState(draft, stageStatus) {
+  const history = (draft && draft.history) || {};
+  const open = stageStatus === "in_review";
+  return {
+    undo: { disabled: !open || !history.undo_version, count: history.undo_count || 0 },
+    redo: { disabled: !open || !history.redo_version, count: history.redo_count || 0 },
+  };
+}
+
+/** Phím tắt: "undo" (Ctrl+Z), "redo" (Ctrl+Y, Ctrl+Shift+Z) hoặc null; bỏ qua khi đang gõ chữ. */
+export function historyKey(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+  const target = event.target || {};
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || "") || target.isContentEditable) return null;
+  const key = String(event.key || "").toLowerCase();
+  if (key === "z") return event.shiftKey ? "redo" : "undo";
+  return key === "y" && !event.shiftKey ? "redo" : null;
+}
+
+/** Vì sao chưa sửa được draft của stage; `canReopen`: có thể bấm "Mở lại để sửa". */
+export function editBlock(stageStatus) {
+  if (stageStatus === "in_review") return null;
+  if (stageStatus === "approved") {
+    return { canReopen: true, text: "Giai đoạn này đã duyệt. Mở lại để sửa; các giai đoạn sau sẽ cần đối soát lại." };
+  }
+  if (stageStatus === "stale") return { canReopen: false, text: "Giai đoạn đang lỗi thời: bấm Đối soát trước khi sửa." };
+  if (stageStatus === "running" || stageStatus === "applying")
+    return { canReopen: false, text: "Giai đoạn đang chạy, chờ chạy xong rồi sửa." };
+  return { canReopen: false, text: `Chưa sửa được (${STATUS_LABELS[stageStatus] || stageStatus || "chưa có bản nháp"}).` };
 }
 
 /** Mạch chứa một thiết bị (từ draft panels), null nếu chưa phân mạch. */
