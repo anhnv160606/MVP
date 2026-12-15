@@ -86,6 +86,8 @@ class PlacementPayload(Contract):
     devices: list[PlacedDevice] = Field(max_length=2000)
     # F047: proposed_id thiết bị engine/Agent đặt mà kỹ sư đã xóa → lần chạy lại không đặt lại.
     removed_ids: list[str] = Field(default_factory=list)
+    # F051: yêu cầu bảng hỏi engine không đặt được → lý do hiển thị cho kỹ sư.
+    unplaced: dict[str, str] = Field(default_factory=dict)
 
 
 class PlacementProposal(Contract):
@@ -119,6 +121,11 @@ class Equipment(Contract):
     terminal_class_id: str
     requirement_id: str | None = None
     rule_ids: list[str] = Field(default_factory=list)
+    host_id: GlobalId | None = None
+    # F051: thiết bị engine đặt → điểm chờ nằm cạnh máy, cùng cao độ, theo quy tắc này.
+    placement_rule_id: str | None = None
+    terminal_offset_m: float | None = None
+    terminal_direction: list[float] | None = None
 
 
 class TerminalPointSpec(Contract):
@@ -135,6 +142,7 @@ class TerminalPointSpec(Contract):
     load_class_id: str | None
     requirement_id: str | None
     rule_ids: list[str]
+    placement_rule_id: str | None = None  # F051
 
 
 class RoomItem(Contract):
@@ -230,6 +238,40 @@ class OutletPlan(Contract):
     unplaced: list[UnplacedOutlet] = Field(default_factory=list)
     furniture: dict[str, str] = Field(default_factory=dict)  # GlobalId → loại nội thất nhận diện
     notes: list[str] = Field(default_factory=list)
+
+
+class PlannedAppliance(Contract):
+    """Điều hòa / bình nóng lạnh / quạt hút engine đặt (F051, §10.13)."""
+
+    label: str  # DH1, NL1, QH1
+    kind: str
+    name: str
+    rule_id: str  # quy_tac_dat_thiet_bi.ma_quy_tac
+    requirement_id: str | None
+    terminal_class_id: str
+    mounting: Literal["tuong", "tran"]
+    wall_ref: str | None  # "W2@1.20"; None khi gắn trần
+    host_id: GlobalId | None  # tường; None khi gắn trần (tool chọn trần của phòng)
+    x_m: float
+    y_m: float
+    height_m: float  # tâm máy so với sàn hoàn thiện
+    yaw_deg: float
+    terminal_offset_m: float  # tâm máy → tâm điểm chờ
+    terminal_direction: list[float] = Field(min_length=2, max_length=2)  # vector đơn vị mặt bằng
+
+
+class UnplacedAppliance(Contract):
+    label: str
+    terminal_class_id: str
+    requirement_id: str | None
+    reasons: list[str]  # mã lý do, một mã mỗi quy tắc đã thử
+    message: str  # lý do cho kỹ sư
+
+
+class AppliancePlan(Contract):
+    space_id: GlobalId
+    appliances: list[PlannedAppliance] = Field(default_factory=list)
+    unplaced: list[UnplacedAppliance] = Field(default_factory=list)
 
 
 class RoomBrief(Contract):

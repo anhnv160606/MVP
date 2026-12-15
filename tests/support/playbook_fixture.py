@@ -355,6 +355,177 @@ def outlet_tables() -> dict[str, list[dict]]:
     }
 
 
+def appliance_tables() -> dict[str, list[dict]]:
+    """``playbook_tables()`` + quy tắc đặt điều hòa, bình nóng lạnh, quạt hút (F051), cùng giá trị với
+    migration 20261216000000. Tách riêng: test cũ để Agent đặt điều hòa không có bảng này."""
+    tables = playbook_tables()
+    tables["lop_phu_tai"] += [
+        {**tables["lop_phu_tai"][0], "ma_lop_phu_tai": key, "ten_lop_phu_tai": name}
+        for key, name in (("TẢI-007", "Bình nước nóng"), ("TẢI-017", "Quạt thông gió"))
+    ]
+    ac = next(r for r in tables["lop_dau_cuoi"] if r["ma_lop_dau_cuoi"] == "ĐIỂM-006")
+    tables["lop_dau_cuoi"] += [
+        {
+            **ac,
+            "ma_lop_dau_cuoi": key,
+            "ten_lop_dau_cuoi": name,
+            "lop_phu_tai_ma": load,
+            "nhom_mach": group,
+        }
+        for key, name, load, group in (
+            ("ĐIỂM-007", "Cấp điện bình nóng lạnh", "TẢI-007", "Nước nóng"),
+            ("ĐIỂM-015", "Cấp điện quạt hút", "TẢI-017", "Chiếu sáng"),
+        )
+    ]
+    tables["quy_tac_doi_tuong"] += [
+        {
+            **tables["quy_tac_doi_tuong"][0],
+            "ma_quy_tac": key,
+            "ten_quy_tac": words[0],
+            "tu_khoa_nhan_dien": words,
+            "lop_dau_cuoi_ma": terminal,
+            "khong_gian_thuong_gap": None,
+        }
+        for key, words, terminal in (
+            ("NHẬN-007", ["điều hòa", "máy lạnh"], "ĐIỂM-006"),
+            ("NHẬN-018", ["quạt hút"], "ĐIỂM-015"),
+        )
+    ]
+    wall_rule = next(r for r in tables["quy_tac_cao_do_lap_dat"] if r["ma_quy_tac"] == "CDL-AC")
+    tables["quy_tac_cao_do_lap_dat"] += [
+        {
+            **wall_rule,
+            "ma_quy_tac": key,
+            "loai_thiet_bi": device,
+            "ma_lop_dau_cuoi": terminal,
+            "vi_tri_lap": mount,
+            "cao_do_lap_dat_m": height,
+            "rong_m": dims[0],
+            "cao_m": dims[1],
+            "sau_m": dims[2],
+        }
+        for key, device, terminal, mount, height, dims in (
+            ("CDL-WH", "appliance", "ĐIỂM-007", "tuong", 1.8, (0.4, 0.4, 0.4)),
+            ("CDL-TP-WH", "junction_box", "ĐIỂM-007", "tuong", 1.8, (0.1, 0.1, 0.06)),
+            ("CDL-FAN", "appliance", "ĐIỂM-015", "tran", None, (0.3, 0.2, 0.3)),
+            ("CDL-TP-FAN", "junction_box", "ĐIỂM-015", "tran", None, (0.1, 0.1, 0.06)),
+        )
+    ]
+    zone = next(r for r in tables["tham_so_thiet_ke"] if r["nhom"] == "bo_tri")
+    tables["tham_so_thiet_ke"].append(
+        {**zone, "ma_tham_so": "BO_TRI_VUNG_AM_CAO_M", "gia_tri_so": 2.25}
+    )
+    lavabo = next(r for r in tables["nhan_dien_noi_that"] if r["loai_noi_that"] == "lavabo")
+    tables["nhan_dien_noi_that"].append(
+        {
+            **lavabo,
+            "ma_quy_tac": "NT-BON-CAU",
+            "loai_noi_that": "bon_cau",
+            "ten": "Bồn cầu",
+            "tu_khoa_nhan_dien": ["bon cau", "toilet"],
+            "uu_tien": 85,
+            "tham_so_khoang_cach": None,
+        }
+    )
+    wet = ["sen_tam", "bon_tam", "lavabo", "chau_rua"]
+    air = ["sen_tam", "bon_tam", "bon_cau", "bep_nau"]
+    heater = ["gian_tiep_15", "gian_tiep_20", "gian_tiep_30", "truc_tiep"]
+    tables["quy_tac_dat_thiet_bi"] = [
+        {
+            "ma_quy_tac": key,
+            "nhom_thiet_bi": kind,
+            "ten_thiet_bi": name,
+            "ma_lop_dau_cuoi": terminal,
+            "uu_tien": prio,
+            "cach_lap": "tran" if height is None else "tuong",
+            "cao_do_m": height,
+            "cach_ben_m": gaps[0],
+            "cach_tran_m": gaps[1],
+            "trong_phia_truoc_m": gaps[2],
+            "cach_cung_loai_m": gaps[3],
+            "cach_diem_cho_m": 0.1,
+            "tranh_tren_cua": kind == "binh_nong_lanh",
+            "tranh_vung_am": True,
+            "chi_tuong_ngoai": key == "DTB-QH-TUONG",
+            "noi_that_moc": near,
+            "noi_that_tranh": avoid,
+            "ma_cau_hoi": question,
+            "gia_tri_cho_phep": allowed,
+            "ap_dung_khi_chua_tra_loi": key != "DTB-QH-TUONG",
+            "so_hieu_van_ban": None,
+            **_meta(),
+        }
+        for key, kind, name, terminal, prio, height, gaps, near, avoid, question, allowed in (
+            (
+                "DTB-NL-THAP",
+                "binh_nong_lanh",
+                "Bình nóng lạnh",
+                "ĐIỂM-007",
+                10,
+                1.8,
+                (0.1, 0.15, 0.4, 0.6),
+                wet,
+                ["bon_cau"],
+                "P.binh_nong_lanh",
+                heater,
+            ),
+            (
+                "DTB-NL-CAO",
+                "binh_nong_lanh",
+                "Bình nóng lạnh",
+                "ĐIỂM-007",
+                20,
+                2.45,
+                (0.1, 0.05, 0.4, 0.6),
+                wet,
+                ["bon_cau"],
+                "P.binh_nong_lanh",
+                heater,
+            ),
+            (
+                "DTB-DH-TUONG",
+                "dieu_hoa",
+                "Điều hòa",
+                "ĐIỂM-006",
+                30,
+                2.2,
+                (0.15, 0.1, 1.5, 2.0),
+                [],
+                ["giuong", "ban_tho", "bep_nau"],
+                "KS.2_2.loai_dieu_hoa",
+                ["treo_tuong", "multi"],
+            ),
+            (
+                "DTB-QH-TRAN",
+                "quat_hut",
+                "Quạt hút",
+                "ĐIỂM-015",
+                40,
+                None,
+                (0.15, 0, 0, 0.4),
+                air,
+                [],
+                "KS.2_4.kieu_quat_hut",
+                ["am_tran"],
+            ),
+            (
+                "DTB-QH-TUONG",
+                "quat_hut",
+                "Quạt hút",
+                "ĐIỂM-015",
+                50,
+                2.45,
+                (0.1, 0.05, 0.3, 1.0),
+                air,
+                [],
+                "KS.2_4.kieu_quat_hut",
+                ["gan_tuong"],
+            ),
+        )
+    ]
+    return tables
+
+
 def lighting_tables() -> dict[str, list[dict]]:
     """Số liệu chiếu sáng thử nghiệm (F038), cùng giá trị với migration 20261210000000."""
     luminaires = [

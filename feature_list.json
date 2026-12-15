@@ -1506,6 +1506,45 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "2026-12-15: DeviceForms.form()/operations() (tools/phase1/device_form.py) qua DevicesEditor.form()/modify() (agent/runtime.py, cache PlacementService); POST /stages/{stage}/draft/form|undo|redo (api/routes/stages.py); Orchestrator.restore_draft() + draft_history() (agent/draft_history.py) lưu qua RPC design_save_revision với restored_from; PlacementPayload.removed_ids; check_terminal_points(removed_ids) và cao độ kỹ sư nhập → WARNING. UI entity_form.js, plan.js, app.js, ui.js. Unit 726 passed; test_device_edit_routes.py 2 passed (fake store). Trình duyệt headless trên IFC mẫu: sửa cao độ, Ctrl+Z/Ctrl+Y, kéo/bấm/gõ x, thêm điều hòa, xóa, duyệt, mở lại để sửa; 0 lỗi JS. Chưa chạy integration cloud/e2e (theo cách làm với UI). test_stage_routes.py::test_stage_run_events_draft_and_approve lỗi từ F046 (chờ 3 thiết bị, seed cho 11), xác nhận trên e3195f0."
+    },
+    {
+      "id": "F051",
+      "title": "Điều hòa, bình nóng lạnh, quạt hút do engine đặt theo quy tắc hình học, không LLM",
+      "phase": "phase1",
+      "arch_refs": [
+        "§10.13",
+        "§10.6",
+        "§14.3"
+      ],
+      "depends_on": [
+        "F045",
+        "F046",
+        "F047"
+      ],
+      "description": "Quyết định người dùng 2026-12-15: rút LLM khỏi việc đặt điều hòa, bình nóng lạnh và quạt hút; engine thuần đặt theo quy tắc hình học. Máy bơm và thiết bị cố định khác giữ nguyên (Agent đặt). WC nhỏ hết chỗ ngoài vùng sen thì nâng bình nóng lạnh để đáy ≥ 2,25 m; không nâng được thì báo kỹ sư.",
+      "acceptance_criteria": [
+        "Vị trí do engine tính, tất định: trong phòng, không đè cửa/vách ngăn, đủ khoảng trống, đúng trần, ngoài vùng khu tắm",
+        "Điều hòa hạn chế thổi vào giường/bàn thờ/bếp; bình nóng lạnh gần sen; quạt hút gần nguồn ẩm/mùi, cách đèn",
+        "Kiểu máy theo phiếu khảo sát; không có vị trí hoặc chưa có quy tắc → không đặt ép, REQUIREMENT_UNPLACED kèm lý do",
+        "Số lượng theo bảng hỏi trừ máy có sẵn trong IFC và máy kỹ sư thêm/khóa; chỉnh sửa và xóa của kỹ sư được giữ khi chạy lại",
+        "Agent không thấy, không thêm/sửa/xóa các thiết bị này; máy bơm và thiết bị khác vẫn do Agent đặt",
+        "Điểm chờ nằm cạnh máy, cùng cao độ; snapshot playbook cũ (không có quy tắc) vẫn chạy như trước"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_appliance_plan.py",
+          "tests/unit/phase1/test_engine_appliances.py"
+        ],
+        "integration": [
+          "tests/integration/agent/test_phase1_flow_fake_llm.py"
+        ],
+        "e2e": [
+          "tests/e2e/test_phase1_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "2026-12-15: engines/devices/appliance_plan.py::plan_room_appliances(); RoomTools.seed_devices()/appliance_proposals()/engine_requirement_ids()/kept_appliances() (tools/phase1/room_tools.py); PlacementService.replace_engine_devices()/storey_walls()/is_engine_device()/_with_requirements(); PlacementPayload.unplaced; place_terminal_points() đặt điểm chờ cạnh máy và trên trần; placed_appliance_rule() trong validator và DeviceForms. Migration 20261216000000_appliance_placement_rules.sql (bảng quy_tac_dat_thiet_bi, ĐIỂM-015, NHẬN-018): đã áp project test, chưa áp project chính. Unit 752 passed (test_appliance_plan.py, test_engine_appliances.py). Chạy thử ctr.ifc với playbook project test (chỉ đọc, yêu cầu tải giả định): 8 điều hòa, 3 bình, 3 quạt, unplaced rỗng, không issue ERROR. Chưa chạy integration cloud/e2e, chưa chạy với LLM thật hay qua trình duyệt."
     }
   ]
 }

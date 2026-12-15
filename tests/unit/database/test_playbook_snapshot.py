@@ -249,7 +249,12 @@ def test_luminaire_terminal_class_keeps_old_snapshot_hash():
     for name in ("lighting_standards", "utilization_factors"):
         if not legacy[name]:
             del legacy[name]
-    for name in ("furniture_rules", "outlet_room_rules", "outlet_rules"):  # F045, sau F041
+    for name in (
+        "furniture_rules",
+        "outlet_room_rules",
+        "outlet_rules",
+        "appliance_rules",
+    ):  # F045, F051, sau F041
         if not legacy[name]:
             del legacy[name]
     assert snapshot_revision(old) == canonical_hash(legacy)

@@ -23,6 +23,7 @@ from pydantic import JsonValue
 
 from contracts.common import Dimensions, canonical_hash
 from contracts.playbook import (
+    ApplianceRule,
     CatalogCategory,
     CatalogItem,
     CircuitRule,
@@ -103,6 +104,8 @@ SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
     "nhan_dien_noi_that": ("ma_quy_tac",),
     "quy_tac_o_cam_phong": ("ma_quy_tac",),
     "quy_tac_o_cam": ("ma_quy_tac",),
+    # Điều hòa, bình nóng lạnh, quạt hút (F051)
+    "quy_tac_dat_thiet_bi": ("ma_quy_tac",),
 }
 # Trường snapshot thêm sau: rỗng thì không tính vào revision (snapshot cũ đã ghim giữ nguyên hash).
 OPTIONAL_SNAPSHOT_FIELDS = (
@@ -116,6 +119,7 @@ OPTIONAL_SNAPSHOT_FIELDS = (
     "furniture_rules",
     "outlet_room_rules",
     "outlet_rules",
+    "appliance_rules",
 )
 # Trường thêm sau trong phần tử của danh sách snapshot: None ở mọi phần tử thì bỏ khỏi hash.
 OPTIONAL_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
@@ -656,6 +660,33 @@ def _outlet_rule(row: Row) -> OutletRule:
     )
 
 
+def _appliance_rule(row: Row) -> ApplianceRule:
+    return ApplianceRule(
+        rule_id=row["ma_quy_tac"],
+        kind=row["nhom_thiet_bi"],
+        device_name=row["ten_thiet_bi"],
+        terminal_class_id=row["ma_lop_dau_cuoi"],
+        priority=row["uu_tien"],
+        mounting=row["cach_lap"],
+        height_m=row.get("cao_do_m"),
+        side_clearance_m=row["cach_ben_m"],
+        ceiling_clearance_m=row["cach_tran_m"],
+        front_clearance_m=row["trong_phia_truoc_m"],
+        spacing_m=row["cach_cung_loai_m"],
+        terminal_gap_m=row["cach_diem_cho_m"],
+        avoid_above_door=bool(row["tranh_tren_cua"]),
+        avoid_wet_zone=bool(row["tranh_vung_am"]),
+        exterior_only=bool(row["chi_tuong_ngoai"]),
+        near_kinds=list(row.get("noi_that_moc") or []),
+        avoid_kinds=list(row.get("noi_that_tranh") or []),
+        question_id=row.get("ma_cau_hoi"),
+        allowed_answers=list(row.get("gia_tri_cho_phep") or []),
+        when_unanswered=bool(row["ap_dung_khi_chua_tra_loi"]),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
 def build_snapshot(
     tables: Mapping[str, Iterable[Row]], custom_devices: Iterable[Row] = (), *, created_at: str = ""
 ) -> PlaybookSnapshot:
@@ -701,6 +732,7 @@ def build_snapshot(
         furniture_rules=[_furniture_rule(r) for r in rows["nhan_dien_noi_that"]],
         outlet_room_rules=[_outlet_room_rule(r) for r in rows["quy_tac_o_cam_phong"]],
         outlet_rules=[_outlet_rule(r) for r in rows["quy_tac_o_cam"]],
+        appliance_rules=[_appliance_rule(r) for r in rows["quy_tac_dat_thiet_bi"]],
     )
     return snapshot.model_copy(
         update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}

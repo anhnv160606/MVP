@@ -27,7 +27,7 @@ def room_index(
 
     Số đèn cho Agent thấy phòng không có yêu cầu bảng hỏi (phòng khách, gian thờ...) vẫn cần
     đèn/công tắc; trước đây Agent bỏ qua phòng có ``requirements = 0``. ``skip_requirements``: yêu cầu
-    loại ổ cắm (F046, engine/kỹ sư xử lý) không đếm.
+    engine/kỹ sư xử lý (ổ cắm F046; điều hòa, bình nóng lạnh, quạt hút F051) không đếm.
     """
     lighting = lighting or LightingTools(service)
     storeys = {s.storey_id: s.name for s in service.reader.storeys()}
@@ -53,13 +53,18 @@ def room_index(
 
 
 def build_device_context(
-    state: dict, load_context: dict, feedback: str = "", rooms: list[list[Any]] | None = None
+    state: dict,
+    load_context: dict,
+    feedback: str = "",
+    rooms: list[list[Any]] | None = None,
+    engine_loads: set[str] | None = None,
 ) -> str:
     """Prompt stage ``devices`` (F040): danh sách phòng gọn; chi tiết từng phòng lấy qua
     ``devices_get_room_brief``."""
     unallocated = [
         {k: r.get(k) for k in ("requirement_id", "load_class_id", "count")}
         for r in load_context.get("unallocated", [])
+        if r.get("load_class_id") not in (engine_loads or ())  # F051: engine/kỹ sư xử lý
     ]
     context = {
         "project_id": state["project_id"],

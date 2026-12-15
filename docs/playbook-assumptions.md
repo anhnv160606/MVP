@@ -682,3 +682,16 @@ Quyết định người dùng 2026-12-11: ổ chung cao 0,4 m; ổ WC chống n
 | Ổ đầu giường 0,65 m hai bên, ổ mặt bếp 1,2 m, hút mùi 1,7 m, bàn thờ 1,4 m, lavabo 1,2 m, tủ lạnh 0,4 m | Cần xác minh | bản vẽ ctr.ifc |
 | Số ổ mục tiêu: ngủ 4, khách 6, bếp 6, thờ 3, WC 1, hành lang 1, mặc định 2 | Cần xác minh | bản vẽ ctr.ifc, TCVN 9206:2012 mục 9 |
 | Ổ WC/ban công/gara cao 1,2 m, chống nước | Cần xác minh | thông lệ VN |
+
+## Điều hòa, bình nóng lạnh, quạt hút (F051, migration `20261216000000_appliance_placement_rules.sql`, 2026-12-15)
+
+| Giá trị | Trạng thái | Nguồn / lý do |
+|---|---|---|
+| `BO_TRI_VUNG_AM_CAO_M` = 2,25 | Tham khảo | TCVN 7447-7-701:2011, giới hạn trên vùng 1/2 |
+| Bình nóng lạnh: tâm 1,8 m; cách hai bên 0,1 m, trần 0,15 m, trống trước 0,4 m; không trên cửa đi/bồn cầu | Cần xác minh | thông lệ lắp đặt |
+| Bình nóng lạnh WC nhỏ: tâm 2,45 m (đáy 2,25 m), cách trần 0,05 m | Cần xác minh | người dùng chọn 2026-12-15 |
+| Điều hòa: tâm 2,2 m; cách hai bên 0,15 m, trần 0,1 m; trống trước 1,5 m; hai máy cách ≥ 2,0 m | Cần xác minh | hướng dẫn lắp dàn lạnh treo tường thông dụng |
+| Quạt hút âm trần: cách tường 0,15 m, cách đèn 0,4 m; khối 300×300×200 mm | Cần xác minh | quạt âm trần thông dụng |
+| Quạt hút gắn tường: tâm 2,45 m, chỉ tường ngoài, cách trần 0,05 m | Cần xác minh | đáy quạt trên vùng khu tắm |
+| Điểm chờ cách mép máy 0,1 m | Cần xác minh | không bị thân máy che |
+| ĐIỂM-015 quạt hút đi chung nhóm mạch "Chiếu sáng" | Cần xác minh | quạt công suất nhỏ; WC vẫn có RCD theo `RCD-WC` |

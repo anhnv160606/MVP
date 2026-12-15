@@ -433,6 +433,38 @@ class OutletRule(Contract):
     assumption_note: str | None = None
 
 
+class ApplianceRule(Contract):
+    """``quy_tac_dat_thiet_bi`` (F051): cách engine đặt điều hòa, bình nóng lạnh, quạt hút.
+
+    Một lớp đầu cuối có thể có nhiều quy tắc, thử theo ``priority`` (ví dụ bình nóng lạnh thấp, rồi cao
+    trên vùng khu tắm). ``question_id``/``allowed_answers``: chỉ áp dụng khi phiếu khảo sát chọn kiểu
+    máy này; chưa trả lời thì theo ``when_unanswered``."""
+
+    rule_id: str
+    kind: Literal["dieu_hoa", "binh_nong_lanh", "quat_hut"]
+    device_name: str
+    terminal_class_id: str
+    priority: int
+    mounting: Literal["tuong", "tran"]
+    height_m: float | None  # tâm máy so với sàn; None khi gắn trần
+    side_clearance_m: float  # khoảng trống mỗi bên thân máy
+    ceiling_clearance_m: float  # khoảng trống trên đỉnh máy
+    front_clearance_m: float  # khoảng trống phía trước (gió, bảo trì)
+    spacing_m: float  # cách máy cùng loại (gắn trần: cả đèn)
+    terminal_gap_m: float  # từ mép máy tới tâm điểm chờ đặt bên cạnh
+    avoid_above_door: bool
+    avoid_wet_zone: bool
+    exterior_only: bool
+    near_kinds: list[str] = Field(default_factory=list)  # loại nội thất mốc, theo ưu tiên
+    avoid_kinds: list[str] = Field(default_factory=list)  # không thổi vào / không treo phía trên
+    question_id: str | None = None
+    allowed_answers: list[str] = Field(default_factory=list)
+    when_unanswered: bool = True
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
 class PlaybookSnapshot(Contract):
     """Snapshot playbook đã ghim (§14.2.4, §14.7). Lưu ở ``playbook-snapshots/{revision}.json``."""
 
@@ -468,6 +500,8 @@ class PlaybookSnapshot(Contract):
     furniture_rules: list[FurnitureRule] = Field(default_factory=list)
     outlet_room_rules: list[OutletRoomRule] = Field(default_factory=list)
     outlet_rules: list[OutletRule] = Field(default_factory=list)
+    # Điều hòa, bình nóng lạnh, quạt hút (F051). Rỗng → Agent đặt như trước.
+    appliance_rules: list[ApplianceRule] = Field(default_factory=list)
 
 
 # --- tool §8.6 -------------------------------------------------------------------

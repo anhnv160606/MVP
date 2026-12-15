@@ -49,6 +49,14 @@ from tools.registry import ToolRegistry
 log = logging.getLogger(__name__)
 
 
+def survey_answers(survey: dict[str, Any] | None) -> dict[tuple[str, str | None], Any]:
+    """Trả lời phiếu khảo sát theo (mã câu hỏi, space_id | None); bảng hỏi dạng cũ → rỗng."""
+    return {
+        (str(a["question_id"]), a.get("scope_id")): a.get("value")
+        for a in (survey or {}).get("answers", [])
+    }
+
+
 class PlacementBackend:
     def __init__(
         self,
@@ -186,6 +194,7 @@ class PlacementBackend:
             revisions=self.revisions,
             source_refs=refs,
             requirements=context.requirements,
+            answers=survey_answers(context.survey),
         )
 
     def registry(
@@ -270,11 +279,13 @@ class PlacementBackend:
         service = await asyncio.to_thread(self.service, state)
         lighting = LightingTools(service)  # dùng chung: room_index và tool đọc cùng cache
         room_tools = RoomTools(service, lighting)
-        # F046: ổ cắm do engine đặt cho mọi phòng trước khi Agent chạy (Agent không đặt ổ cắm).
-        await asyncio.to_thread(room_tools.seed_outlets, f"seed:{run_id or uuid.uuid4()}")
-        skip = await asyncio.to_thread(room_tools.outlet_requirement_ids)
+        # F046, F051: ổ cắm, điều hòa, bình nóng lạnh, quạt hút do engine đặt trước khi Agent chạy.
+        await asyncio.to_thread(room_tools.seed_devices, f"seed:{run_id or uuid.uuid4()}")
+        skip = await asyncio.to_thread(room_tools.engine_requirement_ids)
         rooms = await asyncio.to_thread(room_index, service, lighting, skip)
-        prompt = await asyncio.to_thread(build_device_context, state, context, feedback, rooms)
+        prompt = await asyncio.to_thread(
+            build_device_context, state, context, feedback, rooms, service.engine_load_classes()
+        )
         llm = self.llm_factory(system_prompt=prompt, settings=self.settings)
         try:
             registry = await asyncio.to_thread(

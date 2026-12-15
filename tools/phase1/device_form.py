@@ -17,10 +17,16 @@ from pydantic import JsonValue
 from contracts.common import ErrorCode, Point3
 from contracts.editing import EditField, EditOption, EntityForm
 from contracts.placement import Orientation, PlacedDevice, PlacementProposal
+from contracts.playbook import ApplianceRule
 from engines.devices.names import LUMINAIRE_PROPERTY, TYPE_LABELS
 from engines.devices.slots import nearest_wall_ref, wall_labels, wall_length, wall_point
 from engines.terminals.points import serves_of
-from engines.validation.placements import OUTLET_PROPERTY, reference_z, select_mounting_rule
+from engines.validation.placements import (
+    OUTLET_PROPERTY,
+    placed_appliance_rule,
+    reference_z,
+    select_mounting_rule,
+)
 from tools.phase1.placement_drafts import device_id_for
 from tools.phase1.room_tools import RoomTools
 
@@ -77,6 +83,10 @@ class DeviceForms:
             self.service.space(space_id).space_type,
         )
 
+    def _engine_mounting(self, device: PlacedDevice) -> str | None:
+        rule = placed_appliance_rule(device, self.service.snapshot.appliance_rules)
+        return rule.mounting if rule else None
+
     def _luminaire(self, luminaire_id: Any) -> Any:
         found = next(
             (x for x in self.service.snapshot.luminaires if x.luminaire_id == luminaire_id), None
@@ -102,9 +112,11 @@ class DeviceForms:
         y: float,
         height: float | None,
         host_id: str | None = None,
+        mounting: str | None = None,
     ) -> tuple[str, Point3, float | None]:
         """(host, vị trí, góc theo tường). Thiết bị gắn tường → bắt vào mặt tường gần nhất (hoặc tường
-        kỹ sư chọn); gắn trần → trần/sàn trên. ``height=None``: cao độ theo playbook."""
+        kỹ sư chọn); gắn trần → trần/sàn trên. ``height=None``: cao độ theo playbook. ``mounting``: cách
+        lắp của quy tắc engine đã dùng (F051), thay cho quy tắc cao độ lắp đặt."""
         geometry = self.service.geometry(space_id)
         rule = self._rule(space_id, device_type, terminal)
         if height is None:
@@ -116,7 +128,7 @@ class DeviceForms:
                 )
         else:
             z = geometry.floor_z_m + height
-        if rule is not None and rule.mounting == "tran":
+        if (mounting or (rule.mounting if rule is not None else None)) == "tran":
             hosts = self.service.ceiling_hosts(space_id)
             if not hosts:
                 raise ValueError(f"{ErrorCode.GEOMETRY_MISSING}: phòng không có trần/sàn trên")
@@ -383,6 +395,9 @@ class DeviceForms:
                 old.y if y is None else y,
                 height,
                 str(values["host_id"]) if host_given else None,
+                self._engine_mounting(device)
+                if device_type == device.device_type and terminal == device.terminal_class_id
+                else None,
             )
         else:  # chỉ đổi cao độ/hướng: giữ nguyên mặt bằng và tường gắn
             floor = self.service.geometry(space_id).floor_z_m
@@ -442,6 +457,7 @@ class DeviceForms:
         notes: list[str] = []
         values: dict[str, JsonValue]
         point_type = False
+        engine_rule = None
         if entity_id is not None:
             device = next((d for d in devices if d.device_id == entity_id), None)
             if device is None:
@@ -449,6 +465,7 @@ class DeviceForms:
             point_type = serves_of(device) is not None
             values = self.values(device)
             title = f"Sửa {device.name or TYPE_LABELS[device.device_type]}"
+            engine_rule = placed_appliance_rule(device, self.service.snapshot.appliance_rules)
             if any(k in given and given[k] != values[k] for k in MOUNTING_KEYS):
                 try:
                     for path, _old, new in self._mounting_changes(device, given):
@@ -469,7 +486,7 @@ class DeviceForms:
             entity_id=entity_id,
             title=title,
             draft_version=int(latest["version"]),
-            fields=self._fields(values, devices, locked_type=point_type),
+            fields=self._fields(values, devices, locked_type=point_type, engine_rule=engine_rule),
             values=values,
             notes=notes,
         )
@@ -487,7 +504,12 @@ class DeviceForms:
             values[path] = new
 
     def _fields(
-        self, values: Mapping[str, Any], devices: list[PlacedDevice], *, locked_type: bool
+        self,
+        values: Mapping[str, Any],
+        devices: list[PlacedDevice],
+        *,
+        locked_type: bool,
+        engine_rule: ApplianceRule | None = None,
     ) -> list[EditField]:
         service, snapshot = self.service, self.service.snapshot
         space_id, kind = str(values["space_id"]), str(values["device_type"])
@@ -506,6 +528,18 @@ class DeviceForms:
             return fill
 
         rule = self._rule(space_id, kind, values.get("terminal_class_id"))
+        if (
+            rule is not None
+            and engine_rule is not None
+            and (engine_rule.terminal_class_id == values.get("terminal_class_id"))
+        ):  # F051: cách lắp/cao độ của quy tắc engine đã dùng
+            rule = rule.model_copy(
+                update={
+                    "rule_id": engine_rule.rule_id,
+                    "mounting": engine_rule.mounting,
+                    "height_m": engine_rule.height_m,
+                }
+            )
         ceiling = rule is not None and rule.mounting == "tran"
         hosts: list[EditOption] = []
         if ceiling:

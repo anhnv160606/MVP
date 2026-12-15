@@ -1,5 +1,36 @@
 # Session handoff
 
+## F051 — Điều hòa, bình nóng lạnh, quạt hút do engine đặt, không LLM → `in_progress` — 2026-12-15
+
+### Đã hoàn thành
+- Quyết định người dùng 2026-12-15: engine thuần đặt **điều hòa, bình nóng lạnh, quạt hút**; máy bơm và thiết bị cố định khác giữ nguyên (Agent đặt). WC nhỏ hết chỗ ngoài vùng sen → nâng bình để đáy ≥ 2,25 m; trần không đủ → báo kỹ sư. Quy tắc chi tiết của quạt hút do Agent tự chọn, người dùng chưa duyệt từng giá trị.
+- `docs/architecture.md` §10.13 mới (sửa §7.4, §10.2, §10.11, §14.3); `docs/playbook-assumptions.md`.
+- Migration `20261216000000_appliance_placement_rules.sql`: **đã áp project test**, chưa áp project chính.
+- Engine `engines/devices/appliance_plan.py`; seed cùng ổ cắm trước khi Agent chạy (`RoomTools.seed_devices()`, đổi tên từ `seed_outlets()`; `PlacementService.replace_engine_devices()`, đổi tên từ `replace_outlets()`).
+- Sửa kèm: (1) điểm chờ của máy engine đặt nằm **cạnh** máy thay vì sau thân máy; (2) điểm chờ của máy Agent/engine đặt không còn bị đếm là thiết bị thứ hai khi so với số lượng bảng hỏi (trước đây bảng hỏi 2 máy, đặt 1 máy vẫn báo đủ).
+
+### Kiểm chứng
+- Unit 752 passed (chạy với `env -u DEV_TOOLS_ENABLED`: shell phiên này có sẵn biến đó làm `test_router_only_mounted_when_dev_tools_enabled` lỗi, không liên quan F051). mypy đạt. check-architecture đạt. `check.sh`: chỉ ruff/format lỗi ở `extract_storeys.py` (có từ trước)
+- `ctr.ifc` với playbook đọc từ project test, số máy giả định: 8 điều hòa, 3 bình, 3 quạt đều đặt được, không issue ERROR. Lần chạy này phát hiện và sửa: bình đè vách ngăn bên trong WC tầng 2 (IfcSpace gộp cả sảnh đệm); mặt bằng GIAN THỜ lẹm vào tường bị nhận nhầm là vách.
+- **Đổi test cũ (AGENTS.md §2)**: `test_playbook_snapshot.py`, `test_survey.py` thêm `appliance_rules` vào danh sách trường không có trong snapshot cũ; `test_device_form.py`, `test_room_tools.py` chỉ đổi tên hàm seed.
+- **Không chạy** integration cloud/e2e, LLM thật, trình duyệt.
+
+### Còn lại / rủi ro
+- **Server 8000 phải khởi động lại**, rồi chạy lại stage devices để ghim playbook mới.
+- Code mới đọc bảng `quy_tac_dat_thiet_bi`: phải áp migration lên project chính trước khi chạy code này ở đó (cần người dùng cho phép).
+- Validator chưa kiểm tra vách ngăn bên trong phòng cho thiết bị khác (ổ cắm, thiết bị Agent/kỹ sư đặt).
+- Tường giáp nhà hàng xóm được coi là tường ngoài (IFC không có nhà bên) → quạt gắn tường có thể chọn tường đó.
+- Trần < 2,45 m không đủ chỗ treo điều hòa theo giá trị hiện tại → báo kỹ sư.
+- Cassette/âm trần nối ống gió, heat pump, NLMT chưa có quy tắc.
+
+### Hiệu năng
+- `ctr.ifc`: cả lượt seed ~17 s khi đã có cache cửa; đọc cửa lần đầu ~130 s như trước.
+
+### File đã sửa
+- Mới: `engines/devices/appliance_plan.py`, `supabase/migrations/20261216000000_appliance_placement_rules.sql`, `tests/unit/engines/test_appliance_plan.py`, `tests/unit/phase1/test_engine_appliances.py`.
+- Sửa: `agent/{context_builder,runtime}.py`, `agent/prompts/phase_devices.py`, `contracts/{placement,playbook}.py`, `database/playbook_store.py`, `engines/terminals/points.py`, `engines/validation/placements.py`, `tools/phase1/{device_form,placement_drafts,room_tools}.py`, `tests/support/playbook_fixture.py`, `tests/unit/database/test_playbook_snapshot.py`, `tests/unit/phase0/test_survey.py`, `tests/unit/phase1/{test_device_form,test_room_tools}.py`, docs, `feature_list.json`.
+- Không commit (không do phiên này sửa): `api/frontend.py`, `tests/unit/api/test_frontend_ui.py`, `ifc_engine/reader.py`, `uv.lock`, `tests/unit/phase0/test_wall_axis.py`, dwg/xlsx, `out/`, `.claude/`.
+
 ## F047 — Kỹ sư thêm, sửa, xóa thiết bị bằng form; Hoàn tác/Làm lại mọi stage → `in_progress` — 2026-12-15
 
 ### Đã hoàn thành

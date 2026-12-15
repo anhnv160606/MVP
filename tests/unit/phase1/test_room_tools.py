@@ -286,7 +286,7 @@ def test_seed_outlets_places_engine_outlets_and_drops_agent_ones(tools):
     tools.save_room(
         HALL, [{"type": "outlet", "slot": o1}], "old", auto_outlets=False, allow_outlets=True
     )
-    version, notes = tools.seed_outlets("seed-1")
+    version, notes = tools.seed_devices("seed-1")
     assert version == 2 and notes == []
     devices = _devices(service)
     assert f"{HALL}:{o1}" not in devices  # ổ Agent đặt theo slot O* (draft cũ) bị bỏ
@@ -295,13 +295,13 @@ def test_seed_outlets_places_engine_outlets_and_drops_agent_ones(tools):
     outlets = {k for k, d in devices.items() if d.device_type == "outlet"}
     assert expected <= outlets and all(devices[k].meta.origin == "rule" for k in expected)
     # chạy lại: cùng tập ổ, không nhân đôi (idempotent theo nội dung)
-    tools.seed_outlets("seed-2")
+    tools.seed_devices("seed-2")
     assert {k for k, d in _devices(service).items() if d.device_type == "outlet"} == outlets
 
 
 def test_engineer_adds_outlet_by_clicking_plan_and_it_survives_agent_and_seed(tools):
     service = tools.service
-    tools.seed_outlets("seed")
+    tools.seed_devices("seed")
     geometry = service.geometry(HALL)
     spot = tools.outlet_candidates(HALL).kept[-1]  # vị trí hợp lệ sát tường
     click = {"x": spot.x_m + 0.05, "y": spot.y_m + 0.05}  # bấm lệch khỏi tường một chút
@@ -331,7 +331,7 @@ def test_engineer_adds_outlet_by_clicking_plan_and_it_survives_agent_and_seed(to
     assert math.dist((added.position_m.x, added.position_m.y), (spot.x_m, spot.y_m)) < 0.08
     # Agent lưu lại phòng (không gửi ổ) và seed lại: ổ kỹ sư vẫn còn, vị trí không đổi
     tools.placement_upsert_room(HALL, lights(tools.brief(HALL)), "agent")
-    tools.seed_outlets("seed-again")
+    tools.seed_devices("seed-again")
     assert _devices(service)[f"{HALL}:K1"].position_m == added.position_m
     # thêm ổ thứ hai → K2
     more = tools.engineer_operations([{**ops[0], "value": {"space_id": HALL, "point": click}}])
@@ -340,7 +340,7 @@ def test_engineer_adds_outlet_by_clicking_plan_and_it_survives_agent_and_seed(to
 
 def test_engineer_drag_outlet_snaps_to_wall_and_updates_host(tools):
     service = tools.service
-    tools.seed_outlets("seed")
+    tools.seed_devices("seed")
     outlet = next(d for d in _devices(service).values() if d.device_type == "outlet")
     spot = tools.outlet_candidates(outlet.space_id).kept[0]
     inside = {"x": spot.x_m + 0.05, "y": spot.y_m + 0.05, "z": outlet.position_m.z}

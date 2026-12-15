@@ -17,7 +17,7 @@ from tools.phase1.room_tools import RoomTools
 @pytest.fixture
 def forms(reader):  # noqa: F811
     rooms = RoomTools(make_service(reader, requirements=[requirement()]))
-    rooms.seed_outlets("seed")
+    rooms.seed_devices("seed")
     rooms.placement_upsert_room(HALL, lights(rooms.brief(HALL)), "agent")
     return DeviceForms(rooms)
 
@@ -94,7 +94,7 @@ def test_electrical_fields_lock_only_what_changed(forms):
         "properties.outlet.waterproof",
     ]
     # Chạy lại engine + Agent: giá trị kỹ sư nhập còn nguyên, không LOCK_CONFLICT
-    forms.rooms.seed_outlets("again")
+    forms.rooms.seed_devices("again")
     forms.rooms.placement_upsert_room(HALL, lights(forms.rooms.brief(HALL)), "agent-2")
     again = devices(forms)[outlet.proposed_id]
     assert (again.p_w, again.dedicated_circuit, again.name) == (1500, True, "Ổ máy lọc nước")
@@ -181,13 +181,13 @@ def test_removed_devices_do_not_come_back(forms):
         {"op": "remove", "entity_id": outlet.device_id},
         {"op": "remove", "entity_id": light.device_id},
     )
-    forms.rooms.seed_outlets("again")
+    forms.rooms.seed_devices("again")
     forms.rooms.placement_upsert_room(HALL, lights(forms.rooms.brief(HALL)), "agent-2")
     now = devices(forms)
     assert outlet.proposed_id not in now and light.proposed_id not in now
     # khôi phục → lượt chạy sau đặt lại
     apply(forms, {"op": "add", "value": {"restore": outlet.proposed_id}})
-    forms.rooms.seed_outlets("third")
+    forms.rooms.seed_devices("third")
     assert outlet.proposed_id in devices(forms)
     with pytest.raises(ValueError, match="không nằm trong mục đã xóa"):
         apply(forms, {"op": "add", "value": {"restore": outlet.proposed_id}})

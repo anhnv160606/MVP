@@ -222,8 +222,10 @@ def test_snapshot_revision_unchanged_when_no_survey_rows():
             "survey_questions",
             "survey_options",
             "prefill_rules",
+            "appliance_rules",  # F051: bảng rỗng → không vào hash
         },
     )
+    assert snap.appliance_rules == []
     assert snapshot_revision(snap) == canonical_hash(legacy) == snap.playbook_revision
 
 

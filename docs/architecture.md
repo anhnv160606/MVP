@@ -802,7 +802,7 @@ Agent **không bao giờ** có tool `*_approve`, `*_apply`, `export_*`, `stage_r
 
 | Stage | Bước Agent quyết định | Bước rule-based |
 |---|---|---|
-| `devices` | Chọn thiết bị và vị trí cho từng phòng | Tra playbook, kiểm tra hình học, ghi IFC |
+| `devices` | Chọn vị trí đèn, công tắc, thiết bị cố định còn lại (máy bơm, bếp từ…) cho từng phòng | Đặt ổ cắm (§10.10–10.11), điều hòa, bình nóng lạnh, quạt hút (§10.13); điểm chờ; tra playbook, kiểm tra hình học, ghi IFC |
 | `panels` | Chọn mode cây cấp điện; phân nhóm mạch cuối cùng; quyết định mạch chuyên dụng | Tổng hợp tải, gợi ý mạch nền, tính Ib, cân pha, nhóm RCD, vị trí tủ, kiểm tra, SLD |
 | `routing` | Chọn trục đứng (riser) cho feeder | Dựng đồ thị, tìm đường, gán ống/máng, kiểm tra |
 | `sizing` | Rà soát, giải thích, đề xuất thay đổi/rollback | Toàn bộ bước 3.3–3.8 (engine tự chạy khi vào stage) |
@@ -1549,6 +1549,9 @@ class PlacedDevice(Contract):
 class PlacementPayload(Contract):
     schema_version: Literal[2] = 2
     devices: list[PlacedDevice] = Field(max_length=2000)
+    removed_ids: list[str] = Field(default_factory=list)  # F047: proposed_id kỹ sư đã xóa
+    # F051: requirement_id → lý do engine không đặt được
+    unplaced: dict[str, str] = Field(default_factory=dict)
 ```
 
 ### 10.3 Tool
@@ -1782,8 +1785,8 @@ Nguyên tắc (thay §10.9 cho ổ cắm): **engine quyết định, LLM xử l�
 
 Quyết định người dùng 2026-12-15 (thay phần "LLM xử lý ngoại lệ" của §10.10): **Agent không đặt, sửa hay xóa ổ cắm.** Ổ cắm = ổ engine đặt (`A*`, §10.10) + ổ kỹ sư thêm/sửa trên mặt bằng. Lý do: LLM thiếu vị trí nội thất và không biết ổ nào trong draft đã phục vụ mục thiếu → đặt lặp/sai chỗ (ctr.ifc test4: 4 ổ `O*` cho cùng kệ TV qua hai lần chạy, `O12` trùng `A2`).
 
-- **Seed trước Agent**: `PlacementBackend.run_agent()` gọi `RoomTools.seed_outlets()` → `PlacementService.replace_outlets()` (một version, revision `created_by=system`, ổ engine `meta.origin="rule"`): thay toàn bộ ổ cắm của draft bằng ổ `A*` của mọi phòng + ổ kỹ sư đã thêm/khóa (`RoomTools.kept_outlets()`); ổ Agent đặt theo slot `O*` ở draft cũ bị bỏ. Ổ khóa không được đổi/xóa (`LOCK_CONFLICT`).
-- **Agent**: prompt `agent/prompts/phase_devices.py` cấm ổ cắm. Brief (`devices_get_room_brief`) không còn slot `O*`, `slot_tags`, `outlets_auto`, `outlets_missing`, yêu cầu loại ổ cắm, ổ cắm trong `existing`. `placement_upsert_room(space_id, items, request_id)` từ chối item `type="outlet"`, luôn giữ ổ `A*` + ổ kỹ sư của phòng (`RoomTools.save_room()`), không trả issue của ổ cắm/yêu cầu loại ổ cắm. `placement_modify_draft` của Agent không được `add`/`set`/`remove` ổ cắm (`NO_AGENT_OUTLETS`; kiểm tra khóa vẫn báo `LOCK_CONFLICT` trước). `room_index` không đếm yêu cầu loại ổ cắm.
+- **Seed trước Agent**: `PlacementBackend.run_agent()` gọi `RoomTools.seed_devices()` → `PlacementService.replace_engine_devices()` (một version, từ F051 gồm cả thiết bị §10.13, revision `created_by=system`, ổ engine `meta.origin="rule"`): thay toàn bộ ổ cắm của draft bằng ổ `A*` của mọi phòng + ổ kỹ sư đã thêm/khóa (`RoomTools.kept_outlets()`); ổ Agent đặt theo slot `O*` ở draft cũ bị bỏ. Ổ khóa không được đổi/xóa (`LOCK_CONFLICT`).
+- **Agent**: prompt `agent/prompts/phase_devices.py` cấm ổ cắm. Brief (`devices_get_room_brief`) không còn slot `O*`, `slot_tags`, `outlets_auto`, `outlets_missing`, yêu cầu loại ổ cắm, ổ cắm trong `existing`. `placement_upsert_room(space_id, items, request_id)` từ chối item `type="outlet"`, luôn giữ ổ `A*` + ổ kỹ sư của phòng (`RoomTools.save_room()`), không trả issue của ổ cắm/yêu cầu loại ổ cắm. `placement_modify_draft` của Agent không được `add`/`set`/`remove` ổ cắm (`NO_AGENT_DEVICES`; kiểm tra khóa vẫn báo `LOCK_CONFLICT` trước). `room_index` không đếm yêu cầu loại ổ cắm.
 - **Yêu cầu loại ổ cắm** (`RoomTools.outlet_requirement_ids()`): mọi `lop_dau_cuoi` của lớp tải có `diem_dau_noi` bắt đầu "Ổ cắm" (ổ chung, ổ bếp, máy giặt/máy sấy "Ổ cắm hoặc đấu cố định", nguồn mạng "Ổ cắm hoặc adapter"). Thiếu thiết bị → `REQUIREMENT_UNPLACED` cho kỹ sư; ổ nội thất không đặt được (`OutletPlan.unplaced`) để kỹ sư thêm tay (không có engine tự lấp — quyết định người dùng).
 - **Kỹ sư thêm ổ** (`POST /projects/{id}/stages/devices/draft/operations`): `op="add"` dạng gọn `value={"device_type":"outlet","space_id":…,"point":{"x","y"}}`. `DevicesEditor.modify()` gọi `RoomTools.engineer_operations()` → `engineer_outlet()`: bắt vào mặt tường giáp phòng gần nhất (`engines/devices/slots.py::nearest_wall_ref`), cao độ `cao_do_o_chung_m` của quy tắc phòng (không có → quy tắc cao độ lắp đặt), lớp đầu cuối/chống nước theo quy tắc phòng, `properties.outlet = {purpose:"ky_su", room_rule, wall_ref, shutter…}`, id `<space_id>:K<n>`. Thiết bị kỹ sư `add` được khóa `position_m` (`origin="engineer"`). Kéo ổ cắm (`set position_m`) cũng bắt vào mặt tường gần nhất (giữ cao độ) và đổi `host_id` nếu sang tường khác. Validator vẫn chạy (ví dụ trùng cửa → `PLACEMENT_INVALID` cho kỹ sư thấy).
 - **UI** (`api/static/plan.js`, `ui.js::spaceAt()/addOutletOperation()`): nút "Thêm ổ cắm" (bật khi "Kéo thả"), bấm lên mặt bằng → tìm `IfcSpace` chứa điểm (bỏ lỗ) → bảng xác nhận (phòng, điểm, lý do) → `draft/operations`.
@@ -1800,6 +1803,24 @@ Quyết định người dùng 2026-12-15 (thay phần "LLM xử lý ngoại l�
 - **Chạy lại engine/Agent**: thiết bị có trường khóa được giữ dù lượt chạy không gửi lại; trường đã khóa mà proposal không diễn đạt (công suất, tên, ghi chú…) lấy từ bản trước; vị trí/host/loại khác bản khóa → `LOCK_CONFLICT`.
 - **Hiệu năng**: `DevicesEditor` giữ tối đa 3 `PlacementService` theo nguồn đã ghim (cache hình học tái tạo được; draft luôn đọc lại từ Supabase), có khóa vì ifcopenshell không an toàn đa luồng. Cửa đọc khi cần (`PlacementService.openings()`); mở form lần đầu thì đọc trước ở nền. `ctr.ifc`: hình học phòng ~2,4 s, cửa ~168 s cho 11 phòng (một lần mỗi tiến trình server).
 - **UI**: `api/static/entity_form.js` (dựng form từ `EntityForm`), `plan.js` (Sửa/Xóa ở bảng thông tin, "Thêm thiết bị", kéo thiết bị mở form), `app.js` (Hoàn tác/Làm lại + Ctrl+Z/Ctrl+Y, Sửa/Xóa ở bảng Review, "Kỹ sư đã xóa"), logic thuần trong `ui.js`. Stage đã duyệt → nút "Mở lại để sửa".
+
+### 10.13 Điều hòa, bình nóng lạnh, quạt hút không qua LLM (F051)
+
+Quyết định người dùng 2026-12-15: ba loại này do **engine thuần** đặt theo quy tắc hình học. Máy bơm và thiết bị cố định khác giữ nguyên (Agent đặt, §10.7).
+
+- **Playbook** (migration `20261216000000_appliance_placement_rules.sql`): bảng `quy_tac_dat_thiet_bi` → `ApplianceRule` (`PlaybookSnapshot.appliance_rules`, trường tùy chọn trong hash; snapshot cũ rỗng → Agent đặt như trước). Nhiều quy tắc cùng lớp đầu cuối thử theo `uu_tien`; `ma_cau_hoi`/`gia_tri_cho_phep` chọn quy tắc theo kiểu máy trong phiếu khảo sát (trả lời của phòng trước, rồi của công trình). Kèm: `BO_TRI_VUNG_AM_CAO_M` 2,25 m, nhận diện nội thất `bon_cau`, lớp đầu cuối ĐIỂM-015 "Cấp điện quạt hút" (TẢI-017, nhóm mạch "Chiếu sáng"), nhận diện IFC NHẬN-018, quy tắc cao độ `CDL-FAN`/`CDL-TP-FAN`.
+- **Engine** `engines/devices/appliance_plan.py::plan_room_appliances()` (tất định):
+  - Gắn tường: dò dọc mọi tường giáp phòng. Loại vị trí khi: thân máy + khoảng cách hai bên + điểm chờ ra ngoài phòng; đè cửa (bình nóng lạnh: cấm mọi vị trí trên cửa đi); trần thấp; trong vùng khu tắm mà đáy máy < 2,25 m; phía trước không đủ trống hoặc bị nội thất cao chắn; quá gần thiết bị khác; đè vách ngăn nằm bên trong phòng (`PlacementService.storey_walls()`: IfcSpace gộp WC với sảnh đệm vẫn có vách/cửa bên trong không thuộc tường bao). Nội thất mốc ở ngăn bên kia vách xếp sau.
+  - Gắn trần (quạt): lưới trong mặt bằng, cách tường, đèn, thiết bị khác.
+  - Chọn theo thứ tự (không trọng số). Điều hòa: ít thổi vào giường/bàn thờ/bếp nấu → xa máy cùng loại → tường ngoài → thổi dọc phòng → giữa tường. Bình nóng lạnh: không ở trên bồn cầu → gần sen/bồn tắm/lavabo/chậu rửa → xa cửa → tường ngoài. Quạt: gần sen/bồn tắm/bồn cầu/bếp → xa cửa đi.
+  - Tường ngoài xác định bằng hình học (phía sau tường không còn tường nào của tầng); `IsExternal` chỉ tin khi `False` vì Revit thường xuất `True` cho mọi tường.
+  - Không có vị trí hợp lệ → `unplaced` kèm lý do, **không đặt ép**. Điều hòa cassette/âm trần nối ống gió, heat pump, NLMT chưa có quy tắc → kỹ sư đặt.
+- **Số lượng** (`RoomTools.appliance_proposals()`): yêu cầu bảng hỏi − máy có sẵn trong IFC kiến trúc (`PlacementService._with_requirements` gắn yêu cầu vào máy IFC) − máy kỹ sư tự thêm/khóa. Id `<space_id>:DH<n>`, `NL<n>`, `QH<n>`; `properties.appliance = {rule, kind, wall_ref, terminal_offset_m, terminal_direction}`. Máy kỹ sư xóa không đặt lại và vẫn giữ chỗ để máy còn lại không nhảy.
+- **Luồng**: `RoomTools.seed_devices()` lưu cùng ổ cắm trước khi Agent chạy. Agent không thấy các yêu cầu này (`engine_requirement_ids()`), không được gửi/sửa/xóa các thiết bị này; lưu phòng giữ nguyên chúng. Lý do không đặt được lưu ở `PlacementPayload.unplaced` và hiện trong `REQUIREMENT_UNPLACED`.
+- **Điểm chờ**: cạnh máy, cùng cao độ (trước đây nằm đúng sau thân máy), đi theo khi kỹ sư dời máy. Điểm chờ gắn trần cho quạt hút có sẵn trong IFC.
+- **Validator**: thiết bị mang `properties.appliance.rule` (và điểm chờ mang `terminal_point.rule`) kiểm theo cách lắp/cao độ của quy tắc đó. Điểm chờ của thiết bị đã đặt không còn được đếm là một thiết bị khi so với số lượng bảng hỏi.
+
+---
 
 ## 11. Phase 2 — Phân nhóm tải vào tủ và SLD sơ bộ
 
@@ -3007,6 +3028,7 @@ Repo đã có 17 bảng playbook (migration `20261111000000_playbook_schema.sql`
 | `mang_cap` | Tính toán | **Mới** | Phase 3 |
 | `phu_kien_tuyen` | Tính toán | **Mới** | Export (BOQ) |
 | `quy_tac_cao_do_lap_dat` | Tính toán | **Mới (F010)** — cao độ/vị trí lắp và kích thước biểu diễn theo loại thiết bị | Phase 1, layer IFC |
+| `quy_tac_dat_thiet_bi` | Tính toán | **Mới (F051)** — cách engine đặt điều hòa, bình nóng lạnh, quạt hút | Phase 1 (§10.13) |
 | `muc_khao_sat`, `cau_hoi_khao_sat`, `lua_chon_khao_sat`, `quy_tac_dien_san` | Tính toán | **Mới (F036)** — phiếu khảo sát: mục, câu hỏi, lựa chọn (công suất quy đổi), quy tắc điền sẵn từ IFC | Phase 0 (§9.4) |
 
 Chi tiết đã áp ở migration `20261202000000_playbook_target_schema.sql` / `20261202000001_playbook_target_data.sql` (F006):

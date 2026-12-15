@@ -16,12 +16,22 @@ from pydantic import JsonValue
 
 from contracts.common import ErrorCode, Issue, Severity
 from contracts.placement import PlacedDevice
-from contracts.playbook import APPROVED_STATUS, MountingHeightRule, OutletRoomRule, OutletRule
+from contracts.playbook import (
+    APPROVED_STATUS,
+    ApplianceRule,
+    MountingHeightRule,
+    OutletRoomRule,
+    OutletRule,
+)
 from contracts.project import Opening, SpaceGeometry
 from contracts.questionnaire import LoadRequirement
 
 GEOMETRY_TOL_M = 0.05
 OUTLET_PROPERTY = "outlet"  # properties["outlet"] = {"rule": ma_quy_tac quy_tac_o_cam, ...} (F045)
+# properties["appliance"] = {"rule": ma_quy_tac quy_tac_dat_thiet_bi, ...} (F051)
+APPLIANCE_PROPERTY = "appliance"
+# properties["terminal_point"] = {"serves": id, "source": "ifc"|"agent", "rule"?: quy_tac_dat_thiet_bi}
+TERMINAL_PROPERTY = "terminal_point"
 CHECKED_RULES = [
     "placement.space",
     "placement.host",
@@ -45,6 +55,10 @@ class PlacementInputs:
     rules: Mapping[str, JsonValue] = field(default_factory=dict)
     outlet_rules: Sequence[OutletRule] = ()  # F045: cao độ ổ cắm theo nội thất
     outlet_room_rules: Sequence[OutletRoomRule] = ()  # F045: cao độ ổ bổ sung theo loại phòng
+    appliance_rules: Sequence[ApplianceRule] = ()  # F051: cách lắp, cao độ thiết bị engine đặt
+    unplaced: Mapping[str, str] = field(
+        default_factory=dict
+    )  # F051: yêu cầu → lý do không đặt được
 
 
 def select_mounting_rule(
@@ -134,6 +148,27 @@ def _outlet_height(device: PlacedDevice, inputs: PlacementInputs) -> float | Non
     return room.fill_height_m if room else None
 
 
+def placed_appliance_rule(
+    device: PlacedDevice, rules: Sequence[ApplianceRule]
+) -> ApplianceRule | None:
+    """Quy tắc F051 đã đặt thiết bị (hoặc điểm chờ cạnh nó); None: theo quy tắc cao độ lắp đặt. Kỹ sư đổi
+    lớp đầu cuối thì quy tắc cũ hết hiệu lực."""
+    key = {"appliance": APPLIANCE_PROPERTY, "junction_box": TERMINAL_PROPERTY}.get(
+        device.device_type
+    )
+    info = device.properties.get(key) if key else None
+    if not isinstance(info, dict) or not info.get("rule"):
+        return None
+    return next(
+        (
+            r
+            for r in rules
+            if r.rule_id == info["rule"] and r.terminal_class_id == device.terminal_class_id
+        ),
+        None,
+    )
+
+
 def _check_device(
     device: PlacedDevice, inputs: PlacementInputs, seen_rules: dict[str, MountingHeightRule]
 ) -> list[Issue]:
@@ -164,6 +199,18 @@ def _check_device(
         )
         return issues
     seen_rules[rule.rule_id] = rule
+    appliance = placed_appliance_rule(device, inputs.appliance_rules)
+    if appliance is not None:  # F051: cách lắp và cao độ theo quy tắc engine đã dùng
+        rule = rule.model_copy(
+            update={
+                "rule_id": appliance.rule_id,
+                "mounting": appliance.mounting,
+                "height_m": appliance.height_m,
+                "verification_status": appliance.verification_status,
+                "assumption_note": appliance.assumption_note,
+            }
+        )
+        seen_rules[rule.rule_id] = rule
 
     walls = {wall.wall_id: wall for wall in geometry.walls}
     if rule.mounting == "tuong":
@@ -299,6 +346,9 @@ def validate_placements(devices: Sequence[PlacedDevice], inputs: PlacementInputs
 
     placed: dict[str, int] = {}
     for device in devices:
+        point = device.properties.get(TERMINAL_PROPERTY)
+        if isinstance(point, dict) and point.get("source") == "agent":
+            continue  # điểm chờ của một thiết bị đã đếm, không phải thiết bị thứ hai
         if device.requirement_id:
             placed[device.requirement_id] = placed.get(device.requirement_id, 0) + 1
     for requirement in inputs.requirements:
@@ -306,11 +356,13 @@ def validate_placements(devices: Sequence[PlacedDevice], inputs: PlacementInputs
             continue
         count = placed.get(requirement.requirement_id, 0)
         if count < requirement.count:
+            why = inputs.unplaced.get(requirement.requirement_id)
             issues.append(
                 _issue(
                     None,
                     "requirements",
-                    f"Yêu cầu {requirement.requirement_id} ({requirement.load_class_id}) mới có {count}/{requirement.count} thiết bị",
+                    f"Yêu cầu {requirement.requirement_id} ({requirement.load_class_id}) mới có {count}/{requirement.count} thiết bị"
+                    + (f"; engine không đặt được: {why}" if why else ""),
                     severity=Severity.WARNING,
                     code=ErrorCode.REQUIREMENT_UNPLACED,
                     requirement_id=requirement.requirement_id,
