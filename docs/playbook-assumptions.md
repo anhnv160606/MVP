@@ -1,6 +1,6 @@
 # Giá trị giả định trong playbook (giai đoạn MVP)
 
-> Theo quyết định **U1** của người dùng (2026-12-01, `sprint-contract.md` §3a): ô thiếu số mà engine cần được
+> Theo quyết định **U1** của người dùng (2026-12-01, hợp đồng Sprint 1–2 trong lịch sử git): ô thiếu số mà engine cần được
 > Agent giả định. Ràng buộc: giá trị chỉ nằm trong migration seed
 > (`supabase/migrations/20261202000001_playbook_target_data.sql`, `20261202000003_mounting_heights.sql`,
 > `20261203000001_playbook_mvp_test_data.sql`), không trong code Python; dòng đó có

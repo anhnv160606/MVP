@@ -1,4 +1,4 @@
-"""F047 — form, thêm/sửa/xóa và Undo/Redo qua API (fake store, LLM giả lập; không cần mạng)."""
+"""F047 — form, thêm/sửa/xóa và Undo/Redo qua API (fake store; không cần mạng)."""
 
 from __future__ import annotations
 

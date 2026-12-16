@@ -28,6 +28,12 @@ class RevalidatedStaticFiles(StaticFiles):
         return response
 
 
+def page(name: str) -> FileResponse:
+    """Trang HTML cũng ``no-cache`` như ``/static``: HTML cũ trong cache đi cùng JS mới làm thiếu phần
+    tử DOM mà JS cần → lỗi khởi động, danh sách project trống."""
+    return FileResponse(WEB_ROOT / name, headers={"Cache-Control": "no-cache"})
+
+
 def floor_plan_cache(architecture_path: str, model_revision: str) -> tuple[Path, Path]:
     """Cache mặt bằng cạnh file IFC kiến trúc trong ``workspace_dir`` (xóa được, tái tạo được)."""
     base = Path(architecture_path)
@@ -60,12 +66,7 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
 
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(WEB_ROOT / "index.html")
-
-    @app.get("/dev", include_in_schema=False)
-    def dev_page():
-        """Trang dev kiểm soát Agent (F037); dữ liệu qua ``/dev/agent/*`` (cần API token nếu bật)."""
-        return FileResponse(WEB_ROOT / "dev.html")
+        return page("index.html")
 
     router = APIRouter(tags=["demo"])
 

@@ -1,10 +1,10 @@
 # PRODUCT — Yêu cầu sản phẩm MVP
 
-> Tài liệu này nói **sản phẩm phải làm gì**. Cách làm (tầng, contract, schema) nằm ở `docs/architecture.md`. Khi hai tài liệu mâu thuẫn về hành vi người dùng thấy được, hỏi người dùng trước khi code.
+> Tài liệu này nói **sản phẩm phải làm gì**. Cách làm (tầng, contract, schema) nằm ở `docs/mcp-architecture.md` và `docs/architecture.md`. Khi hai tài liệu mâu thuẫn về hành vi người dùng thấy được, hỏi người dùng trước khi code.
 
 ## 1. Tầm nhìn
 
-Kỹ sư điện upload file IFC kiến trúc của một **nhà phố 2–5 tầng**. Hệ thống, với sự hỗ trợ của AI Agent, thiết kế toàn bộ hệ thống điện hạ áp trong nhà: đặt thiết bị, chia mạch vào tủ, đi tuyến cáp, chọn cáp và thiết bị đóng cắt, rồi xuất **file IFC4 hoàn chỉnh mở được trong Revit**, kèm SLD, bảng tính cáp và bảng khối lượng.
+Kỹ sư điện tải file IFC kiến trúc của một **nhà phố 2–5 tầng** lên Workbench, rồi trò chuyện với **Claude hoặc ChatGPT**. Trợ lý AI đó dùng MCP server và skill của dự án để thiết kế toàn bộ hệ thống điện hạ áp trong nhà: đặt thiết bị, chia mạch vào tủ, đi tuyến cáp, chọn cáp và thiết bị đóng cắt, rồi xuất **file IFC4 hoàn chỉnh mở được trong Revit**, kèm SLD, bảng tính cáp và bảng khối lượng.
 
 Kỹ sư luôn là người quyết định cuối cùng: AI đề xuất, kỹ sư duyệt từng giai đoạn, và có thể quay lại sửa giai đoạn trước bất kỳ lúc nào.
 
@@ -15,12 +15,16 @@ Kỹ sư luôn là người quyết định cuối cùng: AI đề xuất, kỹ 
 | **Kỹ sư điện** (người dùng chính) | Rút ngắn thời gian thiết kế; kiểm soát mọi quyết định; xem được lý do và số liệu tính toán; sửa tay khi cần. |
 | **Chủ dự án / người không chuyên** | Theo dõi tiến trình pipeline; tải hồ sơ đầu ra. |
 
-MVP chỉ có **một người dùng cục bộ**, không đăng nhập.
+MVP chỉ có **một người dùng cục bộ**, không đăng nhập. Người dùng tự có tài khoản Claude hoặc ChatGPT.
+
+Trong tài liệu này "AI" là host thương mại gọi tool qua MCP; hệ thống không tự gọi LLM.
 
 ## 3. Luồng sử dụng chính
 
-1. Tạo project, upload IFC4 kiến trúc.
-2. Trả lời bảng hỏi (nhu cầu thiết bị theo phòng, điều hòa, nóng lạnh, bơm…, **nguồn cấp 1 pha/3 pha**).
+Trò chuyện trong Claude/ChatGPT; xem, sửa và **duyệt trong Workbench** (`docs/mcp-architecture.md` §3).
+
+1. Tạo project, tải IFC4 kiến trúc lên Workbench.
+2. Trả lời bảng hỏi (nhu cầu thiết bị theo phòng, điều hòa, nóng lạnh, bơm…, **nguồn cấp 1 pha/3 pha**): AI hỏi trong chat và điền nháp, kỹ sư kiểm tra rồi nộp.
 3. **Phase 1:** AI đặt thiết bị → kỹ sư xem, sửa, duyệt.
 4. **Phase 2:** AI chia tải vào tủ, phân mạch, cân pha, nhóm chống dòng rò, chọn vị trí tủ → xem **SLD sơ bộ** → sửa, duyệt.
 5. **Phase 3a:** hệ thống đi tuyến cáp 3D (AI chọn trục đứng) → xem, sửa, duyệt.
@@ -105,15 +109,25 @@ Mã `PR-xx` dùng để truy vết từ `feature_list.json` và test.
 | Mã | Yêu cầu |
 |---|---|
 | PR-60 | Thấy tiến trình 6 giai đoạn và trạng thái từng giai đoạn. |
-| PR-61 | Thấy nhật ký AI chạy theo thời gian thực; gửi phản hồi; hủy lượt chạy. |
+| PR-61 | Trao đổi với AI trong Claude/ChatGPT. Workbench cập nhật khi AI lưu bản nháp, cho gửi phản hồi và hủy phiên stage. |
 | PR-62 | Xem bảng kết quả, danh sách lỗi/cảnh báo, SLD; sửa bằng form; duyệt; xử lý đề xuất của AI; tải file. |
 | PR-63 | Giao diện tiếng Việt. Không cần trình xem 3D. |
+
+### 4.8 Kết nối AI
+
+| Mã | Yêu cầu |
+|---|---|
+| PR-70 | Cài MCP và skill vào Claude Code, Claude Desktop, ChatGPT theo hướng dẫn, không sửa code. |
+| PR-71 | Mỗi bản nháp AI nộp kèm link mở đúng project và stage trong Workbench. |
+| PR-72 | AI không có cách nào được hệ thống cung cấp để duyệt, áp dụng, mở lại stage hay xuất. |
+| PR-73 | Đóng chat hoặc đổi host giữa chừng vẫn làm tiếp được từ trạng thái đã lưu. |
+| PR-74 | Khi nối ChatGPT từ xa, chỉ MCP ra Internet và có xác thực; Workbench luôn cục bộ. |
 
 ## 5. Yêu cầu phi chức năng
 
 | Mã | Yêu cầu (mục tiêu MVP) |
 |---|---|
-| NF-01 | Chạy hoàn toàn local; dữ liệu trên Supabase của dự án. |
+| NF-01 | Server chạy local; dữ liệu trên Supabase của dự án. Nội dung AI đọc qua tool (tên phòng, thiết bị, kết quả tính) được gửi tới nhà cung cấp host AI; file IFC thì không. |
 | NF-02 | Kết quả tính toán tái lập được: cùng đầu vào + cùng playbook → cùng kết quả. |
 | NF-03 | Mọi số liệu kỹ thuật truy được về playbook; giá trị chưa phê duyệt được đánh dấu trên SLD và CSV. |
 | NF-04 | Nhà 5 tầng (~60 phòng, ~400 thiết bị): đi tuyến + sizing < 2 phút trên laptop phổ thông (mục tiêu, đo bằng benchmark). |

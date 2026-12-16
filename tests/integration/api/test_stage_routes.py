@@ -1,41 +1,33 @@
 """F030 — API stage chuẩn §16.1 + WebSocket ``/projects/{id}/events`` trên IFC mẫu.
 
-Store: fake Supabase + playbook giả; LLM giả lập theo kịch bản (stage ``devices``). Không cần mạng.
+Store: fake Supabase + playbook giả; stage ``devices`` do engine đặt (F046). Không cần mạng.
 """
 
 from __future__ import annotations
 
 import time
+import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from agent.runtime import PlacementBackend
 from api.app import create_app
 from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
-from tests.e2e.test_phase1_flow import FIXTURE, HALL, proposals
-from tests.fakes.scripted_llm import call, factory, say
-from tests.support.devices_script import upsert_call
 from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import approve, run_stage
 from tools.phase1.placement_drafts import device_id_for
+from workflow.runtime import PlacementBackend
+
+FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "Ifc4_SampleHouse.ifc"
+HALL = "3w0zWKm7n8SB1qbfwUzt0G"
 
 
 def make_app(tmp_path, **settings_kwargs):
     client = fake_playbook_client()
-    settings = Settings(
-        _env_file=None, workspace_dir=str(tmp_path / "ws"), max_agent_rounds=6, **settings_kwargs
-    )
-    llm_factory = factory(
-        [
-            call("devices_get_room_brief", {"space_id": HALL}),
-            upsert_call(proposals(), "api-1"),
-            say("Đã lưu bản nháp."),
-        ]
-    )
-    backend = PlacementBackend(
-        settings, client, QuestionnaireStore(client), llm_factory=llm_factory
-    )
+    settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"), **settings_kwargs)
+    backend = PlacementBackend(settings, client, QuestionnaireStore(client))
     return create_app(settings, backend=backend), client, settings
 
 
@@ -112,9 +104,6 @@ def test_stage_run_events_draft_and_approve(app):
     assert [e["seq"] for e in live] == list(range(len(live)))
     types = [e["type"] for e in live]
     assert types[0] == "stage_status" and types[-1] == "done"
-    assert {"tool_start", "tool_result", "message"} <= set(types)
-    saved = next(e for e in live if e["type"] == "tool_result")
-    assert set(saved["payload"]["result"]) == {"status", "issues"}  # chỉ tóm tắt
     assert stage_of(api, project_id, "devices")["status"] == "in_review"
 
     # Đọc lại sau reload: từ pipeline_events, cùng seq; after_seq lọc phần đã có.
@@ -124,21 +113,22 @@ def test_stage_run_events_draft_and_approve(app):
         replayed = [ws.receive_json() for _ in live]
     assert [(e["seq"], e["type"]) for e in replayed] == [(e["seq"], e["type"]) for e in live]
     assert all(e["replayed"] for e in replayed)
-    with api.websocket_connect(f"/projects/{project_id}/events?run_id={run_id}&after_seq=2") as ws:
+    with api.websocket_connect(f"/projects/{project_id}/events?run_id={run_id}&after_seq=0") as ws:
         ws.send_text("ping")
         tail = []
         while (event := ws.receive_json())["type"] != "pong":
             tail.append(event)
-    assert [e["seq"] for e in tail] == [e["seq"] for e in live if e["seq"] > 2]
+    assert [e["seq"] for e in tail] == [e["seq"] for e in live if e["seq"] > 0]
 
     # Draft: tóm tắt section + phân trang.
     base = f"/projects/{project_id}/stages/devices"
     draft = api.get(f"{base}/draft").json()
     assert draft["version"] == 1 and draft["stage_status"] == "in_review"
-    # 2 thiết bị do LLM giả lưu + 1 ổ cắm A* engine tự đặt khi lưu phòng (F045, §10.10)
-    assert draft["sections"]["devices"] == 3 and "devices" not in draft["payload"]
+    # Ổ cắm A* do engine đặt cho mọi phòng (F046, §10.11)
+    total = draft["sections"]["devices"]
+    assert total > 1 and "devices" not in draft["payload"]
     page = api.get(f"{base}/draft", params={"section": "devices", "offset": 1, "limit": 1}).json()
-    assert page["total"] == 3 and len(page["items"]) == 1
+    assert page["total"] == total and len(page["items"]) == 1
     missing = api.get(f"{base}/draft", params={"section": "khong-co"})
     assert missing.status_code == 400 and missing.json()["error"]["code"] == "INVALID_INPUT"
 
@@ -146,10 +136,10 @@ def test_stage_run_events_draft_and_approve(app):
     op = {
         "op": "set",
         "entity_type": "device",
-        "entity_id": device_id_for(project_id, "outlet-hall-1"),
-        "path": "position_m",
-        "value": {"x": 1.6677, "y": -0.9, "z": 0.4},
-        "reason": "Dời xa cửa đi",
+        "entity_id": device_id_for(project_id, f"{HALL}:A1"),
+        "path": "form",
+        "value": {"mounting_height_m": 1.0},
+        "reason": "Nâng ổ cắm",
     }
     edited = api.post(f"{base}/draft/operations", json={"expected_version": 1, "operations": [op]})
     assert edited.status_code == 200, edited.text
@@ -240,3 +230,25 @@ def test_cancel_and_busy_run(app):
     # Không còn lượt chạy: huỷ là transition không hợp lệ.
     cancel = api.post(f"/projects/{project_id}/stages/devices/cancel")
     assert cancel.status_code == 409
+
+
+def test_host_driven_stages_are_refused_from_workbench(app):
+    """Panels cần host AI qua MCP: chạy trực tiếp trả lỗi có lý do, stage không đổi trạng thái."""
+    api, _client, _settings = app
+    project_id = create_project(api)
+    submit_questionnaire(api, project_id)
+    run_stage(api, project_id)
+    draft = api.get(f"/projects/{project_id}/stages/devices/draft").json()
+    done = approve(api, project_id, "devices", draft["plan_id"], draft["version"])
+    assert done.status_code == 200, done.text
+    state = run_stage(api, project_id, "panels")["state"]
+    assert next(s for s in state["stages"] if s["stage"] == "panels")["status"] == "not_started"
+    assert state["last_error"]["code"] == "INVALID_TRANSITION"
+    assert "MCP" in state["last_error"]["message"]
+
+
+def test_unknown_or_malformed_proposal_id(app):
+    api, _client, _settings = app
+    base = f"/projects/{create_project(api)}/proposals"
+    assert api.post(f"{base}/{uuid.uuid4()}/accept").status_code == 404
+    assert api.post(f"{base}/not-a-uuid/reject").status_code == 400

@@ -34,11 +34,11 @@ Ngữ cảnh `project_id`, `run_id`, `stage`, `tool` được gắn bằng `cont
 | `DEBUG` | Chi tiết thuật toán (số nút đồ thị, vòng lặp sizing). Tắt mặc định. |
 | `INFO` | Bắt đầu/kết thúc lượt chạy, chuyển trạng thái stage, lưu revision, apply, export (kèm `duration_ms`). |
 | `WARNING` | Dữ liệu thiếu/chưa kiểm chứng, phương án dự phòng (`GEOMETRY_MISSING`), retry. |
-| `ERROR` | Lỗi làm thất bại một thao tác; **luôn** kèm `error_code` và `exc_info` ở log (không trả stack trace cho LLM hay API). |
+| `ERROR` | Lỗi làm thất bại một thao tác; **luôn** kèm `error_code` và `exc_info` ở log (không trả stack trace cho host AI hay API). |
 
 ### 1.4 Không được log
 
-- Giá trị trong `.env`: `SUPABASE_KEY`, API key LLM, `API_TOKEN`. Bộ lọc `RedactSecretsFilter` thay mọi chuỗi khớp `sb_secret_*`, `sk-*`, JWT (`eyJ...`) bằng `***`.
+- Giá trị trong `.env`: `SUPABASE_KEY`, `API_TOKEN`. Bộ lọc `RedactSecretsFilter` thay mọi chuỗi khớp `sb_secret_*`, `sk-*`, JWT (`eyJ...`) bằng `***`.
 - Toàn bộ payload revision, prompt, hay nội dung IFC. Chỉ log kích thước, hash, số lượng thực thể.
 - Dữ liệu cá nhân trong tên project (log `project_id`, không log tên).
 
@@ -49,13 +49,12 @@ Ngữ cảnh `project_id`, `run_id`, `stage`, `tool` được gắn bằng `cont
 | `pipeline_events` (Supabase) + WebSocket | Sự kiện theo `run_id`, `seq` tăng dần: phase, tool_start/result (tóm tắt), draft_saved, artifact, issue, proposal, error, done | Frontend, kỹ sư |
 | `data/logs/app.jsonl` | Log kỹ thuật | Dev, coding Agent |
 | `design_revisions.validation` | Issue theo thực thể | Kỹ sư |
-| `agent_runs` / `agent_steps` (Supabase) + trang `/dev` | Trace đầy đủ mỗi lượt Agent: prompt, lịch sử, schema tool, phản hồi LLM (text, suy luận, usage token), tham số/kết quả tool (đã che secret). Quyết định người dùng 2026-12-08; nội dung này **không** ghi vào file log (§1.4) | Dev |
 | `GET /health` | Process sống | — |
 | `GET /readiness` | Đọc được bảng runtime, playbook, bucket; key là server key (không in giá trị) | Dev, `init.sh` |
 
 Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 
-- Agent: số vòng, số tool call theo tên, số lỗi tool, tổng thời gian, token nếu provider trả về.
+- Phiên stage qua MCP (M02): số tool call theo tên, số lỗi tool, thời gian từ `stage_start` tới `stage_submit`. Token do host quản lý, server không biết.
 - Routing: số nút/cạnh đồ thị, thời gian dựng đồ thị, số route, số `NO_ROUTE`.
 - Sizing: số vòng lặp, số tuyến phải tăng tiết diện, số `unresolved`.
 - Export: kích thước file, số phần tử IFC theo loại, kết quả validate.
@@ -63,7 +62,7 @@ Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 ## 3. Xử lý lỗi
 
 1. Lỗi nghiệp vụ dự kiến → trả `ToolResult`/HTTP với **mã chuẩn** (§8.5); không raise exception thô ra ngoài tầng tool/API.
-2. `except Exception` chỉ được dùng **ở biên** (vòng lặp Agent, handler API, bước apply/export), phải log `ERROR` kèm `exc_info` và chuyển thành mã `TOOL_FAILED`/`500`.
+2. `except Exception` chỉ được dùng **ở biên** (adapter MCP, handler API, bước apply/export), phải log `ERROR` kèm `exc_info` và chuyển thành mã `TOOL_FAILED`/`500`.
 3. Không nuốt lỗi im lặng (`except: pass`).
 4. Thiếu dữ liệu → `status="partial"`/`"blocked"` + `missing_data`; **không** điền giá trị mặc định ngầm.
 5. Thông báo cho kỹ sư bằng tiếng Việt; log kỹ thuật bằng tiếng Anh hoặc tiếng Việt đều được, nhưng phải có `error_code`.
@@ -72,11 +71,10 @@ Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 
 | Thao tác | Timeout | Retry |
 |---|---|---|
-| Gọi LLM (một lần `generate`) | `LLM_TIMEOUT_S` (mặc định 120 s) | Tối đa 2 lần với lỗi mạng/429/5xx, backoff 2 s → 8 s |
 | Đọc Supabase (select, download) | 30 s | Tối đa 3 lần, backoff 1 s → 4 s |
 | Ghi Supabase (RPC, upload) | 60 s | **Chỉ** retry khi thao tác idempotent (có `request_id` hoặc object path tất định + SHA-256) |
 | Dựng đồ thị routing / sizing | Không timeout cứng; log cảnh báo nếu > 60 s | Không |
-| Lượt Agent | `MAX_AGENT_ROUNDS` vòng | Không tự chạy lại; kỹ sư bấm chạy lại |
+| Tool MCP | Đo ở M01; host có giới hạn riêng | Host có thể gọi lại, nên mọi tool ghi phải idempotent theo `request_id` |
 
 ## 5. Idempotency và toàn vẹn dữ liệu
 
@@ -106,4 +104,5 @@ Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 | Crash giữa chừng | Fake storage ném lỗi sau khi upload → gọi lại apply thành công, không trùng |
 | Redaction | Log một chuỗi chứa `sb_secret_x` → file log chỉ có `***` |
 | Tất định | Chạy engine hai lần → cùng hash output |
-| LLM giả lập | Agent chạy theo kịch bản tool call cố định (`tests/fakes/scripted_llm.py`), không gọi mạng |
+| Host giả lập | Client MCP chạy kịch bản tool call cố định (M03), không gọi mạng |
+| Mất host giữa chừng | `stage_start` gọi lại trả đúng phiên cũ (M02) |

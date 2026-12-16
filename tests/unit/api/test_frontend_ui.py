@@ -63,3 +63,16 @@ def test_content_fields_show_ifc_class_first_untruncated(tmp_path):
         ["host_id", "h1"],
         ["rule_ids", "[]"],
     ]
+
+
+@pytest.mark.parametrize("path", ["/", "/static/app.js"])
+def test_pages_and_assets_are_revalidated_together(path):
+    """Hồi quy F046: ``/`` thiếu ``Cache-Control`` → trình duyệt ghép HTML cũ với JS mới, ``plan.js``
+    lỗi vì thiếu ``#plan-add-outlet`` và danh sách project không được tải."""
+    from fastapi.testclient import TestClient
+
+    from api.frontend import create_preview_app
+
+    response = TestClient(create_preview_app()).get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"

@@ -378,7 +378,7 @@ def test_engineer_click_in_room_without_walls_is_rejected(tools):
 
 
 def test_room_index_does_not_count_outlet_requirements(tools):
-    from agent.context_builder import room_index
+    from workflow.briefs import room_index
 
     rows = {r[0]: r for r in room_index(tools.service, tools.lighting)}
     skipped = {

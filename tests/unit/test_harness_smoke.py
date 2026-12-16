@@ -8,11 +8,11 @@ from tools.registry import ToolRegistry
 
 def test_settings_load_without_env_file(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)  # không có .env trong thư mục này
-    for name in ("SUPABASE_URL", "SUPABASE_KEY", "LLM_MODEL"):
+    for name in ("SUPABASE_URL", "SUPABASE_KEY", "WORKSPACE_DIR"):
         monkeypatch.delenv(name, raising=False)
     settings = Settings()
     assert settings.supabase_configured is False
-    assert settings.max_agent_rounds >= 1
+    assert settings.workspace_dir
 
 
 def test_registry_rejects_unknown_arguments():

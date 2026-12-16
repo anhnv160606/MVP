@@ -177,7 +177,7 @@ def test_compact_get_draft_and_registry_schemas():
 
 
 def test_panels_toolset_is_compact():
-    from agent.pipeline import TOOLSETS, toolset_for
+    from workflow.pipeline import TOOLSETS, toolset_for
 
     assert TOOLSETS[Stage.PANELS] == {
         "panel_get_overview",

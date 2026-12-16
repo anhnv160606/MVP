@@ -27,7 +27,7 @@ ok "Python $PYV, dependency đã đồng bộ"
 
 echo "== 3. Cấu hình (.env) =="
 if [ ! -f .env ]; then
-  warn "Chưa có .env. Unit/integration test vẫn chạy được; tính năng cần Supabase/LLM thật sẽ không chạy."
+  warn "Chưa có .env. Unit/integration test vẫn chạy được; tính năng cần Supabase sẽ không chạy."
   warn "Tạo bằng: cp .env.example .env rồi điền giá trị."
 else
   # Chỉ kiểm tra có/không và định dạng key, không in giá trị.
@@ -40,7 +40,6 @@ def report(name, present):
 
 report("SUPABASE_URL", s.supabase_url is not None)
 report("SUPABASE_KEY (server key: sb_secret_ / service_role)", s.supabase_server_key_configured)
-report("LLM_PROVIDER/LLM_MODEL", bool(s.llm_provider and s.llm_model))
 PY
 fi
 
@@ -60,9 +59,9 @@ mkdir -p data/projects data/logs
 ok "data/projects, data/logs (cache, có thể xóa bất cứ lúc nào)"
 
 echo "== 5. Smoke import =="
-uv run python -c "import config.settings, tools.registry, agent.agent, llm.base" \
+uv run python -c "import config.settings, tools.registry, workflow.orchestrator, api.app" \
   || fail "Import lõi thất bại."
-ok "config, tools.registry, agent.agent, llm.base import được"
+ok "config, tools.registry, workflow.orchestrator, api.app import được"
 
 echo "== 6. Bộ test =="
 for level in unit integration e2e; do

@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from agent.orchestrator import Orchestrator, RunOutcome
 from config.settings import Settings
 from contracts.common import ErrorCode, Stage
 from contracts.playbook import PlaybookSnapshot
@@ -34,6 +33,7 @@ from tools.common.playbook_tools import (
     register_playbook_tools,
 )
 from tools.registry import ToolRegistry
+from workflow.orchestrator import Orchestrator, RunOutcome
 
 ROOT = Path(__file__).resolve().parents[3]
 CXM, OK = "Cần xác minh", "Đã phê duyệt"

@@ -1,8 +1,11 @@
 # AGENTS.md — Quy tắc cho coding Agent
 
-Dự án: **MVP thiết kế hệ thống điện từ IFC kiến trúc (nhà phố 2–5 tầng)**.
-Backend Python 3.12 (`uv`), FastAPI, ifcopenshell, Supabase, LLM tool-calling.
-Kiến trúc đích được mô tả đầy đủ trong `docs/architecture.md`. Khi code hiện tại khác tài liệu đó, **tài liệu thắng**.
+Dự án: **MCP server và skill thiết kế hệ thống điện từ IFC kiến trúc (nhà phố 2–5 tầng)**, cắm vào Claude và ChatGPT.
+Python 3.12 (`uv`), FastAPI, ifcopenshell, Supabase, MCP.
+
+Tài liệu chuẩn: `docs/mcp-architecture.md` (MCP, phiên stage, giao diện, bảo mật), rồi `docs/architecture.md` (miền điện, contract, engine, IFC, Supabase). Mâu thuẫn giữa hai file thì **file đầu thắng**; code khác tài liệu thì **tài liệu thắng**.
+
+"Coding Agent" là bạn, người sửa repo này. "Host AI" là Claude/ChatGPT chạy thiết kế qua MCP. Đừng lẫn hai vai.
 
 Các từ **PHẢI / KHÔNG ĐƯỢC** là ràng buộc bắt buộc. Các từ **NÊN** là khuyến nghị.
 
@@ -12,16 +15,13 @@ Các từ **PHẢI / KHÔNG ĐƯỢC** là ràng buộc bắt buộc. Các từ 
 
 Trước khi viết bất kỳ dòng code nào, làm **đúng thứ tự** sau:
 
-1. Đọc hết file này. Nó định nghĩa ranh giới và quy ước của dự án.
-2. Đọc `docs/architecture.md`: các tầng, luồng dữ liệu, state machine, contract của từng tool, schema Supabase, playbook.
-3. Đọc `docs/PRODUCT.md`: yêu cầu chức năng đầy đủ và phạm vi MVP.
-4. Đọc `docs/RELIABILITY.md`: logging, observability, idempotency, yêu cầu clean state.
-5. Chạy `bash init.sh` để xác nhận môi trường cài đặt và khởi tạo sạch. Nếu bước này lỗi thì dừng lại sửa môi trường trước, không bắt đầu feature.
-6. Đọc `feature_list.json` để biết trạng thái hiện tại của mọi feature.
-7. Đọc `sprint-contract.md` để biết phạm vi sprint và tiêu chí chấp nhận.
-8. Đọc `evaluator-rubric.md` để biết bằng chứng chất lượng cuối cùng cần có.
-9. Đọc `clean-state-checklist.md`.
-10. Đọc `session-handoff.md` để nắm bối cảnh của phiên trước.
+1. Đọc hết file này.
+2. Đọc mục trên cùng của `session-handoff.md`.
+3. Đọc `sprint-contract.md` và feature đang làm trong `feature_list.json`.
+4. Đọc `docs/mcp-architecture.md`. Với `docs/architecture.md` (rất dài), chỉ đọc các mục nêu trong `arch_refs` của feature.
+5. Chạy `bash init.sh`. Nếu lỗi thì sửa môi trường trước, không bắt đầu feature.
+6. Đọc khi cần: `docs/PRODUCT.md` (yêu cầu), `docs/RELIABILITY.md` (khi có ghi dữ liệu, log, timeout), `docs/implementation-plan.md` (mốc, điểm quyết định).
+7. Trước khi đặt `pass` hoặc kết thúc phiên: `evaluator-rubric.md`, `clean-state-checklist.md`.
 
 Nếu một file trong danh sách trên chưa tồn tại, ghi rõ điều đó trong báo cáo cuối phiên. **Không** tự bịa nội dung để thay thế.
 
@@ -34,30 +34,35 @@ Nếu một file trong danh sách trên chưa tồn tại, ghi rõ điều đó 
 - **Không** âm thầm thay đổi quy tắc kiểm chứng (test, ngưỡng, rubric, script kiểm tra) trong lúc implement. Muốn đổi thì nêu rõ lý do trong báo cáo và `session-handoff.md`.
 - Giữ thay đổi trong phạm vi feature đã chọn. Chỉ được sửa ngoài phạm vi khi có blocker, và chỉ sửa hẹp nhất có thể. Ghi lại chỗ sửa đó.
 - **Không** xóa hoặc vô hiệu hóa test để làm pipeline xanh.
-- Gặp mâu thuẫn giữa code và `docs/architecture.md` thì làm theo tài liệu. Nếu chính tài liệu sai hoặc thiếu, dừng lại và ghi vào báo cáo; không tự quyết thiết kế mới.
-- chạy test với -q --tb=short, chỉ lấy vài dòng cuối; khi lỗi, chạy lại đúng test lỗi để xem chi tiết.
+- Gặp mâu thuẫn giữa code và tài liệu thì làm theo tài liệu. Nếu chính tài liệu sai hoặc thiếu, dừng lại và ghi vào báo cáo; không tự quyết thiết kế mới.
+- **Không** dựng lại vòng lặp LLM, provider hay prompt trong server. Hướng dẫn cho host AI nằm ở `plugin/skills/`.
+- Đổi tên, tham số hoặc kết quả của một tool thì **PHẢI** sửa skill nhắc tới tool đó trong cùng thay đổi.
+- Chạy test với -q --tb=short, chỉ lấy vài dòng cuối; khi lỗi, chạy lại đúng test lỗi để xem chi tiết.
 ---
 
 ## 3. Ranh giới kiến trúc (bắt buộc)
 
-Script `scripts/check-architecture.sh` kiểm tra tự động các quy tắc này. Vi phạm là lỗi, không phải cảnh báo. Vi phạm đã biết của code cũ nằm trong `scripts/architecture-baseline.txt`; chỉ được **xóa** dòng khỏi baseline khi đã sửa, không được thêm dòng.
+Script `scripts/check-architecture.sh` kiểm tra tự động các quy tắc này. Vi phạm là lỗi, không phải cảnh báo. Vi phạm đã biết nằm trong `scripts/architecture-baseline.txt`; chỉ được **xóa** dòng khỏi baseline khi đã sửa, không được thêm dòng.
 
 | Tầng | Được import | KHÔNG ĐƯỢC |
 |---|---|---|
 | `contracts/` | `pydantic`, thư viện chuẩn | Mọi package khác của dự án |
-| `engines/` | `contracts/`, thư viện tính toán (`networkx`, `shapely`, `math`) | `database/`, `llm/`, `agent/`, `api/`, `supabase`; mọi I/O mạng hoặc file |
-| `ifc_engine/` | `contracts/`, `ifcopenshell` | `database/`, `llm/`, `agent/`, `api/` |
-| `sld/`, `exports/` | `contracts/` | `database/`, `llm/`, `agent/`, `api/` |
-| `tools/` | `contracts/`, `engines/`, `ifc_engine/`, `database/`, `sld/`, `exports/` | `llm/`, `api/`, `agent/` |
-| `database/` | `contracts/`, `supabase`, `config/` | `engines/`, `llm/`, `agent/`, `api/` |
-| `agent/` | mọi tầng trừ `api/` | — |
-| `api/` | `agent/`, `contracts/`, `database/` (chỉ đọc) | `engines/` trực tiếp cho thao tác ghi |
-| `llm/` | `config/`, SDK nhà cung cấp | Biết về stage hoặc tool cụ thể |
+| `engines/` | `contracts/`, thư viện tính toán (`networkx`, `shapely`, `math`) | `database/`, `tools/`, `workflow/`, `mcp_server/`, `api/`, `supabase`; mọi I/O mạng hoặc file |
+| `ifc_engine/` | `contracts/`, `ifcopenshell` | `database/`, `tools/`, `workflow/`, `mcp_server/`, `api/` |
+| `sld/`, `exports/` | `contracts/` | như `ifc_engine/` |
+| `tools/` | `contracts/`, `engines/`, `ifc_engine/`, `database/`, `sld/`, `exports/` | `workflow/`, `mcp_server/`, `api/`, `fastapi`, `mcp` |
+| `database/` | `contracts/`, `supabase`, `config/` | `engines/`, `ifc_engine/`, `tools/`, `sld/`, `exports/`, `workflow/`, `mcp_server/`, `api/` |
+| `workflow/` | mọi tầng trừ `mcp_server/`, `api/` | `mcp_server/`, `api/`, `fastapi`, `mcp` |
+| `mcp_server/` | `workflow/`, `tools/`, `contracts/`, `config/`, SDK `mcp` | `engines/`, `ifc_engine/`, `sld/`, `exports/`, `database/`, `api/` |
+| `api/` (Workbench) | `workflow/`, `contracts/`, `database/` (chỉ đọc) | `mcp_server/`; gọi `engines/` trực tiếp cho thao tác ghi |
+| mọi nơi | | `openai`, `groq`, `google`, `anthropic`, `sqlite3`, `openpyxl` |
 
 Các bất biến khác:
 
 - **Supabase là nguồn dữ liệu duy nhất.** Không thêm SQLite, file JSON trạng thái, hay đọc Excel lúc runtime. Cache trong `workspace_dir` phải xóa được và tái tạo được.
-- **LLM không bao giờ tự duyệt, tự áp dụng (apply) hoặc tự export.** Các tool `*_approve`, `*_apply`, `export_*`, `stage_reopen` không được có trong toolset của Agent.
+- **LLM không bao giờ tự duyệt, tự áp dụng (apply) hoặc tự export.** Các tool `*_approve`, `*_apply`, `export_*`, `stage_reopen` không được có trong MCP server. Không dựa vào annotation hay `visibility` của MCP để bảo vệ.
+- **Workbench không được ra Internet.** Tunnel hoặc HTTPS công khai chỉ trỏ vào cổng MCP, và phải có xác thực.
+- **Trạng thái phiên stage nằm ở Supabase**, không nằm trong RAM hay trong phiên MCP.
 - **Không hard-code giá trị kỹ thuật điện** (sụt áp, hệ số, dự phòng, Iz, kích thước…). Mọi giá trị lấy từ playbook (`tham_so_thiet_ke` và các bảng catalog) qua `PlaybookRepository`.
 - **Contract nằm duy nhất trong `contracts/`.** Không định nghĩa lại model Pydantic trùng ở nơi khác.
 - **Đơn vị SI và hậu tố đơn vị** trong tên trường (`_m`, `_a`, `_w`, `_pct`…). Tọa độ là mét trong hệ tọa độ thế giới của model.
@@ -74,8 +79,8 @@ Feature hoàn thành = **kiểm chứng end-to-end đã đạt**, không phải 
 Các mức kiểm chứng bắt buộc, chạy theo thứ tự:
 
 1. **Unit test đạt:** `uv run pytest tests/unit`
-2. **Integration test đạt:** `uv run pytest tests/integration --run-cloud` (dùng IFC mẫu trong `tests/fixtures/`, **Supabase cloud project test riêng** hoặc fake store, LLM giả lập). Xem mục 4.1.
-3. **Kiểm chứng luồng end-to-end đạt:** `uv run pytest tests/e2e` (chạy pipeline qua API trên IFC mẫu, LLM giả lập theo kịch bản)
+2. **Integration test đạt:** `uv run pytest tests/integration --run-cloud` (dùng IFC mẫu trong `tests/fixtures/`, **Supabase cloud project test riêng** hoặc fake store). Xem mục 4.1.
+3. **Kiểm chứng luồng end-to-end đạt:** `uv run pytest tests/e2e` (client MCP giả lập theo kịch bản + Workbench API trên IFC mẫu; không gọi LLM)
 
 Quy tắc:
 
@@ -83,7 +88,7 @@ Quy tắc:
 - Repository vẫn khởi động lại được theo đường chuẩn (`bash init.sh`) sau khi thay đổi.
 - Feature xuất hiện trong `feature_list.json` với `status: "pass"` và `evidence` đạt chuẩn ở mục 6.
 
-Test có marker `live` (gọi Supabase **project chính** hoặc LLM thật) **không** thuộc Definition of Done và chỉ chạy khi người dùng cho phép rõ ràng.
+Test có marker `live` (gọi Supabase **project chính**) và lượt thử bằng host AI thật (Claude, ChatGPT) **không** thuộc Definition of Done và chỉ chạy khi người dùng cho phép rõ ràng.
 
 ### 4.1 Test trên Supabase cloud (project test riêng)
 
@@ -125,9 +130,9 @@ Trước khi kết thúc một phiên:
 Khi đặt `status` của một feature thành `"pass"` trong `feature_list.json`, trường `evidence` **PHẢI** đáp ứng **tất cả** các điều sau:
 
 1. **Nêu tên hàm hoặc lớp cụ thể.** Ví dụ: `PanelProposer.propose_circuits()`, `run_sizing()`, không chỉ viết "hàm phân mạch".
-2. **Nêu file nguồn.** Ví dụ: `engines/circuits/proposer.py`, `agent/orchestrator.py`.
+2. **Nêu file nguồn.** Ví dụ: `engines/circuits/proposer.py`, `workflow/orchestrator.py`.
 3. **Nêu điểm giao tiếp nếu feature vượt ranh giới tầng:**
-   - tên tool Agent (ví dụ `panel_save_draft`);
+   - tên tool MCP (ví dụ `panel_save_draft`);
    - endpoint API (ví dụ `POST /projects/{id}/stages/{stage}/approve`);
    - RPC hoặc bảng Supabase (ví dụ RPC `design_save_revision`, bảng `design_revisions`);
    - sự kiện WebSocket (ví dụ `type="draft_saved"`).
@@ -136,7 +141,7 @@ Khi đặt `status` của một feature thành `"pass"` trong `feature_list.json
 
 Ví dụ đạt chuẩn:
 
-> `Orchestrator.approve()` trong `agent/orchestrator.py` gọi RPC `design_approve_revision` qua `RevisionStore.approve()` (`database/revision_store.py`), chuyển `stage_states(panels)` từ `in_review` sang `applying` rồi `approved` và sinh `layer_panels` trong bucket `ifc-files` (test `tests/integration/test_panel_approve.py::test_approve_writes_layer`). Edge case: duyệt một version cũ trả `409 VERSION_CONFLICT` và không đổi trạng thái (`test_approve_rejects_stale_version`).
+> `Orchestrator.approve()` trong `workflow/orchestrator.py` gọi RPC `design_approve_revision` qua `RevisionStore.approve()` (`database/revision_store.py`), chuyển `stage_states(panels)` từ `in_review` sang `applying` rồi `approved` và sinh `layer_panels` trong bucket `ifc-files` (test `tests/integration/test_panel_approve.py::test_approve_writes_layer`). Edge case: duyệt một version cũ trả `409 VERSION_CONFLICT` và không đổi trạng thái (`test_approve_rejects_stale_version`).
 
 **Không** viết bằng chứng kiểu:
 
@@ -160,7 +165,7 @@ Khi kết thúc phiên, thêm một mục mới **lên đầu** `session-handoff
 - Danh sách file đã sửa
 - Kết quả benchmark/hiệu năng nếu có (ví dụ thời gian dựng đồ thị routing, số vòng lặp sizing)
 
-Không xóa các mục cũ trong `session-handoff.md`.
+Không xóa các mục cũ trong `session-handoff.md`. Các phiên trước 2026-12-16 nằm ở `docs/archive/session-handoff-agent.md`.
 
 ---
 
@@ -170,7 +175,7 @@ Không xóa các mục cũ trong `session-handoff.md`.
 bash init.sh                          # cài dependency (uv sync), kiểm tra .env, khởi tạo sạch
 uv run ruff check .                   # lint
 uv run ruff format --check .          # kiểm tra format
-uv run mypy contracts engines sld exports   # type check (chỉ package theo kiến trúc đích)
+uv run mypy contracts engines sld exports   # type check (thêm mcp_server từ M01)
 uv run pytest tests/unit              # mức 1
 uv run pytest tests/integration --run-cloud   # mức 2 (Supabase project test, mục 4.1)
 bash scripts/test-db.sh reset         # đặt lại project test và áp mọi migration
@@ -186,7 +191,7 @@ Trên Windows, chạy các lệnh `bash` bằng Git Bash.
 
 ## 9. An toàn và bí mật
 
-- **Không** in, log, commit hoặc gửi ra ngoài giá trị trong `.env` (`SUPABASE_KEY`, API key LLM).
+- **Không** in, log, commit hoặc gửi ra ngoài giá trị trong `.env` (`SUPABASE_KEY`, `API_TOKEN`, API key LLM còn sót).
 - Backend dùng key `service_role` / `sb_secret_*`. **Không** nới quyền `anon`/`public` trên Supabase để chữa lỗi.
 - **Không** chạy lệnh ghi lên Supabase **project chính**, gọi LLM thật, hay xóa dữ liệu/bucket của project chính khi chưa được người dùng cho phép rõ ràng trong phiên. Project test riêng theo mục 4.1 là ngoại lệ đã được cho phép thường trực.
 - **Không** dùng `--no-verify`, không force push, không viết lại lịch sử git.

@@ -52,7 +52,7 @@ def test_floor_plan_matches_draft_storeys_and_drag_edit(tmp_path, monkeypatch):
         assert missing.status_code == 404
         assert api.get("/projects/khong-co/floor-plan").status_code == 404
 
-        # Agent đặt thiết bị → mọi thiết bị draft thuộc một tầng của mặt bằng (overlay vẽ được).
+        # Engine đặt thiết bị → mọi thiết bị draft thuộc một tầng của mặt bằng (overlay vẽ được).
         submit_questionnaire(api, project_id)
         assert api.post(f"/projects/{project_id}/stages/devices/run", json={}).status_code == 202
         wait_review(api, project_id)

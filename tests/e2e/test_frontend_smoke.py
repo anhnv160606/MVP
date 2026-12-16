@@ -1,7 +1,7 @@
 """F031 — smoke test frontend tối giản (§16.2) phục vụ từ ``api/static/``.
 
 1. Trang ``/`` và tài nguyên tĩnh được phục vụ (không cần token), có đủ 4 khu vực.
-2. Chạy luồng thật qua API (IFC mẫu, fake Supabase, LLM giả lập) tới draft ``devices``, sửa, duyệt,
+2. Chạy luồng thật qua API (IFC mẫu, fake Supabase, engine đặt thiết bị) tới draft ``devices``, sửa, duyệt,
    rồi nộp lại bảng hỏi → ``devices`` stale.
 3. Logic hiển thị của ``api/static/ui.js`` (chạy bằng node trên dữ liệu thật của API): nút Duyệt
    khóa khi ``validation.valid=false``; hiển thị stale và ``lock_conflict``; thay đổi + khóa.
@@ -19,6 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.integration.api.test_stage_routes import (
+    HALL,
     create_project,
     make_app,
     stage_of,
@@ -154,10 +155,10 @@ def test_frontend_smoke(tmp_path):
         op = {
             "op": "set",
             "entity_type": "device",
-            "entity_id": device_id_for(project_id, "outlet-hall-1"),
-            "path": "position_m",
-            "value": {"x": 1.6677, "y": -0.9, "z": 0.4},
-            "reason": "Dời xa cửa đi",
+            "entity_id": device_id_for(project_id, f"{HALL}:A1"),
+            "path": "form",
+            "value": {"mounting_height_m": 1.0},
+            "reason": "Nâng ổ cắm",
         }
         edited = api.post(
             f"{base}/draft/operations", json={"expected_version": 1, "operations": [op]}

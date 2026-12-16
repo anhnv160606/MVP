@@ -5,16 +5,16 @@ from __future__ import annotations
 
 import pytest
 
-from agent.orchestrator import proposal_feedback
-from agent.pipeline import TOOLSETS, TransitionError
 from contracts.common import Stage
 from database.errors import StoreConflict
 from database.proposal_store import ProposalStore
 from tests.fakes.fake_supabase import FakeAPIError
-from tests.unit.agent import test_pipeline_transitions as transitions
-from tests.unit.agent.test_pipeline_transitions import approve_through, run, status
+from tests.unit.workflow import test_pipeline_transitions as transitions
+from tests.unit.workflow.test_pipeline_transitions import approve_through, run, status
 from tools.common.pipeline_tools import PipelineTools, register_pipeline_tools
 from tools.registry import ToolRegistry
+from workflow.orchestrator import proposal_feedback
+from workflow.pipeline import TOOLSETS, TransitionError
 
 env = transitions.env  # dùng lại fixture fake Supabase + Orchestrator của F004
 

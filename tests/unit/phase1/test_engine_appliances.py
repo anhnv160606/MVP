@@ -6,8 +6,6 @@ import math
 
 import pytest
 
-from agent.context_builder import build_device_context, room_index
-from agent.runtime import survey_answers
 from contracts.common import ErrorCode
 from database.playbook_store import build_snapshot
 from engines.terminals.points import serves_of
@@ -16,6 +14,8 @@ from tests.unit.phase1.test_placement_validate import HALL, make_service, reader
 from tests.unit.phase1.test_room_tools import BEDROOM, lights, requirement
 from tools.phase1.device_form import DeviceForms
 from tools.phase1.room_tools import RoomTools
+from workflow.briefs import device_brief, room_index
+from workflow.runtime import survey_answers
 
 AC, FAN = "ĐIỂM-006", "ĐIỂM-015"
 LOW_M = {"DTB-DH-TUONG": 1.9, "DTB-QH-TUONG": 1.9}
@@ -226,15 +226,15 @@ def test_old_snapshot_without_rules_leaves_devices_to_agent(reader):  # noqa: F8
     assert [r["req"] for r in tools.brief(BEDROOM).requirements] == ["R-AC"]
 
 
-def test_prompt_hides_engine_loads_not_assigned_to_room():
+def test_brief_hides_engine_loads_not_assigned_to_room():
     load = {
         "unallocated": [
             {"requirement_id": "A", "load_class_id": "TẢI-006", "count": 1},
             {"requirement_id": "B", "load_class_id": "TẢI-012", "count": 1},
         ]
     }
-    prompt = build_device_context({"project_id": "p"}, load, engine_loads={"TẢI-006"})
-    assert '"requirement_id":"B"' in prompt and '"requirement_id":"A"' not in prompt
+    brief = device_brief({"project_id": "p"}, load, engine_loads={"TẢI-006"})
+    assert [r["requirement_id"] for r in brief["unallocated_requirements"]] == ["B"]
 
 
 def test_low_ceiling_is_reported_not_forced(reader):  # noqa: F811

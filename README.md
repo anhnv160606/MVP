@@ -1,30 +1,31 @@
-# MVP — Thiết kế hệ thống điện từ IFC kiến trúc
+# Thiết kế điện từ IFC kiến trúc, qua Claude và ChatGPT
 
-Backend Python 3.12 (`uv`), FastAPI, ifcopenshell, Supabase, LLM tool-calling cho nhà phố 2–5 tầng.
-Kiến trúc đích: [docs/architecture.md](docs/architecture.md). Quy tắc làm việc cho Agent:
-[AGENTS.md](AGENTS.md). Bàn giao phiên: [session-handoff.md](session-handoff.md).
+MCP server và bộ skill để Claude hoặc ChatGPT thiết kế hệ thống điện cho nhà phố 2–5 tầng từ file IFC, theo quy chuẩn trong playbook. Engine Python tính toán, AI chọn phương án, **kỹ sư duyệt trong Workbench**.
 
-## Chạy local
+> Nhánh `MCP_SERVER` đang chuyển đổi: lõi và Workbench chạy được, **MCP server chưa có** (M01 trong `feature_list.json`).
+
+| Tài liệu | Nội dung |
+|---|---|
+| [docs/mcp-architecture.md](docs/mcp-architecture.md) | Kiến trúc đích, giao diện người dùng, bảo mật |
+| [docs/implementation-plan.md](docs/implementation-plan.md) | Các mốc, điểm quyết định |
+| [docs/architecture.md](docs/architecture.md) | Đặc tả miền điện, engine, IFC, Supabase |
+| [AGENTS.md](AGENTS.md) | Quy tắc cho coding Agent |
+| [session-handoff.md](session-handoff.md) | Bàn giao phiên |
+
+## Chạy Workbench
 
 ```sh
-bash init.sh                      # uv sync, kiểm tra .env
+bash init.sh
 uv run uvicorn api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-Mở **http://127.0.0.1:8000** (frontend tối giản trong `api/static/`, §16.2). Cấu hình
-`SUPABASE_URL`, `SUPABASE_KEY` (khóa server `sb_secret_*`/`service_role`), `LLM_PROVIDER`,
-`LLM_MODEL` và khóa LLM trong `.env` (mẫu `.env.example`); áp migration trong
-`supabase/migrations/` trước khi chạy.
-
-API chuẩn (§16.1): `POST /projects` (upload IFC) → `/projects/{id}/questionnaire/...` →
-`/projects/{id}/stages/{stage}/run|draft|draft/operations|approve|reopen|reconcile|revisions` →
-`POST /projects/{id}/export`; tiến trình qua WebSocket `/projects/{id}/events`.
+Mở http://127.0.0.1:8000. Cần `SUPABASE_URL`, `SUPABASE_KEY` trong `.env` (mẫu `.env.example`) và đã áp `supabase/migrations/`.
 
 ## Kiểm chứng
 
 ```sh
-bash scripts/check.sh                           # lint + format + type check + feature_list + unit
+bash scripts/check.sh                           # lint, format, type check, feature_list, unit
 bash scripts/check-architecture.sh              # ranh giới tầng
-uv run pytest tests/integration --run-cloud     # Supabase project test riêng (.env.test)
-uv run pytest tests/e2e                         # pipeline qua API, fake Supabase + LLM giả lập
+uv run pytest tests/integration --run-cloud     # Supabase project test (.env.test)
+uv run pytest tests/e2e                         # fake store, không mạng
 ```
