@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from contracts.common import (
+    BBox3,
     Dimensions,
     ErrorCode,
     Issue,
@@ -25,6 +26,8 @@ from contracts.common import (
 )
 from contracts.panels import (
     LocationCandidate,
+    LocationProblem,
+    Panel,
     PanelDesignContext,
     PanelLocation,
     SuggestLocationInput,
@@ -46,6 +49,17 @@ FACE_SIDE_SAMPLES = (
 Vec = tuple[float, float]
 
 
+@dataclass(frozen=True)
+class Furniture:
+    """Nội thất: dấu chân và khoảng cao độ."""
+
+    element_id: str
+    name: str | None
+    outline: tuple[Vec, ...]
+    z_min_m: float
+    z_max_m: float
+
+
 @dataclass
 class StoreyGeometry:
     """Hình học một tầng của working model (đã ghim theo ``model_revision``)."""
@@ -56,6 +70,8 @@ class StoreyGeometry:
     devices: Sequence[PlacedDevice] = ()
     riser_points_m: Sequence[Point3] = ()  # tâm hộp kỹ thuật/trục dự kiến trên tầng
     missing_space_ids: Sequence[str] = field(default_factory=list)  # phòng không đọc được hình học
+    furniture: Sequence[Furniture] = ()  # nội thất có thể che mặt tủ (M20)
+    panels: Sequence[Panel] = ()  # tủ đã đặt trên tầng, là vật cản của tủ khác (M20)
 
 
 @dataclass
@@ -108,7 +124,7 @@ def _at(face: _Face, s: float, offset: float) -> Vec:
     )
 
 
-def _face(wall: WallFace, polygon: Sequence[Vec], samples: int) -> _Face | None:
+def face_of(wall: WallFace, polygon: Sequence[Vec], samples: int) -> _Face | None:
     """Mặt tường nhìn vào phòng: chọn phía pháp tuyến có nhiều điểm thăm dò nằm trong phòng."""
     dx, dy = wall.end.x - wall.start.x, wall.end.y - wall.start.y
     length = math.hypot(dx, dy)
@@ -132,7 +148,7 @@ def _face(wall: WallFace, polygon: Sequence[Vec], samples: int) -> _Face | None:
     return _Face(wall, (wall.start.x, wall.start.y), u, best[1], length)
 
 
-def _project(face: _Face, x: float, y: float) -> tuple[float, float]:
+def project_point(face: _Face, x: float, y: float) -> tuple[float, float]:
     """(s dọc tường, khoảng cách pháp tuyến tính từ mặt tường vào phòng)."""
     rx, ry = x - face.origin[0], y - face.origin[1]
     return (
@@ -319,7 +335,7 @@ def _scan_space(
         samples = max(
             1, int(math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y) / step)
         )
-        face = _face(wall, polygon, samples)
+        face = face_of(wall, polygon, samples)
         if face is None or face.length < env.width_m:
             reject("wall_too_short")
             continue
@@ -347,7 +363,7 @@ def _scan_space(
             if not all(_inside(polygon, *_at(face, s + d, probe)) for d in (-half_w, 0.0, half_w)):
                 reject("outside_space")
                 continue
-            reason = _collision(
+            hit = _collision(
                 face,
                 s,
                 half_w,
@@ -356,11 +372,11 @@ def _scan_space(
                 request,
                 wall_openings,
                 other_doors,
-                geometry.devices,
+                geometry,
                 clearance,
             )
-            if reason:
-                reject(reason)
+            if hit:
+                reject(hit[0])
                 continue
             result.append(_Scan(space, face, round(s, 6), face_s, floor_z, penalty, rule_ids))
     return result
@@ -375,20 +391,27 @@ def _collision(
     request: SuggestLocationInput,
     wall_openings: Sequence[Opening],
     other_doors: Sequence[Opening],
-    devices: Sequence[PlacedDevice],
+    geometry: StoreyGeometry,
     clearance: float,
-) -> str | None:
+) -> tuple[str, float] | None:
+    """(lý do, số mét phải dịch dọc tường hoặc còn thiếu) của va chạm đầu tiên."""
     lo, hi = s - half_w, s + half_w
+
+    def overlap(a: float, b: float) -> float:
+        return min(hi - a, b - lo)
+
     for opening in wall_openings:
         box = opening.bbox
         ss = [
-            _project(face, x, y)[0] for x in (box.min.x, box.max.x) for y in (box.min.y, box.max.y)
+            project_point(face, x, y)[0]
+            for x in (box.min.x, box.max.x)
+            for y in (box.min.y, box.max.y)
         ]
         margin = clearance if opening.kind == "door" else 0.0
         if hi <= min(ss) - margin or lo >= max(ss) + margin:
             continue
         if opening.kind == "door" or (z_low < box.max.z and z_high > box.min.z):
-            return f"{opening.kind}_collision"
+            return f"{opening.kind}_collision", overlap(min(ss) - margin, max(ss) + margin)
 
     depth = request.envelope_m.depth_m if request.mounting == "surface" else 0.0
     front_a = _at(face, lo, face.wall.thickness_m / 2 + depth)
@@ -397,22 +420,84 @@ def _collision(
         box = door.bbox
         centre = ((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2)
         swing = max(box.max.x - box.min.x, box.max.y - box.min.y)  # vùng mở cánh ≈ bề rộng cửa
-        if z_low < box.max.z and _segment_distance(centre, front_a, front_b) < swing + clearance:
-            return "door_swing"
+        distance = _segment_distance(centre, front_a, front_b)
+        if z_low < box.max.z and distance < swing + clearance:
+            return "door_swing", swing + clearance - distance
 
-    for device in devices:
+    for device in geometry.devices:
         p = device.position_m
         if not z_low - GEOMETRY_TOL_M <= p.z <= z_high + GEOMETRY_TOL_M:
             continue
-        ds, dn = _project(face, p.x, p.y)
+        ds, dn = project_point(face, p.x, p.y)
         if not lo - GEOMETRY_TOL_M <= ds <= hi + GEOMETRY_TOL_M:
             continue
         if request.mounting == "recessed":
             if device.host_id == face.wall.wall_id or abs(dn) <= GEOMETRY_TOL_M:
-                return "device_collision"
+                return "device_collision", overlap(ds - GEOMETRY_TOL_M, ds + GEOMETRY_TOL_M)
         elif -GEOMETRY_TOL_M <= dn <= depth + GEOMETRY_TOL_M:
-            return "device_collision"
+            return "device_collision", overlap(ds - GEOMETRY_TOL_M, ds + GEOMETRY_TOL_M)
+
+    # M20: thân tủ chiếm [n_low, n_high] theo pháp tuyến (0 = mặt tường, dương = vào phòng).
+    n_low = -request.envelope_m.depth_m if request.mounting == "recessed" else 0.0
+    for panel in sorted(geometry.panels, key=lambda p: p.panel_id):
+        if panel.panel_id == request.panel_id or panel.location is None:
+            continue
+        box3 = panel_box(panel)
+        corners = [
+            project_point(face, x, y)
+            for x in (box3.min.x, box3.max.x)
+            for y in (box3.min.y, box3.max.y)
+        ]
+        a, b = min(c[0] for c in corners), max(c[0] for c in corners)
+        n_a, n_b = min(c[1] for c in corners), max(c[1] for c in corners)
+        if (
+            min(hi, b) - max(lo, a) > 1e-6
+            and min(depth, n_b) - max(n_low, n_a) > 1e-6
+            and min(z_high, box3.max.z) - max(z_low, box3.min.z) > 1e-6
+        ):
+            return "panel_collision", overlap(a, b)
+    for item in geometry.furniture:
+        if item.z_max_m <= z_low or item.z_min_m >= z_high:
+            continue
+        points = [project_point(face, x, y) for x, y in item.outline]
+        a, b = min(p[0] for p in points), max(p[0] for p in points)
+        if min(hi, b) - max(lo, a) <= GEOMETRY_TOL_M:
+            continue
+        if min(p[1] for p in points) <= depth + GEOMETRY_TOL_M and max(p[1] for p in points) > 0:
+            return "furniture_collision", overlap(a, b)
     return None
+
+
+def panel_box(panel: Panel) -> BBox3:
+    """Hộp bao của tủ đã đặt: ``position_m`` là tâm mặt sau, tủ đùn theo pháp tuyến vào phòng."""
+    assert panel.location is not None
+    p, env = panel.location.position_m, panel.envelope_m
+    yaw = math.radians(panel.location.orientation.yaw_deg)
+    nx, ny = math.cos(yaw), math.sin(yaw)
+    half = env.width_m / 2
+    xs = [p.x - ny * d + nx * k for d in (-half, half) for k in (0.0, env.depth_m)]
+    ys = [p.y + nx * d + ny * k for d in (-half, half) for k in (0.0, env.depth_m)]
+    return BBox3(
+        min=Point3(x=min(xs), y=min(ys), z=p.z - env.height_m / 2),
+        max=Point3(x=max(xs), y=max(ys), z=p.z + env.height_m / 2),
+    )
+
+
+def location_on_face(
+    space_id: str, face: _Face, s: float, bottom_z_m: float, env: Dimensions, mounting: str
+) -> PanelLocation:
+    """Vị trí tủ trên mặt tường tại ``s``: tâm mặt sau, mặt trước quay vào phòng."""
+    back = face.wall.thickness_m / 2 - (env.depth_m if mounting == "recessed" else 0.0)
+    x, y = _at(face, s, back)
+    return PanelLocation(
+        space_id=space_id,
+        host_id=face.wall.wall_id,
+        position_m=Point3(x=round(x, 6), y=round(y, 6), z=round(bottom_z_m + env.height_m / 2, 6)),
+        orientation=Orientation(
+            yaw_deg=round(math.degrees(math.atan2(face.n[1], face.n[0])) % 360, 6)
+        ),
+        mounting="recessed" if mounting == "recessed" else "surface",
+    )
 
 
 def _score(
@@ -443,10 +528,6 @@ def _candidate(
     bottom: float,
 ) -> LocationCandidate:
     env, face = request.envelope_m, scan.face
-    back_offset = face.wall.thickness_m / 2 - (
-        env.depth_m if request.mounting == "recessed" else 0.0
-    )
-    bx, by = _at(face, scan.s, back_offset)
     candidate_id = (
         "loc-"
         + canonical_hash(
@@ -478,21 +559,9 @@ def _candidate(
         )
     return LocationCandidate(
         candidate_id=candidate_id,
-        location=PanelLocation(
-            space_id=scan.space.space_id,
-            host_id=face.wall.wall_id,
-            position_m=Point3(
-                x=round(bx, 6),
-                y=round(by, 6),
-                z=round(scan.floor_z + bottom + env.height_m / 2, 6),
-            ),
-            orientation=Orientation(
-                yaw_deg=round(math.degrees(math.atan2(face.n[1], face.n[0])) % 360, 6)
-            ),
-            mounting=request.mounting,
-            candidate_id=candidate_id,
-            score=score,
-        ),
+        location=location_on_face(
+            scan.space.space_id, face, scan.s, scan.floor_z + bottom, env, request.mounting
+        ).model_copy(update={"candidate_id": candidate_id, "score": score}),
         score=score,
         score_breakdown=breakdown,
         issues=issues,
@@ -500,6 +569,39 @@ def _candidate(
 
 
 # --- kiểm tra lại vị trí đã chọn (panel_validate, F015) --------------------------------------
+
+
+_MESSAGES = {
+    "space_not_on_storey": "phòng đặt tủ không thuộc tầng của tủ",
+    "geometry_missing": "phòng đặt tủ không có hình học đọc được",
+    "forbidden_space": "playbook không cho đặt tủ trong loại phòng này",
+    "host_not_space_wall": "tường gắn tủ không thuộc phòng",
+    "wall_too_thin": "tường quá mỏng để lắp âm",
+    "outside_wall": "tủ nhô ra ngoài đầu tường",
+    "too_tall": "đỉnh tủ cao hơn tường hoặc trần",
+    "door_collision": "tủ vướng cửa đi hoặc quá gần cửa đi",
+    "window_collision": "tủ vướng cửa sổ",
+    "door_swing": "tủ nằm trong vùng mở cánh cửa",
+    "device_collision": "tủ trùng thiết bị điện đã đặt",
+    "panel_collision": "tủ trùng tủ điện khác",
+    "furniture_collision": "nội thất che mặt tủ",
+    "wall_too_short": "tường ngắn hơn bề rộng tủ",
+    "outside_space": "đoạn tường không giáp phòng",
+}
+
+
+def reason_text(reason: str) -> str:
+    """Lý do bằng tiếng Việt cho kỹ sư; mã lạ thì trả nguyên mã."""
+    return _MESSAGES.get(reason, reason)
+
+
+def _problem(reason: str, shortfall_m: float | None = None) -> LocationProblem:
+    message = reason_text(reason)
+    if shortfall_m is not None and shortfall_m > 0:
+        centimetres = math.ceil(round(shortfall_m * 1000, 3)) / 10
+        message += f", thiếu {centimetres:g} cm".replace(".", ",")
+        return LocationProblem(reason=reason, shortfall_m=round(shortfall_m, 4), message=message)
+    return LocationProblem(reason=reason, message=message)
 
 
 def verify_location(
@@ -511,32 +613,45 @@ def verify_location(
     location: PanelLocation,
     geometry: StoreyGeometry,
 ) -> str | None:
-    """Kiểm lại một vị trí tủ với hình học working model hiện tại; trả lý do vi phạm hoặc None.
+    """Lý do vi phạm (mã) hoặc None. Xem ``location_problem``."""
+    problem = location_problem(
+        context, panel_id, panel_role, storey_id, envelope, location, geometry
+    )
+    return problem.reason if problem else None
 
-    Lý do: ``space_not_on_storey``, ``geometry_missing``, ``forbidden_space``,
-    ``host_not_space_wall``, ``wall_too_thin``, ``outside_wall``, ``door_collision``,
-    ``window_collision``, ``door_swing``, ``device_collision``. Raise ``PlaybookBlocked`` khi tủ âm
-    tường mà thiếu ``LOP_TRAT_TOI_THIEU_M``.
+
+def location_problem(
+    context: PanelDesignContext,
+    panel_id: str,
+    panel_role: str,
+    storey_id: str,
+    envelope: Dimensions,
+    location: PanelLocation,
+    geometry: StoreyGeometry,
+) -> LocationProblem | None:
+    """Kiểm lại một vị trí tủ với hình học working model hiện tại; mã lý do ở ``_MESSAGES``, kèm
+    số mét còn thiếu khi đo được. Raise ``PlaybookBlocked`` khi tủ âm tường mà thiếu
+    ``LOP_TRAT_TOI_THIEU_M``.
     """
     space = next(
         (s for s in geometry.spaces if s.space_id == location.space_id),
         None,
     )
     if space is None or space.storey_id != storey_id:
-        return "space_not_on_storey"
+        return _problem("space_not_on_storey")
     space_geometry = geometry.geometries.get(space.space_id)
     if space_geometry is None or len(space_geometry.footprint) < 3:
-        return "geometry_missing"
+        return _problem("geometry_missing")
     rules = _rules_for(context.panel_location_rules, panel_role, space.space_type)
     if any(not r.allowed for r in rules):
-        return "forbidden_space"
+        return _problem("forbidden_space")
     wall = next((w for w in space_geometry.walls if w.wall_id == location.host_id), None)
     polygon = [(p.x, p.y) for p in space_geometry.footprint]
     face = None
     if wall is not None:
-        face = _face(wall, polygon, FACE_SIDE_SAMPLES)
+        face = face_of(wall, polygon, FACE_SIDE_SAMPLES)
     if wall is None or face is None:
-        return "host_not_space_wall"
+        return _problem("host_not_space_wall")
     if location.mounting == "recessed":
         plaster = num_parameter(context.parameters, MIN_PLASTER)
         if plaster is None:
@@ -544,12 +659,18 @@ def verify_location(
                 [missing_parameter(MIN_PLASTER, "Thiếu lớp trát tối thiểu cho tủ âm tường")]
             )
         if wall.thickness_m < envelope.depth_m + plaster:
-            return "wall_too_thin"
+            return _problem("wall_too_thin", envelope.depth_m + plaster - wall.thickness_m)
     p = location.position_m
-    s, _ = _project(face, p.x, p.y)
+    s, _ = project_point(face, p.x, p.y)
     half_w = envelope.width_m / 2
     if s - half_w < -GEOMETRY_TOL_M or s + half_w > face.length + GEOMETRY_TOL_M:
-        return "outside_wall"
+        return _problem("outside_wall", max(half_w - s, s + half_w - face.length))
+    top = p.z + envelope.height_m / 2
+    limit = space_geometry.floor_z_m + wall.height_m
+    if space_geometry.ceiling_z_m is not None:
+        limit = min(limit, space_geometry.ceiling_z_m)
+    if top > limit + GEOMETRY_TOL_M:
+        return _problem("too_tall", top - limit)
     clearance = max(
         (r.min_door_clearance_m for r in rules if r.min_door_clearance_m is not None),
         default=0.0,
@@ -572,7 +693,7 @@ def verify_location(
         envelope_m=envelope,
         mounting=location.mounting,
     )
-    return _collision(
+    hit = _collision(
         face,
         s,
         half_w,
@@ -581,6 +702,7 @@ def verify_location(
         request,
         wall_openings,
         other_doors,
-        geometry.devices,
+        geometry,
         clearance,
     )
+    return _problem(*hit) if hit else None

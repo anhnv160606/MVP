@@ -7,6 +7,7 @@ nguồn hình học tầng của working model) và cung cấp tool agent ``pane
 
 - ``panel_save_draft``: thay toàn bộ payload; backend chạy lại ``panel_calc_currents`` (bước 2.5),
   ``panel_validate``, gán ``meta``, lưu. SLD (``panel_render_sld``, F016) chỉ gọi khi có renderer.
+- ``place_main_panel``: kỹ sư đặt/dời tủ tổng (M20). ``save_built``: lưu phương án engine dựng.
 - ``modify``: áp thao tác §8.3 tuần tự, rồi tính lại 2.5–2.7 **chỉ cho tủ bị ảnh hưởng** (tủ có mạch
   /tủ/feeder thay đổi, cộng các tủ cấp trên khi cân pha); trường khóa không bị ghi đè.
 """
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, JsonValue
@@ -24,6 +26,7 @@ from contracts.common import (
     DraftOperation,
     EntityChange,
     EntityMeta,
+    ErrorCode,
     GetDraftOutput,
     Issue,
     MissingData,
@@ -43,22 +46,27 @@ from contracts.panels import (
     Circuit,
     Feeder,
     GroupRcdInput,
+    MainPanelCheck,
     Panel,
     PanelDesignContext,
+    PanelLocation,
     PanelPlanPayload,
     RcdGroup,
 )
 from database.errors import VersionConflict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
-from engines.circuits.common import PlaybookBlocked, stable_id
+from engines.circuits.common import PlaybookBlocked, rule_meta, stable_id
 from engines.circuits.currents import circuit_currents, feeder_loads
 from engines.circuits.phase_balance import balance_phases
 from engines.circuits.rcd_groups import group_rcd
 from engines.load.summary import dedupe_missing
 from engines.location.panel_location import StoreyGeometry
+from engines.panels.plan import BuiltPlan, main_only_plan
+from engines.panels.pool import main_panel
 from engines.reconcile.fingerprint import plan_fingerprints
 from engines.reconcile.merge import PanelReconcile
+from engines.topology.suggest import topology_id
 from engines.validation.panels import (
     CHECKED_RULES,
     ENTITY_SECTIONS,
@@ -106,6 +114,66 @@ def _origin(actor: Actor) -> Literal["agent", "engineer", "rule"]:
     return "rule" if actor == "system" else actor
 
 
+NOT_RUN = Issue(
+    code=ErrorCode.PANEL_PLAN_INVALID,
+    severity=Severity.ERROR,
+    message="Mới đặt tủ tổng, chưa phân mạch. Bấm Chạy để engine dựng phương án",
+    data={"check": "not_run"},
+)
+
+
+def plan_state_issues(payload: PanelPlanPayload) -> list[Issue]:
+    """Ghi chú còn hiệu lực của engine, và lỗi "bản nháp đã cũ" khi tủ tổng bị dời sau lượt chạy."""
+    issues: list[Issue] = []
+    panels = {p.panel_id: p for p in payload.panels}
+    main = next((p for p in payload.panels if p.role == "main"), None)
+    basis = payload.basis
+    if basis is not None and main is not None and main.location is not None:
+        if not _same_place(main, basis.main_storey_id, basis.main_location):
+            issues.append(
+                Issue(
+                    code=ErrorCode.STALE_SOURCE,
+                    severity=Severity.ERROR,
+                    message="Tủ tổng đã được dời sau lượt chạy gần nhất: bản nháp đã cũ, cần chạy lại",
+                    entity_type="panel",
+                    entity_id=main.panel_id,
+                    data={"check": "main_panel_moved"},
+                )
+            )
+    unassigned = set(payload.unassigned_device_ids)
+    for note in payload.engine_notes:
+        panel = panels.get(note.entity_id or "")
+        if note.entity_type == "device" and note.severity == Severity.ERROR:
+            if note.entity_id not in unassigned:
+                continue  # kỹ sư đã tự gán mạch
+        elif note.entity_type == "panel":
+            if panel is None or (
+                note.code == ErrorCode.PANEL_LOCATION_INVALID and panel.location is not None
+            ):
+                continue  # kỹ sư đã đặt tay hoặc xóa tủ
+        issues.append(
+            Issue(
+                code=note.code,
+                severity=note.severity,
+                message=note.message,
+                entity_type=note.entity_type,
+                entity_id=note.entity_id,
+                data={"source": "engine"},
+            )
+        )
+    return issues
+
+
+def _same_place(panel: Panel, storey_id: str, location: PanelLocation) -> bool:
+    now = panel.location
+    return (
+        now is not None
+        and panel.storey_id == storey_id
+        and (now.host_id, now.mounting) == (location.host_id, location.mounting)
+        and now.position_m == location.position_m
+    )
+
+
 class PanelDraftService:
     def __init__(
         self,
@@ -128,9 +196,13 @@ class PanelDraftService:
     def geometries(self, payload: PanelPlanPayload) -> dict[str, StoreyGeometry] | None:
         if self._storey_geometry is None:
             return None
+        result = {}
         for storey_id in sorted({p.storey_id for p in payload.panels}):
-            self.storey(storey_id)
-        return self._geometries
+            geometry = self.storey(storey_id)
+            if geometry is not None:  # tủ cùng tầng là vật cản của nhau (M20)
+                here = [p for p in payload.panels if p.storey_id == storey_id]
+                result[storey_id] = replace(geometry, panels=here)
+        return result
 
     def storey(self, storey_id: str) -> StoreyGeometry | None:
         """Hình học một tầng của working model (cache theo lượt chạy); None khi không có nguồn."""
@@ -146,8 +218,14 @@ class PanelDraftService:
         previous: PanelPlanPayload | None,
         extra: Sequence[Issue] = (),
     ) -> ValidationReport:
-        issues = validate_panel_plan(payload, self.context, self.geometries(payload), previous)
-        issues = [*issues, *extra]
+        if payload.basis is None and not payload.circuits:
+            issues = [NOT_RUN]  # mới đặt tủ tổng: chưa có gì khác để kiểm
+        else:
+            issues = validate_panel_plan(payload, self.context, self.geometries(payload), previous)
+        return self._report(payload, [*issues, *plan_state_issues(payload), *extra])
+
+    @staticmethod
+    def _report(payload: PanelPlanPayload, issues: list[Issue]) -> ValidationReport:
         return ValidationReport(
             valid=not has_errors(issues),
             validated_payload_hash=canonical_hash(payload),
@@ -314,7 +392,9 @@ class PanelDraftService:
                         if actor == "engineer"
                         else (before.meta.locked_fields if before is not None else [])
                     )
-                    origin = meta.origin if actor == "system" else _origin(actor)
+                    # M20: kỹ sư sửa một mạch thì mạch khác đổi pha theo vẫn là của engine; thực thể
+                    # kỹ sư chạm vào đã được ``_apply`` đặt origin="engineer".
+                    origin = _origin(actor) if actor == "agent" else meta.origin
                     meta = meta.model_copy(
                         update={
                             "origin": origin,
@@ -376,9 +456,10 @@ class PanelDraftService:
         *,
         extra_issues: Sequence[Issue] = (),
         removed_reasons: Mapping[tuple[str, str], str] | None = None,
+        validation: ValidationReport | None = None,
     ) -> SaveDraftOutput:
         base = int(latest["version"]) if latest else None
-        validation = self.validation(payload, previous, extra_issues)
+        validation = validation or self.validation(payload, previous, extra_issues)
         diff = self.diff(previous, payload, base)
         if removed_reasons:
             entity_section = {entity_type: s for s, (entity_type, _) in ENTITY_SECTIONS.items()}
@@ -419,7 +500,7 @@ class PanelDraftService:
             },
         )
         artifacts: list[ArtifactRef] = []
-        if self._render_sld is not None:
+        if self._render_sld is not None and payload.circuits:
             try:  # §8.4 (5): artifact lỗi không làm mất revision
                 artifacts = self._render_sld(plan_id, version)
             except Exception:  # noqa: BLE001
@@ -439,6 +520,105 @@ class PanelDraftService:
             diff=diff,
             artifacts=artifacts,
         )
+
+    # --- M20: tủ tổng do kỹ sư đặt, phương án do engine dựng --------------------------------
+
+    def place_main_panel(
+        self, check: MainPanelCheck, expected_version: int | None
+    ) -> tuple[SaveDraftOutput, bool]:
+        """Lưu vị trí tủ tổng kỹ sư vừa chọn (khóa ``location``, ``storey_id``). Trả (kết quả, đã từng
+        chạy engine với vị trí khác). Vị trí không vừa vẫn được giữ và báo lỗi kèm số cm còn thiếu."""
+        latest = self.latest()
+        if (int(latest["version"]) if latest else None) != expected_version:
+            raise VersionConflict(
+                "Draft đã thay đổi; đọc lại trước khi đặt tủ tổng",
+                {"current_version": latest["version"] if latest else None},
+            )
+        version = (expected_version or 0) + 1
+        previous = self.payload_of(latest)
+        old = next((p for p in previous.panels if p.role == "main"), None) if previous else None
+        phases = ["L1", "L2", "L3"] if self.context.supply.phases == 3 else ["L1"]
+        panel = old or Panel(
+            panel_id=topology_id(self.project_id, "panel", "main"),
+            name="TĐT",
+            role="main",
+            storey_id=check.storey_id,
+            served_storey_ids=[],
+            phases=phases,
+            envelope_m=check.envelope_m,
+            location=None,
+            meta=rule_meta(self.context, "panel", "main", []),
+        )
+        # Đã chạy rồi thì giữ cỡ ước tính theo số mạch thật.
+        envelope = old.envelope_m if old and previous and previous.basis else check.envelope_m
+        locked = {f for f in panel.meta.locked_fields if f.split(".")[0] != "location"}
+        panel = panel.model_copy(
+            update={
+                "storey_id": check.storey_id,
+                "envelope_m": envelope,
+                "location": check.location,
+                "meta": panel.meta.model_copy(
+                    update={
+                        "origin": "engineer",
+                        "locked_fields": sorted({*locked, "location", "storey_id"}),
+                        "updated_in_version": version,
+                    }
+                ),
+            }
+        )
+        payload = main_only_plan(self.context, panel, previous if old else None)
+        payload = self.stamp(payload, previous, version, "engineer")
+        moved = any(i.data.get("check") == "main_panel_moved" for i in plan_state_issues(payload))
+
+        # Phần khác của phương án không đổi nên giữ kết quả kiểm tra cũ, không dựng lại hình cả tầng.
+        kept: list[Issue] = []
+        if latest is not None and payload.circuits:
+            before = ValidationReport.model_validate(latest["validation"])
+            state = {"main_panel_moved", "not_run"}
+            kept = [
+                i
+                for i in before.issues
+                if i.data.get("source") != "engine"
+                and i.data.get("check") not in state
+                and not (
+                    i.entity_id == panel.panel_id and i.code == ErrorCode.PANEL_LOCATION_INVALID
+                )
+            ]
+        else:
+            kept = [NOT_RUN]
+        if check.problem is not None:
+            kept.append(
+                Issue(
+                    code=ErrorCode.PANEL_LOCATION_INVALID,
+                    severity=Severity.ERROR,
+                    message=f"Vị trí tủ {panel.name} không hợp lệ: {check.problem.message}",
+                    entity_type="panel",
+                    entity_id=panel.panel_id,
+                    data={
+                        "check": check.problem.reason,
+                        "shortfall_m": check.problem.shortfall_m,
+                    },
+                )
+            )
+        report = self._report(payload, [*kept, *plan_state_issues(payload)])
+        body = {"base": expected_version, "storey": check.storey_id, "location": check.location}
+        # Tiền tố ``modify:`` để Hoàn tác/Làm lại coi đây là một lần kỹ sư sửa (§8.3.2).
+        request_id = f"modify:main-panel:{canonical_hash(body)[:32]}"
+        saved = self._save(payload, previous, latest, request_id, "engineer", validation=report)
+        return saved, moved
+
+    def main_panel(self) -> Panel | None:
+        return main_panel(self.payload_of(self.latest()))
+
+    def save_built(self, built: BuiltPlan, request_id: str) -> SaveDraftOutput:
+        """Lưu phương án ``build_panel_plan`` dựng (``created_by="system"``, ``origin="rule"``), kể cả
+        khi còn lỗi để kỹ sư xử lý. Khóa được so với ``built.baseline``."""
+        latest = self.latest()
+        previous = self.payload_of(latest)
+        version = int(latest["version"]) + 1 if latest else 1
+        stamped = self.stamp(built.payload, previous, version, "system")
+        report = self.validation(stamped, built.baseline)
+        return self._save(stamped, previous, latest, request_id, "system", validation=report)
 
     def save_reconciled(
         self, result: PanelReconcile, previous: PanelPlanPayload, request_id: str
@@ -534,7 +714,7 @@ class PanelDraftService:
     def save_payload(
         self, parsed: PanelPlanPayload, request_id: str
     ) -> tuple[SaveDraftOutput, list[MissingData]]:
-        """Lưu payload đầy đủ do Agent dựng (``panel_save_draft``, ``panel_build_plan``):
+        """Lưu payload đầy đủ do Agent dựng (``panel_save_draft``, chỉ còn cho test):
         LOCK_CONFLICT với bản trước, tính lại dòng, gán meta, kiểm tra, lưu (idempotent)."""
         latest = self.latest()
         previous = self.payload_of(latest)
@@ -559,7 +739,7 @@ class PanelDraftService:
         entity_ids: list[str] | None = None,
         compact: bool = True,
     ) -> ToolResult[GetDraftOutput]:
-        """Page the current panel draft. section ∈ panels, feeders, circuits, rcd_groups, phase_loads (default circuits); summary gives counts per section and issues per severity. Items carry stable ids. compact=true (default) drops meta (engineer locks stay as locked_fields) and, unless entity_ids is given, replaces circuit device_ids by device_count; pass entity_ids to read full device_ids of a few circuits."""
+        """Page the current panel draft. section ∈ panels, feeders, circuits, rcd_groups, phase_loads (default circuits); summary gives counts per section, issues per severity, and the engine's rationale and notes. Items carry stable ids. compact=true (default) drops meta (engineer locks stay as locked_fields) and, unless entity_ids is given, replaces circuit device_ids by device_count; pass entity_ids to read full device_ids of a few circuits."""
         name = section or "circuits"
         if name not in PANEL_DRAFT_SECTIONS:
             raise ValueError(f"section hợp lệ: {', '.join(PANEL_DRAFT_SECTIONS)}")
@@ -583,6 +763,10 @@ class PanelDraftService:
         }
         summary["unassigned_devices"] = len(payload.unassigned_device_ids) if payload else 0
         summary["issues"] = dict(sorted(severities.items()))
+        if payload and payload.basis:
+            summary["panel_tree_mode"] = payload.basis.tree_mode
+            summary["rationale"] = list(payload.rationale)
+            summary["engine_notes"] = [n.message for n in payload.engine_notes]
         page = rows[offset : offset + limit]
         if compact:
             page = [_compact_item(r, keep_devices=entity_ids is not None) for r in page]

@@ -75,12 +75,10 @@ TOOLSETS: Mapping[Stage, frozenset[str]] = {
         "placement_modify_draft",
         "ifc_get_placement_context",
     },
-    # F043: backend chạy chuỗi engine 2.2–2.10 trong panel_build_plan; Agent chỉ ra quyết định.
+    # M20: engine dựng cả phương án; host AI chỉ đọc, giải thích và sửa nhỏ.
     # Tool hàm thuần cũ (panel_suggest_topology, panel_save_draft...) vẫn đăng ký cho API/test.
     Stage.PANELS: COMMON_TOOLS
     | {
-        "panel_get_overview",
-        "panel_build_plan",
         "panel_get_draft",
         "panel_modify_draft",
     },
@@ -107,10 +105,8 @@ TOOLSETS: Mapping[Stage, frozenset[str]] = {
     Stage.EXPORT: frozenset(),  # system
 }
 
-# Đối soát panels: không được lưu draft mới, chỉ sửa (thêm device mới vào mạch) — §7.2.
-RECONCILE_TOOLSETS: Mapping[Stage, frozenset[str]] = {
-    Stage.PANELS: TOOLSETS[Stage.PANELS] - {"panel_build_plan"},
-}
+# Toolset riêng khi đối soát (§7.2); stage không có ở đây dùng TOOLSETS.
+RECONCILE_TOOLSETS: Mapping[Stage, frozenset[str]] = {}
 
 
 def assert_toolset_safe(names: Iterable[str], *, label: str = "toolset") -> None:
@@ -253,6 +249,7 @@ class Action(StrEnum):
     ACCEPT_PROPOSAL = "accept_proposal"
     EXPORT = "export"
     CANCEL = "cancel"
+    PLACE_MAIN_PANEL = "place_main_panel"  # M20: kỹ sư đặt tủ tổng trước khi chạy panels
 
 
 class TransitionError(StoreConflict):
@@ -287,6 +284,7 @@ TRANSITIONS: Mapping[Action, TransitionRule] = {
     Action.ACCEPT_PROPOSAL: TransitionRule(_NOT_BUSY, requires_approved_revision=True),
     Action.EXPORT: TransitionRule(_NOT_BUSY, upstream_approved=True),
     Action.CANCEL: TransitionRule(frozenset({StageStatus.RUNNING})),
+    Action.PLACE_MAIN_PANEL: TransitionRule(_RUNNABLE, upstream_approved=True),
 }
 
 

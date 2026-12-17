@@ -12,9 +12,16 @@ from collections.abc import Mapping, Sequence
 from contracts.common import MissingData, SourceRefs, canonical_hash
 from contracts.panels import LoadDevice, PanelDesignContext
 from contracts.placement import PlacedDevice
-from contracts.playbook import PlaybookSnapshot, SupplyProfile
+from contracts.playbook import PanelLocationRule, PlaybookSnapshot, RcdRule, SupplyProfile
 from contracts.project import Storey
 from engines.terminals.points import serves_of
+from ifc_engine.reader import space_type_label
+
+
+def _same_label[R: (RcdRule, PanelLocationRule)](rule: R) -> R:
+    if not rule.space_type:
+        return rule
+    return rule.model_copy(update={"space_type": space_type_label(rule.space_type)})
 
 
 def circuit_group_for(device: PlacedDevice, snapshot: PlaybookSnapshot) -> str | None:
@@ -106,8 +113,14 @@ def build_panel_design_context(
         "devices": loads,
         "storeys": sorted(storeys, key=lambda s: (s.elevation_m, s.storey_id)),
         "circuit_rules": snapshot.circuit_rules,
-        "rcd_rules": snapshot.rcd_rules,
-        "panel_location_rules": snapshot.panel_location_rules,
+        # Playbook ghi "Nhà vệ sinh", ``Space.space_type`` là "nha_ve_sinh": đưa về cùng một nhãn (M20).
+        "rcd_rules": [_same_label(r) for r in snapshot.rcd_rules],
+        "panel_location_rules": [_same_label(r) for r in snapshot.panel_location_rules],
+        "space_labels": {
+            space_type_label(r.space_type): r.space_type
+            for r in (*snapshot.rcd_rules, *snapshot.panel_location_rules)
+            if r.space_type
+        },
         "panel_envelopes": snapshot.panel_envelopes,
         "parameters": sorted(snapshot.parameters.values(), key=lambda p: p.code),
         "missing_data": missing,

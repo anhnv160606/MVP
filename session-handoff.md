@@ -2,6 +2,45 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M20 — Tủ điện và phân mạch chạy bằng engine → `in_progress` — 2026-12-18
+
+Người dùng gọi feature này là M19; số đó đã dùng cho thông tầng nên thành M20. M05 thu hẹp còn đọc, giải thích, sửa nhỏ qua MCP.
+
+### Đã hoàn thành
+- Tài liệu, contract, engine, runner, API, toolset, skill `design-panels`. Cách hoạt động: `docs/architecture.md` §11.1.
+- API: `POST .../stages/panels/main-panel` (đặt/dời tủ tổng, `dry_run` chỉ kiểm tra); `POST .../stages/panels/run` nhận `panel_tree_mode`.
+- Migration `20261220000000_panel_tree_params.sql`, **chỉ áp lên project test**: ba ngưỡng chia tủ và chín dòng nhận diện loại phòng.
+
+### Còn lại
+1. **Giao diện Workbench** (đặt tủ tổng, chọn kiểu tủ): chờ người dùng duyệt cách làm rồi mới code.
+2. **Blocker: ổ cắm do engine đặt không có công suất**, nên mọi mạch ổ cắm không tính được Ib và bản nháp không duyệt được. Có từ trước M20; cần người dùng quyết định giá trị tính toán cho mỗi ổ (đưa vào playbook). Không tự đặt giá trị.
+
+### Quyết định khi làm (kèm lý do)
+- Vị trí tủ tổng trước lần chạy đầu là một bản nháp chỉ có tủ tổng đã khóa, để dùng lại phiên bản, khóa, hoàn tác.
+- Bản nháp có tủ tổng bị dời sau khi chạy mang lỗi chặn duyệt cho tới khi chạy lại.
+- Bổ sung nhận diện phòng WC, phòng thờ, sân thượng…: playbook trước đây chỉ nhận ra hộp kỹ thuật và cầu thang, và tên loại phòng ghi khác dạng với bộ đọc IFC, nên luật tách mạch WC và cấm đặt tủ trong WC không bao giờ khớp. Chuẩn hóa nhãn mới làm ở ngữ cảnh `panels`; quy tắc đi tuyến theo phòng (`space:Nhà vệ sinh`) vẫn lệch nhãn.
+- Mạch chưa biết công suất được rải đều ba pha. Thiết kế ban đầu không nói tới; nếu không làm thì mọi mạch ổ cắm dồn vào một pha.
+- Kỹ sư sửa một mạch không còn làm các mạch đổi pha theo bị coi là "do kỹ sư sửa", nếu không lần chạy lại sẽ giữ cứng chúng.
+- Nội thất áp tường và tủ khác cùng tầng là vật cản, áp dụng cả trong `validate_panel_plan`; thêm kiểm tra tủ chạm trần.
+
+### Test đổi hoặc xóa
+- Xóa `tools/phase2/panel_plan_builder.py` và `test_panel_plan_builder.py` (F043: AI chọn cây tủ) theo quyết định mới.
+- `test_room_larger_than_limit_is_split_per_device`: 5 + 1 thành 3 + 3, vì quy tắc mới chia đều.
+- `test_host_driven_stages_are_refused_from_workbench` (integration) đổi thành `test_panels_refuse_to_run_without_a_main_panel`; **chưa chạy**.
+
+### Kiểm chứng
+- `check.sh` (955 unit test) và `check-architecture.sh` đạt. Chưa chạy integration và e2e.
+- Thử API thật với kho dữ liệu giả trên `Ifc4_SampleHouse.ifc`: chưa có tủ thì 409, đặt, chạy, dời, duyệt bị chặn, hoàn tác, chạy lại đều đúng. Đối soát sau khi duyệt lại `devices` mới có unit test của hàm gán, chưa thử cả luồng.
+- `ctr.ifc` (107 thiết bị, bảng hỏi thử): 22 mạch, 2 tủ; chạy lần hai giống hệt.
+
+### Hiệu năng (`ctr.ifc`)
+- Kiểm điểm bấm lần đầu 24 giây (đọc hình cửa), các lần sau 0,5 giây.
+- Chạy engine lần đầu khoảng 100 giây, gần hết là đọc hình hai tầng; các lần sau dưới 1 giây nhờ cache.
+
+### File chính
+- Mới: `engines/circuits/split.py`, `engines/topology/tree.py`, `engines/panels/*`, migration trên, `tests/unit/engines/{plan_fixture,test_split,test_panel_tree,test_panel_plan,test_attach_devices}.py`, `tests/unit/workflow/test_panels_run.py`.
+- Sửa: `contracts/panels.py`, `engines/{circuits,location,topology,validation}/*`, `ifc_engine/floor_plan.py`, `tools/phase2/{panel_context,panel_drafts,panel_location}.py`, `workflow/{orchestrator,pipeline,runtime_panels}.py`, `api/routes/stages.py`, skill, tài liệu.
+
 ## M19 — Nhận ra thông tầng → `in_progress` — 2026-12-18
 
 ### Quyết định (người dùng)

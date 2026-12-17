@@ -2,7 +2,7 @@
   "schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py. Feature F000–F051 của hướng cũ: docs/archive/feature_list-agent.json.",
   "project": "MCP server và skill thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/mcp-architecture.md",
-  "updated_at": "2026-12-17",
+  "updated_at": "2026-12-18",
   "features": [
     {
       "id": "M00",
@@ -297,21 +297,22 @@
     },
     {
       "id": "M05",
-      "title": "Phân tủ qua MCP",
+      "title": "Đọc, giải thích và sửa nhỏ phương án tủ qua MCP",
       "phase": "B",
       "arch_refs": [
         "docs/mcp-architecture.md §5",
         "docs/architecture.md §11"
       ],
       "depends_on": [
-        "M03"
+        "M03",
+        "M20"
       ],
-      "description": "Lộ TOOLSETS[panels]; stage_start ghim ngữ cảnh panels; rút gọn skill design-panels theo kết quả thử.",
+      "description": "Lộ TOOLSETS[panels] (panel_get_draft, panel_modify_draft); stage_start chạy engine M20; host chỉ đọc, giải thích, sửa nhỏ theo lời kỹ sư. Không chọn cây tủ, không đặt tủ.",
       "acceptance_criteria": [
-        "E2E: duyệt devices → phân tủ qua MCP → SLD sơ bộ → duyệt",
-        "Phản hồi của kỹ sư vào brief của stage_start lượt sau",
-        "LOCK_CONFLICT khi dựng lại phương án có trường bị khóa",
-        "Đối soát khi devices được duyệt lại: chỉ gán lại thiết bị bị ảnh hưởng"
+        "E2E: duyệt devices → kỹ sư đặt tủ tổng → stage_start chạy engine → giải thích, sửa nhỏ qua MCP → SLD sơ bộ → duyệt",
+        "stage_start khi chưa có tủ tổng trả main_panel_missing kèm việc kỹ sư cần làm",
+        "panel_modify_draft chạm trường kỹ sư đã khóa trả LOCK_CONFLICT",
+        "Phản hồi của kỹ sư vào brief của stage_start lượt sau"
       ],
       "verification": {
         "unit": [
@@ -324,7 +325,7 @@
       },
       "status": "not_started",
       "evidence": "",
-      "notes": "Kiểm chứng còn thiếu của F043."
+      "notes": "Thu hẹp ngày 2026-12-18: phần dựng phương án chuyển sang engine (M20). Kiểm chứng còn thiếu của F043."
     },
     {
       "id": "M06",
@@ -628,6 +629,43 @@
       "status": "in_progress",
       "evidence": "ceiling_zones() (ifc_engine/ceiling.py) gọi từ BuildingReader.space_geometry() chia phòng theo mặt che; mounting_area(), ceiling_host() (engines/ceiling.py) dùng trong compute_room_lighting() (engines/lighting/lumen.py), máy gắn trần (engines/devices/appliance_plan.py) và điểm chờ (engines/terminals/points.py); EngineRun.run() ghi LIGHTING_VOID_UNLIT vào ghi chú lượt chạy. Trên ctr.ifc: PHÒNG KHÁCH có 6,0 m² trần ở 3,13 m và 16,9 m² thông tầng dưới mặt che 6,48 m, ba đèn đều nằm dưới sàn tầng 2 (test_ceiling_zones.py::test_ctr_living_room_void, test_void_room.py::test_no_ceiling_device_floats_in_the_void). Edge: kỹ sư khóa vị trí đèn trong thông tầng vẫn là lỗi placement.ceiling (test_ceiling_void.py::test_device_floating_in_the_void_is_an_error_even_from_the_engineer); lỗ nhỏ và khe mép tường không thành thông tầng (test_ceiling_zones.py::test_hole_inside_the_slab_and_small_hole_below_the_threshold); mái cong thấp ngoài phòng không che trần thật (::test_sample_house_ceiling_wins_over_the_curved_roof); trần kín cho kết quả như trước (test_ceiling_void.py::test_full_ceiling_gives_the_same_lights_as_before).",
       "notes": "Người dùng duyệt kế hoạch bước 1–4 ngày 2026-12-18, vùng thông tầng mặc định để trống kèm cảnh báo. Chưa đặt pass: M14 chưa pass; integration --run-cloud 79 đạt, 3 lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook), nên không chạy e2e."
+    },
+    {
+      "id": "M20",
+      "title": "Tủ điện và phân mạch chạy bằng engine",
+      "phase": "B",
+      "arch_refs": [
+        "docs/architecture.md §11.1",
+        "docs/architecture.md §11.4",
+        "docs/mcp-architecture.md §4"
+      ],
+      "depends_on": [
+        "M12"
+      ],
+      "description": "Kỹ sư đặt tủ tổng và chọn kiểu tủ; engine chia mạch theo tầng, dựng cây tủ, cân pha, gom RCD, đặt tủ tầng và lưu một bản nháp. Không có LLM.",
+      "acceptance_criteria": [
+        "Chưa có tủ tổng thì không chạy và báo lý do; engine không dời tủ tổng, không vừa thì báo thiếu bao nhiêu cm",
+        "Các phòng 4, 4, 4, 1 đèn với giới hạn 12 ra 8 + 5; mạch chung không trải hai tầng; WC có mạch riêng theo tầng",
+        "Nhà 2 tầng 18 mạch dùng một tủ, 19 mạch thì tách; tầng có 4 mạch có tủ riêng, 3 mạch thì gộp về phía tủ tổng",
+        "Chạy lại giữ phần kỹ sư đã thêm hoặc khóa, không trả LOCK_CONFLICT; chạy hai lần ra cùng kết quả",
+        "Thiếu tham số ngưỡng trả PLAYBOOK_MISSING_DATA",
+        "TOOLSETS[panels] không còn panel_get_overview, panel_build_plan",
+        "Kỹ sư đặt tủ tổng và chọn kiểu tủ ở Workbench"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_split.py",
+          "tests/unit/engines/test_panel_tree.py",
+          "tests/unit/engines/test_panel_plan.py",
+          "tests/unit/engines/test_attach_devices.py",
+          "tests/unit/workflow/test_panels_run.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Người dùng duyệt thiết kế 2026-12-18 (gọi là M19; số đó đã dùng cho thông tầng nên đổi thành M20). Engine, runner, API, skill xong; giao diện Workbench chờ người dùng duyệt cách làm. Ổ cắm do engine đặt chưa có công suất nên bản nháp chưa duyệt được (xem session-handoff)."
     }
   ]
 }

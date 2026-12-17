@@ -37,10 +37,11 @@ from engines.circuits.common import (
     rule_meta,
     stable_id,
 )
+from engines.circuits.split import KIND_ORDER as _KIND_ORDER
+from engines.circuits.split import power_w, split_shared
 from engines.load.summary import dedupe_missing, supply_devices
 
 SPARE_GROUP = "Dự phòng"
-_KIND_ORDER = {"lighting": 0, "socket": 1, "dedicated": 2}
 
 
 @dataclass
@@ -77,44 +78,15 @@ def _reference_point(panel: Panel, devices: Sequence[LoadDevice]) -> Point3 | No
     )
 
 
-def _fits(rule: CircuitRule, points: int, p_w: float) -> bool:
-    if rule.max_points is not None and points > rule.max_points:
-        return False
-    return rule.max_p_w is None or p_w <= rule.max_p_w
-
-
-def _power(devices: Sequence[LoadDevice]) -> float:
-    return sum(d.p_w for d in devices if d.p_w is not None)
-
-
 def _split(rule: CircuitRule, devices: Sequence[LoadDevice]) -> list[list[LoadDevice]]:
-    """Cắt danh sách đã sắp thành các mạch; khối cùng phòng giữ nguyên nếu vừa một mạch."""
-    blocks: list[list[LoadDevice]] = []
+    """Cắt danh sách đã sắp thành các mạch bằng ``split_shared``; khối cùng phòng giữ nguyên nếu vừa."""
+    rooms: list[list[list[LoadDevice]]] = []
     for device in devices:
-        if blocks and blocks[-1][0].space_id == device.space_id:
-            blocks[-1].append(device)
+        if rooms and rooms[-1][0][0].space_id == device.space_id:
+            rooms[-1].append([device])
         else:
-            blocks.append([device])
-    chunks: list[list[LoadDevice]] = []
-    current: list[LoadDevice] = []
-    for block in blocks:
-        if _fits(rule, len(current) + len(block), _power(current) + _power(block)):
-            current += block
-            continue
-        if current:
-            chunks.append(current)
-            current = []
-        if _fits(rule, len(block), _power(block)):
-            current = list(block)
-            continue
-        for device in block:  # khối một phòng vượt giới hạn → tách theo thiết bị
-            if current and not _fits(rule, len(current) + 1, _power(current) + _power([device])):
-                chunks.append(current)
-                current = []
-            current.append(device)
-    if current:
-        chunks.append(current)
-    return chunks
+            rooms.append([[device]])
+    return split_shared(rule, rooms)
 
 
 def propose_circuits(
@@ -251,7 +223,7 @@ def propose_circuits(
         for group in sorted(shared, key=lambda g: (_KIND_ORDER[rules[g].kind], g)):
             rule = rules[group]
             for index, chunk in enumerate(_split(rule, sorted(shared[group], key=place_key))):
-                too_big = rule.max_p_w is not None and _power(chunk) > rule.max_p_w
+                too_big = rule.max_p_w is not None and power_w(chunk) > rule.max_p_w
                 if too_big:
                     issues.append(
                         Issue(

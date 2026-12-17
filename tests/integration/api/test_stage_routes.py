@@ -232,8 +232,8 @@ def test_cancel_and_busy_run(app):
     assert cancel.status_code == 409
 
 
-def test_host_driven_stages_are_refused_from_workbench(app):
-    """Panels cần host AI qua MCP: chạy trực tiếp trả lỗi có lý do, stage không đổi trạng thái."""
+def test_panels_refuse_to_run_without_a_main_panel(app):
+    """M20: chưa đặt tủ tổng thì trả 409 có lý do, stage không đổi trạng thái."""
     api, _client, _settings = app
     project_id = create_project(api)
     submit_questionnaire(api, project_id)
@@ -241,10 +241,9 @@ def test_host_driven_stages_are_refused_from_workbench(app):
     draft = api.get(f"/projects/{project_id}/stages/devices/draft").json()
     done = approve(api, project_id, "devices", draft["plan_id"], draft["version"])
     assert done.status_code == 200, done.text
-    state = run_stage(api, project_id, "panels")["state"]
-    assert next(s for s in state["stages"] if s["stage"] == "panels")["status"] == "not_started"
-    assert state["last_error"]["code"] == "INVALID_TRANSITION"
-    assert "MCP" in state["last_error"]["message"]
+    refused = api.post(f"/projects/{project_id}/stages/panels/run", json={})
+    assert refused.status_code == 409 and "tủ tổng" in refused.json()["error"]["message"]
+    assert stage_of(api, project_id, "panels")["status"] == "not_started"
 
 
 def test_unknown_or_malformed_proposal_id(app):

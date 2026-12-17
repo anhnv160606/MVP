@@ -398,11 +398,18 @@ def _mesh_parts(item: Any, matrix: Any, out: list[Any]) -> bool:
     return True
 
 
-def fast_footprint(element: Any, unit_scale: float) -> list[Any] | None:
-    """Dấu chân nhanh cho phần tử chỉ gồm lưới (IfcTriangulated/PolygonalFaceSet, kể cả mapped):
-    hợp bao lồi XY của từng face set, không qua kernel hình học (nội thất/thiết bị xuất từ Revit có
-    mặt đa giác hàng chục nghìn đỉnh làm ``create_shape`` chạy hàng phút). ``None`` = không áp dụng.
-    """
+def fast_z_range(element: Any, unit_scale: float) -> tuple[float, float] | None:
+    """(cao độ thấp nhất, cao nhất) tính thẳng từ lưới, cùng điều kiện với ``fast_footprint``."""
+    parts = _body_points(element)
+    if not parts:
+        return None
+    low = min(float(p[:, 2].min()) for p in parts)
+    high = max(float(p[:, 2].max()) for p in parts)
+    return low * unit_scale, high * unit_scale
+
+
+def _body_points(element: Any) -> list[Any] | None:
+    """Điểm của từng face set (đơn vị model); ``None`` khi phần tử không chỉ gồm lưới."""
     rep = getattr(element, "Representation", None)
     if rep is None or getattr(element, "ObjectPlacement", None) is None:
         return None
@@ -417,6 +424,17 @@ def fast_footprint(element: Any, unit_scale: float) -> list[Any] | None:
                 if not _mesh_parts(item, base, parts):
                     return None
     except Exception:  # noqa: BLE001 - dữ liệu lưới/placement hỏng → dùng kernel
+        return None
+    return parts
+
+
+def fast_footprint(element: Any, unit_scale: float) -> list[Any] | None:
+    """Dấu chân nhanh cho phần tử chỉ gồm lưới (IfcTriangulated/PolygonalFaceSet, kể cả mapped):
+    hợp bao lồi XY của từng face set, không qua kernel hình học (nội thất/thiết bị xuất từ Revit có
+    mặt đa giác hàng chục nghìn đỉnh làm ``create_shape`` chạy hàng phút). ``None`` = không áp dụng.
+    """
+    parts = _body_points(element)
+    if parts is None:
         return None
     hulls = [shapely.MultiPoint(p[:, :2] * unit_scale).convex_hull for p in parts if len(p) >= 3]
     hulls = [hl for hl in hulls if hl.geom_type == "Polygon" and hl.area > MIN_AREA]

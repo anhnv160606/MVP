@@ -109,7 +109,7 @@ def test_room_larger_than_limit_is_split_per_device():
     devices = [device(i + 1, T1, float(i), 0.0, p_w=400.0) for i in range(6)]  # 2400 W cùng phòng
     _, output, _, _ = _propose(_ctx(devices=devices), mode="centralized")
     sockets = [c for c in output.circuits if c.kind == "socket"]
-    assert [len(c.device_ids) for c in sockets] == [5, 1]
+    assert [len(c.device_ids) for c in sockets] == [3, 3]  # ít mạch nhất rồi chia đều (M20)
 
 
 def test_missing_spare_parameter_and_rule_reported():

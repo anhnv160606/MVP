@@ -150,7 +150,7 @@ Xem [mcp-architecture.md §8](mcp-architecture.md#8-cấu-trúc-repo). Ranh gi�
 |---|---|---|---|---|---|
 | 0 | `questionnaire` | Upload IFC, đọc công trình, bảng hỏi | Kỹ sư | Questionnaire revision | — |
 | 1 | `devices` | Đặt thiết bị điện | Agent + rule | `PlacementPayload` | `layer_devices` |
-| 2 | `panels` | Cây cấp điện, phân mạch, cân pha, nhóm RCD logic, vị trí tủ, SLD sơ bộ | Rule + Agent | `PanelPlanPayload` | `layer_panels` (tủ với kích thước dự kiến) |
+| 2 | `panels` | Cây cấp điện, phân mạch, cân pha, nhóm RCD logic, vị trí tủ, SLD sơ bộ | Rule (kỹ sư đặt tủ tổng) | `PanelPlanPayload` | `layer_panels` (tủ với kích thước dự kiến) |
 | 3a | `routing` | Đi tuyến trục và mạch nhánh 3D | Rule + Agent chọn trục | `RoutingPayload` | — (chưa có kích thước cáp/ống) |
 | 3b | `sizing` | Chọn CB + cáp, sụt áp, ngắn mạch, RCD, tủ, ống/máng, SLD hoàn chỉnh | Rule (vòng lặp) + Agent giải thích | `SizingPayload` | `layer_routing` + `layer_panels` sinh lại với tủ thật |
 | 3c | `export` | Gộp IFC, xuất CSV, SLD | System | `ExportManifest` | `export_ifc` |
@@ -653,7 +653,7 @@ Nguồn duy nhất: `workflow/pipeline.py::TOOLSETS` và `RECONCILE_TOOLSETS`. K
 | Stage | AI quyết định | Engine làm |
 |---|---|---|
 | `devices` | Đèn, công tắc, thiết bị cố định còn lại (máy bơm, bếp từ…) | Ổ cắm (§10.10–10.11), điều hòa, bình nóng lạnh, quạt hút (§10.13), điểm chờ, kiểm tra hình học, ghi IFC |
-| `panels` | Kiểu cây tủ, mạch chuyên dụng, ưu tiên vị trí | Tổng hợp tải, phân mạch, Ib, cân pha, nhóm RCD, vị trí tủ, kiểm tra, SLD |
+| `panels` | Không có (chỉ giải thích và sửa nhỏ) | Phân mạch, cây tủ, Ib, cân pha, nhóm RCD, vị trí tủ tầng, kiểm tra, SLD. Kỹ sư đặt tủ tổng |
 | `routing` | Trục đứng cho feeder | Đồ thị, tìm đường, ống/máng, kiểm tra |
 | `sizing` | Giải thích, đề xuất thay đổi | Toàn bộ bước 3.3–3.8 |
 
@@ -1711,26 +1711,66 @@ Quyết định người dùng 2026-12-16, **thay** phần phân công ở §10.
 
 > Phase 2 **không** chọn MCB/MCCB/RCCB, không chọn tủ, không chọn cáp. Kết quả là cấu trúc điện (cây tủ, mạch, pha, nhóm RCD logic, vị trí tủ) và **SLD sơ bộ**.
 
-### 11.1 Quy trình
+### 11.1 Quy trình (M20: engine chạy hết, không có LLM)
 
-| Bước | Tool | Ai làm |
+Kỹ sư đặt tủ tổng trên mặt bằng, chọn kiểu tủ rồi bấm chạy. `PanelsRunner.run()` gọi `build_panel_plan()` (`engines/panels/plan.py`) và lưu **một** bản nháp `origin="rule"`. Nguyên tắc: chia mạch trong từng tầng trước, đếm số mạch, rồi mới dựng cây tủ. Mạch chung không trải hai tầng. Cùng đầu vào cho cùng kết quả.
+
+| Bước | Hàm | File |
 |---|---|---|
-| 2.1 Tổng hợp phụ tải theo tầng/nhóm/phòng + tâm tải | `panel_get_load_summary` | Rule |
-| 2.2 Đề xuất cây cấp điện (centralized / per_storey / service_groups) | `panel_suggest_topology` | Rule + Agent chọn mode |
-| 2.3 Gợi ý phân mạch nền theo playbook | `panel_propose_circuits` | Rule |
-| 2.4 Phân nhóm mạch cuối cùng, quyết định mạch chuyên dụng | Agent sửa đề xuất 2.3 | Agent |
-| 2.5 Tính Ptt, Ib cho mạch và feeder | `panel_calc_currents` | Rule |
-| 2.6 Cân pha (chỉ nguồn 3 pha) | `panel_balance_phases` | Rule |
-| 2.7 Gom nhóm RCD logic | `panel_group_rcd` | Rule |
-| 2.8 Đề xuất vị trí vật lý tủ | `panel_suggest_location` | Rule (hình học) |
-| 2.9 Kiểm tra (topology, pha, hình học, quy tắc phân mạch) | `panel_validate` | Rule |
-| 2.10 Lưu draft + render SLD sơ bộ | `panel_save_draft` → `panel_render_sld` | Agent gọi lưu, system render |
-| 2.11 Kỹ sư review → sửa (`panel_modify_draft`) → duyệt | API | Kỹ sư |
-| 2.12 Sinh `layer_panels` (tủ với kích thước dự kiến) | `panel_apply` | System |
+| 1. Kiểm tra điểm đặt tủ tổng kỹ sư vừa bấm | `check_main_panel` | `engines/panels/main_panel.py` |
+| 2. Lấy thiết bị cần cấp điện; tách phần kỹ sư đã thêm hoặc khóa | `load_pool` | `engines/panels/pool.py` |
+| 3. Mạch riêng hay mạch chung | `classify_devices` | `engines/circuits/split.py` |
+| 4. Xếp thứ tự phòng | `order_rooms` | `engines/circuits/split.py` |
+| 5. Cắt mạch chung | `split_shared` | `engines/circuits/split.py` |
+| 6. Dựng cây tủ | `plan_panel_tree` | `engines/topology/tree.py` |
+| 7. Gán mạch vào tủ, công tắc, dự phòng, đánh số | `assign_circuits` | `engines/panels/assign.py` |
+| 8. Ptt, Ib | `calc_currents` | `engines/circuits/currents.py` |
+| 9. Cân pha | `balance_phases` | `engines/circuits/phase_balance.py` |
+| 10. Nhóm RCD | `group_rcd` | `engines/circuits/rcd_groups.py` |
+| 11. Đặt tủ tầng, kiểm tra lại tủ tổng | `locate_panels` | `engines/panels/locate.py` |
+| 12. Kiểm tra cả phương án | `validate_panel_plan` | `engines/validation/panels.py` |
+| 13. Lưu bản nháp, render SLD | `PanelDraftService.save_built` | `tools/phase2/panel_drafts.py` |
+| Kỹ sư xem, sửa, duyệt; sinh `layer_panels` | API, `panel_apply` | |
 
-Các tool 2.1–2.9 là **hàm thuần trên dữ liệu** (nhận payload làm việc, trả kết quả), không ghi DB. Chỉ `panel_save_draft` và `panel_modify_draft` ghi.
+**Tủ tổng.**
+- Trước lần chạy đầu, vị trí tủ tổng nằm trong một bản nháp chỉ có tủ tổng (trường `location` bị khóa, `origin="engineer"`), nên dùng lại được phiên bản, khóa và hoàn tác. Bản này luôn không hợp lệ (`data.check="not_run"`) nên không duyệt được.
+- Đặt hoặc dời: `POST /projects/{id}/stages/panels/main-panel`; `dry_run=true` chỉ kiểm tra, không lưu. Stage chuyển sang `in_review`.
+- Cỡ tủ khi đặt lấy từ `kich_thuoc_tu_du_kien`, vì chưa biết số mạch. Sau khi chia mạch, engine ước tính số mô đun từ catalog rồi kiểm tra lại.
+- Engine **không bao giờ dời tủ tổng**. Không vừa thì giữ nguyên vị trí và báo thiếu bao nhiêu cm.
+- Chưa có tủ tổng do kỹ sư đặt: từ chối chạy với `main_panel_missing`, không đổi trạng thái stage.
+- Dời tủ tổng sau khi đã chạy: bản nháp có lỗi `STALE_SOURCE` (`data.check="main_panel_moved"`), cần chạy lại. So với `payload.basis.main_location`.
 
-**F043 — Agent không gọi từng bước 2.1–2.10.** Agent dùng `panel_get_overview` (2.1 + 2.2 cho cả 3 mode) rồi `panel_build_plan` (backend chạy 2.2–2.10 bằng đúng các engine trên và lưu draft); sửa cục bộ bằng `panel_modify_draft`. Bước 2.4 "Agent sửa đề xuất" thực hiện qua quyết định truyền vào `panel_build_plan` (`dedicated_device_ids`, `service_groups`, `placements`) hoặc `panel_modify_draft` sau khi lưu. Xem §11.4.1.
+**Chia mạch.**
+- Mạch riêng khi quy tắc playbook yêu cầu, thiết bị có cờ mạch riêng, hoặc thiết bị 3 pha. Dàn nóng đi theo dàn lạnh (`circuit_with_device_id`), kể cả khi ở tầng khác.
+- Mạch chung gom theo (tầng, nhóm mạch, yêu cầu RCD của phòng). Nhờ vậy đèn và ổ cắm WC có mạch riêng theo tầng, không kéo cả mạch của tầng sang RCBO. Loại phòng nhận theo tên IfcSpace bằng `quy_tac_doi_tuong` (`NHẬN-016`…`NHẬN-029`); phòng không khớp từ khóa nào thì không có yêu cầu riêng.
+- Phòng xếp theo "phòng gần nhất chưa đi". Điểm bắt đầu: tủ tổng ở tầng có tủ tổng; tầng khác là hộp kỹ thuật, không có thì điểm thẳng trục với tủ tổng.
+- Phòng tự vượt giới hạn thì cắt trước. Sau đó xét mọi cách cắt chuỗi phòng liền kề: ít mạch nhất, rồi tải đều nhất. Các phòng 4, 4, 4, 1 đèn với giới hạn 12 cho 8 + 5.
+- Cân pha: mạch chưa biết công suất được rải đều theo số mạch, không dồn vào pha đang nhẹ nhất.
+- Thiết bị thiếu nhóm mạch hoặc nhóm không có quy tắc: để "chưa gán" và báo lỗi, không đoán.
+
+**Cây tủ.** Số mạch không tính dự phòng; các ngưỡng là giả định, ở §14.4.
+
+| Kiểu kỹ sư chọn | Kết quả |
+|---|---|
+| `auto` (mặc định) | Một tủ khi có tối đa `TU_DON_SO_TANG_TOI_DA` tầng có tải **và** tối đa `TU_DON_SO_MACH_TOI_DA` mạch. Ngược lại, tầng có từ `TU_TANG_SO_MACH_TOI_THIEU` mạch có tủ riêng |
+| `single` | Một tủ |
+| `per_storey` | Mỗi tầng có tải một tủ, không gộp |
+
+- Tủ tổng luôn kiêm tủ của tầng nó đứng (không đọc `TU_TONG_KIEM_TU_TANG`).
+- `auto` đi từ tầng xa nhất về phía tủ tổng: tầng ít mạch hơn ngưỡng gộp vào tầng kế tiếp, số mạch cộng dồn.
+- Tủ có trường khóa, do kỹ sư thêm, hoặc chứa mạch khóa thì luôn giữ, kể cả khi chọn `single`.
+- Không tự tạo tủ riêng cho bơm, thang máy, sạc xe; chỉ có khi kỹ sư thêm tủ `sub`.
+- Lý do kèm số nằm ở `payload.rationale`.
+
+**Chạy lại.** Giữ nguyên tủ, feeder, mạch, nhóm RCD mà kỹ sư đã thêm hoặc khóa; chỉ chia lại phần còn lại. Thiết bị đã bị xóa được rút khỏi mạch khóa kèm ghi chú, nên không sinh `LOCK_CONFLICT`.
+
+**Vị trí tủ tầng.** Gần hộp kỹ thuật, không có thì thẳng trục với tủ tổng; thử lắp âm rồi lắp nổi. Tủ đã đặt và nội thất áp tường là vật cản. Không đặt được thì `location=None` kèm lỗi.
+
+**Lỗi.** Thiếu tham số → `PLAYBOOK_MISSING_DATA`, không lưu. Phương án có lỗi khác vẫn được lưu kèm danh sách lỗi để kỹ sư xử lý; việc engine phải báo nằm ở `payload.engine_notes`.
+
+**Thiết bị mới khi đối soát.** `attach_new_devices()` (`engines/panels/attach.py`) đưa thiết bị mới vào mạch cùng tầng, cùng nhóm, cùng yêu cầu RCD, còn chỗ và gần nhất; không có thì mở mạch mới. Mạch có trường khóa không nhận thêm.
+
+Giới hạn hiện tại: tủ tầng lấy điện trực tiếp từ tủ tổng (hình sao), không nối chuỗi.
 
 ### 11.2 Ngữ cảnh thiết kế (system)
 
@@ -1777,6 +1817,8 @@ class PanelDesignContext(Contract):
     circuit_rules: list["CircuitRule"]  # quy_tac_phan_mach (§14.5)
     rcd_rules: list["RcdRule"]  # quy_tac_bao_ve_dong_ro
     panel_location_rules: list["PanelLocationRule"]
+    # M20: nhãn loại phòng của hai bảng trên được chuẩn hóa như Space.space_type ("nha_ve_sinh")
+    space_labels: dict[str, str]  # space_type → tên hiển thị
     panel_envelopes: list["PanelEnvelope"]  # kích thước dự kiến theo vai trò tủ
     parameters: list[DesignParameter]
     missing_data: list[MissingData]
@@ -1981,7 +2023,7 @@ Thuật toán nền (tất định):
 4. Công tắc đi theo mạch của đèn mà nó điều khiển.
 5. Thêm mạch dự phòng `kind="spare"` theo `SO_MACH_DU_PHONG_MOI_TU`.
 
-Agent sau đó **sửa** kết quả (gộp/tách/chuyển thiết bị, đổi tên) trước khi lưu.
+Lượt chạy stage không dùng tool này mà dùng chuỗi ở §11.1; bước 3 dùng chung `split_shared()`.
 
 #### `panel_calc_currents` — agent · Rule · `engines/circuits/currents.py`
 
@@ -2121,41 +2163,9 @@ Theo §8.3–8.4. `section` ∈ `panels`, `feeders`, `circuits`, `rcd_groups`, `
 - `panel_save_draft` chỉ tính lại 2.5 (Ptt/Ib mạch + feeder + `phase_loads`, `unassigned_device_ids`) rồi validation; SLD gọi qua renderer tiêm vào (F016), lỗi render trả `ArtifactRef(status="failed")`, revision vẫn còn.
 - `modify` — "phần bị ảnh hưởng" = tủ có mạch/tủ/feeder/nhóm RCD thay đổi. 2.5 chỉ chạy cho mạch của các tủ đó; 2.6 cân pha cho các tủ đó **cộng tủ cấp trên** (mạch/feeder ngoài phạm vi được khóa tạm `phases`); 2.7 gom lại RCD chỉ cho tủ bị ảnh hưởng, giữ nhóm có trường khóa. Thao tác: `set`, `add`, `remove` (xóa mạch thì gỡ khỏi nhóm RCD), `move_to` (device → `circuit_id`; circuit → `panel_id`, số mạch = max + 1), `lock`/`unlock` (chỉ kỹ sư). Kỹ sư `set` → tự khóa `path`.
 
-### 11.4.1 Tool gộp cho Agent (F043) — `tools/phase2/panel_plan_builder.py`
+### 11.4.1 Tool cho host AI
 
-Lý do: chuỗi 2.2 → 2.10 bắt Agent chép toàn bộ `panels/feeders/circuits` (kèm `meta`, `device_ids`) làm tham số ở mỗi bước và lặp lại trong lịch sử; kết quả tool bị cắt ở `max_tool_chars` (6000 ký tự) nên với nhà nhiều mạch Agent không dựng lại được payload. `PanelPlanBuilder` chỉ **ghép** các engine sẵn có, không thêm logic kỹ thuật; mọi giá trị lấy từ `PanelDesignContext` đã ghim.
-
-```python
-class PanelOverviewOutput(Contract):  # panel_get_overview(service_groups?) — chỉ đọc
-    total_p_installed_w, total_p_demand_w, total_ib_a: float | None
-    exceeds_supply_max_demand: bool | None
-    loads_columns: list[str]; loads: list[list]          # tầng × nhóm mạch
-    load_centers: list[list]                              # [tên tầng, x, y, z, trọng số W]
-    circuit_groups: dict[str, int]                        # nhóm mạch → số thiết bị
-    options: list[TopologyOverview]                       # cả 3 mode: panels [id, tên, vai trò, tầng, số tầng phục vụ], metrics, rationale, status/blocked_reasons
-    missing_data: dict[str, int]                          # gom theo "entity_type.field: reason"
-
-class BuildPlanInput(Contract):  # panel_build_plan — GHI
-    mode: Literal["centralized", "per_storey", "service_groups"]
-    service_groups: list[ServiceGroupSpec] = []           # bắt buộc với service_groups
-    dedicated_device_ids: list[str] = []                  # thêm mạch chuyên dụng ngoài quy tắc playbook
-    placements: list[PanelPlacementPreference] = []       # theo panel_id: preferred_space_ids, mounting
-    request_id: str
-
-class BuildPlanOutput(Contract):
-    plan_id, version, valid, topology_mode, rationale
-    panels / feeders / circuits (circuits_columns) / rcd_groups / phase_loads: bảng gọn, không có device_ids/meta
-    unassigned_device_ids; issues: dict[mã, {severity, count, examples ≤ 3}]; missing_data; notes; artifacts {id: status}
-```
-
-Chuỗi trong `panel_build_plan`: `suggest_topology` → `propose_circuits` (thiết bị trong `dedicated_device_ids` được coi `dedicated_circuit=True` **chỉ** cho bước này; nhóm mạch của `service_groups` gán vào tủ `sub` tương ứng) → `calc_currents` → `balance_phases` → `group_rcd` → vị trí: ứng viên điểm thấp nhất của `suggest_location` cho từng tủ, tâm tải = thiết bị thuộc các mạch của tủ trên tầng đặt tủ (thiếu thì cả tầng, rồi cả nhà); tủ không chỉ định `mounting` thử `recessed` trước, không có ứng viên thì `surface` và ghi vào `notes` → `PanelDraftService.save_payload()` (cùng đường `panel_save_draft`: `LOCK_CONFLICT` với bản trước, tính lại dòng, gán meta, kiểm tra, lưu, render SLD).
-
-- `TopologyBlocked`/`PlaybookBlocked` (thiếu tham số/envelope/RCD) → `status="blocked"` + `PLAYBOOK_MISSING_DATA`, **không** lưu.
-- Cùng `request_id` → idempotent (trả version cũ). Request mới thay toàn bộ phương án; đổi trường kỹ sư đã khóa → `LOCK_CONFLICT` (Agent chuyển sang `panel_modify_draft`).
-- Working model khác `model_revision` đã ghim → không đặt vị trí tủ, ghi `STALE_SOURCE` vào `notes`.
-- `panel_get_draft(compact=True)` mặc định: bỏ `meta` (giữ `locked_fields` khi có) và rút `device_ids` thành `device_count` trừ khi lọc `entity_ids`.
-
-Số đo token của luồng cũ (F043: ~163 281 → ~16 091 token) lấy từ script đã xóa; hướng dẫn cho host nằm ở `plugin/skills/design-panels/SKILL.md`.
+Host chỉ có `panel_get_draft` và `panel_modify_draft`. Tool gộp `panel_get_overview`, `panel_build_plan` (F043) đã bị xóa ở M20 vì engine tự dựng phương án. `panel_get_draft(compact=True)` mặc định bỏ `meta` (giữ `locked_fields` khi có) và rút `device_ids` thành `device_count`, trừ khi lọc `entity_ids`.
 
 #### `panel_render_sld` — system · `sld/renderer.py`
 
@@ -2181,7 +2191,7 @@ Sinh `layer_panels`: mỗi panel một `IfcElectricDistributionBoard` hình hộ
 **Hiện thực (F017):**
 
 - Context §11.2: `tools/phase2/panel_context.py::build_panel_design_context()` (hàm thuần) từ approved `devices`, tầng/loại phòng của IFC kiến trúc, `project_state.supply_profile_id` và snapshot playbook; `source_refs.upstream` = revision `devices` đã duyệt; `context_id = "ctx-panels-" + canonical_hash(nội dung)[:32]`; ghim qua RPC `context_register` (`ContextStore.register`, thêm `ContextStore.get` theo `context_id`). `circuit_group` = `lop_dau_cuoi.nhom_mach` của `terminal_class_id`; không có thì lấy lớp đầu cuối **duy nhất** của `load_class_id`; không xác định → `missing_data(field="circuit_group", source="playbook")`. Không có nguồn cấp trong snapshot → `PLAYBOOK_MISSING_DATA` (409).
-- Runtime `workflow/runtime_panels.py`: `PanelBackend` (dùng chung store của `PlacementBackend`), `PanelsRunner` (hiện chỉ đối soát; lượt thường do host AI làm qua MCP, M05), `PanelsEditor` (sửa draft với context ghim theo `payload.context_id`), `PanelsApplier`. `panel_save_draft` render SLD sơ bộ qua `PanelSldRenderer`.
+- Runtime `workflow/runtime_panels.py`: `PanelBackend` (dùng chung store của `PlacementBackend`), `PanelsRunner` (chạy chuỗi §11.1 hoặc đối soát), `PanelsEditor` (sửa draft với context ghim theo `payload.context_id`), `PanelsApplier`. `panel_save_draft` render SLD sơ bộ qua `PanelSldRenderer`.
 - `tools/phase2/panel_apply.py::panel_apply()`: tủ chưa có `location` → `PANEL_LOCATION_INVALID`; `ifc_engine/writers/panels.py::write_panels()` — `position_m` là tâm mặt sau, `yaw_deg` là pháp tuyến ra phòng, hộp đùn theo chiều cao; `PredefinedType` `SWITCHBOARD` (main) / `DISTRIBUTIONBOARD`; `Pset_MVP_Link`, `Pset_MVP_Design`; GlobalId `deterministic_global_id("{project_id}:panels", panel_id, "element")`. Layer → `ifc-files/{project_id}/layers/panels/{plan_id}-v{version}.ifc` (`layer_panels`); working model = base + `layer_devices` đã duyệt + `layer_panels` → `{project_id}/working/panels-{plan_id}-v{version}.ifc`; `stage_mark_applied` nhận artifact `ifc_layer`. Idempotent như `placement_apply`.
 - API: `/projects/{id}/stages/panels/run|draft|draft/operations|approve` (§16.1).
 
@@ -2919,7 +2929,7 @@ Repo đã có 17 bảng playbook (migration `20261111000000_playbook_schema.sql`
 Chi tiết đã áp ở migration `20261202000000_playbook_target_schema.sql` / `20261202000001_playbook_target_data.sql` (F006):
 
 - `cau_hinh_cong_trinh.dien_ap_goi_y_v` (text mô tả "Theo đơn vị điện lực") đổi tên thành `dien_ap_goi_y` — cột có hậu tố đơn vị phải là số (§0.2). `ma_nguon_mac_dinh` để `NULL` (bảng hỏi bắt buộc kỹ sư chọn nguồn).
-- `quy_tac_doi_tuong.lop_dau_cuoi_ma` cho phép `NULL`: dòng nhận diện không gian (`NHẬN-016` hộp kỹ thuật, `NHẬN-017` cầu thang) không gán lớp đầu cuối (`ObjectRule.terminal_class_id = None`); loại không gian nằm ở `khong_gian_thuong_gap` (`'Hộp kỹ thuật'`, `'Cầu thang'`).
+- `quy_tac_doi_tuong.lop_dau_cuoi_ma` cho phép `NULL`: dòng nhận diện không gian (`NHẬN-016` hộp kỹ thuật, `NHẬN-017` cầu thang) không gán lớp đầu cuối (`ObjectRule.terminal_class_id = None`); loại không gian nằm ở `khong_gian_thuong_gap` (`'Hộp kỹ thuật'`, `'Cầu thang'`). M20 thêm `NHẬN-021`…`NHẬN-029` (WC, khu giặt, sân thượng, giếng trời, phòng thờ, gara, bếp, phòng ngủ, phòng khách); trước đó quy tắc RCD và vị trí tủ theo phòng không bao giờ khớp.
 - `quy_tac_phong` thêm `tinh_trang_kiem_chung`; `cao_do_lap_dat_m` = cao độ mặc định của thiết bị gắn tường trong phòng, tính từ sàn hoàn thiện.
 - `dau_noi_dien.dong_dien_cho_phep_a` chuyển text → `numeric` (giá trị mô tả → `NULL`, dòng `'Cần xác minh'`, text gốc nối vào `luu_y`).
 
@@ -3057,6 +3067,8 @@ create table quy_tac_tuyen_day (
 | `HE_SO_LAP_DAY_ONG_PCT` / `HE_SO_LAP_DAY_MANG_PCT` | lap_day | 40 / 50 | % |
 | `HE_SO_DUONG_KINH_ONG` | lap_day | 1,5 | — |
 | `TU_TONG_KIEM_TU_TANG` | phan_mach | true | — |
+| `TU_DON_SO_TANG_TOI_DA` / `TU_DON_SO_MACH_TOI_DA` | phan_mach | 2 / 18 | tầng / mạch |
+| `TU_TANG_SO_MACH_TOI_THIEU` | phan_mach | 4 | mạch |
 | `SO_VONG_LAP_TOI_DA` | vong_lap | 10 | lần |
 
 ### 14.5 Bảng mới — cáp và lắp đặt

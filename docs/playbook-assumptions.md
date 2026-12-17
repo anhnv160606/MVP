@@ -709,6 +709,10 @@ Mọi dòng `Cần xác minh`. Quyết định người dùng 2026-12-16: công 
 | `tham_so_thiet_ke` | `BO_TRI_TREN_MEP_CUA_M` | 0.1 m — Điểm cấp điện rèm/cửa cuốn cao hơn mép trên cửa | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `BO_TRI_DEN_CACH_VACH_M` | 0.3 m — Tâm đèn cách vách ngăn trong phòng tối thiểu | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `THONG_TANG_DIEN_TICH_TOI_THIEU_M2` | 0.5 m² — Lỗ sàn từ mức này coi là thông tầng, không đặt thiết bị gắn trần | lớn hơn hộp gen nhà phố, nhỏ hơn thông tầng/giếng trời (M19, migration `20261219000000`) |
+| `tham_so_thiet_ke` | `TU_DON_SO_TANG_TOI_DA` | 2 tầng — Số tầng có tải tối đa để dùng một tủ | người dùng chọn 2026-12-18, không có nguồn tiêu chuẩn (M20, migration `20261220000000`) |
+| `tham_so_thiet_ke` | `TU_DON_SO_MACH_TOI_DA` | 18 mạch — Số mạch tối đa (không tính dự phòng) để dùng một tủ | như trên |
+| `tham_so_thiet_ke` | `TU_TANG_SO_MACH_TOI_THIEU` | 4 mạch — Tầng có từ mức này mới có tủ riêng | như trên |
+| `quy_tac_doi_tuong` | `NHẬN-021`…`NHẬN-029` | từ khóa tên phòng: WC, khu giặt, sân thượng, giếng trời, phòng thờ, gara, bếp, phòng ngủ, phòng khách | từ khóa thường gặp, do Agent đặt (M20, migration `20261220000000`) |
 | `tham_so_thiet_ke` | `CHIEU_SANG_DEN_TOI_DA_MOI_NHOM` | 6 đèn — Quá số đèn này thì chia nhóm công tắc theo hàng song song cửa sổ | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_DICH_TOI_DA_M` | 1.5 m — Dịch công tắc ra xa mép cửa tối đa khi bị chặn | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_CACH_NHAU_M` | 0.1 m — Khoảng cách tâm hai mặt công tắc/ổ cắm cùng cao độ | thông lệ thiết kế nhà ở |

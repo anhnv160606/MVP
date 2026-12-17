@@ -4,6 +4,8 @@
 - Tủ 3 pha: mạch 3 pha nhận ``["L1","L2","L3"]``; mạch 1 pha gán tham lam giảm dần (Ptt giảm dần,
   vào pha đang nhẹ nhất của tủ, hòa → L1 < L2 < L3). Mạch có ``phases`` trong ``locked_fields`` giữ
   nguyên. Feeder 1 pha tới tủ con là một tải 1 pha ở tủ cha, cân cùng các mạch.
+- Sau khi xếp, thử chuyển một tải sang pha khác hoặc đổi chỗ hai tải (``_improve``, M20); chỉ nhận khi
+  độ lệch giảm, dừng khi không giảm được nữa.
 - Lệch pha > ``LECH_PHA_MAX_PCT`` → ``PHASE_UNBALANCED`` (cảnh báo).
 
 Tủ được cân từ lá lên gốc để tải tủ con đã biết khi cân tủ cha. Khi thiếu hệ số đồng thời của tủ
@@ -35,6 +37,41 @@ from engines.circuits.currents import (
 from engines.load.summary import dedupe_missing
 
 _PHASES: tuple[PhaseName, PhaseName, PhaseName] = ("L1", "L2", "L3")
+
+
+def _improve(weights: list[float], placed: list[int], loads: list[float]) -> None:
+    """Giảm (max − min) bằng cách chuyển một tải hoặc đổi chỗ hai tải; sửa ``placed``, ``loads`` tại chỗ."""
+
+    def spread(changes: dict[int, float]) -> float:
+        values = [loads[i] + changes.get(i, 0.0) for i in range(3)]
+        return max(values) - min(values)
+
+    while True:
+        current = spread({})
+        options: list[
+            tuple[float, int, int, int]
+        ] = []  # (độ lệch mới, tải, tải đổi chỗ | -1, pha mới)
+        for i, weight in enumerate(weights):
+            for phase in range(3):
+                if phase != placed[i]:
+                    options.append((spread({placed[i]: -weight, phase: weight}), i, -1, phase))
+            for j in range(i + 1, len(weights)):
+                if placed[j] != placed[i]:
+                    delta = weights[j] - weight
+                    options.append((spread({placed[i]: delta, placed[j]: -delta}), i, j, placed[j]))
+        if not options:
+            return
+        best, i, j, phase = min(options)
+        if best >= current - 1e-6:
+            return
+        source = placed[i]
+        loads[source] -= weights[i]
+        loads[phase] += weights[i]
+        placed[i] = phase
+        if j >= 0:
+            loads[phase] -= weights[j]
+            loads[source] += weights[j]
+            placed[j] = source
 
 
 def balance_phases(
@@ -112,9 +149,17 @@ def balance_phases(
                     loads[PHASE_INDEX[child.phases[0]]] += sum(child_load)
                 else:
                     pending.append((sum(child_load), (1, child.name, feeder_id), "f", feeder_id))
-            for p, _, kind, item_id in sorted(pending, key=lambda x: (-x[0], x[1])):
-                index = min(range(3), key=lambda i: (loads[i], i))
-                loads[index] += p
+            ranked = sorted(pending, key=lambda x: (-x[0], x[1]))
+            placed: list[int] = []
+            unknown = [0, 0, 0]
+            for item in ranked:
+                # Mạch chưa biết công suất không có tải để so: rải theo số mạch, không dồn một pha.
+                index = min(range(3), key=lambda i: (0 if item[0] > 0 else unknown[i], loads[i], i))
+                unknown[index] += item[0] <= 0
+                loads[index] += item[0]
+                placed.append(index)
+            _improve([item[0] for item in ranked], placed, loads)
+            for (_, _, kind, item_id), index in zip(ranked, placed, strict=True):
                 assigned_phase: PhaseName = _PHASES[index]
                 if kind == "c":
                     circuits[item_id] = circuits[item_id].model_copy(

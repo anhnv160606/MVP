@@ -71,6 +71,7 @@ sequenceDiagram
     M-->>H: review_url
     E->>W: Kiểm tra, NỘP bảng hỏi
     loop devices, panels, routing
+        Note over E,W: panels: kỹ sư đặt tủ tổng trên mặt bằng trước
         H->>M: stage_start → brief + phản hồi của kỹ sư
         H->>M: tool của stage
         H->>M: stage_submit → review_url
@@ -103,7 +104,7 @@ State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNIN
 | Stage | `stage_start` tự làm | Host làm | Hiện trạng code |
 |---|---|---|---|
 | `devices` | Toàn bộ: đèn, thiết bị điện (kể cả dàn nóng), ổ cắm chung, công tắc (`docs/architecture.md` §10.14) | Giải thích kết quả, sửa nhỏ đèn/công tắc theo lời kỹ sư, nộp duyệt | `DevicesRunner` chạy 4 engine, lưu một bản nháp |
-| `panels` | Ghim ngữ cảnh; khi `reconcile`: đối soát | Chọn cây tủ, sửa lỗi | `PanelsRunner` chỉ chạy đối soát; lượt thường trả `host_driven` |
+| `panels` | Toàn bộ: phân mạch, cây tủ, cân pha, nhóm RCD, vị trí tủ tầng (`docs/architecture.md` §11.1). Chưa có tủ tổng thì từ chối với `main_panel_missing`. Khi `reconcile`: đối soát và gán thiết bị mới | Đọc, giải thích, sửa nhỏ theo lời kỹ sư, nộp duyệt. Không chọn cây tủ, không đặt tủ | `PanelsRunner` chạy chuỗi engine, lưu một bản nháp (M20) |
 | `routing` | Dựng đồ thị tuyến | Chọn trục, gọi đi tuyến | Chưa có runner: Workbench trả `409 no_runner` |
 | `sizing` | Toàn bộ phép tính | Giải thích, đề xuất | `SizingRunner` chạy đủ |
 
@@ -117,7 +118,7 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
 | IFC | `ifc_get_building_summary`, `ifc_get_spaces` | M01 |
 | Phiên | `stage_start`, `stage_submit`, `stage_cancel` | M02 |
 | Bảng hỏi | `questionnaire_get_template`, `questionnaire_save_draft` | M04 |
-| `devices`, `panels`, `routing`, `sizing` | Đúng `TOOLSETS[stage]` trong `workflow/pipeline.py` | M03, M05, M06 |
+| `devices`, `panels`, `routing`, `sizing` | Đúng `TOOLSETS[stage]` trong `workflow/pipeline.py`. `panels` chỉ có `panel_get_draft`, `panel_modify_draft` và nhóm tool chung của stage | M03, M05, M06 |
 
 - **`project_id`** là tham số tường minh ở mọi tool (trước đây được bind). Server kiểm tra project tồn tại ở mọi lần gọi.
 - **Danh sách tool cố định.** Gọi sai stage trả `INVALID_TRANSITION` kèm việc cần làm, không ẩn/hiện tool theo stage vì host có thể giữ danh sách cũ.

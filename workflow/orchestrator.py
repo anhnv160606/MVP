@@ -26,6 +26,7 @@ from config.logging import log_context
 from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage, ValidationReport
 from contracts.editing import DraftHistory
 from contracts.events import PipelineEvent
+from contracts.panels import PlaceMainPanelInput, PlaceMainPanelOutput
 from database.errors import VersionConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
@@ -57,6 +58,7 @@ class RunContext:
     reconcile: bool = False
     on_event: EventCallback = None
     playbook_revision: str | None = None  # snapshot playbook ghim khi stage bắt đầu (§14.2.4)
+    options: Mapping[str, Any] = field(default_factory=dict)  # lựa chọn của kỹ sư cho lượt chạy
 
 
 @dataclass
@@ -271,12 +273,15 @@ class Orchestrator:
         on_event: EventCallback = None,
         reconcile: bool = False,
         run_id: str | None = None,
+        options: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """``on_event`` nhận ``PipelineEvent`` (JSON) của lượt này; mọi sự kiện đi qua ``_event`` nên
         được lưu ``pipeline_events`` với seq tăng dần."""
         run_id = run_id or str(uuid.uuid4())
         seq = [0]
-        context = RunContext(project_id, stage, run_id, message, feedback, reconcile)
+        context = RunContext(
+            project_id, stage, run_id, message, feedback, reconcile, options=dict(options or {})
+        )
 
         async def forward(event: dict[str, Any]) -> None:
             await self._event(context, seq, event, on_event)
@@ -290,6 +295,8 @@ class Orchestrator:
                 runner = self.runners.get(stage)
                 if runner is None:
                     raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+                if not reconcile:
+                    await asyncio.to_thread(self._preflight, project_id, stage)
                 accepted = self._accepted_feedback(project_id, stage)
                 context.feedback = proposal_feedback(feedback, accepted)
                 if self.playbook_source is not None:
@@ -351,6 +358,7 @@ class Orchestrator:
         *,
         feedback: str = "",
         reconcile: bool = False,
+        options: Mapping[str, Any] | None = None,
     ) -> str:
         """Chạy nền (§16.1 ``POST .../run``): kiểm tra chuyển trạng thái ngay (lỗi → 409), trả
         ``run_id``; tiến trình phát qua ``event_sink`` và lưu ``pipeline_events``."""
@@ -361,6 +369,8 @@ class Orchestrator:
         current = self.background.get(project_id)
         if current is not None and not current.done():
             raise TransitionError("Project đang có lượt chạy khác", reason="busy")
+        if not reconcile:
+            self._preflight(project_id, stage)
         run_id = str(uuid.uuid4())
 
         async def runner() -> None:
@@ -372,6 +382,7 @@ class Orchestrator:
                     feedback=feedback,
                     reconcile=reconcile,
                     run_id=run_id,
+                    options=options,
                 )
             except asyncio.CancelledError:
                 raise
@@ -380,6 +391,12 @@ class Orchestrator:
 
         self.background[project_id] = asyncio.create_task(runner())
         return run_id
+
+    def _preflight(self, project_id: str, stage: Stage) -> None:
+        """Runner có thể từ chối trước khi stage sang ``RUNNING`` (panels: chưa đặt tủ tổng)."""
+        check = getattr(self.runners.get(stage), "preflight", None)
+        if check is not None:
+            check(project_id)
 
     def _finish_run(
         self,
@@ -471,6 +488,28 @@ class Orchestrator:
                 editor.modify, project_id, stage, plan_id, version, operations, actor
             )
             self._sync_phase(project_id)
+            return result
+
+    async def place_main_panel(
+        self, project_id: str, request: PlaceMainPanelInput
+    ) -> PlaceMainPanelOutput:
+        """M20: kỹ sư đặt hoặc dời tủ tổng. ``dry_run`` chỉ kiểm tra. Stage ``STALE`` giữ nguyên
+        ``STALE`` để không duyệt được bản dựng trên thiết bị cũ."""
+        stage = Stage.PANELS
+        place = getattr(self.editors.get(stage), "place_main_panel", None)
+        if place is None:
+            raise TransitionError("Chưa có editor đặt tủ tổng", reason="no_editor")
+        async with self._lock(project_id):
+            states = self._states(project_id)
+            check_transition(Action.PLACE_MAIN_PANEL, stage, states)
+            result: PlaceMainPanelOutput = await asyncio.to_thread(place, project_id, request)
+            if result.saved:
+                current = states[stage].status
+                if current not in (StageStatus.STALE, StageStatus.IN_REVIEW):
+                    self.revisions.set_stage_status(
+                        project_id, stage, StageStatus.IN_REVIEW, expected=current
+                    )
+                self._sync_phase(project_id, last_error=None)
             return result
 
     def edit_form(

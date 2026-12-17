@@ -13,12 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from contracts.common import ModifyDraftInput, Stage
 from contracts.editing import RestoreDraftInput
+from contracts.panels import PanelTreeMode, PlaceMainPanelInput
 
 
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(default="", max_length=20000)
     feedback: str = Field(default="", max_length=20000)
+    panel_tree_mode: PanelTreeMode | None = None  # chỉ stage panels (M20); bỏ trống = auto
 
 
 class StageApproveRequest(BaseModel):
@@ -73,12 +75,29 @@ def create_stage_router() -> APIRouter:
 
     @router.post("/run", status_code=202)
     async def run(project_id: str, stage: Stage, payload: RunRequest, request: Request):
-        """Chạy Agent/engine nền; tiến trình qua WebSocket ``/projects/{id}/events``."""
+        """Chạy engine nền; tiến trình qua WebSocket ``/projects/{id}/events``."""
+        if payload.panel_tree_mode is not None and stage != Stage.PANELS:
+            raise HTTPException(422, "Chỉ stage panels có kiểu tủ")
+        options = {"panel_tree_mode": payload.panel_tree_mode or "auto"}
         request.app.state.projects.get_state(project_id)
         run_id = orchestrator(request).start_stage(
-            project_id, stage, payload.message or f"Chạy stage {stage}", feedback=payload.feedback
+            project_id,
+            stage,
+            payload.message or f"Chạy stage {stage}",
+            feedback=payload.feedback,
+            options=options if stage == Stage.PANELS else None,
         )
         return {"run_id": run_id, "project_id": project_id, "stage": str(stage)}
+
+    @router.post("/main-panel")
+    async def main_panel(
+        project_id: str, stage: Stage, payload: PlaceMainPanelInput, request: Request
+    ):
+        """Kỹ sư đặt hoặc dời tủ tổng (M20); ``dry_run`` chỉ kiểm tra điểm vừa bấm."""
+        if stage != Stage.PANELS:
+            raise HTTPException(422, "Chỉ stage panels có tủ tổng")
+        request.app.state.projects.get_state(project_id)
+        return await orchestrator(request).place_main_panel(project_id, payload)
 
     @router.post("/cancel")
     async def cancel(project_id: str, stage: Stage, request: Request):

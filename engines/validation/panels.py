@@ -37,7 +37,7 @@ from engines.circuits.common import (
 )
 from engines.circuits.currents import feeder_loads
 from engines.circuits.rcd_groups import circuit_rcd_rule
-from engines.location.panel_location import StoreyGeometry, verify_location
+from engines.location.panel_location import StoreyGeometry, location_problem
 
 CHECKED_RULES = [
     "panels.topology",
@@ -685,7 +685,7 @@ def _geometry(
             )
             continue
         try:
-            reason = verify_location(
+            problem = location_problem(
                 context,
                 panel.panel_id,
                 panel.role,
@@ -705,6 +705,7 @@ def _geometry(
                 for m in blocked.missing
             ]
             continue
+        reason = problem.reason if problem else None
         if reason == "geometry_missing":
             issues.append(
                 _issue(
@@ -716,14 +717,15 @@ def _geometry(
                     check=reason,
                 )
             )
-        elif reason is not None:
+        elif problem is not None:
             issues.append(
                 _issue(
                     ErrorCode.PANEL_LOCATION_INVALID,
-                    f"Vị trí tủ {panel.name} không hợp lệ: {reason}",
+                    f"Vị trí tủ {panel.name} không hợp lệ: {problem.message}",
                     "panel",
                     panel.panel_id,
                     check=reason,
+                    shortfall_m=problem.shortfall_m,
                     space_id=location.space_id,
                     host_id=location.host_id,
                 )
