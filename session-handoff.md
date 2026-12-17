@@ -2,6 +2,39 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M17 — Nội thất 2D như bản vẽ kiến trúc, ba chế độ hiển thị → `in_progress` — 2026-12-17
+
+### Quyết định (người dùng)
+- Thêm M17 vào hợp đồng sprint. Giữ nền tối ở cả ba chế độ. Chỉ thay đổi hiển thị, không thêm thư viện.
+
+### Đã hoàn thành
+- Nét chiếu và ký hiệu vẽ sẵn (`ifc_engine/plan_lines.py`), lớp `sanitary`/`kitchen`/`plant`, ba chế độ, ẩn nét khi thu nhỏ. Cách hoạt động: `docs/architecture.md` §16.2.
+- Giường trong `ctr.ifc` có gối và tấm đầu giường trong mẫu 3D, nên cả ba giường xác định được hướng.
+
+### Kiểm chứng
+- Unit: `tests/unit/ifc_engine/test_plan_lines.py`, `tests/unit/api/test_plan_ui.py`. Chưa chạy integration và e2e (việc giao diện).
+- `read_furniture()` trước và sau giống hệt trên cả hai file IFC mẫu; các trường cũ của mặt bằng không đổi, trừ `layer` của 11 phần tử được tách lớp.
+- Edge headless trên project test, dự án tạm (đã dọn): zoom, kéo, bấm chọn, đổi chế độ, bật tắt lớp, thêm ổ cắm, kéo đèn, hoàn tác. Ảnh ở `out/m17/` (không commit).
+
+### Hiệu năng
+| | Trước | Sau |
+|---|---|---|
+| Dựng `ctr.ifc` (cùng phiên đo) | 148,4 s | 160,0 s, trong đó tính nét 10,5 s |
+| Dựng `Ifc4_SampleHouse.ifc` | 6,6 s | 7,5 s |
+| JSON mặt bằng `ctr.ifc` | 202 KB | 736 KB |
+| JSON mặt bằng `Ifc4_SampleHouse.ifc` | 44 KB | 69 KB |
+
+- Gọi API khi đã có cache, `ctr.ifc`: 0,6–0,8 s (gồm truy vấn trạng thái dự án). Zoom: trung vị 33 ms cho hai khung hình.
+
+### Còn lại / rủi ro
+- Mỗi dự án phải dựng lại mặt bằng một lần vì `FLOOR_PLAN_VERSION` lên 4. Mở mặt bằng `ctr.ifc` lần đầu **trong lúc stage devices đang chạy** mất hơn 5 phút do tranh CPU. Phần lớn thời gian dựng nằm ngoài phần tính nét, có từ trước M17.
+- Mặt bàn bếp của `ctr.ifc` tên "Furniture Systems 5" nên nằm ở lớp "Đồ rời", không phải "Bếp".
+- Chỉ thử trên Edge.
+
+### File chính
+- Mới: `ifc_engine/plan_lines.py`, `tests/unit/ifc_engine/test_plan_lines.py`.
+- Sửa: `ifc_engine/floor_plan.py`, `api/frontend.py`, `api/static/{index.html,plan.js,ui.js,styles.css}`, `tests/unit/api/test_plan_ui.py`, `docs/{architecture,PRODUCT}.md`, `sprint-contract.md`, `feature_list.json`.
+
 ## M16 — Trình xem 3D có mặt cắt theo cao độ → `in_progress` — 2026-12-17
 
 ### Quyết định (người dùng)

@@ -112,6 +112,7 @@ Mã `PR-xx` dùng để truy vết từ `feature_list.json` và test.
 | PR-61 | Trao đổi với AI trong Claude/ChatGPT. Workbench cập nhật khi AI lưu bản nháp, cho gửi phản hồi và hủy phiên stage. |
 | PR-62 | Xem bảng kết quả, danh sách lỗi/cảnh báo, SLD; sửa bằng form; duyệt; xử lý đề xuất của AI; tải file. |
 | PR-63 | Giao diện tiếng Việt. Có trình xem 3D chỉ để xem, mặt cắt ngang kéo được theo cao độ (quyết định người dùng 2026-12-17). |
+| PR-64 | Mặt bằng 2D vẽ nội thất như bản vẽ kiến trúc, có ba chế độ: Kiến trúc, Thiết kế điện, Chỉ điện (quyết định người dùng 2026-12-17). |
 
 ### 4.8 Kết nối AI
 

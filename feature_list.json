@@ -531,6 +531,36 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Người dùng duyệt kế hoạch 2026-12-17. Việc giao diện: chỉ unit test và chạy thử trong trình duyệt, giữ in_progress."
+    },
+    {
+      "id": "M17",
+      "title": "Nội thất 2D như bản vẽ kiến trúc, ba chế độ hiển thị trong Workbench",
+      "phase": "C",
+      "arch_refs": [
+        "docs/architecture.md §16.2",
+        "docs/PRODUCT.md PR-64"
+      ],
+      "depends_on": [],
+      "description": "Nét chiếu từ trên xuống lấy từ lưới IFC cho nội thất, thiết bị vệ sinh, bếp, cây; ký hiệu vẽ sẵn cho giường, sofa, ghế khi chắc hướng; tách lớp và ba chế độ Kiến trúc, Thiết kế điện, Chỉ điện. Chỉ thay đổi hiển thị.",
+      "acceptance_criteria": [
+        "ctr.ifc: giường, bàn ghế, bàn ăn, bếp ga, chậu rửa, lavabo, bồn cầu, sen tắm, máy giặt nhận ra được; nội thất Ifc4_SampleHouse.ifc có nét",
+        "Cạnh bị che được bỏ; hình dùng chung tính một lần; phần tử lỗi quay về đường bao, không hỏng cả mặt bằng",
+        "Không chắc hướng đầu giường hoặc lưng ghế thì dùng nét chiếu",
+        "geometry, fast_footprint(), read_furniture() và vị trí ổ cắm giữ nguyên",
+        "Ba chế độ chọn nhanh, sau đó vẫn bật tắt từng lớp; thu nhỏ thì chỉ còn đường bao",
+        "Bấm chọn, kéo thả, thêm thiết bị vẫn hoạt động"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_plan_lines.py",
+          "tests/unit/api/test_plan_ui.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "`PlanLines.of()` (`ifc_engine/plan_lines.py`) ghi `lines`, `lines_source`, `z_level` vào bản ghi của `extract_element()` (`ifc_engine/floor_plan.py`), trả qua `GET /projects/{id}/floor-plan`; `modeHiddenLayers()`, `drawSequence()`, `showsDetail()` (`api/static/ui.js`) và `setMode()`, `applyDetail()` (`api/static/plan.js`) vẽ theo chế độ. Cạnh bị che: `test_plan_lines.py::test_hidden_edges_are_dropped`; dùng chung hình: `::test_shared_geometry_is_computed_once_and_placed_per_element`; ba chế độ: `test_plan_ui.py::test_display_modes_and_furniture_layers`. Edge: phần tử lỗi hình học quay về đường bao (`::test_failed_element_falls_back_to_outline`); giường không rõ đầu dùng nét chiếu (`::test_bed_without_clear_head_uses_projection`). read_furniture() trước và sau giống hệt trên ctr.ifc (38 phần tử) và Ifc4_SampleHouse.ifc (14). Edge headless + project test: zoom, kéo, bấm chọn, đổi chế độ, thêm ổ cắm, kéo đèn, hoàn tác đều đạt.",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-17, giữ nền tối. Việc giao diện: chỉ unit test và thử trên trình duyệt, không chạy integration/e2e, giữ in_progress."
     }
   ]
 }

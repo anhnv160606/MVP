@@ -244,7 +244,10 @@ export const PLAN_LAYERS = [
   { key: "stair", label: "Cầu thang" },
   { key: "rail", label: "Lan can" },
   { key: "structure", label: "Dầm / kết cấu" },
-  { key: "furniture", label: "Nội thất" },
+  { key: "furniture", label: "Đồ rời" },
+  { key: "sanitary", label: "Thiết bị vệ sinh" },
+  { key: "kitchen", label: "Bếp" },
+  { key: "plant", label: "Cây / trang trí" },
   { key: "equipment", label: "Thiết bị (TV, tủ lạnh…)" },
   { key: "other", label: "Khác" },
   { key: "label", label: "Nhãn phòng", always: true },
@@ -309,6 +312,52 @@ export function storeyLayers(storey, overlay) {
 /** Lớp tắt sẵn khi mở mặt bằng. */
 export function defaultHiddenLayers() {
   return new Set(PLAN_LAYERS.filter((l) => l.off).map((l) => l.key));
+}
+
+// --- Nội thất và chế độ hiển thị (M17) ----------------------------------------------------------
+
+/** Lớp nội thất, thiết bị có nét chi tiết (`ifc_engine/floor_plan.py::LINE_LAYERS`). */
+export const FURNISHING_LAYERS = ["furniture", "sanitary", "kitchen", "plant", "equipment"];
+/** Lớp hệ điện: thiết bị, tủ, tuyến, nối đất, chống sét. */
+export const ELECTRIC_LAYERS = [
+  "lighting", "ifcelec", "devices", "panels", "routes", "containments", "grounding", "lightning",
+];
+export const DEFAULT_PLAN_MODE = "design";
+export const PLAN_MODES = [
+  { key: "architecture", label: "Kiến trúc", hide: ELECTRIC_LAYERS, title: "Nội thất đủ nét, ẩn hệ điện" },
+  { key: "design", label: "Thiết kế điện", hide: [], title: "Nội thất xám nhạt, thiết bị điện nổi bật" },
+  { key: "electrical", label: "Chỉ điện", hide: FURNISHING_LAYERS, title: "Ẩn nội thất" },
+];
+
+/** Chế độ hợp lệ; giá trị lạ (localStorage cũ) → mặc định. */
+export function planMode(key) {
+  return PLAN_MODES.some((m) => m.key === key) ? key : DEFAULT_PLAN_MODE;
+}
+
+/** Lớp bị ẩn khi vừa chọn chế độ; sau đó người dùng bật tắt từng chip. */
+export function modeHiddenLayers(key) {
+  const mode = PLAN_MODES.find((m) => m.key === planMode(key));
+  return new Set([...defaultHiddenLayers(), ...mode.hide]);
+}
+
+/** Thứ tự vẽ trong một tầng: món thấp trước để món cao che món thấp (mặt bàn che mặt ghế). */
+export function drawSequence(elements) {
+  const top = (rec) => (FURNISHING_LAYERS.includes(elementLayer(rec)) ? (rec.z_level ?? -Infinity) : -Infinity);
+  return [...(elements || [])].sort((a, b) => {
+    const [x, y] = [top(a), top(b)];
+    return x === y ? 0 : x - y;
+  });
+}
+
+/** Cỡ tối thiểu trên màn hình (px) để hiện nét chi tiết; món nhiều nét cần phóng to hơn. */
+export function detailMinPx(lines) {
+  const points = (lines || []).reduce((n, line) => n + line.length, 0);
+  return Math.min(40, Math.max(24, Math.sqrt(points)));
+}
+
+/** Thu nhỏ thì ẩn nét chi tiết, còn đường bao. `sizeM`: cạnh dài của món đồ; `pxPerM`: tỉ lệ đang xem. */
+export function showsDetail(sizeM, minPx, pxPerM) {
+  return sizeM * pxPerM >= minPx;
 }
 
 // --- Bố cục: kéo đổi độ rộng / thu gọn hai cột bên ---------------------------------------------

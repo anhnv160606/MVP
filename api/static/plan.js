@@ -8,16 +8,21 @@ import {
   changeStatusMap,
   circuitOfDevice,
   contentFields,
-  defaultHiddenLayers,
+  PLAN_MODES,
+  detailMinPx,
   deviceLayer,
   deviceName,
   dragOperation,
+  drawSequence,
   editBlock,
   elementLayer,
   fmtPoint,
   formOperation,
+  modeHiddenLayers,
+  planMode,
   planOverlay,
   removeOperation,
+  showsDetail,
   spaceAt,
   storeyLayers,
   symbolKind,
@@ -27,7 +32,7 @@ import { openEntityForm } from "./entity_form.js";
 const NS = "http://www.w3.org/2000/svg";
 // Lớp (chip) do ui.js::PLAN_LAYERS/storeyLayers() quyết định; đây là thứ tự vẽ (dưới → trên).
 const DRAW_ORDER = [
-  "slab", "covering", "space", "structure", "furniture", "equipment", "other", "wall", "window", "door",
+  "slab", "covering", "space", "structure", "furniture", "plant", "kitchen", "sanitary", "equipment", "other", "wall", "window", "door",
   "stair", "rail", "grounding", "lightning", "ifcelec", "lighting", "containments", "routes", "panels",
   "devices", "label", "ghost",
 ];
@@ -37,6 +42,7 @@ const ZONE_LABELS = {
   floor_screed: "trong sàn", shaft: "hộp kỹ thuật", panel_entry: "vào tủ", device_entry: "vào thiết bị",
 };
 const PLAN_LAYER_LABEL = Object.fromEntries(PLAN_LAYERS.map((l) => [l.key, l.label]));
+const MODE_KEY = "mvp.plan-mode.v1"; // chỉ là tùy chọn hiển thị
 const SYMBOL_PX = 8; // bán kính ký hiệu trên màn hình (px), không đổi khi zoom
 
 const f = (n) => Math.round(n * 1000) / 1000;
@@ -58,6 +64,13 @@ function h(tag, props, ...kids) {
 }
 const ringD = (r) => "M" + r.map((p) => f(p[0]) + " " + f(-p[1])).join("L") + "Z";
 const elD = (rec) => rec.geometry.map((p) => ringD(p.exterior) + p.holes.map(ringD).join("")).join("");
+const linesD = (rec) => rec.lines.map((l) => "M" + l.map((p) => f(p[0]) + " " + f(-p[1])).join("L")).join("");
+/** Cạnh dài của khung bao dấu chân (m). */
+function longSide(rec) {
+  const pts = rec.geometry.flatMap((p) => p.exterior);
+  const span = (i) => pts.reduce((m, p) => Math.max(m, p[i]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[i]), Infinity);
+  return Math.max(span(0), span(1));
+}
 function fmt(v) {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
@@ -133,7 +146,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     projectId: null, data: null, cur: 0, base: null, vb: null, k: 0.1, seq: 0,
     rooms: new Map(), storeyNames: new Map(), props: new Map(),
     drafts: {}, overlay: {}, entries: new Map(), markers: [], sel: null,
-    hidden: defaultHiddenLayers(), groups: {},
+    mode: null, hidden: new Set(), groups: {}, details: [], detailScale: 0,
     editMode: false, addMode: false, pending: null, ptr: null, reloadTimer: null,
   };
 
@@ -167,6 +180,33 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   function applyLayerVisibility() {
     for (const [key, group] of Object.entries(st.groups)) group.style.display = st.hidden.has(key) ? "none" : "";
   }
+  /** Chọn chế độ: đặt lại chip lớp theo chế độ, sau đó người dùng vẫn bật tắt từng lớp. */
+  function setMode(key) {
+    st.mode = planMode(key);
+    st.hidden = modeHiddenLayers(st.mode);
+    for (const m of PLAN_MODES) svg.classList.toggle(`mode-${m.key}`, m.key === st.mode);
+    for (const b of $("plan-modes").children) {
+      b.classList.toggle("on", b.dataset.mode === st.mode);
+      b.setAttribute("aria-pressed", String(b.dataset.mode === st.mode));
+    }
+    for (const chip of layersBox.children) chip.classList.toggle("on", !st.hidden.has(chip.dataset.layer));
+    applyLayerVisibility();
+    try {
+      localStorage.setItem(MODE_KEY, st.mode);
+    } catch { /* trình duyệt chặn lưu: chỉ mất ghi nhớ chế độ */ }
+  }
+  /** Thêm/sửa thiết bị cần thấy thiết bị điện. */
+  function ensureDevicesVisible() {
+    if (st.mode === "architecture") setMode("design");
+  }
+  for (const m of PLAN_MODES) {
+    $("plan-modes").append(h("button", { type: "button", "data-mode": m.key, title: m.title, onclick: () => setMode(m.key) }, m.label));
+  }
+  let savedMode = null;
+  try {
+    savedMode = localStorage.getItem(MODE_KEY);
+  } catch { /* dùng chế độ mặc định */ }
+  setMode(savedMode);
   const legend = $("plan-legend");
   for (const kind of ["outlet", "light", "switch", "junction_box", "appliance", "isolator", "panel", "earth", "lightning", "other"]) {
     const icon = S("svg", { viewBox: "-2.2 -2.2 4.4 4.4", width: 18, height: 18 });
@@ -200,6 +240,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     cancelPending();
     setAddMode(!st.addMode);
     if (st.addMode) {
+      ensureDevicesVisible();
       put(h("h2", {}, "Thêm thiết bị"), h("p", { class: "sub" }, "Bấm vào vị trí cần đặt, bên trong một phòng. Nhấn Esc để thôi."));
     }
   });
@@ -378,6 +419,8 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     st.cur = i;
     st.entries = new Map();
     st.markers = [];
+    st.details = [];
+    st.detailScale = 0;
     renderTabs();
     svg.replaceChildren();
     const g = {};
@@ -393,13 +436,14 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       ys.push(y);
     };
 
-    for (const rec of storey.elements) {
+    for (const rec of drawSequence(storey.elements)) {
       const layer = elementLayer(rec);
       if (rec.electrical || rec.point) {
         // Thiết bị điện, phần tử nối đất/chống sét: dấu chân (nét đứt) + ký hiệu tại điểm.
         if (rec.electrical && ov.hiddenIfcGuids.has(rec.guid)) continue; // thiết bị do hệ thống sinh: vẽ từ draft
         const key = "ifc:" + rec.guid;
         if (rec.geometry.length) addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape elec-shape" }, g[layer]));
+        addDetail(key, rec, g[layer]);
         if (rec.point) {
           const m = marker(g[layer], symbolKind(rec), rec.point[0], rec.point[1], "from-ifc");
           addEntry(key, { kind: "ifc", rec }, m);
@@ -410,6 +454,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       if (!rec.geometry.length) continue;
       const key = "ifc:" + rec.guid;
       addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape" }, g[layer]));
+      addDetail(key, rec, g[layer]);
       if ((layer === "door" || layer === "window") && rec.origin && rec.x_axis && rec.OverallWidth) {
         const [ox, oy] = rec.origin;
         const [ax, ay] = rec.x_axis;
@@ -489,12 +534,34 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     }
   }
 
+  /** Nét chi tiết nằm trên dấu chân, không nhận chuột: bấm chọn vẫn theo dấu chân. */
+  function addDetail(key, rec, group) {
+    if (!rec.lines || !rec.lines.length || !rec.geometry.length) return;
+    const shape = group.lastChild;
+    const lines = S("path", { d: linesD(rec), class: "detail" }, group);
+    addEntry(key, {}, lines);
+    st.details.push({ shape, lines, size: longSide(rec), minPx: detailMinPx(rec.lines), on: null });
+  }
+  function applyDetail(pxPerM) {
+    if (pxPerM === st.detailScale) return;
+    st.detailScale = pxPerM;
+    for (const d of st.details) {
+      const on = showsDetail(d.size, d.minPx, pxPerM);
+      if (on === d.on) continue;
+      d.on = on;
+      d.lines.style.display = on ? "" : "none";
+      d.shape.classList.toggle("lined", on);
+    }
+  }
+
   function applyVB() {
     const vb = st.vb;
     svg.setAttribute("viewBox", [vb.x, vb.y, vb.w, vb.h].map(f).join(" "));
     const w = svg.clientWidth || 800;
     const hgt = svg.clientHeight || 600;
-    st.k = Math.max(vb.w / w, vb.h / hgt) * SYMBOL_PX;
+    const mPerPx = Math.max(vb.w / w, vb.h / hgt);
+    st.k = mPerPx * SYMBOL_PX;
+    applyDetail(1 / mPerPx);
     for (const m of st.markers) placeMarker(m);
   }
   function fit() {
@@ -835,6 +902,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     }
     if (rec.OverallWidth) rows.push(["Rộng × cao", rec.OverallWidth + " × " + rec.OverallHeight + " m"]);
     if (rec.geometry_mode) rows.push(["Hình vẽ lấy từ", rec.geometry_mode === "section" ? "mặt cắt" : "dấu chân"]);
+    if (rec.lines_source) rows.push(["Nét nội thất", rec.lines_source === "symbol" ? "ký hiệu vẽ sẵn" : "nét chiếu từ mẫu 3D"]);
     const layerLabel = (PLAN_LAYER_LABEL[elementLayer(rec)] || "").toLowerCase();
     const source = `${rec.electrical ? "Thiết bị điện có sẵn trong IFC" : "IFC kiến trúc"} · lớp ${layerLabel} · ${st.data.storeys[st.cur].name}`;
     const render = (props) => {
@@ -1011,6 +1079,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     const storey = item && st.data ? st.data.storeys.findIndex((s) => s.guid === item.storey_id) : -1;
     if (storey < 0) return false;
     cancelPending();
+    ensureDevicesVisible();
     st.sel = "device:" + deviceId;
     render(storey, true);
     if (action === "remove") confirmRemove(item);

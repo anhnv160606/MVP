@@ -164,8 +164,14 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .slab .shape { fill: rgba(148, 163, 184, 0.06); stroke: #3a4b5e; stroke-width: 0.8px; }
 .covering .shape { fill: none; stroke: #4b5d70; stroke-width: 0.8px; stroke-dasharray: 4 3; }
 .structure .shape { fill: rgba(203, 213, 225, 0.12); stroke: #94a3b8; stroke-width: 0.9px; stroke-dasharray: 6 2 1 2; }
-.furniture .shape { fill: rgba(196, 160, 112, 0.10); stroke: var(--furniture); stroke-width: 0.9px; }
-.equipment .shape { fill: rgba(77, 208, 225, 0.12); stroke: var(--appliance); stroke-width: 1px; }
+/* Nội thất, thiết bị (M17): nền đặc để món cao che món thấp; màu theo chế độ hiển thị. */
+#plan { --fit-line: #5f7284; --fit-fill: #0e161f; --fit-width: 0.7px; }
+#plan.mode-architecture { --fit-line: #d5e0e9; --fit-fill: #101a24; --fit-width: 1px; }
+:is(.furniture, .sanitary, .kitchen, .plant, .equipment) .shape { fill: var(--fit-fill); stroke: var(--fit-line); stroke-width: var(--fit-width); stroke-dasharray: none; }
+:is(.furniture, .sanitary, .kitchen, .plant, .equipment) .shape.lined { stroke: none; }
+.detail { fill: none; stroke: var(--fit-line); stroke-width: var(--fit-width); stroke-linejoin: round; stroke-linecap: round; pointer-events: none; }
+.detail.sel, :is(.furniture, .sanitary, .kitchen, .plant, .equipment) .shape.sel:not(.lined) { stroke: var(--sel); }
+#plan.mode-architecture .equipment .marker { display: none; }
 .other .shape { fill: rgba(165, 180, 252, 0.06); stroke: #8b93c9; stroke-width: 0.8px; stroke-dasharray: 2 2; }
 .lighting .elec-shape { stroke: var(--light); fill: rgba(255, 213, 79, 0.08); }
 .grounding .elec-shape { stroke: var(--earth); fill: rgba(134, 239, 172, 0.08); }
