@@ -561,6 +561,41 @@
       "status": "in_progress",
       "evidence": "`PlanLines.of()` (`ifc_engine/plan_lines.py`) ghi `lines`, `lines_source`, `z_level` vào bản ghi của `extract_element()` (`ifc_engine/floor_plan.py`), trả qua `GET /projects/{id}/floor-plan`; `modeHiddenLayers()`, `drawSequence()`, `showsDetail()` (`api/static/ui.js`) và `setMode()`, `applyDetail()` (`api/static/plan.js`) vẽ theo chế độ. Cạnh bị che: `test_plan_lines.py::test_hidden_edges_are_dropped`; dùng chung hình: `::test_shared_geometry_is_computed_once_and_placed_per_element`; ba chế độ: `test_plan_ui.py::test_display_modes_and_furniture_layers`. Edge: phần tử lỗi hình học quay về đường bao (`::test_failed_element_falls_back_to_outline`); giường không rõ đầu dùng nét chiếu (`::test_bed_without_clear_head_uses_projection`). read_furniture() trước và sau giống hệt trên ctr.ifc (38 phần tử) và Ifc4_SampleHouse.ifc (14). Edge headless + project test: zoom, kéo, bấm chọn, đổi chế độ, thêm ổ cắm, kéo đèn, hoàn tác đều đạt.",
       "notes": "Người dùng duyệt kế hoạch 2026-12-17, giữ nền tối. Việc giao diện: chỉ unit test và thử trên trình duyệt, không chạy integration/e2e, giữ in_progress."
+    },
+    {
+      "id": "M18",
+      "title": "Hình 3D thiết bị điện dùng chung cho Workbench và IFC",
+      "phase": "C",
+      "arch_refs": [
+        "docs/architecture.md §6.3",
+        "docs/architecture.md §6.5",
+        "docs/architecture.md §16.2"
+      ],
+      "depends_on": [
+        "M16"
+      ],
+      "description": "Thư viện ifc_engine/shapes/ dựng hình theo tham số cho ổ cắm, công tắc, đèn, hộp nối/điểm chờ, cầu dao cách ly, tủ điện và thiết bị bảo vệ; web và IFC dùng cùng lưới, màu, điểm neo, hướng mặt trước.",
+      "acceptance_criteria": [
+        "Mọi biến thể trong phạm vi có hình nhận ra được, có ảnh tổng hợp cho người dùng duyệt",
+        "Web và IFC khớp kích thước bao, vị trí và hướng",
+        "Mặt trước quay về phòng, thiết bị mặt ngoài nhà quay ra ngoài; lưng áp tường, đế áp trần",
+        "Thiết bị bảo vệ nằm gọn trong tủ",
+        "Màu còn sau khi gộp; cùng đầu vào cho file giống từng byte; appliance không đổi",
+        "Người dùng mở được file IFC trong Revit và thấy hình, màu"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_shapes.py",
+          "tests/unit/ifc_engine/test_cabinet.py",
+          "tests/unit/ifc_engine/test_layers_devices.py",
+          "tests/unit/api/test_viewer3d_ui.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "select_shape(), build_shape() (ifc_engine/shapes/catalog.py), build_cabinet() (ifc_engine/shapes/cabinet.py), device_pose() (ifc_engine/shapes/pose.py); mapped_body() (ifc_engine/writers/shapes.py) ghi IfcMappedItem có màu, merge_layers() (ifc_engine/merger.py) giữ IfcStyledItem; device_shapes(), panel_shapes() (tools/) trả cho tab 3D qua GET /projects/{id}/device-shapes; migration 20261218000000 thêm kiểu lắp và kích thước vào den_chieu_sang (project test). Trên ctr.ifc: 97 thiết bị, 3 tủ và 28 CB có lưới web và IFC trùng nhau, CB nằm gọn trong tủ, gộp hai lần cho cùng SHA-256, validator 0 lỗi hệ thống. Edge: biên phòng nằm trong lòng tường thì hình dời ra mặt tường (test_shapes.py::test_point_inside_the_wall_is_drawn_at_the_wall_face); 40 thiết bị trong tủ nhỏ vẫn không chồng nhau (test_cabinet.py::test_devices_stay_inside_and_do_not_overlap). Tủ và CB thử bằng dữ liệu giả. Chưa kiểm chứng trong Revit.",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-17. Người dùng không có Revit nên bỏ bước dừng chờ thử Revit, cho làm tiếp đợt 2 (2026-12-17). Chỉ unit test và thử trình duyệt."
     }
   ]
 }

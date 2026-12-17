@@ -482,6 +482,11 @@ class Orchestrator:
             raise TransitionError(f"Stage {stage} chưa có form sửa", reason="no_form")
         return form(project_id, entity_id, values)
 
+    def device_shapes(self, project_id: str) -> dict[str, Any]:
+        """Hình 3D của thiết bị trong draft (§6.5); không có editor hỗ trợ → rỗng."""
+        shapes = getattr(self.editors.get(Stage.DEVICES), "shapes", None)
+        return shapes(project_id) if shapes else {"version": None, "shapes": {}, "items": {}}
+
     def draft_history(self, project_id: str, stage: Stage) -> DraftHistory:
         return draft_history(self.revisions.edit_log(project_id, stage))
 

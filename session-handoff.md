@@ -2,6 +2,77 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M18 đợt 2 — Hình 3D đèn, hộp nối, cầu dao, tủ điện và CB → `in_progress` — 2026-12-17
+
+### Quyết định (người dùng)
+- Người dùng không có Revit, nên bỏ bước chờ thử Revit và làm tiếp đợt 2.
+- Cánh tủ âm tường nhô khỏi mặt tường 1 cm, chỉ đổi hình (`front_shift_m()`).
+- Thu nhỏ chấm màu: 7 px thay vì 12 px, chỉ hiện khi thiết bị nhỏ hơn 8 px trên màn hình thay vì 16 px.
+
+### Đã hoàn thành
+- Hình cho đèn âm trần và ốp trần, hộp nối và điểm chờ (tường, trần), cầu dao cách ly, tủ điện có CB bên trong; giống nhau ở tab 3D và IFC. Cách hoạt động: `docs/architecture.md` §6.5.
+- Migration `20261218000000_luminaire_shape.sql`, **chỉ áp lên project test**. Chiều cao đèn (0,05 m âm trần, 0,04 m ốp trần) là giả định thêm, ngoài các đường kính người dùng đã duyệt.
+
+### Kiểm chứng
+- `check.sh` và `check-architecture.sh` đạt. Không chạy integration và e2e.
+- Đổi test có sẵn: hai test tủ đo hộp bao thay vì đọc `IfcExtrudedAreaSolid`; `test_only_allowed_geometry` soi cả hình bên trong `IfcMappedItem`; hai test hash snapshot cũ bỏ ba trường mới của đèn khi dựng lại bản cũ (trường để trống không vào hash).
+- Edge headless, project test, dự án tạm từ `ctr.ifc` (đã dọn). Tủ, CB và cầu dao là **dữ liệu thử**: nạp thẳng bản nháp `panels` và `sizing`, chưa đi qua luồng duyệt thật.
+- File ở `out/m18/` (không commit): `ctr-dot2.ifc`, `bien-the-dot2.png`, `web-*.png`.
+
+### Hiệu năng (`ctr.ifc`, 107 thiết bị, 3 tủ, 28 CB)
+| | Trước | Sau |
+|---|---|---|
+| IFC đã gộp, chỉ thiết bị | 56.207 KB | 56.296 KB |
+| IFC đã gộp, thêm tủ và CB | — | 56.401 KB |
+| Khung hình tab 3D, trung vị hai lần đo | 16,5 và 27,6 ms | 19,3 và 21,1 ms |
+| Lệnh vẽ mỗi khung | 293 | 703 |
+
+### Còn lại / rủi ro
+- **Chưa kiểm chứng trong Revit**, nhất là màu của hình dùng chung. Danh sách kiểm tra: `tests/acceptance/revit.md`.
+- Tủ **âm tường**: thấy cánh, nhưng **không thấy CB qua ô kính**, vì tường trong IFC kiến trúc không bị khoét. Tủ sâu hơn khoảng 12 cm thì cả ô kính cũng nằm sau mặt tường.
+- Project chính chưa có cột mới của `den_chieu_sang`: mọi đèn ở đó vẽ thành đèn ốp 0,3 m cho tới khi áp migration.
+- Engine chưa đặt cầu dao cách ly; chỉ có khi kỹ sư tự thêm.
+- Chấm màu nhỏ: khi nhìn từ trên, bấm 25 chấm trúng 24; hai công tắc sát nhau ở WC phải phóng gần mới bấm đúng.
+- Lần thử cuối, mọi lệnh gọi server đều chậm thất thường (tới 17 giây, cả file tĩnh tới 14 giây) khi máy chỉ còn khoảng 0,8 GB RAM. `/device-shapes` mất 1,8–77 giây; trong lúc chờ, tab 3D hiện ký hiệu cũ.
+
+### File chính
+- Mới: `ifc_engine/shapes/cabinet.py`, `tools/phase2/panel_shapes.py`, `supabase/migrations/20261218000000_luminaire_shape.sql`, `tests/unit/ifc_engine/test_cabinet.py`.
+- Sửa: `ifc_engine/shapes/{catalog,mesh,pose}.py`, `ifc_engine/writers/{devices,panels}.py`, `ifc_engine/layers.py`, `tools/phase1/{device_shapes,placement_apply}.py`, `workflow/runtime.py`, `contracts/playbook.py`, `database/playbook_store.py`, `api/static/viewer3d*.js`, test và tài liệu.
+
+## M18 đợt 1 — Hình 3D ổ cắm, công tắc cho Workbench và IFC → `in_progress`, chờ thử Revit — 2026-12-17
+
+### Quyết định (người dùng)
+- Làm hai đợt. Đợt 1: nền tảng, ổ cắm, công tắc; **dừng để người dùng mở thử trong Revit**. Đợt 2: đèn, hộp nối/điểm chờ, cầu dao, tủ điện và CB trong tủ.
+- Đợt 2 được thêm migration kiểu lắp và kích thước đèn (giả định: 9 W Ø0,11 m; 12 W Ø0,14 m; đèn ốp Ø0,30 m), chỉ áp lên project test.
+- Hình gắn tường luôn áp phẳng tường dù kỹ sư nhập góc lệch; góc nhập vẫn lưu. Cánh tủ đóng, có ô kính mờ.
+
+### Đã hoàn thành
+- Thư viện `ifc_engine/shapes/`, ghi IFC, gộp màu, API `device-shapes`, tab 3D. Cách hoạt động: `docs/architecture.md` §6.5.
+
+### Kiểm chứng
+- `check.sh` và `check-architecture.sh` đạt. Không chạy integration và e2e.
+- Edge headless trên project test, dự án tạm từ `ctr.ifc` (đã dọn): hình cận cảnh, chấm màu khi nhìn xa, bấm chọn, mặt cắt, nhìn từ trên, bật tắt, hoàn tác và làm lại.
+- IFC: validator 0 lỗi hệ thống; gộp hai lần giống từng byte; lưới web và IFC trùng nhau trên cả 44 thiết bị.
+- File và ảnh ở `out/m18/` (không commit): `ctr-dot1.ifc`, `bien-the-dot1.png`, `web-*.png`.
+
+### Hiệu năng (`ctr.ifc`, 106 thiết bị)
+| | Trước | Sau |
+|---|---|---|
+| Dung lượng IFC đã gộp | 56.204 KB | 56.262 KB |
+| Khung hình tab 3D, trung vị | 16,6 ms | 16,6 ms |
+| Lệnh vẽ mỗi khung | 289 | 480 |
+| `GET /device-shapes`, lần đầu / lần sau | — | 9,6 s / 1,4 s |
+
+### Còn lại / rủi ro
+- **Chưa kiểm chứng trong Revit.** Chưa biết Revit có giữ màu khi nhiều thiết bị dùng chung hình không. Nếu mất màu thì ghi hình riêng cho từng thiết bị.
+- 4 thiết bị của `ctr.ifc` có `position_m` nằm trong lòng tường 3–70 mm do biên phòng trong IFC; hình được dời ra mặt tường, dữ liệu không đổi.
+- Model đã duyệt trước M18 không tự đổi hình. Lượt apply dở dang của code cũ, chạy tiếp bằng code mới, có thể xung đột SHA.
+- Đợt 2: thêm trường vào contract `Luminaire` có thể làm snapshot playbook cũ không khớp revision (`database/playbook_store.py`); phải xử lý trước khi áp migration.
+
+### File chính
+- Mới: `ifc_engine/shapes/`, `ifc_engine/writers/shapes.py`, `tools/phase1/device_shapes.py`, `tests/unit/ifc_engine/test_shapes.py`.
+- Sửa: `ifc_engine/{layers,merger,reader}.py`, `ifc_engine/writers/{common,devices}.py`, `tools/phase1/placement_apply.py`, `workflow/{runtime,orchestrator}.py`, `api/frontend.py`, `api/static/{viewer3d,viewer3d_logic}.js`, hai file test, `docs/architecture.md`, `tests/acceptance/revit.md`, `sprint-contract.md`, `feature_list.json`.
+
 ## M17 — Nội thất 2D như bản vẽ kiến trúc, ba chế độ hiển thị → `in_progress` — 2026-12-17
 
 ### Quyết định (người dùng)

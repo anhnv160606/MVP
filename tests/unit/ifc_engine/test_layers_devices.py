@@ -90,7 +90,8 @@ def test_layer_devices_have_body_port_psets_and_storey(layer):
         assert element.is_a(device.ifc_class)
         body = element.Representation.Representations[0]
         assert body.RepresentationIdentifier == "Body"
-        assert body.Items[0].is_a("IfcExtrudedAreaSolid")
+        has_shape = device.device_type != "appliance"  # M18
+        assert body.Items[0].is_a("IfcMappedItem" if has_shape else "IfcExtrudedAreaSolid")
         assert [r.RelatingStructure.GlobalId for r in element.ContainedInStructure] == [GROUND]
         ports = [p for rel in element.IsNestedBy for p in rel.RelatedObjects]
         assert [p.is_a() for p in ports] == ["IfcDistributionPort"]

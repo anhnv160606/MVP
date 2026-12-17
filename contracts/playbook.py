@@ -366,6 +366,10 @@ class Luminaire(Contract):
     terminal_class_id: str | None = (
         None  # den_chieu_sang.ma_lop_dau_cuoi (F041): lớp đầu cuối của đèn
     )
+    # M18: hình 3D của đèn; None → kích thước của quy tắc lắp đặt
+    mounting: Literal["am_tran", "op_tran"] | None = None
+    diameter_m: float | None = None
+    depth_m: float | None = None  # chiều cao đèn, gồm phần âm trần
 
 
 class UtilizationFactor(Contract):

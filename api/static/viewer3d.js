@@ -3,13 +3,16 @@
 import { SYMBOL_LABELS } from "./ui.js";
 import {
   CACHE_NAME,
+  badgeSize,
   cacheKey,
   clampHeight,
   formatHeight,
   heightRange,
   latestOnly,
+  metersPerPixel,
   sceneMarkers,
   storeyMarks,
+  threePositions,
 } from "./viewer3d_logic.js";
 
 const VENDOR = "/static/vendor/thatopen/";
@@ -28,6 +31,8 @@ export function createViewer3d({ api, report, getScene }) {
     loaded: null, // khóa của model đang hiện
     seq: 0, visible: false, worker: null, engine: null, model: null,
     range: null, height: null, lift: 0, marks: [], markers: [], selected: null, topView: false,
+    shapes: null, // {project, shapes, items} từ /device-shapes
+    shapesFor: null, // bản nháp (st.overlay của mặt bằng) đã gọi /device-shapes
   };
 
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -54,6 +59,10 @@ export function createViewer3d({ api, report, getScene }) {
     world.renderer = new lib.SimpleRenderer(components, stage);
     world.camera = new lib.OrthoPerspectiveCamera(components);
     components.init();
+    // Mặc định của thư viện là 1 m: không lại gần ổ cắm được.
+    world.camera.controls.minDistance = 0.2;
+    world.camera.threePersp.near = 0.1;
+    world.camera.threePersp.updateProjectionMatrix();
     world.scene.setup();
     world.scene.three.background = new THREE.Color(css("--bg"));
 
@@ -61,7 +70,10 @@ export function createViewer3d({ api, report, getScene }) {
     // URL tại chỗ: FragmentsManager.getWorker() sẽ tải worker từ unpkg.
     fragments.init(new URL(`${VENDOR}fragments.worker.js`, location.href).href);
     fragments.core.settings.autoCoordinate = false;
-    world.camera.controls.addEventListener("update", () => fragments.core.update());
+    world.camera.controls.addEventListener("update", () => {
+      fragments.core.update();
+      if (st.engine) st.engine.then(updateBadges);
+    });
 
     const clipper = components.get(lib.Clipper);
     clipper.setup({ color: new THREE.Color(css("--accent")), opacity: 0.08 });
@@ -75,7 +87,11 @@ export function createViewer3d({ api, report, getScene }) {
     const markers = new THREE.Group();
     markers.matrixAutoUpdate = false; // ma trận lấy từ model, xem open()
     world.scene.three.add(markers);
-    return { lib, THREE, components, world, fragments, clipper, styler, markers, plane: null, edges: null };
+    return {
+      lib, THREE, components, world, fragments, clipper, styler, markers, plane: null, edges: null,
+      meshes: new Map(), materials: new Map(), badges: new Map(), // hình, màu, chấm dùng chung
+      depthReset: depthReset(THREE),
+    };
   }
 
   function engine() {
@@ -278,6 +294,106 @@ export function createViewer3d({ api, report, getScene }) {
     if (kind === "appliance") return new THREE.OctahedronGeometry(0.16);
     return new THREE.BoxGeometry(0.14, 0.14, 0.14);
   }
+  const cached = (map, key, make) => {
+    if (!map.has(key)) map.set(key, make());
+    return map.get(key);
+  };
+  /** Lưới của một hình, dùng chung cho mọi thiết bị cùng khóa. */
+  function shapeMeshes(e, key) {
+    const { THREE } = e;
+    return cached(e.meshes, key, () =>
+      st.shapes.shapes[key].parts.map((part) => {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.BufferAttribute(threePositions(part.positions), 3));
+        geometry.setIndex(part.indices);
+        geometry.computeBoundingSphere();
+        const material = cached(e.materials, [...part.color, part.opacity].join(), () => {
+          const color = new THREE.Color().setRGB(...part.color, THREE.SRGBColorSpace);
+          const made = new THREE.MeshLambertMaterial({ color, flatShading: true, opacity: part.opacity });
+          made.emissive.copy(color).multiplyScalar(0.2);
+          made.depthWrite = part.opacity === 1;
+          return made;
+        });
+        return { geometry, material };
+      }),
+    );
+  }
+  function badgeMaterial(e, kind) {
+    return cached(e.badges, kind, () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 64;
+      const pen = canvas.getContext("2d");
+      pen.arc(32, 32, 26, 0, 2 * Math.PI);
+      pen.fillStyle = css(KIND_COLOR[kind] || "--other");
+      pen.fill();
+      pen.lineWidth = 8;
+      pen.strokeStyle = "#0b1220";
+      pen.stroke();
+      return new e.THREE.SpriteMaterial({ map: new e.THREE.CanvasTexture(canvas), alphaTest: 0.5 });
+    });
+  }
+  function shapedMarker(e, marker) {
+    const group = new e.THREE.Group();
+    for (const { shape, at } of [{ shape: marker.shape, at: { x: 0, y: 0, z: 0 } }, ...marker.inner]) {
+      for (const { geometry, material } of shapeMeshes(e, shape)) {
+        const mesh = new e.THREE.Mesh(geometry, material);
+        mesh.position.set(at.x, at.y, at.z);
+        group.add(mesh);
+      }
+    }
+    const badge = new e.THREE.Sprite(badgeMaterial(e, marker.kind));
+    badge.visible = false;
+    group.add(badge);
+    group.userData = { badge, size: Math.max(...st.shapes.shapes[marker.shape].size_m), ceiling: marker.ceiling };
+    return group;
+  }
+  /** Chấm màu giữ cỡ cố định trên màn hình cho thiết bị quá nhỏ; nhô ra trước mặt để tường không che. */
+  function updateBadges(e) {
+    const camera = e.world.camera.three;
+    const viewHeight = stage.clientHeight;
+    const at = new e.THREE.Vector3();
+    for (const group of e.markers.children) {
+      const { badge, size, ceiling } = group.userData;
+      if (!badge) continue;
+      const distance = group.getWorldPosition(at).distanceTo(camera.position);
+      const diameter = badgeSize(size, metersPerPixel(camera, distance, viewHeight));
+      badge.visible = diameter > 0;
+      if (!badge.visible) continue;
+      badge.scale.setScalar(diameter);
+      const ahead = size / 2 + diameter / 2; // mặt trước của hình là -z, gắn trần thì hướng xuống
+      badge.position.set(0, ceiling ? -ahead : 0, ceiling ? 0 : -ahead);
+    }
+  }
+  /**
+   * Vật vô hình vẽ ngay trước thiết bị. Khi nhìn từ trên, nó xóa độ sâu để thiết bị hiện đè lên mặt tường bị
+   * cắt mà các phần của một hình vẫn che nhau đúng thứ tự.
+   */
+  function depthReset(THREE) {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.001, 0.001, 0.001),
+      new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, transparent: true }),
+    );
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 9;
+    mesh.onBeforeRender = (renderer) => st.topView && renderer.clearDepth();
+    return mesh;
+  }
+  /** Tải hình của bản nháp đang hiện; trong lúc chờ hoặc khi lỗi, thiết bị vẽ bằng ký hiệu. */
+  async function loadShapes(e) {
+    const project = st.project;
+    const { overlay } = getScene();
+    if (!st.visible || !project || st.shapesFor === overlay) return;
+    st.shapesFor = overlay;
+    try {
+      const shapes = await api(`/projects/${project.id}/device-shapes`);
+      if (st.project !== project || st.shapesFor !== overlay) return;
+      st.shapes = { ...shapes, project: project.id };
+      if (st.model) refresh(e);
+    } catch (error) {
+      if (st.shapesFor === overlay) st.shapesFor = null;
+      console.warn("Không tải được hình thiết bị, dùng ký hiệu", error);
+    }
+  }
   function refresh(e) {
     const { THREE } = e;
     const scene = getScene();
@@ -298,29 +414,52 @@ export function createViewer3d({ api, report, getScene }) {
 
     select(null);
     for (const mesh of e.markers.children) {
+      if (!mesh.userData.simple) continue; // hình và màu của thư viện dùng chung, giữ lại
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
     e.markers.clear();
-    st.markers = mine ? sceneMarkers(scene.overlay) : [];
+    e.markers.add(e.depthReset);
+    const shapes = st.shapes && mine && st.shapes.project === scene.projectId ? st.shapes : null;
+    st.markers = mine ? sceneMarkers(scene.overlay, shapes) : [];
     for (const marker of st.markers) {
+      if (marker.shape) {
+        const group = shapedMarker(e, marker);
+        group.position.set(marker.at.x, marker.at.y, marker.at.z);
+        group.rotation.y = (marker.yaw * Math.PI) / 180;
+        for (const child of group.children) child.userData.marker = marker;
+        e.markers.add(group);
+        continue;
+      }
       const material = new THREE.MeshLambertMaterial({ color: css(KIND_COLOR[marker.kind] || "--other") });
       material.emissive.copy(material.color).multiplyScalar(0.45);
       const mesh = new THREE.Mesh(markerGeometry(THREE, marker.kind), material);
       mesh.position.set(marker.at.x, marker.at.y, marker.at.z);
       mesh.rotation.y = (marker.yaw * Math.PI) / 180;
-      mesh.userData.marker = marker;
+      mesh.userData = { marker, simple: true };
       mesh.renderOrder = 10;
       e.markers.add(mesh);
     }
     floatMarkers(e);
+    updateBadges(e);
     $("view3d-device-count").textContent = st.markers.length ? ` ${st.markers.length}` : "";
+    loadShapes(e);
   }
   /** Nhìn từ trên: thiết bị áp tường nằm dưới mặt tường bị cắt, nên vẽ đè lên để thấy như mặt bằng 2D. */
   function floatMarkers(e) {
     for (const mesh of e.markers.children) {
+      if (!mesh.userData.simple) continue;
       mesh.material.depthTest = !st.topView;
       mesh.material.transparent = st.topView; // vẽ sau mặt tô của mặt cắt
+    }
+    // Tấm cắt trong suốt ghi độ sâu: ở phối cảnh phải vẽ hình và chấm trước nó, khi nhìn từ trên thì vẽ sau cùng.
+    for (const group of e.markers.children) {
+      if (group.userData.badge) for (const child of group.children) child.renderOrder = st.topView ? 10 : 0;
+    }
+    for (const material of [...e.materials.values(), ...e.badges.values()]) {
+      const transparent = st.topView || material.opacity < 1;
+      if (material.transparent !== transparent) material.needsUpdate = true;
+      material.transparent = transparent;
     }
   }
   async function updateOverlay() {
@@ -355,7 +494,9 @@ export function createViewer3d({ api, report, getScene }) {
     );
     const ray = new e.THREE.Raycaster();
     ray.setFromCamera(mouse, e.world.camera.three);
-    const hit = ray.intersectObjects(e.markers.children, false).find((h) => h.point.y <= st.height + st.lift);
+    const hit = ray
+      .intersectObjects(e.markers.children, true)
+      .find((h) => h.object.visible && h.object.userData.marker && h.point.y <= st.height + st.lift);
     select(hit ? hit.object.userData.marker : null);
   });
 
@@ -381,6 +522,7 @@ export function createViewer3d({ api, report, getScene }) {
       );
     }
     st.model.useCamera(camera.three);
+    updateBadges(e);
     e.fragments.core.update(true);
   }
   $("view3d-top").addEventListener("click", () => {
@@ -398,7 +540,10 @@ export function createViewer3d({ api, report, getScene }) {
     const e = await st.engine.catch(() => null);
     if (!e) return;
     e.world.renderer.enabled = st.visible; // tab ẩn thì ngừng vẽ
-    if (st.visible) e.world.renderer.resize();
+    if (st.visible) {
+      e.world.renderer.resize();
+      if (st.model) loadShapes(e);
+    }
   }
 
   setReady(false);

@@ -18,7 +18,9 @@ from typing import Any
 
 from config.settings import Settings
 from contracts.common import SourceRefs, Stage
+from contracts.panels import PanelPlanPayload
 from contracts.questionnaire import LoadContext
+from contracts.sizing import SizingPayload
 from database.event_store import EventStore
 from database.ifc_storage import download_ifc
 from database.playbook_store import PlaybookRepository
@@ -32,12 +34,14 @@ from tools.common.playbook_tools import register_playbook_tools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase0.questionnaire_get_load_context import questionnaire_get_load_context
 from tools.phase1.device_form import DeviceForms
+from tools.phase1.device_shapes import device_shapes
 from tools.phase1.lighting_tools import LightingTools
 from tools.phase1.placement_apply import placement_apply
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
 from tools.phase1.playbook_tools import PlaybookPhase1Tools
 from tools.phase1.room_tools import RoomTools
+from tools.phase2.panel_shapes import panel_shapes
 from tools.registry import ToolRegistry
 from workflow.pipeline import TransitionError
 
@@ -340,6 +344,41 @@ class DevicesEditor:
                 operations = DeviceForms(RoomTools(service)).operations(list(operations))
             return service.modify(version, operations, actor).model_dump(mode="json")
 
+    def shapes(self, project_id: str) -> dict[str, Any]:
+        """Hình thiết bị và tủ của draft mới nhất cho tab 3D (§6.5, chỉ đọc)."""
+        revision = self.backend.revisions.latest(project_id, Stage.DEVICES)
+        if revision is None:
+            return {"version": None, "shapes": {}, "items": {}}
+        service, lock = self._service(project_id, revision)
+        with lock:
+            result = device_shapes(
+                service.payload_of(revision).devices,
+                service.snapshot,
+                {s.space_id: s.space_type for s in service.spaces()},
+                service.reader,
+                service.geometry,
+            )
+        cabinets = self._panel_shapes(project_id)
+        return {
+            "version": revision["version"],
+            "shapes": {**result["shapes"], **cabinets["shapes"]},
+            "items": {**result["items"], **cabinets["items"]},
+        }
+
+    def _panel_shapes(self, project_id: str) -> dict[str, Any]:
+        """Tủ của draft ``panels`` mới nhất; CB chỉ lấy khi bản sizing tính trên đúng version tủ đó."""
+        revisions = self.backend.revisions
+        row = revisions.latest(project_id, Stage.PANELS)
+        if row is None:
+            return {"shapes": {}, "items": {}}
+        sized = revisions.latest(project_id, Stage.SIZING)
+        sizing = SizingPayload.model_validate(sized["payload"]) if sized is not None else None
+        if sizing is not None:
+            ref = sizing.panels_ref
+            if (ref.plan_id, ref.version) != (str(row["plan_id"]), int(row["version"])):
+                sizing = None
+        return panel_shapes(PanelPlanPayload.model_validate(row["payload"]), sizing)
+
 
 class DevicesApplier:
     """StageApplier cho ``devices``: ``placement_apply`` sinh layer + working model (idempotent)."""
@@ -361,6 +400,7 @@ class DevicesApplier:
             base_path=Path(state["architecture_path"]),
             snapshot=snapshot,
             space_types={s.space_id: s.space_type for s in reader.spaces()},
+            walls=reader,
             workdir=Path(backend.settings.workspace_dir).resolve() / project_id / "apply",
         )
         log.info("devices applied", extra={"project_id": project_id, "status": result.status})

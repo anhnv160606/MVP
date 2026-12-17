@@ -230,6 +230,8 @@ def test_snapshot_revision_unchanged_when_no_survey_rows():
         },
     )
     assert snap.appliance_rules == []
+    for lamp in legacy["luminaires"]:  # M18: cột hình đèn để trống → không vào hash
+        assert [lamp.pop(name) for name in ("mounting", "diameter_m", "depth_m")] == [None] * 3
     assert snapshot_revision(snap) == canonical_hash(legacy) == snap.playbook_revision
 
 

@@ -62,6 +62,20 @@ console.log(JSON.stringify({
   no_marks: m.storeyMarks(undefined, range),
   markers: m.sceneMarkers(overlay).map((d) => [d.id, d.kind, d.name, d.height, d.yaw, d.at]),
   no_markers: [m.sceneMarkers(null), m.sceneMarkers({})],
+  shaped: m.sceneMarkers(overlay, { shapes: { "outlet-1": {} }, items: {
+    d1: { shape: "outlet-1", rotation_deg: 90, shift_m: [0.5, 0.25] },
+    d2: { shape: "chua-tai", rotation_deg: 10, shift_m: [0, 0] },
+  } }).map((d) => [d.id, d.shape ?? null, d.yaw, d.at, d.height]),
+  nested: m.sceneMarkers(overlay, { shapes: { lon: {}, nho: {} }, items: {
+    d1: { shape: "lon", rotation_deg: 0, shift_m: [0, 0], ceiling: true,
+          inner: [{ shape: "nho", at_m: [1, 2, 3] }, { shape: "chua-tai", at_m: [0, 0, 0] }] },
+  } }).filter((d) => d.shape).map((d) => [d.ceiling, d.inner]),
+  positions: [...m.threePositions([1, 2, 3, 4, 5, 6])],
+  px: [
+    m.metersPerPixel({ isOrthographicCamera: true, top: 5, bottom: -5, zoom: 2 }, 99, 500),
+    m.metersPerPixel({ fov: 90, zoom: 1 }, 10, 500),
+  ],
+  badges: [m.badgeSize(0.086, 0.04), m.badgeSize(0.086, 0.001)],
   heights: [m.formatHeight(1.2), m.formatHeight(-0.45)],
   keys: [m.cacheKey("rev a"), m.cacheKey("b")],
   ran, errors,
@@ -84,6 +98,11 @@ def out(tmp_path_factory) -> dict:
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
+
+
+def test_devices_inside_a_cabinet_and_ceiling_flag(out):
+    """Vị trí trong tủ đổi sang trục three.js; hình chưa tải thì bỏ qua."""
+    assert out["nested"] == [[True, [{"shape": "nho", "at": {"x": 1, "y": 3, "z": -2}}]]]
 
 
 def test_coordinates_round_trip(out):
@@ -116,6 +135,21 @@ def test_markers_cover_every_storey_and_skip_missing_position(out):
         ["d2", "light", "Đ-01", 6, 0, {"x": 1, "y": 6, "z": -2}],
     ]
     assert out["no_markers"] == [[], []]
+
+
+def test_markers_take_shape_and_pose_from_backend(out):
+    """Hình, góc và độ dời từ ``/device-shapes``; hình chưa tải hoặc không có → ký hiệu như cũ."""
+    assert out["shaped"] == [
+        ["d1", "outlet-1", 90, {"x": 1.5, "y": 0.4, "z": -2.25}, 0.4],
+        ["p1", None, 90, {"x": 5, "y": 1.5, "z": -6}, 1.5],
+        ["d2", None, 0, {"x": 1, "y": 6, "z": -2}, 6],
+    ]
+    assert out["positions"] == [1, 3, -2, 4, 6, -5]
+
+
+def test_small_devices_get_a_badge_of_constant_screen_size(out):
+    assert out["px"] == pytest.approx([0.01, 0.04])
+    assert out["badges"] == pytest.approx([7 * 0.04, 0])
 
 
 def test_latest_only_drops_stale_heights_and_survives_errors(out):
@@ -170,6 +204,21 @@ def test_architecture_ifc_returns_base_model_not_working_model(tmp_path):
     client = TestClient(app, raise_server_exceptions=False)
     assert client.get("/projects/p1/architecture-ifc").content == b"BASE"
     assert client.get("/projects/unknown/architecture-ifc").status_code == 404
+
+
+def test_device_shapes_route_reads_the_draft():
+    def get_state(project_id: str) -> None:
+        if project_id != "p1":
+            raise KeyError(project_id)
+
+    app = FastAPI()
+    app.state.projects = SimpleNamespace(get_state=get_state)
+    app.state.orchestrator = SimpleNamespace(device_shapes=lambda project_id: {"of": project_id})
+    install_error_handlers(app)
+    attach_frontend(app)
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.get("/projects/p1/device-shapes").json() == {"of": "p1"}
+    assert client.get("/projects/unknown/device-shapes").status_code == 404
 
 
 def test_architecture_ifc_requires_token():

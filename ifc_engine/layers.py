@@ -13,6 +13,7 @@ from contracts.placement import PlacementPayload
 from contracts.routing import RoutingPayload
 from contracts.sizing import SizingPayload
 from ifc_engine.ids import deterministic_global_id
+from ifc_engine.shapes import MountPose, ShapeSpec
 from ifc_engine.writers.common import new_layer
 from ifc_engine.writers.devices import write_devices
 from ifc_engine.writers.panels import PanelDevice, write_panels
@@ -31,16 +32,18 @@ def build_layer(
     base_path: Path,
     output_path: Path,
     key: str,
+    poses: Mapping[str, MountPose] | None = None,
+    specs: Mapping[str, ShapeSpec] | None = None,
 ) -> Path:
     """Ghi layer của ``stage`` ra ``output_path``. ``key`` (project_id) là tiền tố GlobalId tất định.
 
-    ``sizes`` chỉ dùng cho ``devices`` (kích thước khối từ quy tắc lắp đặt); tủ dùng ``envelope_m``.
-    Cùng (base, payload, sizes, key) → cùng nội dung file (byte-by-byte).
+    ``sizes`` chỉ dùng cho ``devices`` (kích thước từ quy tắc lắp đặt), ``poses`` và ``specs`` cũng vậy
+    (hướng mặt trước, hình đã chọn); tủ dùng ``envelope_m``. Cùng (base, payload, sizes, key, poses, specs) → cùng nội dung file (byte-by-byte).
     """
     if stage == Stage.DEVICES and isinstance(payload, PlacementPayload):
         base = ifcopenshell.open(str(base_path))
         layer = new_layer(base, f"{key}:{stage}", f"layer_{stage}.ifc")
-        write_devices(layer, payload.devices, sizes)
+        write_devices(layer, payload.devices, sizes, poses, specs)
     elif stage == Stage.PANELS and isinstance(payload, PanelPlanPayload):
         base = ifcopenshell.open(str(base_path))
         layer = new_layer(base, f"{key}:{stage}", f"layer_{stage}.ifc")

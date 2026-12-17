@@ -28,6 +28,7 @@ from ifc_engine.writers.panels import protective_device_global_id
 from tests.unit.engines.sizing_fixture import STOREY, p
 from tests.unit.engines.test_sizing_validation import payload_of, valid_ws
 from tests.unit.ifc_engine.test_layers_devices import FIXTURE, GROUND, HALL, PARTITION, placed
+from tests.unit.ifc_engine.test_layers_panels import world_box
 from tools.phase3.design_apply import carrier_sections
 
 TOP = 2.8
@@ -104,7 +105,7 @@ def test_design_layers_are_deterministic(layers, tmp_path):
 
 
 @pytest.mark.parametrize("index", [0, 1])
-def test_only_extruded_solids_and_triangulated_face_sets(layers, index):
+def test_only_allowed_geometry(layers, index):
     model = ifcopenshell.open(str(layers[index]))
     for banned in ("IfcSweptDiskSolid", "IfcBooleanResult", "IfcBSplineSurface", "IfcBSplineCurve"):
         assert not model.by_type(banned)
@@ -115,7 +116,10 @@ def test_only_extruded_solids_and_triangulated_face_sets(layers, index):
         assert body.RepresentationIdentifier == "Body"
         assert body.ContextOfItems.ContextIdentifier == "Body"
         assert body.ContextOfItems.TargetView == "MODEL_VIEW"
-        assert {i.is_a() for i in body.Items} <= ALLOWED_ITEMS
+        items = list(body.Items)
+        if body.RepresentationType == "MappedRepresentation":  # M18: hình dùng chung
+            items = [i for m in items for i in m.MappingSource.MappedRepresentation.Items]
+        assert items and {i.is_a() for i in items} <= ALLOWED_ITEMS
 
 
 def test_final_panels_layer_has_real_cabinet_and_protective_devices(layers):
@@ -126,14 +130,20 @@ def test_final_panels_layer_has_real_cabinet_and_protective_devices(layers):
     (selection,) = sizing.panel_selections
     assert design["Status"] == "final"
     assert design["CabinetCatalogId"] == selection.cabinet_catalog_id
-    solid = board.Representation.Representations[0].Items[0]
     dims = selection.cabinet_dimensions_m
-    # Đơn vị dự án mm: kích thước tủ thật từ catalog (không phải envelope dự kiến).
-    assert solid.Depth == pytest.approx(dims.height_m * 1000)
-    assert (solid.SweptArea.XDim, solid.SweptArea.YDim) == pytest.approx(
-        (dims.depth_m * 1000, dims.width_m * 1000)
+    # Kích thước tủ thật từ catalog (không phải envelope dự kiến).
+    low, high = world_box(model, board)
+    assert sorted(h - lo for lo, h in zip(low, high, strict=True)) == pytest.approx(
+        sorted((dims.depth_m, dims.width_m, dims.height_m)), abs=1e-5
     )
     devices = model.by_type("IfcProtectiveDevice")
+    boxes = [world_box(model, d) for d in devices]
+    for inner_low, inner_high in boxes:  # CB nằm gọn trong tủ
+        assert all(a < b for a, b in zip(low, inner_low, strict=True))
+        assert all(a > b for a, b in zip(high, inner_high, strict=True))
+    for i, (low_a, high_a) in enumerate(boxes):  # và không chồng lên nhau
+        for low_b, high_b in boxes[i + 1 :]:
+            assert any(high_a[k] <= low_b[k] or high_b[k] <= low_a[k] for k in range(3))
     rccb = sum(1 for r in sizing.rcd_selections if r.protection is not None)
     assert len(devices) == 1 + len(sizing.lines) + rccb  # CB tổng + CB mỗi tuyến + RCCB
     (aggregate,) = board.IsDecomposedBy

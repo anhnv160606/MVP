@@ -136,7 +136,7 @@ OPTIONAL_SNAPSHOT_FIELDS = (
 )
 # Trường thêm sau trong phần tử của danh sách snapshot: None ở mọi phần tử thì bỏ khỏi hash.
 OPTIONAL_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
-    "luminaires": ("terminal_class_id",),  # F041
+    "luminaires": ("terminal_class_id", "mounting", "diameter_m", "depth_m"),  # F041, M18
 }
 CUSTOM_TABLE = "project_custom_devices"
 
@@ -608,6 +608,9 @@ def _luminaire(row: Row) -> Luminaire:
         max_spacing_ratio=row["ty_le_khoang_cach_max"],
         standard_ref=row.get("so_hieu_van_ban"),
         terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        mounting=row.get("kieu_lap"),
+        diameter_m=row.get("duong_kinh_m"),
+        depth_m=row.get("chieu_cao_m"),
         **_meta(row),
     )
 

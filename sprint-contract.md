@@ -6,7 +6,7 @@
 | Mục | Giá trị |
 |---|---|
 | Trạng thái | **Đề xuất ngày 2026-12-16, chờ người dùng xác nhận** |
-| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17 (người dùng duyệt kế hoạch 2026-12-17), rồi M01 → M02 → M03 |
+| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), rồi M01 → M02 → M03 |
 | Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
 ## Mục tiêu
@@ -25,6 +25,7 @@ Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết 
 | M15 | Engine công tắc, gồm công tắc riêng cho bình nóng lạnh |
 | M16 | Tab 3D chỉ xem trong Workbench, mặt cắt ngang kéo được theo cao độ |
 | M17 | Nội thất trên mặt bằng 2D vẽ như bản vẽ kiến trúc, ba chế độ hiển thị |
+| M18 | Ổ cắm, công tắc, đèn, hộp nối/điểm chờ, cầu dao, tủ điện có hình 3D giống sản phẩm, giống nhau ở tab 3D và trong IFC |
 | M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 
 Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_list.json`.
@@ -36,7 +37,8 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 - ChatGPT, tunnel, đóng gói, MCP App (M08, M09).
 - M16: sửa thiết bị trong 3D, tuyến cáp 3D, cắt đứng hoặc cắt xiên, đo đạc.
 - M17: thiết bị điện 3D, xuất IFC/Revit, đổi trình xem 3D.
-- Đổi giao diện Workbench, ngoài M16, M17 và tham số link cần cho `review_url`.
+- M18: hình của máy (`appliance`) và đồ gia dụng, mặt bằng 2D, tuyến cáp 3D, family Revit.
+- Đổi giao diện Workbench, ngoài M16, M17, M18 và tham số link cần cho `review_url`.
 - Áp migration lên Supabase project chính.
 
 ## Cần người dùng

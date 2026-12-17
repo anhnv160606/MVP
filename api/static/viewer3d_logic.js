@@ -43,19 +43,59 @@ export function storeyMarks(storeys, range) {
     .filter((m) => m.height !== null);
 }
 
-/** Thiết bị và tủ của bản nháp ở mọi tầng, kèm vị trí trong cảnh 3D. */
-export function sceneMarkers(overlay) {
+/**
+ * Thiết bị và tủ của bản nháp ở mọi tầng, kèm vị trí trong cảnh 3D. `shapes`: kết quả `device-shapes` (§6.5);
+ * thiết bị có trong đó mang `shape` (khóa hình) và phép đặt giống file IFC, còn lại vẽ bằng ký hiệu.
+ */
+export function sceneMarkers(overlay, shapes) {
+  const items3d = (shapes && shapes.items) || {};
   const items = [...((overlay && overlay.devices) || []), ...((overlay && overlay.panels) || [])];
   const out = [];
   for (const storeyId of new Set(items.map((item) => item.storey_id))) {
     const { devices, panels } = planOverlay(storeyId, overlay);
     for (const m of [...devices, ...panels]) {
       if (![m.x, m.y, m.z].every(Number.isFinite)) continue;
-      out.push({ id: m.id, kind: m.kind, name: deviceName(m.item), height: m.z, yaw: m.yaw || 0, at: ifcToThree(m) });
+      const marker = { id: m.id, kind: m.kind, name: deviceName(m.item), height: m.z, yaw: m.yaw || 0, at: ifcToThree(m) };
+      const placed = items3d[m.id];
+      if (placed && shapes.shapes[placed.shape]) {
+        const [dx, dy] = placed.shift_m;
+        marker.shape = placed.shape;
+        marker.yaw = placed.rotation_deg;
+        marker.ceiling = Boolean(placed.ceiling);
+        marker.inner = (placed.inner || [])
+          .filter((part) => shapes.shapes[part.shape])
+          .map((part) => ({ shape: part.shape, at: ifcToThree({ x: part.at_m[0], y: part.at_m[1], z: part.at_m[2] }) }));
+        marker.at = ifcToThree({ x: m.x + dx, y: m.y + dy, z: m.z });
+      }
+      out.push(marker);
     }
   }
   return out;
 }
+
+/** Đỉnh của lưới IFC (x, y, z liền nhau) sang trục three.js. */
+export function threePositions(positions) {
+  const out = new Float32Array(positions.length);
+  for (let i = 0; i < positions.length; i += 3) {
+    const p = ifcToThree({ x: positions[i], y: positions[i + 1], z: positions[i + 2] });
+    out.set([p.x, p.y, p.z], i);
+  }
+  return out;
+}
+
+export const BADGE_BELOW_PX = 8; // thiết bị nhỏ hơn mức này trên màn hình thì hiện chấm màu
+export const BADGE_PX = 7;
+
+/** Số mét ứng với một pixel ở khoảng cách `distance` tới camera. */
+export function metersPerPixel(camera, distance, viewHeight) {
+  const span = camera.isOrthographicCamera
+    ? camera.top - camera.bottom
+    : 2 * distance * Math.tan((camera.fov * Math.PI) / 360);
+  return span / (camera.zoom || 1) / Math.max(viewHeight, 1);
+}
+
+/** Đường kính chấm màu (mét) của thiết bị cỡ `size` mét; 0 = thiết bị đủ lớn, không cần chấm. */
+export const badgeSize = (size, perPixel) => (size / perPixel < BADGE_BELOW_PX ? BADGE_PX * perPixel : 0);
 
 /**
  * Bọc một việc bất đồng bộ: mỗi lúc chạy một lượt, các lời gọi dồn lại chỉ giữ giá trị cuối.

@@ -1,7 +1,7 @@
 """Layer ``devices`` (docs/architecture.md §6.1–§6.3): thiết bị đầu cuối từ ``PlacementPayload``.
 
-Mỗi thiết bị: lớp IFC theo ``device_type``, đặt tuyệt đối theo tọa độ thế giới, hình học
-``IfcExtrudedAreaSolid`` (khối chữ nhật kích thước từ quy tắc playbook), ``IfcDistributionPort``
+Mỗi thiết bị: lớp IFC theo ``device_type``, đặt tuyệt đối theo tọa độ thế giới, hình của thư viện
+``ifc_engine/shapes`` (M18; loại chưa có hình: khối chữ nhật), kích thước từ quy tắc playbook, ``IfcDistributionPort``
 (``IfcRelNests``), ``Pset_MVP_Link`` (``HostGlobalId``, ``SpaceGlobalId``), ``Pset_MVP_Design``,
 chứa trong đúng một ``IfcBuildingStorey``. GlobalId tất định.
 """
@@ -14,7 +14,9 @@ from typing import Any
 
 from contracts.common import Dimensions
 from contracts.placement import PlacedDevice
+from ifc_engine.shapes import MountPose, ShapeSpec, build_shape, device_pose, select_shape
 from ifc_engine.writers.common import LayerFile, property_set
+from ifc_engine.writers.shapes import mapped_body
 
 PREDEFINED_TYPE: dict[str, str] = {
     "outlet": "POWEROUTLET",
@@ -89,10 +91,38 @@ def _body(layer: LayerFile, size: Dimensions) -> Any:
     return model.create_entity("IfcProductDefinitionShape", Representations=[representation])
 
 
+def _representation(
+    layer: LayerFile,
+    device: PlacedDevice,
+    size: Dimensions,
+    pose: MountPose | None,
+    spec: ShapeSpec | None,
+) -> Any:
+    pose = pose or device_pose(device, None)
+    spec = spec or select_shape(device, ceiling=pose.ceiling)
+    if spec is None:  # chưa có hình trong thư viện
+        return _body(layer, size)
+    yaw = device.orientation.yaw_deg
+    local = math.radians(pose.front_deg - yaw)  # mặt trước trong hệ tọa độ của thiết bị
+    return mapped_body(
+        layer,
+        build_shape(spec, size),
+        pose.rotation_deg - yaw,
+        (pose.shift_m * math.cos(local), pose.shift_m * math.sin(local), 0.0),
+    )
+
+
 def write_devices(
-    layer: LayerFile, devices: Sequence[PlacedDevice], sizes: Mapping[str, Dimensions]
+    layer: LayerFile,
+    devices: Sequence[PlacedDevice],
+    sizes: Mapping[str, Dimensions],
+    poses: Mapping[str, MountPose] | None = None,
+    specs: Mapping[str, ShapeSpec] | None = None,
 ) -> list[str]:
-    """Ghi thiết bị vào layer; trả GlobalId các phần tử đã sinh (thiết bị + port)."""
+    """Ghi thiết bị vào layer; trả GlobalId các phần tử đã sinh (thiết bị + port).
+
+    ``poses``: hướng mặt trước theo ``device_id``; thiếu → vuông góc với ``yaw_deg``. ``specs``: hình đã chọn
+    (đèn cần catalog); thiếu → chọn theo ``properties``."""
     model = layer.file
     written: list[str] = []
     by_storey: dict[str, list[Any]] = {}
@@ -112,7 +142,13 @@ def write_devices(
             Name=device.name or f"{device.device_type} {device.proposed_id}",
             ObjectType=device.device_type,
             ObjectPlacement=placement,
-            Representation=_body(layer, size),
+            Representation=_representation(
+                layer,
+                device,
+                size,
+                (poses or {}).get(device.device_id),
+                (specs or {}).get(device.device_id),
+            ),
             PredefinedType=PREDEFINED_TYPE[device.device_type],
         )
         port = model.create_entity(

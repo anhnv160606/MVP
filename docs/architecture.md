@@ -599,7 +599,7 @@ Agent dùng tool `pipeline_propose_change` (xem [§8.6](#86-tool-dùng-chung)) k
 ### 6.3 Yêu cầu để Revit mở được
 
 1. Schema **IFC4 ADD2 TC1**; header `FILE_DESCRIPTION` theo *ReferenceView_V1.2*.
-2. Chỉ dùng hình học **`IfcExtrudedAreaSolid`** (profile `IfcCircleProfileDef`, `IfcCircleHollowProfileDef`, `IfcRectangleProfileDef`, `IfcUShapeProfileDef`) và **`IfcTriangulatedFaceSet`** cho fitting. **Không** dùng `IfcSweptDiskSolid`, boolean, NURBS.
+2. Chỉ dùng hình học **`IfcExtrudedAreaSolid`** (profile `IfcCircleProfileDef`, `IfcCircleHollowProfileDef`, `IfcRectangleProfileDef`, `IfcUShapeProfileDef`) và **`IfcTriangulatedFaceSet`** cho fitting và hình thiết bị (§6.5). Được dùng `IfcMappedItem` (nhiều thiết bị chung một hình) và `IfcStyledItem` (màu). **Không** dùng `IfcSweptDiskSolid`, boolean, NURBS.
 3. Mỗi phần tử có `IfcShapeRepresentation` với `RepresentationIdentifier="Body"`, context `Model/Body/MODEL_VIEW`.
 4. Mỗi phần tử nằm trong đúng một `IfcBuildingStorey`.
 5. Property set dùng tên chuẩn (`Pset_CableSegmentTypeCableSegment`, `Pset_CableCarrierSegmentTypeConduitSegment`, `Pset_ProtectiveDeviceTypeCircuitBreaker`, `Pset_ElectricalDeviceCommon`, `Pset_ElectricDistributionBoardTypeCommon`) và một pset riêng `Pset_MVP_Design` cho dữ liệu dự án (circuit_id, Ib, In, ΔU%…).
@@ -620,9 +620,23 @@ def merge_layers(base_path: Path, layer_paths: list[Path], output_path: Path) ->
 3. Kiểm tra: mọi GlobalId của base còn nguyên; không trùng GlobalId; mọi port nối hai đầu tồn tại.
 4. Trả `MergeReport(element_counts, warnings, output_sha256)`.
 
-GlobalId tất định nên gộp lại nhiều lần cho cùng kết quả.
+GlobalId tất định nên gộp lại nhiều lần cho cùng kết quả. Merger sao chép cả `IfcStyledItem` gắn với hình của layer; thực thể này không có quan hệ ngược từ phần tử nên phải tìm riêng.
 
 **Hiện thực (F011)**: `ifc_engine/ids.py::deterministic_global_id(*parts)` (UUIDv5 → nén 22 ký tự). Layer (`ifc_engine/writers/common.py::new_layer`, `writers/devices.py::write_devices`): khung không gian cùng GlobalId với base, đặt tuyệt đối theo tọa độ thế giới (đơn vị dự án của base), header `ReferenceView_V1.2` + timestamp cố định → layer tất định byte-by-byte. Merger sao chép sâu có ghi nhớ (memo), ánh xạ context `Model`/`Body` của layer sang context của base, dựng `IfcRelReferencedInSpatialStructure` từ `Pset_MVP_Link.SpaceGlobalId`; `MergeReport` (`contracts/artifacts.py`) thêm `first_system_step_id`, `system_global_ids`. Tham chiếu chéo layer (F028): layer chỉ ghi "cuống" (`Description="MVP_EXTERNAL_REF"`, cùng GlobalId, không hình học) cho CB/tủ/thiết bị/port của layer trước; merger ánh xạ cuống sang thực thể đã gộp (thiếu → `MergeError`, nên thứ tự gộp phải là devices → panels → routing), sao chép thêm `IfcRelAggregates` (trừ khung không gian), `IfcRelAssignsToGroup`, `IfcRelConnectsPorts`, `IfcRelServicesBuildings` và kiểm mọi port được nối thuộc một phần tử. Validator: lỗi `ifcopenshell.validate` ở thực thể có STEP id ≥ `first_system_step_id` là lỗi hệ thống (fail apply với `IFC_VALIDATION_FAILED`), còn lại là cảnh báo của base (file mẫu có 15 lỗi `IfcStyledItem` trùng); kiểm thêm mỗi `IfcElement` hệ thống nằm đúng một `IfcBuildingStorey` và có biểu diễn `Body`.
+
+### 6.5 Hình thiết bị (`ifc_engine/shapes/`, M18)
+
+Web và IFC lấy hình từ cùng một thư viện, nên trùng lưới, màu, điểm neo và hướng.
+
+1. **Chọn hình:** `select_shape(device)` dùng `device_type` và `properties`, không dùng tên. Thiếu thuộc tính → biến thể cơ bản. Hiện có ổ cắm (đơn, đôi, chống nước), công tắc (1–4 nút, đảo chiều, bình nóng lạnh), đèn (âm trần, ốp trần), hộp nối và điểm chờ (tường, trần), cầu dao cách ly. `appliance` nằm ngoài phạm vi: `None`, giữ khối hộp trong IFC và ký hiệu trên web.
+2. **Dựng hình:** `build_shape(spec, size)`; kích thước bao lấy từ quy tắc lắp đặt trong playbook. Đèn lấy kiểu lắp và kích thước từ `den_chieu_sang` (`kieu_lap`, `duong_kinh_m`, `chieu_cao_m`, chỉ để vẽ); thiếu → đèn ốp trần cỡ của quy tắc lắp đặt. Hệ tọa độ của hình: gốc ở điểm neo trên mặt gắn, X là bề ngang, **Y là mặt trước**, Z hướng lên, đơn vị mét.
+3. **Hướng và neo:** `wall_pose()` quay mặt trước vuông góc với tường chủ, về phía phòng; thiết bị có cờ `outside` quay ra ngoài nhà. `yaw_deg` giữ nguyên ý nghĩa và giá trị; góc kỹ sư nhập lệch khỏi tường không làm hình quay theo. Biên phòng trong IFC có khi nằm trong lòng tường: khi đó hình được dời ra mặt tường đo trên lưới (`BuildingReader.wall_face_distance()`), còn `position_m`, `ObjectPlacement` và port không đổi.
+   Đèn, và hộp nối ở cao độ trần không thuộc tường nào, được gắn trần: mặt trước hướng xuống, chỉ quay theo `yaw_deg` (`device_pose()`).
+4. **Tủ điện:** `build_cabinet()` dựng vỏ hộp, cánh đóng có ô kính mờ, và xếp thiết bị bảo vệ theo hàng trên thanh ray, theo thứ tự CB tổng → feeder → RCCB → mạch nhánh. Bước mô đun suy từ kích thước tủ và số mô đun, không có kích thước mm cố định. Quy ước vị trí tủ không đổi (`position_m` là tâm mặt sau). Với tủ âm tường, mặt cánh theo `position_m` trùng mặt tường, nên hình tủ và CB được dời 1 cm ra phía phòng (`front_shift_m()`); `position_m` và `ObjectPlacement` không đổi. Tường trong IFC kiến trúc không bị khoét, nên mặt tường vẫn che CB phía sau ô kính.
+5. **IFC:** mỗi cặp biến thể và kích thước là một `IfcRepresentationMap`; thiết bị trỏ tới nó bằng `IfcMappedItem`, phép quay và dời nằm trong `MappingTarget`. Mỗi màu là một `IfcTriangulatedFaceSet` có `IfcStyledItem`.
+6. **Web:** `GET /projects/{id}/device-shapes` trả `shapes` (lưới dùng chung) và `items` (hình, góc quay, độ dời của từng thiết bị và tủ; tủ có thêm `inner` là thiết bị bên trong). CB chỉ hiện khi bản `sizing` mới nhất tính trên đúng version `panels` đang hiện; nếu không, tủ vẽ rỗng theo kích thước dự kiến.
+
+Model đã duyệt trước M18 không tự đổi hình; phải duyệt một version mới.
 
 ---
 
@@ -3386,6 +3400,7 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | POST | `/projects/{id}/artifacts/{artifact_id}/retry` | Render lại SLD lỗi |
 | GET | `/projects/{id}/floor-plan` | Mặt bằng 2D theo tầng của IFC kiến trúc (chỉ đọc, §16.2) |
 | GET | `/projects/{id}/architecture-ifc` | File IFC kiến trúc gốc cho trình xem 3D (chỉ đọc, §16.2); khác `/ifc` là working model |
+| GET | `/projects/{id}/device-shapes` | Hình, hướng và điểm neo thiết bị của bản nháp cho tab 3D (chỉ đọc, §6.5) |
 | GET | `/projects/{id}/floor-plan/properties/{global_id}` | Property set một phần tử IFC (chỉ đọc) |
 | WS | `/projects/{id}/events` | Sự kiện thời gian thực |
 
@@ -3462,6 +3477,8 @@ HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electric
    - Không sửa draft, không hiện tuyến cáp.
 
 Questionnaire dùng form sinh từ `QuestionnaireTemplate`.
+
+**Hình thiết bị (M18):** thiết bị có trong `device-shapes` vẽ bằng hình thật, loại còn lại vẽ ký hiệu. Thiết bị nhỏ hơn 8 px trên màn hình có thêm chấm màu 7 px để dễ tìm và bấm. API lỗi → dùng ký hiệu cho mọi loại.
 
 **Triển khai (M16):** `api/static/viewer3d.js` (`createViewer3d()`), logic thuần `viewer3d_logic.js`; dữ liệu draft lấy từ `plan.js::getScene()`, không gọi API lần hai.
 - **Nạp model:** trình duyệt tải `GET /projects/{id}/architecture-ifc`, chuyển sang `.frag` trong Web Worker, lưu Cache Storage theo `model_revision` + `CONVERTER_VERSION` (giữ 5 bản, xóa được, tái tạo được). Sửa `convert.worker.js` thì tăng `CONVERTER_VERSION`.

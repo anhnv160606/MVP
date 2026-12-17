@@ -242,7 +242,8 @@ def test_luminaire_terminal_class_keeps_old_snapshot_hash():
     old = build_snapshot(sample_tables()).model_copy(update={"luminaires": [lum]})
     legacy = old.model_dump(mode="json", exclude={"playbook_revision", "created_at"})
     for item in legacy["luminaires"]:
-        del item["terminal_class_id"]
+        for name in ("terminal_class_id", "mounting", "diameter_m", "depth_m"):  # F041, M18
+            del item[name]
     for name in ("survey_items", "survey_questions", "survey_options", "prefill_rules"):
         if not legacy[name]:
             del legacy[name]

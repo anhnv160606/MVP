@@ -104,6 +104,12 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
             state = request.app.state.backend.runtime_state(project_id)
             return FileResponse(state["architecture_path"], media_type="application/x-step")
 
+        @router.get("/projects/{project_id}/device-shapes")
+        def device_shapes(project_id: str, request: Request) -> dict[str, Any]:
+            """Lưới, hướng và độ dời của thiết bị trong draft, cùng nguồn với file IFC (§6.5)."""
+            request.app.state.projects.get_state(project_id)
+            return request.app.state.orchestrator.device_shapes(project_id)
+
         @router.get("/projects/{project_id}/floor-plan")
         def floor_plan(project_id: str, request: Request) -> dict[str, Any]:
             """Mặt bằng 2D theo tầng của IFC kiến trúc (chỉ đọc): kiến trúc + thiết bị điện có sẵn."""

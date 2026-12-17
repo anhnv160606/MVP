@@ -531,6 +531,18 @@ class BuildingReader:
             walls=faces,
         )
 
+    def wall_face_distance(
+        self, wall_id: str, x: float, y: float, direction: tuple[float, float]
+    ) -> float | None:
+        """Khoảng (m) từ điểm (x, y) tới mặt tường phía ``direction``, đo trên lưới của tường."""
+        try:
+            mesh = self.mesh(self.model.by_guid(wall_id))
+        except RuntimeError:
+            return None
+        if mesh is None:
+            return None
+        return float(max((v[0] - x) * direction[0] + (v[1] - y) * direction[1] for v in mesh[0]))
+
     def ceiling_host_ids(self, space_id: str) -> list[str]:
         """GlobalId trần (``IfcCovering CEILING``) và sàn/mái phía trên phòng — host hợp lệ cho
         thiết bị gắn trần (cùng tiêu chí với ``ceiling_z_m``/``slab_above_bottom_z_m``)."""

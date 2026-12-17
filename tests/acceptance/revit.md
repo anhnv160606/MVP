@@ -21,4 +21,16 @@ Không thuộc Definition of Done tự động. Người dùng tự kiểm tra s
 - [ ] Link riêng `layer_devices.ifc` vào project base: thiết bị trùng vị trí với working model.
 - [ ] Mở lại sau khi duyệt lại cùng version: file giống hệt (SHA-256 không đổi).
 
+## Hình thiết bị (M18, §6.5)
+
+Mọi loại có hình, trừ máy (`appliance`) vẫn là khối hộp. Chưa ai kiểm tra trong Revit (2026-12-17).
+
+- [ ] Ổ cắm, công tắc hiện đúng hình sản phẩm, không phải khối hộp (xem ở chế độ Shaded hoặc Realistic).
+- [ ] Có màu: mặt trắng, khe cắm đen, đèn báo đỏ ở công tắc bình nóng lạnh, nắp trong ở ổ chống nước.
+- [ ] Mặt trước quay về phía phòng; ổ ngoài nhà quay ra ngoài; mặt nạ áp sát mặt tường, không chìm, không hở.
+- [ ] Đèn, hộp nối gắn trần áp sát trần, mặt hướng xuống.
+- [ ] Tủ nổi có ô kính trong, thấy CB xếp bên trong và chọn được từng CB.
+- [ ] Tủ âm tường có cánh nhô khỏi mặt tường 1 cm (CB phía sau bị mặt tường che là bình thường).
+- [ ] Chọn từng thiết bị được riêng lẻ dù dùng chung hình.
+
 Ghi kết quả (ngày, phiên bản Revit, ảnh chụp nếu lỗi) vào `session-handoff.md`.
