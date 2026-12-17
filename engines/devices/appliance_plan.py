@@ -34,6 +34,7 @@ from contracts.placement import (
 )
 from contracts.playbook import ApplianceRule, DesignParameter, FurnitureRule
 from contracts.project import Opening, Space, SpaceGeometry, WallFace
+from engines.ceiling import mounting_area
 from engines.devices.furniture import classify
 from engines.devices.outlet_candidates import room_segment
 from engines.devices.outlet_plan import SHOWER_ZONE_1, WET_ZONE_2
@@ -488,25 +489,27 @@ class AppliancePlanner:
     def ceiling_spots(
         self, rule: ApplianceRule, slot: ApplianceSlot
     ) -> tuple[list[_Spot], list[str]]:
-        if self.ceiling is None:
-            return [], ["khong_co_tran"]
         size = self.inputs.sizes[rule.terminal_class_id]
-        height = self.ceiling - self.floor
         half = max(size.width_m, size.depth_m) / 2
-        inner = self.room.buffer(-(half + rule.side_clearance_m), join_style="mitre")
+        area = mounting_area(self.geometry, self.room, half + rule.side_clearance_m)  # M19
+        if self.ceiling is None or area.is_empty:
+            return [], ["khong_co_tran"]
+        inner = area.buffer(-(half + rule.side_clearance_m), join_style="mitre")
         if inner.is_empty:
             return [], ["ngoai_phong"]
         offset = half + rule.terminal_gap_m
         x0, y0, x1, y1 = inner.bounds
-        center = self.room.centroid
+        center = area.centroid
         spots: list[_Spot] = []
         reasons: list[str] = []
         for i in range(int((x1 - x0) / STEP_M + EPS) + 1):
             for j in range(int((y1 - y0) / STEP_M + EPS) + 1):
                 x, y = round(x0 + i * STEP_M, 3), round(y0 + j * STEP_M, 3)
                 point = Point(x, y)
-                if inner.distance(point) > EPS:
+                ceiling = self.geometry.ceiling_z_at(x, y)
+                if inner.distance(point) > EPS or ceiling is None:
                     continue
+                height = ceiling - self.floor
                 if self._hits_partition(
                     point.buffer(half + rule.side_clearance_m), height - size.height_m, height
                 ):
@@ -521,7 +524,7 @@ class AppliancePlanner:
                 ):
                     reasons.append("gan_thiet_bi")
                     continue
-                body = _Body(rule.terminal_class_id, x, y, self.ceiling, offset, size.height_m)
+                body = _Body(rule.terminal_class_id, x, y, ceiling, offset, size.height_m)
                 if self._crowded(body, rule):
                     reasons.append("gan_thiet_bi")
                     continue

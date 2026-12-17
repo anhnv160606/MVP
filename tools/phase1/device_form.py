@@ -18,6 +18,7 @@ from contracts.common import ErrorCode, Point3
 from contracts.editing import EditField, EditOption, EntityForm
 from contracts.placement import Orientation, PlacedDevice, PlacementProposal
 from contracts.playbook import ApplianceRule, SupplyRule, SwitchType
+from engines.ceiling import ceiling_host
 from engines.devices.names import LUMINAIRE_PROPERTY, TYPE_LABELS
 from engines.devices.slots import nearest_wall_ref, wall_labels, wall_length, wall_point
 from engines.terminals.points import serves_of
@@ -178,7 +179,7 @@ class DeviceForms:
         geometry = self.service.geometry(space_id)
         rule = self._rule(space_id, device_type, terminal)
         if height is None:
-            z = reference_z(rule, geometry) if rule is not None else None
+            z = reference_z(rule, geometry, (x, y)) if rule is not None else None
             if z is None:
                 raise ValueError(
                     f"{ErrorCode.PLAYBOOK_MISSING_DATA}: chưa có cao độ mặc định cho"
@@ -188,10 +189,11 @@ class DeviceForms:
             z = geometry.floor_z_m + height
         if (mounting or (rule.mounting if rule is not None else None)) == "tran":
             hosts = self.service.ceiling_hosts(space_id)
-            if not hosts:
+            above = ceiling_host(geometry, hosts, x, y)
+            if above is None:
                 raise ValueError(f"{ErrorCode.GEOMETRY_MISSING}: phòng không có trần/sàn trên")
             return (
-                host_id if host_id in hosts else hosts[0],  # type: ignore[return-value]
+                host_id if host_id in hosts else above,  # type: ignore[return-value]
                 Point3(x=round(x, 3), y=round(y, 3), z=round(z, 3)),
                 None,
             )
@@ -672,7 +674,9 @@ class DeviceForms:
                         label=f"Tường {label} · {wall_length(wall):.2f} m{outside}",
                     )
                 )
-        default_z = reference_z(rule, service.geometry(space_id)) if rule is not None else None
+        x, y = _number(values, "x_m"), _number(values, "y_m")
+        at = (x, y) if x is not None and y is not None else None
+        default_z = reference_z(rule, service.geometry(space_id), at) if rule is not None else None
         height_help = None
         if default_z is not None and rule is not None:
             default = default_z - service.geometry(space_id).floor_z_m

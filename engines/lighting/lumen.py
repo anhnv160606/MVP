@@ -13,7 +13,7 @@ engine thuần, tất định (làm tròn tọa độ 1 mm), không I/O. ``GEOME
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
@@ -29,6 +29,7 @@ from contracts.playbook import (
     UtilizationFactor,
 )
 from contracts.project import Space, SpaceGeometry, WallFace
+from engines.ceiling import main_ceiling_z, mounting_area, void_area_m2, void_shape
 from engines.textmatch import matches_any
 
 GEOMETRY_TOL_M = 0.05
@@ -68,7 +69,7 @@ def utilization_factor(
 Axes = tuple[float, float, float, float]  # (ux, uy) cạnh dài, (vx, vy) cạnh ngắn hướng vào trong
 
 
-def _rectangle(polygon: Polygon) -> tuple[float, float, tuple[float, float], Axes]:
+def _rectangle(polygon: BaseGeometry) -> tuple[float, float, tuple[float, float], Axes]:
     """(a ≥ b, gốc, vector đơn vị cạnh dài) của hình chữ nhật bao nhỏ nhất."""
     corners = list(polygon.minimum_rotated_rectangle.exterior.coords)[:4]
     edges = [(corners[i], corners[(i + 1) % 4]) for i in range(4)]
@@ -113,7 +114,7 @@ def _issue(code: ErrorCode, message: str, space_id: str, **data: object) -> Issu
 
 
 def _blocked_area(
-    polygon: Polygon, partitions: Sequence[WallFace], clearance_m: float
+    polygon: BaseGeometry, partitions: Sequence[WallFace], clearance_m: float
 ) -> BaseGeometry:
     """Vùng không đặt đèn: vách nằm bên trong phòng, nới thêm khoảng cách playbook."""
     inner = polygon.buffer(-GEOMETRY_TOL_M)
@@ -126,7 +127,7 @@ def _blocked_area(
 
 
 def _grid_points(
-    polygon: Polygon,
+    polygon: BaseGeometry,
     blocked: BaseGeometry,
     origin: tuple[float, float],
     axes: Axes,
@@ -134,7 +135,7 @@ def _grid_points(
     b: float,
     na: int,
     nb: int,
-    top: float,
+    ceiling: Callable[[float, float], float | None],
 ) -> list[Point3]:
     """Tâm ô lưới nằm trong phòng; ô bị vách chắn thì dời tới điểm gần tâm nhất còn trống trong ô."""
     (x0, y0), (ux, uy, vx, vy) = origin, axes
@@ -159,8 +160,30 @@ def _grid_points(
                     continue
                 near = nearest_points(free, Point(x, y))[0]
                 x, y = near.x, near.y
+            top = ceiling(x, y)
+            if top is None:
+                continue
             points.append(Point3(x=round(x, ROUND_M), y=round(y, ROUND_M), z=round(top, ROUND_M)))
     return points
+
+
+def _void_issues(geometry: SpaceGeometry, space_id: str, void_m2: float) -> list[Issue]:
+    """Cảnh báo phần phòng không có trần của tầng phía trên: engine không đặt đèn ở đó."""
+    if void_m2 <= 0:
+        return []
+    parts = []
+    for kind, label in (("thong_tang", "thông tầng"), ("ho_troi", "hở trời")):
+        area = sum(z.area_m2 for z in geometry.ceiling_zones if z.kind == kind)
+        if area > 0:
+            parts.append(f"{area:.1f} m² {label}")
+    return [
+        _issue(
+            ErrorCode.LIGHTING_VOID_UNLIT,
+            f"{' và '.join(parts)} chưa được chiếu sáng: engine chỉ đặt đèn dưới trần của tầng",
+            space_id,
+            void_area_m2=round(void_m2, 2),
+        )
+    ]
 
 
 def compute_room_lighting(
@@ -176,11 +199,14 @@ def compute_room_lighting(
 ) -> RoomLighting:
     """Số đèn, lưới bố trí (tâm đèn trên trần), độ rọi đạt được, W/m² cho một phòng. M14:
     ``ceiling_rule`` chọn đèn theo loại trần; phòng không vuông tăng lưới tới khi số đèn nằm trong
-    phòng đủ lux; đèn cách vách trong phòng ``partition_clearance_m``."""
+    phòng đủ lux; đèn cách vách trong phòng ``partition_clearance_m``. M19: chỉ tính và đặt đèn dưới
+    trần của tầng; thông tầng/hở trời để trống kèm cảnh báo, đèn cách mép cùng khoảng cách với vách."""
     sid = space.space_id
-    polygon = Polygon([(p.x, p.y) for p in geometry.footprint])
-    if not polygon.is_valid:
-        polygon = polygon.buffer(0)
+    room: BaseGeometry = Polygon([(p.x, p.y) for p in geometry.footprint])
+    if not room.is_valid:
+        room = room.buffer(0)
+    void = void_area_m2(geometry)
+    polygon = mounting_area(geometry, room, partition_clearance_m)
     area = float(polygon.area)
     empty: tuple[float, float, tuple[float, float], Axes] = (
         0.0,
@@ -197,6 +223,7 @@ def compute_room_lighting(
         area_m2=round(area, 3),
         length_m=round(a, 3),
         width_m=round(b, 3),
+        void_area_m2=round(void, 3),
         mounting_height_m=None,
         room_index=None,
         utilization_factor=None,
@@ -227,7 +254,7 @@ def compute_room_lighting(
             "rule_ids": [standard.standard_id],
         }
     )
-    if standard.required_lux <= 0 or area <= 0:
+    if standard.required_lux <= 0 or room.area <= 0:
         return base.model_copy(update={"achieved_lux": 0.0, "lpd_w_m2": 0.0})
     luminaire_id = standard.luminaire_id
     if ceiling_rule is not None and luminaire_id not in ceiling_rule.accepted_ids:
@@ -246,7 +273,10 @@ def compute_room_lighting(
                 ]
             }
         )
-    top = geometry.ceiling_z_m or geometry.slab_above_bottom_z_m
+    unlit = _void_issues(geometry, sid, void)
+    top = main_ceiling_z(geometry) if area > 0 else None
+    if top is None and any(z.kind == "thong_tang" for z in geometry.ceiling_zones):
+        return base.model_copy(update={"luminaire_id": luminaire.luminaire_id, "issues": unlit})
     if top is None:
         return base.model_copy(
             update={
@@ -297,14 +327,18 @@ def compute_room_lighting(
     mf = standard.maintenance_factor
     count = max(1, math.ceil(standard.required_lux * area / (u * mf * luminaire.flux_lm)))
     blocked = _blocked_area(polygon, partitions, partition_clearance_m)
+    if void > 0:
+        edge = void_shape(geometry).buffer(partition_clearance_m)
+        blocked = unary_union([blocked, edge])
+    ceiling = geometry.ceiling_z_at
     na, nb = grid_shape(count, a, b)
-    points = _grid_points(polygon, blocked, origin, axes, a, b, na, nb, top)
+    points = _grid_points(polygon, blocked, origin, axes, a, b, na, nb, ceiling)
     # Điểm rơi ngoài phòng (chữ L) hoặc sát vách bị bỏ → tăng dần lưới tới khi đủ đèn trong phòng.
     for total in range(count + 1, GRID_GROWTH * count + 1):
         if len(points) >= count:
             break
         grid = grid_shape(total, a, b)
-        more = _grid_points(polygon, blocked, origin, axes, a, b, *grid, top)
+        more = _grid_points(polygon, blocked, origin, axes, a, b, *grid, ceiling)
         if len(more) > len(points):
             (na, nb), points = grid, more
     n = len(points)
@@ -312,7 +346,7 @@ def compute_room_lighting(
     power = n * luminaire.power_w
     lpd = power / area
     spacing = max(a / na, b / nb)
-    issues: list[Issue] = []
+    issues: list[Issue] = list(unlit)
     if not in_table:
         issues.append(
             Issue(

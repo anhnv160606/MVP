@@ -12,7 +12,8 @@ class RoomLighting(Contract):
     standard_id: str | None
     space_label: str | None
     luminaire_id: str | None
-    area_m2: float
+    area_m2: float  # diện tích được tính chiếu sáng: phần mặt bằng dưới trần của tầng
+    void_area_m2: float = 0.0  # M19: phần thông tầng/hở trời, engine không đặt đèn
     length_m: float  # cạnh dài hình chữ nhật bao nhỏ nhất của mặt bằng phòng
     width_m: float
     mounting_height_m: float | None  # độ cao đèn trên mặt làm việc (h trong K)

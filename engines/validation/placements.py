@@ -26,6 +26,7 @@ from contracts.playbook import (
 )
 from contracts.project import Opening, SpaceGeometry
 from contracts.questionnaire import LoadRequirement
+from engines.ceiling import main_ceiling_z
 
 GEOMETRY_TOL_M = 0.05
 OUTLET_PROPERTY = "outlet"  # properties["outlet"] = {"rule": ma_quy_tac quy_tac_o_cam, ...} (F045)
@@ -41,6 +42,7 @@ WATER_HEATER_SWITCH = "binh_nong_lanh"
 CHECKED_RULES = [
     "placement.space",
     "placement.host",
+    "placement.ceiling",
     "placement.mounting_height",
     "placement.openings",
     "placement.references",
@@ -94,11 +96,13 @@ def select_mounting_rule(
     return chosen
 
 
-def reference_z(rule: MountingHeightRule, geometry: SpaceGeometry) -> float | None:
-    """Cao độ thế giới mong đợi của tâm thiết bị; None nếu thiếu hình học (trần)."""
+def reference_z(
+    rule: MountingHeightRule, geometry: SpaceGeometry, at: tuple[float, float] | None = None
+) -> float | None:
+    """Cao độ thế giới mong đợi của tâm thiết bị; None nếu thiếu hình học (trần). ``at``: vị trí mặt bằng,
+    để thiết bị gắn trần lấy đúng mặt che phía trên nó (M19)."""
     if rule.mounting == "tran":
-        top = geometry.ceiling_z_m or geometry.slab_above_bottom_z_m
-        return top
+        return main_ceiling_z(geometry) if at is None else geometry.ceiling_z_at(*at)
     if rule.height_m is None:
         return None
     return geometry.floor_z_m + rule.height_m
@@ -257,6 +261,28 @@ def _check_links(
     return issues
 
 
+def _floating(
+    device: PlacedDevice, rule: MountingHeightRule, geometry: SpaceGeometry
+) -> Issue | None:
+    """Thiết bị gắn trần đặt trong thông tầng/chỗ hở trời mà không chạm mặt che thật (M19). Luôn là lỗi,
+    kể cả khi kỹ sư tự nhập cao độ: không có gì để gắn thiết bị vào."""
+    pos = device.position_m
+    zone = geometry.ceiling_at(pos.x, pos.y)
+    if zone is None or zone.kind == "tran":
+        return None
+    bottom = zone.bottom_z_m
+    if bottom is not None and abs(pos.z - bottom) <= rule.tolerance_m + 1e-9:
+        return None
+    where = "chỗ hở trời" if bottom is None else "thông tầng"
+    hint = "" if bottom is None else f"; mặt che gần nhất cao {bottom - geometry.floor_z_m:.2f} m"
+    return _issue(
+        device,
+        "ceiling",
+        f"{device.proposed_id} nằm trong {where}, không có trần ngay phía trên{hint}",
+        zone=zone.kind,
+    )
+
+
 def _check_device(
     device: PlacedDevice, inputs: PlacementInputs, seen_rules: dict[str, MountingHeightRule]
 ) -> list[Issue]:
@@ -346,11 +372,16 @@ def _check_device(
                     f"{device.proposed_id}: host {device.host_id} không phải trần/sàn trên của phòng",
                 )
             )
-    expected = reference_z(rule, geometry)
+    expected = reference_z(rule, geometry, (pos.x, pos.y))
+    floating = _floating(device, rule, geometry) if rule.mounting == "tran" else None
+    if floating is not None:
+        issues.append(floating)
     outlet_height = _outlet_height(device, inputs)
     if outlet_height is not None:  # F045: ổ theo nội thất/loại phòng có cao độ riêng
         expected = geometry.floor_z_m + outlet_height
-    if supply is not None and supply.height_m is None:
+    if floating is not None:
+        pass  # đã báo lỗi không có trần phía trên
+    elif supply is not None and supply.height_m is None:
         pass  # mép trên cửa: cao độ theo từng cửa, không có giá trị cố định
     elif expected is None:
         issues.append(

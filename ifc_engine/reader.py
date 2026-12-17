@@ -32,6 +32,7 @@ from contracts.project import (
     Storey,
     WallFace,
 )
+from ifc_engine.ceiling import CoverMesh, ceiling_zones
 from ifc_engine.geometry import (
     ADJACENT_TOL_M,
     Point2,
@@ -241,6 +242,8 @@ class BuildingReader:
         self._settings.set("use-world-coords", True)
         self._shapes: dict[str, Any] = {}
         self._walls: list[WallEntry] | None = None
+        self._covers: list[CoverMesh] | None = None
+        self._floor_levels: list[float] | None = None
 
     # --- tiện ích ---------------------------------------------------------------------
 
@@ -475,7 +478,27 @@ class BuildingReader:
     def space_walls(self, space: Any) -> list[WallEntry]:
         return [entry for entry, _contacts in self.wall_contacts(space).values()]
 
-    def space_geometry(self, space_id: str) -> SpaceGeometry:
+    def covers(self) -> list[CoverMesh]:
+        """Trần, sàn, mái của cả nhà kèm hình chiếu mặt bằng (M19)."""
+        if self._covers is None:
+            items = [c for c in self.model.by_type("IfcCovering") if c.PredefinedType == "CEILING"]
+            items += [*self.model.by_type("IfcSlab"), *self.model.by_type("IfcRoof")]
+            self._covers = [
+                CoverMesh(item.GlobalId, *mesh)
+                for item in items
+                if (mesh := self.mesh(item)) is not None
+            ]
+        return self._covers
+
+    def floor_levels(self) -> list[float]:
+        """Cao độ sàn của mọi phòng (không lấy tầng không có phòng, ví dụ tầng mái)."""
+        if self._floor_levels is None:
+            boxes = [self.bbox(s) for s in self.model.by_type("IfcSpace")]
+            self._floor_levels = sorted({round(b.min.z, 3) for b in boxes if b is not None})
+        return self._floor_levels
+
+    def space_geometry(self, space_id: str, min_void_area_m2: float = 0.0) -> SpaceGeometry:
+        """``min_void_area_m2``: lỗ sàn nhỏ hơn mức này (ống kỹ thuật) không coi là thông tầng."""
         space = self.element(space_id, "IfcSpace")
         found = self.footprint(space)
         if found is None:
@@ -529,6 +552,14 @@ class BuildingReader:
             ceiling_z_m=min(ceilings) if ceilings else None,
             slab_above_bottom_z_m=min(slabs) if slabs else None,
             walls=faces,
+            ceiling_zones=ceiling_zones(
+                footprint,
+                floor_z,
+                float(self.mesh(space)[0][:, 2].max()),  # type: ignore[index]
+                self.covers(),
+                self.floor_levels(),
+                min_void_area_m2,
+            ),
         )
 
     def wall_face_distance(

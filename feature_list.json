@@ -596,6 +596,38 @@
       "status": "in_progress",
       "evidence": "select_shape(), build_shape() (ifc_engine/shapes/catalog.py), build_cabinet() (ifc_engine/shapes/cabinet.py), device_pose() (ifc_engine/shapes/pose.py); mapped_body() (ifc_engine/writers/shapes.py) ghi IfcMappedItem có màu, merge_layers() (ifc_engine/merger.py) giữ IfcStyledItem; device_shapes(), panel_shapes() (tools/) trả cho tab 3D qua GET /projects/{id}/device-shapes; migration 20261218000000 thêm kiểu lắp và kích thước vào den_chieu_sang (project test). Trên ctr.ifc: 97 thiết bị, 3 tủ và 28 CB có lưới web và IFC trùng nhau, CB nằm gọn trong tủ, gộp hai lần cho cùng SHA-256, validator 0 lỗi hệ thống. Edge: biên phòng nằm trong lòng tường thì hình dời ra mặt tường (test_shapes.py::test_point_inside_the_wall_is_drawn_at_the_wall_face); 40 thiết bị trong tủ nhỏ vẫn không chồng nhau (test_cabinet.py::test_devices_stay_inside_and_do_not_overlap). Tủ và CB thử bằng dữ liệu giả. Chưa kiểm chứng trong Revit.",
       "notes": "Người dùng duyệt kế hoạch 2026-12-17. Người dùng không có Revit nên bỏ bước dừng chờ thử Revit, cho làm tiếp đợt 2 (2026-12-17). Chỉ unit test và thử trình duyệt."
+    },
+    {
+      "id": "M19",
+      "title": "Nhận ra thông tầng, không đặt thiết bị gắn trần vào khoảng hở",
+      "phase": "A",
+      "arch_refs": [
+        "docs/architecture.md §9.3",
+        "docs/architecture.md §10.5"
+      ],
+      "depends_on": [
+        "M14"
+      ],
+      "description": "Chia mặt bằng phòng thành vùng trần, thông tầng, hở trời từ lưới thật của sàn, trần và mái; engine đèn, máy gắn trần và bộ kiểm tra dùng vùng trần. Đi dây quanh thông tầng và đèn cho vùng thông tầng là việc sau.",
+      "acceptance_criteria": [
+        "PHÒNG KHÁCH của ctr.ifc nhận ra khoảng 17 m² thông tầng, trần 3,13 m và mặt che 6,48 m",
+        "Không đèn hay máy gắn trần nào của engine nằm trong thông tầng hoặc chỗ hở trời; host đúng sàn phía trên",
+        "Phần thông tầng để trống kèm cảnh báo có diện tích",
+        "Thiết bị gắn trần lơ lửng trong thông tầng là lỗi, kể cả khi kỹ sư tự đặt",
+        "Phòng có trần kín cho kết quả đèn như trước"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_ceiling_zones.py",
+          "tests/unit/engines/test_ceiling_void.py",
+          "tests/unit/phase1/test_void_room.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "ceiling_zones() (ifc_engine/ceiling.py) gọi từ BuildingReader.space_geometry() chia phòng theo mặt che; mounting_area(), ceiling_host() (engines/ceiling.py) dùng trong compute_room_lighting() (engines/lighting/lumen.py), máy gắn trần (engines/devices/appliance_plan.py) và điểm chờ (engines/terminals/points.py); EngineRun.run() ghi LIGHTING_VOID_UNLIT vào ghi chú lượt chạy. Trên ctr.ifc: PHÒNG KHÁCH có 6,0 m² trần ở 3,13 m và 16,9 m² thông tầng dưới mặt che 6,48 m, ba đèn đều nằm dưới sàn tầng 2 (test_ceiling_zones.py::test_ctr_living_room_void, test_void_room.py::test_no_ceiling_device_floats_in_the_void). Edge: kỹ sư khóa vị trí đèn trong thông tầng vẫn là lỗi placement.ceiling (test_ceiling_void.py::test_device_floating_in_the_void_is_an_error_even_from_the_engineer); lỗ nhỏ và khe mép tường không thành thông tầng (test_ceiling_zones.py::test_hole_inside_the_slab_and_small_hole_below_the_threshold); mái cong thấp ngoài phòng không che trần thật (::test_sample_house_ceiling_wins_over_the_curved_roof); trần kín cho kết quả như trước (test_ceiling_void.py::test_full_ceiling_gives_the_same_lights_as_before).",
+      "notes": "Người dùng duyệt kế hoạch bước 1–4 ngày 2026-12-18, vùng thông tầng mặc định để trống kèm cảnh báo. Chưa đặt pass: M14 chưa pass; integration --run-cloud 79 đạt, 3 lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook), nên không chạy e2e."
     }
   ]
 }

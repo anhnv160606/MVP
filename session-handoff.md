@@ -2,6 +2,34 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M19 — Nhận ra thông tầng → `in_progress` — 2026-12-18
+
+### Quyết định (người dùng)
+- Vùng thông tầng mặc định để trống kèm cảnh báo. Đèn hắt tường, đèn thả và đi dây tránh thông tầng làm sau.
+
+### Đã hoàn thành
+- Đọc IFC chia mỗi phòng thành vùng trần, thông tầng, hở trời; engine đèn, máy gắn trần, điểm chờ gắn trần, form kỹ sư và bộ kiểm tra dùng vùng trần. Cách hoạt động: `docs/architecture.md` §9.3 và §10.5.
+- Migration `20261219000000_void_area_param.sql` (lỗ sàn từ 0,5 m² mới là thông tầng; giá trị giả định), **chỉ áp lên project test**. Thiếu tham số thì mọi lỗ sàn đều là thông tầng.
+
+### Kiểm chứng
+- `check.sh` và `check-architecture.sh` đạt.
+- Integration: 79 đạt, 1 bỏ qua, 3 lỗi có từ trước M12 (`test_questionnaire_api_flow`, `test_assumed_values_are_flagged`, `test_snapshot_reads_migrated_playbook`). Vì vậy không chạy e2e.
+- Chưa thử trên trình duyệt.
+
+### Hiệu năng
+- Chia vùng trần cho mọi phòng của `ctr.ifc`: khoảng 0,02 giây.
+- Cả lượt bốn engine trên `ctr.ifc` mất khoảng 2 phút; bản trước M19 cũng vậy (127 giây). Chưa tối ưu.
+
+### Còn lại / rủi ro
+- Đi tuyến vẫn dùng một mặt phẳng mỗi tầng nên dây có thể cắt qua thông tầng: cần feature riêng.
+- Bản nháp cũ có đèn trong thông tầng sẽ báo lỗi khi kiểm tra lại; chạy lại engine là hết, trừ đèn kỹ sư đã khóa.
+- Đèn thả kỹ sư tự đặt thấp hơn mặt che trong thông tầng cũng bị báo lỗi, vì chưa có loại đèn thả.
+- Phòng vẽ bằng một `IfcSpace` cao suốt hai tầng, không có sàn che một phần, thì chưa được nhận là thông tầng.
+
+### File chính
+- Mới: `ifc_engine/ceiling.py`, `engines/ceiling.py`, migration trên, ba file test M19.
+- Sửa: `contracts/{project,lighting,common}.py`, `ifc_engine/{reader,shapes/pose}.py`, `engines/{lighting/lumen,validation/placements,devices/appliance_plan,terminals/points}.py`, `tools/phase0/ifc_inspect.py`, `tools/phase1/{room_tools,device_form,lighting_tools,placement_drafts}.py`, tài liệu.
+
 ## M18 đợt 2 — Hình 3D đèn, hộp nối, cầu dao, tủ điện và CB → `in_progress` — 2026-12-17
 
 ### Quyết định (người dùng)

@@ -966,6 +966,7 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `LIGHTING_BELOW_TARGET` | warning | Độ rọi đạt được < yêu cầu của `tieu_chuan_chieu_sang` (F038, §10.5) |
 | `LIGHTING_LPD_EXCEEDED` | warning | Mật độ công suất chiếu sáng > LPD tối đa (F038, §10.5) |
 | `LIGHTING_SPACING_EXCEEDED` | warning | Khoảng cách đèn > SHR·h, độ đồng đều kém (F038, §10.5) |
+| `LIGHTING_VOID_UNLIT` | warning | Phòng có phần thông tầng/hở trời chưa có đèn; `data.void_area_m2` (M19, §10.5) |
 | `TERMINAL_POINT_MISSING` | error | Thiết bị cần cấp điện không có đúng một điểm chờ, hoặc `appliance` thiếu lớp đầu cuối (F039, §10.6) |
 
 ### 8.6 Tool dùng chung
@@ -1153,6 +1154,16 @@ class SpaceGeometry(Contract):
     ceiling_z_m: float | None  # từ IfcCovering(CEILING) nếu có
     slab_above_bottom_z_m: float | None
     walls: list["WallFace"]
+    ceiling_zones: list["CeilingZone"]  # M19; rỗng = không tính được
+
+
+class CeilingZone(Contract):  # phần mặt bằng phòng có cùng mặt che phía trên
+    kind: Literal["tran", "thong_tang", "ho_troi"]
+    outline: list[Point3]
+    holes: list[list[Point3]]
+    area_m2: float
+    bottom_z_m: float | None  # None khi hở trời
+    host_id: GlobalId | None
 
 
 class WallFace(Contract):
@@ -1199,6 +1210,11 @@ class BuildingSummary(Contract):
 
 - Mọi tool trả `ToolResult[...]`. `Space.space_type` chỉ lấy từ quy tắc nhận diện playbook (`ObjectRule` có `terminal_class_id = None`, khớp từ khóa trên `Name`/`LongName`/`ObjectType`, nhãn = `khong_gian_thuong_gap` bỏ dấu snake_case, ví dụ `hop_ky_thuat`); không khớp → `None` (không đoán theo tên phòng trong code). `shaft_space_ids` = phòng có nhãn `hop_ky_thuat`; `space_count_by_type` dùng khóa `unknown` cho phòng chưa có nhãn.
 - `footprint`: biên các tam giác mặt đáy của khối `IfcSpace` (hỗ trợ phòng lõm), CCW. `ceiling_z_m`: đáy `IfcCovering(CEILING)` có quan hệ `IfcRelCoversSpaces` hoặc tâm nằm trong footprint. `slab_above_bottom_z_m`: đáy `IfcSlab` cao hơn sàn và chồng XY.
+- **Vùng trần (M19)** — `ifc_engine/ceiling.py`, đọc qua `BuildingReader.space_geometry()`. Tại mỗi điểm, mặt che là trần/sàn/mái có đáy thấp nhất phía trên sàn phòng, tính trên lưới thật nên lỗ khoét trong sàn được nhận ra; mái dốc lấy điểm thấp nhất của phần nằm trên phòng.
+  - `thong_tang`: giữa trần của phòng và mặt che có **sàn của một phòng ở tầng trên** (tầng không có `IfcSpace`, ví dụ tầng mái, không tính). `ho_troi`: không có gì che. Còn lại là `tran`.
+  - Khe hẹp dưới 0,2 m (mép tường, khe ghép trần) và lỗ nhỏ hơn `THONG_TANG_DIEN_TICH_TOI_THIEU_M2` nhập vào vùng trần kề bên. Tool `ifc_get_space_geometry` không đọc playbook nên vẫn trả cả lỗ nhỏ.
+  - `SpaceGeometry.ceiling_at(x, y)` và `ceiling_z_at(x, y)` cho vùng và cao độ tại một điểm. Hai cao độ chung `ceiling_z_m`, `slab_above_bottom_z_m` giữ nguyên cách tính; đi tuyến (§12) vẫn dùng chúng và **chưa** tránh thông tầng.
+  - Giới hạn: phòng mà IFC vẽ một `IfcSpace` cao suốt hai tầng và không có sàn nào che một phần thì trần cao vẫn là `tran`.
 - Tường bao: `IfcWall` có biểu diễn `Axis`, song song cạnh phòng, cạnh nằm trong bề dày tường (trục có thể là tim hoặc mặt). `Adjacency`: phòng cùng tầng ở **phía bên kia** cùng một tường và chồng đoạn dọc trục; `door_ids` = cửa đi trên tường chung đó.
 - `GEOMETRY_MISSING` (warning) mang `data.missing` = `ceiling` | `shaft` | `walls`.
 - Upload: kiểm tra header STEP, schema `IFC4`, có tầng và phòng **trước** khi tạo project (API trả 422 `{error: {code, message, details}}`). `file_id = uuid5(project_id, sha256)` → `ifc-files/{project_id}/architecture/{file_id}.ifc` tất định; upload lại cùng file → cùng `file_id`/`model_revision` (= SHA-256); file khác cho project đã có IFC → `VERSION_CONFLICT`.
@@ -1542,7 +1558,7 @@ class ApplyOutput(Contract):
 
 ### 10.4 Hiện thực (F010, F011)
 
-- **Cao độ lắp đặt theo loại thiết bị** (quyết định người dùng 2026-12-01): bảng playbook `quy_tac_cao_do_lap_dat` (migration `20261202000003_mounting_heights.sql`) → `PlaybookSnapshot.mounting_rules: list[MountingHeightRule]`. Chọn quy tắc cụ thể nhất (loại thiết bị + lớp đầu cuối + loại phòng) bằng `engines/validation/placements.py::select_mounting_rule`. `vi_tri_lap`: `tuong` (z = sàn + `cao_do_lap_dat_m`), `tran` (z = `ceiling_z_m`, nếu không có thì `slab_above_bottom_z_m`), `san`. Dung sai và kích thước khối biểu diễn IFC cũng lấy từ bảng này. `quy_tac_phong.cao_do_lap_dat_m` chỉ còn là dữ liệu tham khảo. Tool agent mới `playbook_get_mounting_rule` (có trong `TOOLSETS[devices]`).
+- **Cao độ lắp đặt theo loại thiết bị** (quyết định người dùng 2026-12-01): bảng playbook `quy_tac_cao_do_lap_dat` (migration `20261202000003_mounting_heights.sql`) → `PlaybookSnapshot.mounting_rules: list[MountingHeightRule]`. Chọn quy tắc cụ thể nhất (loại thiết bị + lớp đầu cuối + loại phòng) bằng `engines/validation/placements.py::select_mounting_rule`. `vi_tri_lap`: `tuong` (z = sàn + `cao_do_lap_dat_m`), `tran` (z = mặt che ngay phía trên thiết bị, M19; không có vùng trần thì `ceiling_z_m`, rồi `slab_above_bottom_z_m`), `san`. Dung sai và kích thước khối biểu diễn IFC cũng lấy từ bảng này. `quy_tac_phong.cao_do_lap_dat_m` chỉ còn là dữ liệu tham khảo. Tool agent mới `playbook_get_mounting_rule` (có trong `TOOLSETS[devices]`).
 - Contract `contracts/placement.py`: bổ sung so với §10.2 — `Orientation.yaw_deg` mặc định 0; `PlacementContext.ceiling_host_ids` (trần/sàn trên làm host cho thiết bị gắn trần); `ListedDevice{source, device}` cho `ifc_list_placed_devices`; `DEVICE_IFC_CLASS`, `EDITABLE_DEVICE_FIELDS`.
 - Tool: `tools/phase1/playbook_tools.py` (`PlaybookPhase1Tools`), `placement_context.py`, `placement_drafts.py` (`PlacementService`: `placement_validate`, `placement_save_draft(proposals, request_id)`, `placement_get_draft`, `placement_modify_draft`, `calc_preliminary_load`), `placement_apply.py` (system). Engine thuần `engines/validation/placements.py`, `engines/load/preliminary.py`.
 - `device_id = uuid5(project_id, "devices", proposed_id)` (ổn định giữa các lần lưu); `ifc_global_id = deterministic_global_id(project_id, "devices", device_id, "element")`. `p_w`, `power_factor`, `phases_required` lấy từ yêu cầu bảng hỏi (`requirement_id`), không có thì từ `LoadClass`.
@@ -1556,6 +1572,7 @@ class ApplyOutput(Contract):
 - Playbook (migration `20261210000000_lighting_design.sql`, giả định MVP `Cần xác minh`, `docs/playbook-assumptions.md`): `tieu_chuan_chieu_sang` (độ rọi `do_roi_lux`, độ cao mặt làm việc, hệ số suy giảm MF, LPD tối đa, đèn mặc định; nhận diện phòng bằng từ khóa không dấu khớp theo **từ** trên Name/LongName `IfcSpace`, theo `uu_tien`; một dòng `mac_dinh`), `den_chieu_sang` (P, Φ, kiểu phân bố, SHR), `he_so_su_dung_den` (U theo kiểu phân bố và chỉ số phòng K). Snapshot: `lighting_standards`, `luminaires`, `utilization_factors` (thuộc `OPTIONAL_SNAPSHOT_FIELDS`: snapshot cũ giữ nguyên hash).
 - Engine `engines/lighting/lumen.py::compute_room_lighting()` (thuần, tất định): a, b = cạnh hình chữ nhật bao nhỏ nhất của mặt bằng; h = trần (hoặc đáy sàn trên) − sàn − mặt làm việc; K = a·b/(h·(a+b)); U nội suy tuyến tính (ngoài bảng → giá trị biên + cảnh báo `PLAYBOOK_MISSING_DATA`); N = ⌈E·A/(U·MF·Φ)⌉ (A = diện tích đa giác); lưới n_a×n_b cân bằng độ lệch khoảng cách và số đèn thừa (`grid_shape`), tâm đèn trên trần, bỏ điểm rơi ngoài phòng (phòng chữ L). Kết quả `contracts/lighting.py::RoomLighting` (E đạt, W, W/m², khoảng cách, điểm). Cảnh báo `LIGHTING_BELOW_TARGET`, `LIGHTING_LPD_EXCEEDED`, `LIGHTING_SPACING_EXCEEDED`, `PLAYBOOK_UNVERIFIED`; thiếu bảng/đèn/hệ số → `PLAYBOOK_MISSING_DATA` (tool trả `blocked`).
 - Tool `tools/phase1/lighting_tools.py::LightingTools.lighting_calculate_room` (đăng ký trong registry devices, không nằm trong toolset gọn; kết quả cũng có trong brief §10.7). Đèn đặt theo slot `L*` = điểm lưới, host = trần/sàn trên đầu tiên.
+- (M19) **Thông tầng:** engine chỉ tính và đặt đèn trên phần có trần của tầng (`engines/ceiling.py::mounting_area`), cao độ và host lấy theo vùng trần ngay phía trên từng đèn, tâm đèn cách mép thông tầng `BO_TRI_DEN_CACH_VACH_M`. Phần thông tầng/hở trời để trống kèm `LIGHTING_VOID_UNLIT`; `RoomLighting.area_m2` là phần được tính, `void_area_m2` là phần để trống. Máy gắn trần (quạt hút…) và điểm chờ gắn trần cũng chỉ đặt theo vùng trần. `placement_validate` báo lỗi `placement.ceiling` khi thiết bị gắn trần nằm trong thông tầng mà không chạm mặt che thật, kể cả thiết bị kỹ sư tự thêm. Đèn hắt tường và đèn thả cho thông tầng chưa có (chờ người dùng chốt số liệu).
 - (F041) Đèn mang kết quả tính: `den_chieu_sang.ma_lop_dau_cuoi` (migration `20261211000000`, snapshot `Luminaire.terminal_class_id`; trường thêm sau, None ở mọi đèn thì bỏ khỏi hash — `OPTIONAL_ITEM_FIELDS`). Mọi item `type="light"` của `placement_upsert_room` nhận `terminal_class_id` (nếu Agent không ghi `tc`), `rule_ids` = `RoomLighting.rule_ids`, `properties.luminaire = {id, name, power_w, flux_lm, standard_id, required_lux}`. `PlacementService.build_device()`: đèn không có yêu cầu bảng hỏi lấy `p_w` = `den_chieu_sang.cong_suat_w` theo `properties.luminaire.id` (tra snapshot, không tin giá trị trong properties), `load_class_id` = `lop_dau_cuoi.lop_phu_tai_ma` của lớp đầu cuối. Đèn chưa nối lớp đầu cuối → `notes` của brief có `PLAYBOOK_MISSING_DATA`.
 
 ### 10.6 Điểm chờ (F039)

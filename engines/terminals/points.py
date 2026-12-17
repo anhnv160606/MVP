@@ -20,6 +20,7 @@ from contracts.placement import Equipment, PlacedDevice, TerminalPointSpec
 from contracts.playbook import MountingHeightRule, ObjectRule, TerminalClass
 from contracts.project import SpaceGeometry
 from contracts.questionnaire import InventoryElement
+from engines.ceiling import ceiling_host
 from engines.devices.slots import faces_room, wall_length, wall_point
 from engines.textmatch import matches_any
 from engines.validation.placements import (
@@ -229,18 +230,19 @@ def place_terminal_points(
             )
             continue
         beside = _beside(item, geometry)
-        z = reference_z(rule, geometry)
+        at = (item.position.x, item.position.y)
+        z = reference_z(rule, geometry, at)
         if beside is not None:
             host_id, position, yaw = beside
         elif z is None:
             issues.append(_issue(item.equipment_id, "Không tính được cao độ điểm chờ (thiếu trần)"))
             continue
         elif rule.mounting == "tran":
-            hosts = sorted((ceiling_hosts or {}).get(item.space_id, ()))
-            if not hosts:
+            host = ceiling_host(geometry, (ceiling_hosts or {}).get(item.space_id, ()), *at)
+            if host is None:
                 issues.append(_issue(item.equipment_id, "Phòng không có trần để đặt điểm chờ"))
                 continue
-            host_id, yaw = hosts[0], 0.0
+            host_id, yaw = host, 0.0
             position = Point3(
                 x=round(item.position.x, ROUND_M),
                 y=round(item.position.y, ROUND_M),

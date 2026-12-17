@@ -2,7 +2,7 @@
 
 Đọc hình học phòng đã ghim qua ``PlacementService`` và số liệu chiếu sáng của snapshot playbook;
 engine ``engines/lighting/lumen.py`` tính số đèn, lưới và độ rọi. Đèn gắn trần: host là trần/sàn
-trên đầu tiên của phòng (``ceiling_host_ids``).
+ngay phía trên đèn (``engines/ceiling.py::ceiling_host``, M19).
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ class LightingTools:
         return self._cache[space_id]
 
     def lighting_calculate_room(self, space_id: str) -> ToolResult[RoomLighting]:
-        """Lighting calculation for one room by the lumen method using playbook data (tieu_chuan_chieu_sang, den_chieu_sang, he_so_su_dung_den): required lux, luminaire, room index K, utilization factor, luminaire count, ceiling grid points (world metres), achieved lux, W/m² vs LPD limit. Read-only."""
+        """Lighting calculation for one room by the lumen method using playbook data (tieu_chuan_chieu_sang, den_chieu_sang, he_so_su_dung_den): required lux, luminaire, room index K, utilization factor, luminaire count, ceiling grid points (world metres), achieved lux, W/m² vs LPD limit. Lights go only under the storey's own ceiling; void_area_m2 is the part open to the storey above or to the sky, left unlit with LIGHTING_VOID_UNLIT. Read-only."""
         result = self.room(space_id)
         blocked = any(
             i.code == ErrorCode.PLAYBOOK_MISSING_DATA and i.severity == Severity.ERROR

@@ -22,6 +22,7 @@ from contracts.placement import (
     PlacementProposal,
 )
 from contracts.playbook import Luminaire
+from engines.ceiling import ceiling_host
 from engines.devices.appliance_plan import (
     LABEL_PREFIX,
     ApplianceSlot,
@@ -259,12 +260,13 @@ class RoomTools:
         if not lighting.points or luminaire is None or not hosts:
             return []
         properties = self.light_properties(space_id)
+        geometry = self.service.geometry(space_id)
         return [
             PlacementProposal(
                 proposed_id=f"{space_id}:L{i + 1}",
                 device_type="light",
                 space_id=space_id,
-                host_id=hosts[0],
+                host_id=ceiling_host(geometry, hosts, point.x, point.y) or hosts[0],
                 position=point,
                 terminal_class_id=luminaire.terminal_class_id,
                 rule_ids=list(lighting.rule_ids),
@@ -331,10 +333,11 @@ class RoomTools:
             return result, {s.requirement_id: why for s in slots if s.emit and s.requirement_id}
         plan = self._plan_appliances(space_id, slots, kept, in_ifc, params)
         hosts = service.ceiling_hosts(space_id)
-        floor = service.geometry(space_id).floor_z_m
+        geometry = service.geometry(space_id)
+        floor = geometry.floor_z_m
         unplaced = {u.requirement_id: u.message for u in plan.unplaced if u.requirement_id}
         for item in plan.appliances:
-            host = item.host_id or (hosts[0] if hosts else None)
+            host = item.host_id or ceiling_host(geometry, hosts, item.x_m, item.y_m)
             if host is None:
                 if item.requirement_id:
                     unplaced[item.requirement_id] = "phòng không có trần/sàn trên"

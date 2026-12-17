@@ -90,6 +90,7 @@ NO_AGENT_DEVICES = (
     "Ổ cắm, đầu chờ và thiết bị điện do engine và kỹ sư đặt; Agent không thêm/sửa/xóa"
 )
 NEAREST_ROOM = "BO_TRI_GAN_PHONG_TOI_DA_M"
+MIN_VOID_AREA = "THONG_TANG_DIEN_TICH_TOI_THIEU_M2"
 INDOOR_SHARE = "DIEU_HOA_TY_LE_CS_DAN_LANH_PCT"
 
 
@@ -260,7 +261,10 @@ class PlacementService:
 
     def geometry(self, space_id: str) -> Any:
         if space_id not in self._geometry:
-            self._geometry[space_id] = self.reader.space_geometry(space_id)
+            # Playbook cũ chưa có ngưỡng → mọi lỗ sàn đều là thông tầng (chỉ bỏ khe hẹp khi đọc IFC).
+            self._geometry[space_id] = self.reader.space_geometry(
+                space_id, self.parameter(MIN_VOID_AREA) or 0.0
+            )
             self._ceiling[space_id] = set(self.reader.ceiling_host_ids(space_id))
         return self._geometry[space_id]
 

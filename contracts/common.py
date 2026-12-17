@@ -99,6 +99,7 @@ class ErrorCode(StrEnum):
     LIGHTING_BELOW_TARGET = "LIGHTING_BELOW_TARGET"  # độ rọi đạt được < yêu cầu (F038)
     LIGHTING_LPD_EXCEEDED = "LIGHTING_LPD_EXCEEDED"  # W/m² vượt LPD tối đa (F038)
     LIGHTING_SPACING_EXCEEDED = "LIGHTING_SPACING_EXCEEDED"  # khoảng cách đèn > SHR·h (F038)
+    LIGHTING_VOID_UNLIT = "LIGHTING_VOID_UNLIT"  # thông tầng/hở trời chưa có đèn (M19)
     TERMINAL_POINT_MISSING = (
         "TERMINAL_POINT_MISSING"  # thiết bị cần cấp điện thiếu/trùng điểm chờ (F039)
     )

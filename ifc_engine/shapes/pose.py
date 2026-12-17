@@ -62,7 +62,7 @@ def on_ceiling(device: PlacedDevice, geometry: SpaceGeometry | None) -> bool:
         return False
     if any(w.wall_id == device.host_id for w in geometry.walls):
         return False
-    top = geometry.ceiling_z_m or geometry.slab_above_bottom_z_m
+    top = geometry.ceiling_z_at(device.position_m.x, device.position_m.y)
     return top is not None and device.position_m.z >= top - CEILING_TOL_M
 
 

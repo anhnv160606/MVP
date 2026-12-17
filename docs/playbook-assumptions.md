@@ -708,6 +708,7 @@ Mọi dòng `Cần xác minh`. Quyết định người dùng 2026-12-16: công 
 | `tham_so_thiet_ke` | `BO_TRI_GAN_PHONG_TOI_DA_M` | 3.0 m — Thiết bị IFC nằm ngoài mọi phòng: gán phòng cùng tầng gần nhất trong khoảng này | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `BO_TRI_TREN_MEP_CUA_M` | 0.1 m — Điểm cấp điện rèm/cửa cuốn cao hơn mép trên cửa | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `BO_TRI_DEN_CACH_VACH_M` | 0.3 m — Tâm đèn cách vách ngăn trong phòng tối thiểu | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `THONG_TANG_DIEN_TICH_TOI_THIEU_M2` | 0.5 m² — Lỗ sàn từ mức này coi là thông tầng, không đặt thiết bị gắn trần | lớn hơn hộp gen nhà phố, nhỏ hơn thông tầng/giếng trời (M19, migration `20261219000000`) |
 | `tham_so_thiet_ke` | `CHIEU_SANG_DEN_TOI_DA_MOI_NHOM` | 6 đèn — Quá số đèn này thì chia nhóm công tắc theo hàng song song cửa sổ | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_DICH_TOI_DA_M` | 1.5 m — Dịch công tắc ra xa mép cửa tối đa khi bị chặn | thông lệ thiết kế nhà ở |
 | `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_CACH_NHAU_M` | 0.1 m — Khoảng cách tâm hai mặt công tắc/ổ cắm cùng cao độ | thông lệ thiết kế nhà ở |
