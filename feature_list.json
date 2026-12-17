@@ -109,6 +109,126 @@
       "notes": "Thay hành vi 'RUNNING mất khi khởi động lại → INTERRUPTED' của RELIABILITY §6 cho stage do host điều khiển; cập nhật tài liệu đó cùng lúc."
     },
     {
+      "id": "M12",
+      "title": "Một lượt chạy 4 engine cho stage devices",
+      "phase": "A",
+      "arch_refs": [
+        "docs/architecture.md §10.14"
+      ],
+      "depends_on": [
+        "M00"
+      ],
+      "description": "Khung chạy 3 → 2 → 1 → 4 trong RoomTools.seed_devices(), lưu một version; AI không đặt thiết bị; đổi contract.",
+      "acceptance_criteria": [
+        "Một lượt chạy tạo đúng một version có đèn, thiết bị, ổ cắm, công tắc",
+        "Thiết bị kỹ sư thêm/khóa giữ nguyên; thiết bị đã xóa không quay lại; chạy hai lần ra cùng kết quả",
+        "Lỗi một phòng không chặn phòng khác",
+        "TOOLSETS[devices] không còn devices_get_room_brief, placement_upsert_room"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/phase1/test_one_run.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "`RoomTools.seed_devices()` (`tools/phase1/room_tools.py`) gọi `EngineRun.run()` (`tools/phase1/engine_run.py`) theo thứ tự đèn → thiết bị → ổ chung → công tắc, rồi `PlacementService.replace_engine_devices()` lưu MỘT version qua RPC `design_save_revision` (`test_one_run.py::test_one_version_holds_all_four_engines`, `::test_running_twice_gives_the_same_devices`). Chạy qua Workbench `POST /projects/{id}/stages/devices/run` trên project test với ctr.ifc: 98 thiết bị, 1 version; kỹ sư dời công tắc và xóa một ổ rồi chạy lại: cả hai được giữ, không thiết bị nào khác đổi chỗ. Edge: một phòng lỗi không chặn phòng khác (`::test_one_bad_room_does_not_stop_the_others`); thiếu tham số công tắc → PLAYBOOK_MISSING_DATA (`::test_missing_switch_parameter_only_stops_the_switch_engine`).",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+    },
+    {
+      "id": "M13",
+      "title": "Engine thiết bị điện, dàn nóng liên kết dàn lạnh",
+      "phase": "A",
+      "arch_refs": [
+        "docs/architecture.md §10.14"
+      ],
+      "depends_on": [
+        "M12"
+      ],
+      "description": "Danh mục thiet_bi_cap_dien quyết định ổ cắm hay đầu chờ; đặt cho thiết bị IFC và bảng hỏi; dàn nóng là thiết bị riêng, nối hai chiều với dàn lạnh.",
+      "acceptance_criteria": [
+        "Mọi thiết bị trong bảng hỏi được đặt hoặc có lý do",
+        "TV, tủ lạnh, hút mùi thuộc engine 2 và tính vào số ổ mục tiêu",
+        "Dàn nóng có linked_device_ids tới dàn lạnh và ngược lại; công suất không cộng hai lần; cả bộ một mạch",
+        "Máy giặt ngoài mọi IfcSpace của ctr.ifc vẫn có ổ cắm"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_supply_plan.py",
+          "tests/unit/engines/test_outdoor_plan.py",
+          "tests/unit/phase1/test_one_run.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "`plan_room_supply()` (`engines/devices/supply_plan.py`) đọc bảng `thiet_bi_cap_dien`; dàn nóng ở `engines/devices/outdoor_plan.py`, nối hai chiều `linked_device_ids`; `EngineRun.run()` lưu kết quả. Trên Workbench, ctr.ifc: điểm chờ 55 W + 1045 W = 1100 W mỗi bộ; `shared_circuits()` (`tools/phase2/panel_context.py`) và `propose_circuits()` cho cả bộ một mạch kể cả khác tầng (`test_circuits.py::test_outdoor_unit_shares_the_circuit_of_its_indoor_unit_on_another_storey`). Edge: thiếu mốc → báo, không đoán (`test_supply_plan.py::test_missing_anchor_is_reported_not_guessed`); máy giặt ngoài mọi IfcSpace có ổ chống nước ở mặt tường phía máy (`test_one_run.py::test_machine_outside_the_house_is_supplied_on_its_side_of_the_wall`).",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+    },
+    {
+      "id": "M14",
+      "title": "Engine chiếu sáng tạo đèn và chia nhóm",
+      "phase": "A",
+      "arch_refs": [
+        "docs/architecture.md §10.14"
+      ],
+      "depends_on": [
+        "M12"
+      ],
+      "description": "Chọn đèn theo loại trần, phòng không vuông đủ lux, tránh vách, chia nhóm cho công tắc.",
+      "acceptance_criteria": [
+        "Phòng chữ L đạt lux yêu cầu",
+        "Trần bê tông dùng đèn ốp, thạch cao dùng âm trần",
+        "Phòng quá ngưỡng đèn được chia nhóm theo hàng song song cửa sổ"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_lighting.py",
+          "tests/unit/engines/test_light_groups.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "Engine chiếu sáng (`engines/lighting/lumen.py`) chọn đèn theo `den_theo_loai_tran` (`test_light_groups.py::test_ceiling_type_selects_luminaire`), `group_lights()` (`engines/lighting/groups.py`) chia nhóm theo hàng song song cửa sổ (`::test_many_lights_split_in_rows_parallel_to_the_window`); `EngineRun.run()` ghi đèn vào draft. Edge: phòng chữ L đủ đèn trong phòng (`::test_l_shaped_room_gets_enough_lights_inside`), đèn tránh vách (`::test_lights_keep_clear_of_partitions`).",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+    },
+    {
+      "id": "M15",
+      "title": "Engine công tắc, công tắc riêng bình nóng lạnh",
+      "phase": "A",
+      "arch_refs": [
+        "docs/architecture.md §10.14"
+      ],
+      "depends_on": [
+        "M13",
+        "M14"
+      ],
+      "description": "Chọn cửa, bên tay nắm, lối mở, WC ngoài cửa, nhiều nút, quạt hút, đảo chiều cầu thang, loại công tắc riêng cho bình nóng lạnh.",
+      "acceptance_criteria": [
+        "Mọi đèn engine đặt có công tắc hoặc lý do",
+        "Công tắc ở phía tay nắm; WC ở ngoài cửa khi có phòng ngoài",
+        "Mỗi bình nóng lạnh có một công tắc loại riêng, cùng mạch với bình",
+        "Cầu thang có hai công tắc đảo chiều"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_switch_plan.py",
+          "tests/unit/phase1/test_one_run.py"
+        ],
+        "integration": [
+          "tests/integration/phase1"
+        ],
+        "e2e": [
+          "tests/e2e"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "`plan_switches()` (`engines/devices/switch_plan.py`) chọn cửa và bên tay nắm từ `Opening.handle_dir` (`ifc_engine/reader.py`); `EngineRun.run()` lưu `properties.switch`. ctr.ifc trên Workbench: 10 công tắc, 0 đèn thiếu công tắc. Bình nóng lạnh có mặt `CT-BINH-NL` riêng (`test_one_run.py::test_water_heater_has_its_own_switch_type`). Edge: WC không có phòng ngoài → đặt trong, tránh vùng tắm (`test_switch_plan.py::test_bathroom_without_room_outside_keeps_switch_inside_away_from_shower`); cầu thang hai công tắc đảo chiều (`::test_stairs_get_two_way_switches_on_both_storeys`).",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+    },
+    {
       "id": "M03",
       "title": "Đặt thiết bị qua MCP, thử trên Claude thật",
       "phase": "A",
@@ -117,12 +237,13 @@
         "docs/architecture.md §10"
       ],
       "depends_on": [
-        "M02"
+        "M02",
+        "M15"
       ],
-      "description": "Lộ TOOLSETS[devices] qua MCP; hoàn thiện skill design-devices; client MCP giả lập cho e2e.",
+      "description": "Lộ TOOLSETS[devices] qua MCP: host khởi chạy 4 engine, giải thích, sửa nhỏ, nộp duyệt; hoàn thiện skill design-devices; client MCP giả lập cho e2e.",
       "acceptance_criteria": [
-        "E2E: client giả lập chạy stage_start → từng phòng → stage_submit, kỹ sư duyệt qua API, layer thiết bị được ghi",
-        "Host không thêm/sửa/xóa được ổ cắm, điều hòa, bình nóng lạnh, quạt hút",
+        "E2E: client giả lập chạy stage_start → placement_get_draft → stage_submit, kỹ sư duyệt qua API, layer thiết bị được ghi",
+        "Host không thêm/sửa/xóa được ổ cắm, đầu chờ, thiết bị điện",
         "Kỹ sư sửa rồi host làm tiếp: chỗ khóa còn nguyên",
         "Mọi tên tool và tham số trong SKILL.md khớp tool thật (test tự động)",
         "Đo điểm quyết định 1 trong docs/implementation-plan.md và ghi kết quả"

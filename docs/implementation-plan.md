@@ -9,7 +9,7 @@ Nguyên tắc: làm **một lát dọc mỏng trước** (M01–M03) để thử
 | Nền | **M00** Chuyển hướng repo | Không còn vòng lặp LLM; harness mới |
 | **A. Lát dọc** | **M01** Khung MCP server, tool đọc | Hỏi Claude "dự án tới đâu rồi", nhận đúng trạng thái |
 | | **M02** Phiên stage do host điều khiển | `stage_start` → `stage_submit` → chờ duyệt |
-| | **M03** Đặt thiết bị qua MCP | Claude đặt đèn, công tắc cho cả nhà; kỹ sư duyệt ở Workbench |
+| | **M03** Đặt thiết bị qua MCP | Claude khởi chạy 4 engine, giải thích, sửa nhỏ; kỹ sư duyệt ở Workbench |
 | | **Điểm quyết định 1** | Xem bên dưới |
 | **B. Đủ pipeline** | **M04** Bảng hỏi qua chat | AI hỏi, điền nháp; kỹ sư nộp |
 | | **M05** Phân tủ qua MCP | SLD sơ bộ từ chat |
@@ -18,6 +18,8 @@ Nguyên tắc: làm **một lát dọc mỏng trước** (M01–M03) để thử
 | **D. Phân phối** | **M08** Đóng gói Claude và ChatGPT | Cài bằng plugin; ChatGPT qua tunnel có xác thực |
 | | **M09** MCP App trong chat | Mặt bằng, SLD hiện trong hội thoại |
 | **E. Đánh giá** | **M10** Đo trên nhà thật | Số liệu để quyết giữ hướng này hay không |
+
+M12–M15 (2026-12-16): gom 4 engine đặt thiết bị vào một lượt chạy, làm **trước M03**. M03 đổi theo: Claude khởi chạy, giải thích, sửa nhỏ, nộp duyệt.
 
 Phụ thuộc: M01 → M02 → M03 → {M04, M05} → M06. M07 sau M03. M08 sau M06. M09 sau M07. M10 sau M06.
 

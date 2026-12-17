@@ -134,24 +134,6 @@ def _fmt(label: str, at: float) -> str:
     return f"{label}@{round(at, ROUND_CM):.2f}"
 
 
-def switch_slots(
-    geometry: SpaceGeometry, openings: Sequence[Opening], params: Mapping[str, float]
-) -> dict[str, str]:
-    """Slot công tắc hai bên mỗi cửa đi: ``{"S1": "W2@0.45", ...}``."""
-    offset = params[SWITCH_OFFSET]
-    walls = wall_labels(geometry)
-    slots: list[str] = []
-    for _label, (opening, wall_label, (a, b)) in opening_labels(geometry, openings).items():
-        if opening.kind != "door":
-            continue
-        length = wall_length(walls[wall_label])
-        for at in (a - offset, b + offset):
-            if 0 <= at <= length and faces_room(geometry, walls[wall_label], at):
-                slots.append(_fmt(wall_label, at))
-    unique = list(dict.fromkeys(slots))
-    return {f"S{i + 1}": slot for i, slot in enumerate(unique)}
-
-
 def outlet_slots(
     geometry: SpaceGeometry,
     openings: Sequence[Opening],

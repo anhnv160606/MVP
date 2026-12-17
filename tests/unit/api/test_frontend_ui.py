@@ -29,6 +29,7 @@ console.log(JSON.stringify({
     ifc_class: "IfcLightFixture", meta: { locked_fields: [] },
   }),
   contentEmpty: ui.contentFields(null, undefined),
+  message: ui.describeEvent({ type: "message", payload: { text: "Bắt đầu" } }),
 }));
 """
 
@@ -51,6 +52,7 @@ def test_ui_helpers_tolerate_missing_draft(tmp_path):
     assert out["known"] == {"entity_type": "device", "entity_id": "d1"}
     assert out["unknown"] == {"entity_type": "widget", "entity_id": "w1"}
     assert out["contentEmpty"] == []
+    assert out["message"] == "Hệ thống: Bắt đầu"  # engine chạy, không phải Agent
 
 
 @pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")

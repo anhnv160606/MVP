@@ -236,3 +236,26 @@ def test_tool_pipeline_propose_calc_balance():
     balanced = tools.panel_balance_phases(calc.data.circuits, option.panels, calc.data.feeders)
     assert balanced.data is not None
     assert all(c.phases == ["L1"] for c in balanced.data.circuits)
+
+
+def test_outdoor_unit_shares_the_circuit_of_its_indoor_unit_on_another_storey():
+    """M13: bộ điều hòa (dàn lạnh tầng 1, dàn nóng tầng 2) là một tải, một mạch riêng."""
+    devices = _devices()
+    group = devices[3].circuit_group
+    update = {"circuit_group": group, "dedicated_circuit": True, "phases_required": 1}
+    indoor = devices[3].model_copy(
+        update={**update, "device_id": "ac-in", "storey_id": T1, "p_w": 50}
+    )
+    outdoor = devices[3].model_copy(
+        update={
+            **update,
+            "device_id": "ac-out",
+            "storey_id": T2,
+            "p_w": 950,
+            "circuit_with_device_id": "ac-in",
+        }
+    )
+    _option, output, _missing, _issues = _propose(_ctx(devices=[*devices, indoor, outdoor]))
+    (circuit,) = [c for c in output.circuits if "ac-in" in c.device_ids]
+    assert sorted(circuit.device_ids) == ["ac-in", "ac-out"]
+    assert sum("ac-out" in c.device_ids for c in output.circuits) == 1

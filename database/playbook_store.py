@@ -26,6 +26,7 @@ from contracts.playbook import (
     ApplianceRule,
     CatalogCategory,
     CatalogItem,
+    CeilingLuminaireRule,
     CircuitRule,
     DesignParameter,
     FurnitureRule,
@@ -43,10 +44,13 @@ from contracts.playbook import (
     RcdRule,
     RoomRule,
     SupplyProfile,
+    SupplyRule,
     SurveyItem,
     SurveyOption,
     SurveyQuestion,
     SurveyShowIf,
+    SwitchRoomRule,
+    SwitchType,
     TerminalClass,
     UtilizationFactor,
 )
@@ -106,6 +110,11 @@ SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
     "quy_tac_o_cam": ("ma_quy_tac",),
     # Điều hòa, bình nóng lạnh, quạt hút (F051)
     "quy_tac_dat_thiet_bi": ("ma_quy_tac",),
+    # Bốn engine một lượt chạy (M13–M15)
+    "thiet_bi_cap_dien": ("ma_quy_tac",),
+    "den_theo_loai_tran": ("loai_tran",),
+    "loai_cong_tac": ("ma_loai",),
+    "quy_tac_cong_tac_phong": ("ma_quy_tac",),
 }
 # Trường snapshot thêm sau: rỗng thì không tính vào revision (snapshot cũ đã ghim giữ nguyên hash).
 OPTIONAL_SNAPSHOT_FIELDS = (
@@ -120,6 +129,10 @@ OPTIONAL_SNAPSHOT_FIELDS = (
     "outlet_room_rules",
     "outlet_rules",
     "appliance_rules",
+    "supply_rules",
+    "ceiling_luminaires",
+    "switch_types",
+    "switch_room_rules",
 )
 # Trường thêm sau trong phần tử của danh sách snapshot: None ở mọi phần tử thì bỏ khỏi hash.
 OPTIONAL_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
@@ -687,6 +700,71 @@ def _appliance_rule(row: Row) -> ApplianceRule:
     )
 
 
+def _supply_rule(row: Row) -> SupplyRule:
+    return SupplyRule(
+        rule_id=row["ma_quy_tac"],
+        device_code=row["ma_thiet_bi"],
+        device_name=row["ten_thiet_bi"],
+        purpose=row["muc_dich"],
+        connection=row["kieu_dau_noi"],
+        method=row["cach_tim"],
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        anchor_kinds=list(row.get("noi_that_moc") or []),
+        arrangement=row["bo_tri"],
+        wall_side=row["canh_tua"],
+        opening_kind=row.get("loai_cua"),
+        offset_m=row["lech_m"],
+        height_m=row.get("cao_do_m"),
+        socket=row["loai_o"],
+        waterproof=bool(row["chong_nuoc"]),
+        dedicated_circuit=bool(row["mach_rieng"]),
+        skip_clearance=bool(row["bo_qua_khoang_cach"]),
+        ifc_keywords=list(row.get("tu_khoa_ifc") or []),
+        ifc_kinds=list(row.get("noi_that_ifc") or []),
+        requirement_refs=list(row.get("nguon_yeu_cau") or []),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _ceiling_luminaire(row: Row) -> CeilingLuminaireRule:
+    return CeilingLuminaireRule(
+        ceiling_type=row["loai_tran"],
+        luminaire_id=row["ma_den"],
+        accepted_ids=list(row.get("den_giu_nguyen") or []),
+        **_meta(row),
+    )
+
+
+def _switch_type(row: Row) -> SwitchType:
+    return SwitchType(
+        type_id=row["ma_loai"],
+        name=row["ten"],
+        kind=row["nhom"],
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        poles=row["so_cuc"],
+        indicator=bool(row["den_bao"]),
+        rated_current_a=row["dong_dinh_muc_a"],
+        max_gangs=row["so_nut_toi_da"],
+        height_m=row["cao_do_m"],
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _switch_room_rule(row: Row) -> SwitchRoomRule:
+    return SwitchRoomRule(
+        rule_id=row["ma_quy_tac"],
+        space_label=row["loai_khong_gian"],
+        keywords=list(row.get("tu_khoa_nhan_dien") or []),
+        priority=row["uu_tien"],
+        is_default=bool(row["mac_dinh"]),
+        role=row["vai_tro"],
+        outside_door=bool(row["dat_ngoai_cua"]),
+        **_meta(row),
+    )
+
+
 def build_snapshot(
     tables: Mapping[str, Iterable[Row]], custom_devices: Iterable[Row] = (), *, created_at: str = ""
 ) -> PlaybookSnapshot:
@@ -733,6 +811,10 @@ def build_snapshot(
         outlet_room_rules=[_outlet_room_rule(r) for r in rows["quy_tac_o_cam_phong"]],
         outlet_rules=[_outlet_rule(r) for r in rows["quy_tac_o_cam"]],
         appliance_rules=[_appliance_rule(r) for r in rows["quy_tac_dat_thiet_bi"]],
+        supply_rules=[_supply_rule(r) for r in rows["thiet_bi_cap_dien"]],
+        ceiling_luminaires=[_ceiling_luminaire(r) for r in rows["den_theo_loai_tran"]],
+        switch_types=[_switch_type(r) for r in rows["loai_cong_tac"]],
+        switch_room_rules=[_switch_room_rule(r) for r in rows["quy_tac_cong_tac_phong"]],
     )
     return snapshot.model_copy(
         update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}

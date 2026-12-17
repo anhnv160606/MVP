@@ -28,5 +28,7 @@ class RoomLighting(Contract):
     grid: list[int] = Field(default_factory=list)  # [số đèn theo cạnh dài, theo cạnh ngắn]
     spacing_m: float | None = None  # khoảng cách lớn nhất giữa hai đèn liền kề
     points: list[Point3] = Field(default_factory=list)  # tâm đèn trên trần, tọa độ thế giới
+    # M14: nhóm đèn cho công tắc; mỗi nhóm là chỉ số trong ``points``
+    groups: list[list[int]] = Field(default_factory=list)
     rule_ids: list[str] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)

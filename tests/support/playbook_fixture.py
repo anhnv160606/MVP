@@ -10,7 +10,7 @@ import copy
 
 from database.playbook_store import SNAPSHOT_TABLES
 from tests.fakes.fake_supabase import FakeSupabase
-from tests.support.survey_seed import SURVEY_TABLES, migration_rows
+from tests.support.survey_seed import ONE_RUN_MIGRATION, SURVEY_TABLES, migration_rows
 
 CXM = "Cần xác minh"
 NOTE = "Giả định MVP: dữ liệu test"
@@ -523,6 +523,50 @@ def appliance_tables() -> dict[str, list[dict]]:
             ),
         )
     ]
+    return tables
+
+
+# Lớp đầu cuối có sẵn trên Supabase mà thiet_bi_cap_dien tham chiếu.
+SUPPLY_TERMINALS = (
+    ("ĐIỂM-005", "Ổ cắm bếp", "TẢI-004", "Ổ cắm bếp", "Ổ cắm"),
+    ("ĐIỂM-008", "Cấp điện bếp từ", "TẢI-008", "Bếp điện", "Đấu cố định"),
+    ("ĐIỂM-009", "Cấp điện máy bơm", "TẢI-012", "Máy bơm", "Đấu cố định"),
+    ("ĐIỂM-010", "Cấp điện máy giặt", "TẢI-010", "Giặt sấy", "Ổ cắm chống nước"),
+    ("ĐIỂM-011", "Cấp điện máy sấy", "TẢI-011", "Giặt sấy", "Ổ cắm chống nước"),
+    ("ĐIỂM-013", "Cấp điện sạc xe", "TẢI-020", "Sạc xe", "Đấu cố định"),
+    ("ĐIỂM-014", "Cấp điện thang máy", "TẢI-019", "Thang máy", "Đấu cố định"),
+)
+
+
+def one_run_tables() -> dict[str, list[dict]]:
+    """``appliance_tables()`` + phiếu khảo sát + dữ liệu migration M12–M15 đọc thẳng từ file SQL."""
+    tables = appliance_tables()
+    survey = survey_tables()
+    loads = {r["ma_lop_phu_tai"]: r for r in survey.pop("lop_phu_tai")}
+    loads |= {r["ma_lop_phu_tai"]: r for r in tables["lop_phu_tai"]}
+    tables["lop_phu_tai"] = [loads[k] for k in sorted(loads)]
+    tables.update(survey)
+    tables["lop_dau_cuoi"] += [
+        {
+            **tables["lop_dau_cuoi"][0],
+            "ma_lop_dau_cuoi": key,
+            "ten_lop_dau_cuoi": name,
+            "lop_phu_tai_ma": load,
+            "nhom_mach": group,
+            "kieu_diem_ket_noi": point,
+        }
+        for key, name, load, group, point in SUPPLY_TERMINALS
+    ]
+    lamp = tables["den_chieu_sang"][0]
+    tables["den_chieu_sang"].append(
+        {**lamp, "ma_den": "DEN-OP-18W", "ten": "Đèn ốp", "cong_suat_w": 18, "quang_thong_lm": 1800}
+    )
+    for name, rows in migration_rows(ONE_RUN_MIGRATION).items():
+        known = tables.setdefault(name, [])
+        blank = dict.fromkeys(known[0] if known else ("so_hieu_van_ban",))
+        known += [{**blank, **row} for row in rows]
+    moved = {"OC-TIVI", "OC-TIVI-TREO", "OC-TU-LANH", "OC-HUT-MUI"}
+    tables["quy_tac_o_cam"] = [r for r in tables["quy_tac_o_cam"] if r["ma_quy_tac"] not in moved]
     return tables
 
 

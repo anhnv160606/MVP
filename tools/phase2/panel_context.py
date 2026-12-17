@@ -14,6 +14,7 @@ from contracts.panels import LoadDevice, PanelDesignContext
 from contracts.placement import PlacedDevice
 from contracts.playbook import PlaybookSnapshot, SupplyProfile
 from contracts.project import Storey
+from engines.terminals.points import serves_of
 
 
 def circuit_group_for(device: PlacedDevice, snapshot: PlaybookSnapshot) -> str | None:
@@ -33,6 +34,26 @@ def circuit_group_for(device: PlacedDevice, snapshot: PlaybookSnapshot) -> str |
     return groups.pop() if len(groups) == 1 else None
 
 
+def shared_circuits(devices: Sequence[PlacedDevice]) -> dict[str, str]:
+    """Bộ điều hòa đi chung một mạch (M13): {điểm chờ theo sau → điểm chờ dẫn mạch}. Một dàn nóng – một dàn
+    lạnh: theo dàn lạnh. Multi: các dàn lạnh theo dàn nóng."""
+    points = {served: d for d in devices if (served := serves_of(d)) is not None}
+    leaders: dict[str, str] = {}
+    for served, point in sorted(points.items()):
+        partners = sorted(i for i in point.linked_device_ids if i in points)
+        if len(partners) > 1:
+            leaders.update({points[p].device_id: point.device_id for p in partners})
+        elif len(partners) == 1:
+            back = [i for i in points[partners[0]].linked_device_ids if i in points]
+            if back == [served]:
+                other = points[partners[0]]
+                # Thiết bị mang yêu cầu bảng hỏi (dàn lạnh) dẫn mạch; không có thì theo id.
+                key = (point.requirement_id is None, point.device_id)
+                if key > (other.requirement_id is None, other.device_id):
+                    leaders[point.device_id] = other.device_id
+    return leaders
+
+
 def build_panel_design_context(
     *,
     source_refs: SourceRefs,
@@ -44,6 +65,9 @@ def build_panel_design_context(
 ) -> PanelDesignContext:
     missing: list[MissingData] = []
     loads: list[LoadDevice] = []
+    leaders = shared_circuits(devices)
+    # Công tắc điều khiển máy (quạt hút, bình nóng lạnh): mạch nằm ở điểm chờ của máy (M15).
+    points = {served: d.device_id for d in devices if (served := serves_of(d)) is not None}
     for device in sorted(devices, key=lambda d: d.device_id):
         group = circuit_group_for(device, snapshot)
         if device.requires_supply and group is None:
@@ -72,7 +96,8 @@ def build_panel_design_context(
                 power_factor=device.power_factor,
                 phases_required=device.phases_required,
                 dedicated_circuit=device.dedicated_circuit,
-                controls_device_ids=list(device.controls_device_ids),
+                controls_device_ids=[points.get(i, i) for i in device.controls_device_ids],
+                circuit_with_device_id=leaders.get(device.device_id),
             )
         )
     body = {

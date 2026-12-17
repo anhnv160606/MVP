@@ -395,11 +395,13 @@ def _circuit_rules(payload: PanelPlanPayload, context: PanelDesignContext) -> li
         needs_own = needs_own or any(
             d.dedicated_circuit or d.phases_required == 3 for d in supplied
         )
-        if needs_own and len(supplied) > 1:
+        in_circuit = {d.device_id for d in supplied}
+        machines = [d for d in supplied if d.circuit_with_device_id not in in_circuit]
+        if needs_own and len(machines) > 1:  # M13: bộ điều hòa (dàn nóng + dàn lạnh) là một tải
             issues.append(
                 _issue(
                     ErrorCode.CIRCUIT_OVERLOADED,
-                    f"Mạch chuyên dụng {circuit.name} cấp cho {len(supplied)} thiết bị",
+                    f"Mạch chuyên dụng {circuit.name} cấp cho {len(machines)} thiết bị",
                     "circuit",
                     circuit.circuit_id,
                     check="dedicated_shared",

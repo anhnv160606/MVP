@@ -102,7 +102,7 @@ State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNIN
 
 | Stage | `stage_start` tự làm | Host làm | Hiện trạng code |
 |---|---|---|---|
-| `devices` | Ổ cắm, điều hòa, bình nóng lạnh, quạt hút | Đèn, công tắc, thiết bị cố định | `DevicesRunner` chạy phần engine |
+| `devices` | Toàn bộ: đèn, thiết bị điện (kể cả dàn nóng), ổ cắm chung, công tắc (`docs/architecture.md` §10.14) | Giải thích kết quả, sửa nhỏ đèn/công tắc theo lời kỹ sư, nộp duyệt | `DevicesRunner` chạy 4 engine, lưu một bản nháp |
 | `panels` | Ghim ngữ cảnh; khi `reconcile`: đối soát | Chọn cây tủ, sửa lỗi | `PanelsRunner` chỉ chạy đối soát; lượt thường trả `host_driven` |
 | `routing` | Dựng đồ thị tuyến | Chọn trục, gọi đi tuyến | Chưa có runner: Workbench trả `409 no_runner` |
 | `sizing` | Toàn bộ phép tính | Giải thích, đề xuất | `SizingRunner` chạy đủ |

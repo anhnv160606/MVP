@@ -127,7 +127,7 @@ export function describeEvent(event) {
   const p = event.payload || {};
   switch (event.type) {
     case "message":
-      return `Agent: ${p.text || ""}`;
+      return `Hệ thống: ${p.text || ""}`;
     case "tool_start":
       return `→ gọi tool ${p.name}`;
     case "tool_result":

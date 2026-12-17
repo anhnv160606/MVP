@@ -8,8 +8,8 @@ máy); kiểu không có quy tắc → không đặt, trả lý do cho kỹ sư.
   cạnh) phải nằm trong phòng, không đè cửa, ngoài vùng khu tắm (khi đáy máy thấp hơn
   ``BO_TRI_VUNG_AM_CAO_M``), đủ khoảng trống phía trước, không bị nội thất cao chắn, cách thiết bị khác.
 * Gắn trần: lưới trong mặt bằng, cách tường/đèn/thiết bị khác.
-* Chọn theo thứ tự ưu tiên (so sánh từ điển, không có trọng số): xem ``_Planner._wall_score``,
-  ``_Planner._ceiling_score``.
+* Chọn theo thứ tự ưu tiên (so sánh từ điển, không có trọng số): xem ``AppliancePlanner._wall_score``,
+  ``AppliancePlanner._ceiling_score``.
 
 Mọi khoảng cách, cao độ lấy từ playbook; hằng số trong file chỉ là độ phân giải/dung sai hình học.
 """
@@ -42,7 +42,13 @@ from engines.validation.placements import GEOMETRY_TOL_M
 
 WET_HEIGHT = "BO_TRI_VUNG_AM_CAO_M"
 APPLIANCE_PARAMETERS = (SHOWER_ZONE_1, WET_ZONE_2, WET_HEIGHT)
-LABEL_PREFIX = {"dieu_hoa": "DH", "binh_nong_lanh": "NL", "quat_hut": "QH"}
+LABEL_PREFIX = {
+    "dieu_hoa": "DH",
+    "binh_nong_lanh": "NL",
+    "quat_hut": "QH",
+    "den_suoi": "DS",
+    "dan_nong": "DN",
+}
 STEP_M = 0.05  # bước dò dọc tường / lưới trần (độ phân giải hình học)
 WALL_STACK_M = 0.5  # lớp ốp + tường kết cấu chồng nhau coi là một tường khi tìm tường ngoài
 PARTITION_MIN_M2 = (
@@ -133,7 +139,7 @@ class _Spot:
     body: _Body
 
 
-def _answer(
+def answer_values(
     answers: Mapping[tuple[str, str | None], JsonValue], question_id: str, space_id: str
 ) -> list[str]:
     value = answers.get((question_id, space_id))
@@ -156,7 +162,7 @@ def applicable_rules(
         if rule.terminal_class_id != terminal_class_id:
             continue
         if rule.question_id is not None:
-            chosen = _answer(answers, rule.question_id, space_id)
+            chosen = answer_values(answers, rule.question_id, space_id)
             if not chosen and not rule.when_unanswered:
                 continue
             if chosen and not set(chosen) & set(rule.allowed_answers):
@@ -170,7 +176,7 @@ def _polygon(points: Sequence[tuple[float, float]]) -> BaseGeometry:
     return polygon if polygon.is_valid else polygon.buffer(0)
 
 
-class _Planner:
+class AppliancePlanner:
     def __init__(
         self,
         inputs: RoomApplianceInputs,
@@ -590,7 +596,7 @@ def plan_room_appliances(
     """Đặt các máy trong ``slots`` (thứ tự ưu tiên quy tắc, rồi nhãn). ``params``: kết quả
     ``appliance_parameters`` đủ mã. Máy không đặt được nằm ở ``unplaced`` kèm lý do."""
     space_id = inputs.space.space_id
-    planner = _Planner(inputs, furniture_rules, params)
+    planner = AppliancePlanner(inputs, furniture_rules, params)
     order = {
         tc: min(r.priority for r in rules if r.terminal_class_id == tc)
         for tc in {r.terminal_class_id for r in rules}

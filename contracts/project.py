@@ -82,6 +82,8 @@ class Opening(Contract):
     kind: Literal["door", "window"]
     host_wall_id: GlobalId | None
     bbox: BBox3
+    # M15: vector đơn vị mặt bằng từ bản lề tới tay nắm (cửa đi một cánh); None khi IFC không ghi
+    handle_dir: list[float] | None = None
 
 
 class Adjacency(Contract):

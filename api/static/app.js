@@ -171,6 +171,8 @@ async function refresh() {
 }
 
 function renderStageBar() {
+  // M12: engine đặt thiết bị, không đọc feedback; kỹ sư sửa trên mặt bằng.
+  $("feedback-form").hidden = state.stage === "devices";
   const bar = $("stage-bar");
   bar.replaceChildren();
   const notices = [];

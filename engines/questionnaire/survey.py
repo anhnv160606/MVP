@@ -217,6 +217,7 @@ def survey_loads(
             phases=phases,
             dedicated_circuit=None,
             hint=hint,
+            source_ref=tag,
         )
         if p_w is None:
             out.unknowns.append(

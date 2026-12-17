@@ -17,15 +17,19 @@ from pydantic import JsonValue
 from contracts.common import ErrorCode, Point3
 from contracts.editing import EditField, EditOption, EntityForm
 from contracts.placement import Orientation, PlacedDevice, PlacementProposal
-from contracts.playbook import ApplianceRule
+from contracts.playbook import ApplianceRule, SupplyRule, SwitchType
 from engines.devices.names import LUMINAIRE_PROPERTY, TYPE_LABELS
 from engines.devices.slots import nearest_wall_ref, wall_labels, wall_length, wall_point
 from engines.terminals.points import serves_of
 from engines.validation.placements import (
     OUTLET_PROPERTY,
+    SWITCH_PROPERTY,
+    WATER_HEATER_SWITCH,
+    appliance_kind,
     placed_appliance_rule,
     reference_z,
     select_mounting_rule,
+    supply_rule_of,
 )
 from tools.phase1.placement_drafts import device_id_for
 from tools.phase1.room_tools import RoomTools
@@ -51,7 +55,14 @@ FORM_KEYS = (
     MOUNTING_KEYS
     | set(DIRECT_KEYS)
     | set(OUTLET_KEYS)
-    | {"name", "controls_device_ids", "luminaire_id", "note"}
+    | {
+        "name",
+        "controls_device_ids",
+        "linked_device_ids",
+        "switch_type",
+        "luminaire_id",
+        "note",
+    }
 )
 G_GENERAL, G_PLACE, G_ELECTRIC, G_OTHER = "Chung", "Vị trí lắp đặt", "Thông số điện", "Khác"
 
@@ -84,8 +95,55 @@ class DeviceForms:
         )
 
     def _engine_mounting(self, device: PlacedDevice) -> str | None:
-        rule = placed_appliance_rule(device, self.service.snapshot.appliance_rules)
+        snapshot = self.service.snapshot
+        if supply_rule_of(device, snapshot.supply_rules) is not None:
+            return "tuong"  # M13: điểm cấp điện thiết bị luôn gắn tường
+        rule = placed_appliance_rule(device, snapshot.appliance_rules)
         return rule.mounting if rule else None
+
+    def _control_kind(self, device: PlacedDevice) -> str | None:
+        """``light``/``quat_hut``/``binh_nong_lanh``: công tắc điều khiển được; máy có sẵn trong IFC được
+        điều khiển qua điểm chờ của nó (M15)."""
+        if device.device_type == "light":
+            return "light"
+        served = serves_of(device)
+        if device.device_type == "junction_box" and served is None:
+            return None
+        if served in {d.device_id for d in self._devices()}:
+            return (
+                None  # điểm chờ của máy trong bản nháp: điều khiển máy, không điều khiển điểm chờ
+            )
+        kind = appliance_kind(device, self.service.snapshot.appliance_rules)
+        return kind if kind in ("quat_hut", WATER_HEATER_SWITCH) else None
+
+    def _link_roles(self) -> dict[str, tuple[str, str]]:
+        """Máy điều hòa → (``dieu_hoa``/``dan_nong``, tên hiển thị), gồm máy có sẵn trong IFC (M13)."""
+        service = self.service
+        kinds = {tc: kind for kind in ("dieu_hoa", "dan_nong") for tc in service.classes_of(kind)}
+        result = {
+            d.device_id: (kinds[d.terminal_class_id], d.name or d.proposed_id)
+            for d in self._devices()
+            if d.device_type == "appliance" and d.terminal_class_id in kinds
+        }
+        for item in service.ifc_equipment():
+            if item.terminal_class_id in kinds:
+                result[item.equipment_id] = (
+                    kinds[item.terminal_class_id],
+                    f"{item.name or item.equipment_id} (IFC)",
+                )
+        return result
+
+    def _switch_info(self, switch: SwitchType) -> dict[str, JsonValue]:
+        return {
+            "type": switch.type_id,
+            "kind": switch.kind,
+            "name": switch.name,
+            "poles": switch.poles,
+            "indicator": switch.indicator,
+            "rated_current_a": switch.rated_current_a,
+            "two_way": switch.kind == "dao_chieu",
+            "gangs": [],
+        }
 
     def _luminaire(self, luminaire_id: Any) -> Any:
         found = next(
@@ -158,6 +216,7 @@ class DeviceForms:
         outlet = device.properties.get(OUTLET_PROPERTY)
         outlet = outlet if isinstance(outlet, dict) else {}
         luminaire = device.properties.get(LUMINAIRE_PROPERTY)
+        switch = device.properties.get(SWITCH_PROPERTY)
         return {
             "device_type": device.device_type,
             "name": device.name,
@@ -175,6 +234,8 @@ class DeviceForms:
             "phases_required": device.phases_required,
             "dedicated_circuit": device.dedicated_circuit,
             "controls_device_ids": list(device.controls_device_ids),
+            "linked_device_ids": list(device.linked_device_ids),
+            "switch_type": switch.get("type") if isinstance(switch, dict) else None,
             "luminaire_id": luminaire.get("id") if isinstance(luminaire, dict) else None,
             "socket": outlet.get("socket"),
             "waterproof": bool(outlet.get("waterproof")),
@@ -224,6 +285,12 @@ class DeviceForms:
                 for d in devices
                 if d.space_id == space_id and d.device_type == "light"
             ]
+            normal = next(
+                (t for t in self.service.snapshot.switch_types if t.kind == "thuong"), None
+            )
+            if normal is not None:
+                terminal = terminal or normal.terminal_class_id
+                properties = {SWITCH_PROPERTY: self._switch_info(normal)}
         host, position, yaw = self.locate(
             space_id, device_type, terminal, x, y, height, str(host_id) if host_id else None
         )
@@ -343,11 +410,39 @@ class DeviceForms:
             if key in values:
                 sets.append((key, current[key], self._checked(key, values[key], device)))
         if "controls_device_ids" in values:
-            lights = {d.device_id for d in devices if d.device_type == "light"}
+            allowed = {d.device_id for d in devices if self._control_kind(d)}
             chosen = [str(i) for i in values["controls_device_ids"] or []]
-            if set(chosen) - lights:
-                raise ValueError("Công tắc chỉ điều khiển được đèn có trong bản nháp")
+            if set(chosen) - allowed:
+                raise ValueError(
+                    "Công tắc chỉ điều khiển được đèn, quạt hút, bình nóng lạnh có trong bản nháp"
+                )
             sets.append(("controls_device_ids", current["controls_device_ids"], chosen))
+        if values.get("switch_type") and values["switch_type"] != current["switch_type"]:
+            switch = next(
+                (
+                    t
+                    for t in self.service.snapshot.switch_types
+                    if t.type_id == values["switch_type"]
+                ),
+                None,
+            )
+            if switch is None:
+                raise ValueError(f"Không có loại công tắc {values['switch_type']} trong playbook")
+            old_info = device.properties.get(SWITCH_PROPERTY)
+            gangs = old_info.get("gangs") if isinstance(old_info, dict) else None
+            info = {
+                **(old_info if isinstance(old_info, dict) else {}),
+                **self._switch_info(switch),
+                "gangs": gangs or [],
+            }
+            sets.append((f"properties.{SWITCH_PROPERTY}", None, info))
+        if "linked_device_ids" in values:
+            roles = self._link_roles()
+            mine = roles.get(device.device_id, (None, ""))[0]
+            links = sorted(str(i) for i in values["linked_device_ids"] or [])
+            if any(i not in roles or roles[i][0] == mine for i in links):
+                raise ValueError("Chỉ liên kết được dàn nóng với dàn lạnh")
+            sets.append(("linked_device_ids", sorted(device.linked_device_ids), links))
         for key in OUTLET_KEYS:
             if key in values:
                 if key == "socket" and values[key] not in (None, *SOCKETS):
@@ -457,7 +552,8 @@ class DeviceForms:
         notes: list[str] = []
         values: dict[str, JsonValue]
         point_type = False
-        engine_rule = None
+        engine_rule: ApplianceRule | None = None
+        supply: SupplyRule | None = None
         if entity_id is not None:
             device = next((d for d in devices if d.device_id == entity_id), None)
             if device is None:
@@ -466,6 +562,7 @@ class DeviceForms:
             values = self.values(device)
             title = f"Sửa {device.name or TYPE_LABELS[device.device_type]}"
             engine_rule = placed_appliance_rule(device, self.service.snapshot.appliance_rules)
+            supply = supply_rule_of(device, self.service.snapshot.supply_rules)
             if any(k in given and given[k] != values[k] for k in MOUNTING_KEYS):
                 try:
                     for path, _old, new in self._mounting_changes(device, given):
@@ -486,7 +583,14 @@ class DeviceForms:
             entity_id=entity_id,
             title=title,
             draft_version=int(latest["version"]),
-            fields=self._fields(values, devices, locked_type=point_type, engine_rule=engine_rule),
+            fields=self._fields(
+                values,
+                devices,
+                locked_type=point_type,
+                engine_rule=engine_rule,
+                supply=supply,
+                device_id=entity_id,
+            ),
             values=values,
             notes=notes,
         )
@@ -510,6 +614,8 @@ class DeviceForms:
         *,
         locked_type: bool,
         engine_rule: ApplianceRule | None = None,
+        supply: SupplyRule | None = None,
+        device_id: str | None = None,
     ) -> list[EditField]:
         service, snapshot = self.service, self.service.snapshot
         space_id, kind = str(values["space_id"]), str(values["device_type"])
@@ -538,6 +644,14 @@ class DeviceForms:
                     "rule_id": engine_rule.rule_id,
                     "mounting": engine_rule.mounting,
                     "height_m": engine_rule.height_m,
+                }
+            )
+        if rule is not None and supply is not None:  # M13: gắn tường, cao độ theo thiết bị được cấp
+            rule = rule.model_copy(
+                update={
+                    "rule_id": supply.rule_id,
+                    "mounting": "tuong",
+                    "height_m": supply.height_m,
                 }
             )
         ceiling = rule is not None and rule.mounting == "tran"
@@ -680,13 +794,14 @@ class DeviceForms:
             fields.append(
                 EditField(
                     key="controls_device_ids",
-                    label="Đèn điều khiển",
+                    label="Thiết bị điều khiển",
+                    help="Bình nóng lạnh dùng công tắc riêng",
                     kind="multiselect",
                     group=G_ELECTRIC,
                     options=[
                         EditOption(value=d.device_id, label=d.name or d.proposed_id)
                         for d in sorted(devices, key=lambda d: (d.name or "", d.device_id))
-                        if d.device_type == "light"
+                        if self._control_kind(d)
                         and (
                             d.space_id == space_id
                             or d.device_id in (values.get("controls_device_ids") or [])
@@ -694,8 +809,36 @@ class DeviceForms:
                     ],
                 )
             )
+            fields.append(
+                EditField(
+                    key="switch_type",
+                    label="Loại công tắc",
+                    kind="select",
+                    group=G_ELECTRIC,
+                    options=[
+                        EditOption(value=t.type_id, label=t.name) for t in snapshot.switch_types
+                    ],
+                )
+            )
         else:
             fields += self._electric_fields(space_id, kind, load_fill)
+        roles = self._link_roles() if kind == "appliance" else {}
+        if device_id in roles:
+            mine = roles[device_id][0]
+            fields.append(
+                EditField(
+                    key="linked_device_ids",
+                    label="Dàn nóng" if mine == "dieu_hoa" else "Dàn lạnh",
+                    kind="multiselect",
+                    group=G_ELECTRIC,
+                    help="Máy cùng bộ điều hòa, đi chung một mạch",
+                    options=[
+                        EditOption(value=i, label=name)
+                        for i, (role, name) in sorted(roles.items(), key=lambda r: (r[1][1], r[0]))
+                        if role != mine
+                    ],
+                )
+            )
         if kind == "outlet":
             fields += [
                 EditField(

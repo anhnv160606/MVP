@@ -93,6 +93,16 @@ def match_room_rule(space: Space, rules: Sequence[OutletRoomRule]) -> OutletRoom
 
 
 @dataclass(frozen=True)
+class TakenPoint:
+    """Điểm điện đã có trên tường (engine thiết bị điện, M13)."""
+
+    x: float
+    y: float
+    height_m: float
+    is_outlet: bool  # True: tính vào số ổ mục tiêu của phòng
+
+
+@dataclass(frozen=True)
 class RoomOutletInputs:
     space: Space
     geometry: SpaceGeometry
@@ -103,6 +113,7 @@ class RoomOutletInputs:
     outlet_half_height_m: float  # nửa chiều cao mặt ổ (xét cửa sổ chặn)
     equipment: Sequence[tuple[str, Point3]] = ()  # thiết bị cố định IFC (F039) trong phòng
     served_ids: frozenset[str] = field(default_factory=frozenset)  # đã có điểm chờ F039 → bỏ qua
+    taken: Sequence[TakenPoint] = ()  # M13: ổ/đầu chờ của thiết bị điện, đặt trước ổ chung
 
 
 @dataclass(frozen=True)
@@ -127,7 +138,7 @@ def _segment_distance(
     return math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy))
 
 
-def _polygon_distance(px: float, py: float, poly: Sequence[tuple[float, float]]) -> float:
+def polygon_distance(px: float, py: float, poly: Sequence[tuple[float, float]]) -> float:
     """Khoảng cách điểm → đa giác (0 nếu nằm trong)."""
     inside = False
     best = math.inf
@@ -199,11 +210,11 @@ def _ref(label: str, at: float) -> str:
     return f"{label}@{round(at, ROUND_CM):.2f}"
 
 
-class _Planner:
+class WallPlanner:
     def __init__(
         self,
         inputs: RoomOutletInputs,
-        room_rule: OutletRoomRule,
+        room_rule: OutletRoomRule | None,
         params: Mapping[str, float],
         kinds: Mapping[str, FurnitureRule],
     ):
@@ -233,6 +244,7 @@ class _Planner:
                     _Zone(outline, center, distance, f"gan_{rule.furniture_kind}", True)
                 )
         self.outlets: list[tuple[PlannedOutlet, str, float]] = []  # (ổ, tường, at)
+        self.taken = list(inputs.taken)
         # Nội thất che tường: (GlobalId, dấu chân, cao che kín tường). Ổ bổ sung không đặt sau bất kỳ
         # nội thất nào sát tường; ổ theo nội thất chỉ tránh nội thất cao (trừ chính nội thất của nó).
         self.blockers = [
@@ -257,7 +269,7 @@ class _Planner:
             if zone.clearance and skip_clearance:
                 continue
             if zone.outline:
-                distance = _polygon_distance(x, y, zone.outline)
+                distance = polygon_distance(x, y, zone.outline)
             else:
                 distance = math.hypot(x - zone.center[0], y - zone.center[1])
             if distance < zone.distance - EPS:
@@ -287,13 +299,20 @@ class _Planner:
         for element_id, outline, tall in self.blockers:
             if element_id == own or not (fill or tall):
                 continue
-            if _polygon_distance(point.x, point.y, outline) < gap - EPS:
+            if polygon_distance(point.x, point.y, outline) < gap - EPS:
                 return "sau_noi_that"
         for outlet, other_label, other_at in self.outlets:
             if (
                 other_label == label
                 and abs(other_at - at) < SEARCH_STEP_M - EPS
                 and abs(outlet.height_m - height) < EPS
+            ):
+                return "trung_o_khac"
+        face = 2 * self.inputs.outlet_half_height_m  # mặt ổ vuông: hai mặt không chồng nhau
+        for other in self.taken:
+            if (
+                abs(other.height_m - height) < face - EPS
+                and math.hypot(other.x - point.x, other.y - point.y) < face - EPS
             ):
                 return "trung_o_khac"
         return None
@@ -357,6 +376,7 @@ class _Planner:
         wall = self.walls[label]
         point = wall_point(self.geometry, wall, at, self.geometry.floor_z_m + height)
         room = self.room_rule
+        assert room is not None  # ổ chung luôn có quy tắc phòng
         outlet = PlannedOutlet(
             label=f"A{len(self.outlets) + 1}",
             purpose=purpose,
@@ -406,7 +426,7 @@ def plan_room_outlets(
     )
     if room_rule.target_count == 0 or not inputs.geometry.walls:
         return plan
-    planner = _Planner(inputs, room_rule, params, kinds)
+    planner = WallPlanner(inputs, room_rule, params, kinds)
     unplaced: list[UnplacedOutlet] = []
     for item in sorted(inputs.furniture, key=lambda i: i.element_id):
         kind = kinds.get(item.element_id)
@@ -430,15 +450,18 @@ def plan_room_outlets(
         notes.append(
             f"{ErrorCode.PLAYBOOK_MISSING_DATA}: thiếu {WALL_REACH}, tìm tường tựa theo {AGAINST_WALL}"
         )
-    if len(outlets) < room_rule.min_count:
+    count = len(outlets) + sum(t.is_outlet for t in inputs.taken)
+    if count < room_rule.min_count:
         notes.append(
-            f"OUTLET_MIN_COUNT: {len(outlets)}/{room_rule.min_count} vị trí ổ cắm tối thiểu"
+            f"OUTLET_MIN_COUNT: {count}/{room_rule.min_count} vị trí ổ cắm tối thiểu"
             f" ({room_rule.rule_id}); kỹ sư bổ sung trên mặt bằng"
         )
     return plan.model_copy(update={"outlets": outlets, "unplaced": unplaced, "notes": notes})
 
 
-def _place_rule(planner: _Planner, item: FurnitureItem, rule: OutletRule) -> list[UnplacedOutlet]:
+def _place_rule(
+    planner: WallPlanner, item: FurnitureItem, rule: OutletRule
+) -> list[UnplacedOutlet]:
     def missing(reason: str) -> UnplacedOutlet:
         return UnplacedOutlet(
             purpose=rule.purpose, rule_id=rule.rule_id, furniture_id=item.element_id, reason=reason
@@ -497,8 +520,10 @@ def _main_reason(reasons: Sequence[str]) -> str:
     return (useful or list(reasons) or ["bi_chan"])[0]
 
 
-def _fill(planner: _Planner, candidates: OutletCandidates, params: Mapping[str, float]) -> None:
-    target = planner.room_rule.target_count
+def _fill(planner: WallPlanner, candidates: OutletCandidates, params: Mapping[str, float]) -> None:
+    assert planner.room_rule is not None
+    appliances = [(t.x, t.y) for t in planner.taken if t.is_outlet]
+    target = planner.room_rule.target_count - len(appliances)
     height = planner.room_rule.fill_height_m
     if height is None:
         height = planner.inputs.default_height_m
@@ -511,7 +536,7 @@ def _fill(planner: _Planner, candidates: OutletCandidates, params: Mapping[str, 
             continue
         pool.append((candidate, label, at))
     while len(planner.outlets) < target and pool:
-        placed = [(o.x_m, o.y_m) for o, _l, _a in planner.outlets]
+        placed = [*appliances, *((o.x_m, o.y_m) for o, _l, _a in planner.outlets)]
 
         def score(entry: tuple[OutletCandidate, str, float]) -> tuple[bool, float]:
             candidate = entry[0]

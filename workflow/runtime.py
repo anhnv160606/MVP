@@ -185,6 +185,7 @@ class PlacementBackend:
             source_refs=refs,
             requirements=context.requirements,
             answers=survey_answers(context.survey),
+            unallocated=context.unallocated,
         )
 
     def registry(
@@ -193,7 +194,6 @@ class PlacementBackend:
         context: dict[str, Any] | None = None,
         service: PlacementService | None = None,
         lighting: LightingTools | None = None,
-        rooms: RoomTools | None = None,
     ) -> ToolRegistry:
         service = service or self.service(state)
         registry = ToolRegistry()
@@ -211,8 +211,6 @@ class PlacementBackend:
             registry.add(tool)
         lighting = lighting or LightingTools(service)
         for tool in lighting.tools():
-            registry.add(tool)
-        for tool in (rooms or RoomTools(service, lighting)).tools():
             registry.add(tool)
         project_id, revision = state["project_id"], state.get("questionnaire_revision")
         store = self.questionnaires
@@ -236,8 +234,8 @@ class PlacementBackend:
 
 
 class DevicesRunner:
-    """StageRunner cho ``devices``: engine đặt ổ cắm, điều hòa, bình nóng lạnh, quạt hút (F046, F051)
-    và lưu draft. Đèn, công tắc, thiết bị cố định do host AI đặt tiếp qua MCP (``placement_*``)."""
+    """StageRunner cho ``devices`` (M12): bốn engine đặt đèn, thiết bị điện, ổ cắm chung, công tắc trong một
+    lượt và lưu một draft. Host AI chỉ giải thích kết quả và sửa nhỏ đèn/công tắc theo lời kỹ sư."""
 
     def __init__(self, backend: PlacementBackend):
         self.backend = backend

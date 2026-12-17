@@ -695,3 +695,75 @@ Quyết định người dùng 2026-12-11: ổ chung cao 0,4 m; ổ WC chống n
 | Quạt hút gắn tường: tâm 2,45 m, chỉ tường ngoài, cách trần 0,05 m | Cần xác minh | đáy quạt trên vùng khu tắm |
 | Điểm chờ cách mép máy 0,1 m | Cần xác minh | không bị thân máy che |
 | ĐIỂM-015 quạt hút đi chung nhóm mạch "Chiếu sáng" | Cần xác minh | quạt công suất nhỏ; WC vẫn có RCD theo `RCD-WC` |
+
+## Bốn engine một lượt chạy (M12–M15, migration `20261217000000_one_run_engines.sql`, 2026-12-16)
+
+Mọi dòng `Cần xác minh`. Quyết định người dùng 2026-12-16: công tắc WC ngoài cửa; đảo chiều chỉ cầu thang; bình nóng lạnh có loại công tắc riêng; dàn nóng liên kết dàn lạnh.
+
+| Bảng | Khóa | Giá trị | Lý do |
+|---|---|---|---|
+| `tham_so_thiet_ke` | `BO_TRI_GAN_PHONG_TOI_DA_M` | 3.0 m — Thiết bị IFC nằm ngoài mọi phòng: gán phòng cùng tầng gần nhất trong khoảng này | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `BO_TRI_TREN_MEP_CUA_M` | 0.1 m — Điểm cấp điện rèm/cửa cuốn cao hơn mép trên cửa | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `BO_TRI_DEN_CACH_VACH_M` | 0.3 m — Tâm đèn cách vách ngăn trong phòng tối thiểu | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `CHIEU_SANG_DEN_TOI_DA_MOI_NHOM` | 6 đèn — Quá số đèn này thì chia nhóm công tắc theo hàng song song cửa sổ | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_DICH_TOI_DA_M` | 1.5 m — Dịch công tắc ra xa mép cửa tối đa khi bị chặn | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_CACH_NHAU_M` | 0.1 m — Khoảng cách tâm hai mặt công tắc/ổ cắm cùng cao độ | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `BO_TRI_CONG_TAC_CACH_GOC_M` | 0.1 m — Tâm công tắc cách góc tường tối thiểu | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `BO_TRI_LOI_MO_TOI_THIEU_M` | 0.7 m — Đoạn biên phòng không có tường dài từ mức này coi là lối mở | thông lệ thiết kế nhà ở |
+| `tham_so_thiet_ke` | `DIEU_HOA_TY_LE_CS_DAN_LANH_PCT` | 5 % — Phần công suất bộ điều hòa thuộc dàn lạnh; phần còn lại thuộc dàn nóng | dàn lạnh chỉ có quạt và mạch điều khiển |
+| `nhan_dien_noi_that` | `NT-TEC-NUOC` | Téc/bể nước | mốc đặt đầu chờ máy bơm |
+| `lop_dau_cuoi` | `ĐIỂM-016` | Ổ cắm lò nướng: TẢI-009, nhóm mạch Bếp điện, Ổ cắm | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-017` | Ổ cắm máy hút mùi: TẢI-013, nhóm mạch Ổ cắm bếp, Ổ cắm | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-018` | Ổ cắm tủ lạnh: TẢI-014, nhóm mạch Ổ cắm bếp, Ổ cắm | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-019` | Ổ cắm máy rửa bát: TẢI-022, nhóm mạch Bếp điện, Ổ cắm | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-020` | Ổ cắm máy lọc nước: TẢI-023, nhóm mạch Ổ cắm bếp, Ổ cắm | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-021` | Ổ cắm bồn cầu thông minh: TẢI-024, nhóm mạch Nguồn phụ trợ, Ổ cắm chống nước | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-022` | Cấp điện đèn sưởi: TẢI-025, nhóm mạch Nguồn phụ trợ, Đấu cố định | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-023` | Cấp điện gương LED: TẢI-026, nhóm mạch Chiếu sáng, Đấu cố định | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-024` | Cấp điện cửa cuốn: TẢI-027, nhóm mạch Nguồn phụ trợ, Đấu cố định | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-025` | Cấp điện cổng tự động: TẢI-028, nhóm mạch Nguồn phụ trợ, Đấu cố định | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-026` | Ổ cắm rèm tự động: TẢI-029, nhóm mạch Nguồn phụ trợ, Ổ cắm | nhóm mạch theo công suất và khu vực dùng |
+| `lop_dau_cuoi` | `ĐIỂM-027` | Cấp điện dàn nóng: TẢI-006, nhóm mạch Điều hòa, Đấu cố định | nhóm mạch theo công suất và khu vực dùng |
+| `quy_tac_doi_tuong` | `NHẬN-019` | đèn sưởi | tên thiết bị thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-020` | dàn nóng | tên thiết bị thường gặp |
+| `quy_tac_cao_do_lap_dat` | `CDL-SUOI` | cao 2.4 m, khối 0.4×0.25×0.15 m | đèn sưởi 400×250×150 mm, đáy trên vùng khu tắm |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-SUOI` | cao 2.4 m, khối 0.1×0.1×0.06 m | điểm chờ cạnh đèn sưởi |
+| `quy_tac_cao_do_lap_dat` | `CDL-ODU` | cao 0.4 m, khối 0.8×0.6×0.3 m | dàn nóng 800×600×300 mm, kê cao 0,1 m |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-ODU` | cao 0.4 m, khối 0.1×0.1×0.06 m | điểm chờ cạnh dàn nóng |
+| `quy_tac_dat_thiet_bi` | `DTB-SUOI` | Đèn sưởi: cao 2.4 m, cách bên 0.1 m, trống trước 0.4 m, cách cùng loại 1.0 m | đáy đèn sưởi trên vùng khu tắm, gần sen nhất |
+| `quy_tac_dat_thiet_bi` | `DTB-DN-SAN` | Dàn nóng: cao 0.4 m, cách bên 0.2 m, trống trước 0.6 m, cách cùng loại 1.0 m | dàn nóng kê sàn sát tường, trống 0,6 m phía trước để thổi gió |
+| `quy_tac_dat_thiet_bi` | `DTB-DN-MAT-NGOAI` | Dàn nóng: cao 2.2 m, cách bên 0.2 m, trống trước 0.6 m, cách cùng loại 1.0 m | dàn nóng treo mặt ngoài tường ngoài, tránh cửa |
+| `thiet_bi_cap_dien` | `CD-TIVI` | Tivi: ổ cắm, canh_moc, cao 0.4, lệch 0.3 | ổ sau kệ TV 0,4 m, lệch 0,3 m khỏi tâm |
+| `thiet_bi_cap_dien` | `CD-TIVI-TREO` | Tivi: ổ cắm, canh_moc, cao 1.2, lệch 0 | ổ TV treo tường 1,2 m |
+| `thiet_bi_cap_dien` | `CD-TU-LANH` | Tủ lạnh: ổ cắm, chi_ifc, cao 0.4, lệch 0.15 | ổ tủ lạnh 0,4 m cạnh tủ |
+| `thiet_bi_cap_dien` | `CD-HUT-MUI` | Máy hút mùi: ổ cắm, canh_moc, cao 1.7, lệch 0 | ổ hút mùi 1,7 m trên trục bếp |
+| `thiet_bi_cap_dien` | `CD-BEP-TU` | Bếp từ: đầu chờ, canh_moc, cao 0.6, lệch 0, mạch riêng | đầu chờ trong tủ dưới bếp nấu |
+| `thiet_bi_cap_dien` | `CD-LO-NUONG` | Lò nướng: ổ cắm, canh_moc, cao 0.4, lệch 0.3, mạch riêng | ổ trong tủ dưới cạnh bếp nấu |
+| `thiet_bi_cap_dien` | `CD-LO-VI-SONG` | Lò vi sóng: ổ cắm, canh_moc, cao 1.2, lệch 0.8 | ổ trên mặt bàn bếp |
+| `thiet_bi_cap_dien` | `CD-RUA-BAT` | Máy rửa bát: ổ cắm, canh_moc, cao 0.4, lệch 0.6, mạch riêng | ổ cạnh chậu rửa bát, cách chậu 0,6 m |
+| `thiet_bi_cap_dien` | `CD-LOC-NUOC` | Máy lọc nước: ổ cắm, canh_moc, cao 0.4, lệch 0.6 | ổ cạnh chậu rửa bát, cách chậu 0,6 m |
+| `thiet_bi_cap_dien` | `CD-MAY-GIAT` | Máy giặt: ổ cắm, chi_ifc, cao 1.2, lệch 0.15, chống nước, mạch riêng | ổ chống nước cạnh máy, trên nắp máy |
+| `thiet_bi_cap_dien` | `CD-MAY-SAY` | Máy sấy: ổ cắm, chi_ifc, cao 1.2, lệch 0.15, chống nước, mạch riêng | ổ chống nước cạnh máy |
+| `thiet_bi_cap_dien` | `CD-BON-CAU-TM` | Bồn cầu thông minh: ổ cắm, canh_moc, cao 0.4, lệch 0.25, chống nước | ổ chống nước cạnh bồn cầu, ngoài vùng tắm |
+| `thiet_bi_cap_dien` | `CD-GUONG-LED` | Gương LED: đầu chờ, canh_moc, cao 1.5, lệch 0 | đầu chờ sau gương, giữa lavabo |
+| `thiet_bi_cap_dien` | `CD-BOM-DAY-CAO` | Bơm đẩy cao: đầu chờ, canh_moc, cao 0.4, lệch 0.3, mạch riêng | đầu chờ cạnh bể/máy bơm |
+| `thiet_bi_cap_dien` | `CD-BOM-TANG-AP` | Bơm tăng áp: đầu chờ, canh_moc, cao 0.4, lệch 0.3, mạch riêng | đầu chờ cạnh téc/máy bơm |
+| `thiet_bi_cap_dien` | `CD-CUA-CUON` | Cửa cuốn: đầu chờ, canh_cua, cao mép cửa, lệch 0 | đầu chờ ở đầu mép trên cửa rộng nhất |
+| `thiet_bi_cap_dien` | `CD-REM` | Rèm tự động: ổ cắm, canh_cua, cao mép cửa, lệch 0 | ổ ở đầu mép trên cửa sổ |
+| `thiet_bi_cap_dien` | `CD-CONG` | Cổng tự động: đầu chờ, chi_ifc, cao 0.4, lệch 0.15 | chỉ đặt khi có trong IFC |
+| `thiet_bi_cap_dien` | `CD-THANG-MAY` | Thang máy: đầu chờ, chi_ifc, cao 0.4, lệch 0.15, mạch riêng | chỉ đặt khi có trong IFC |
+| `thiet_bi_cap_dien` | `CD-SAC-O-TO` | Sạc ô tô điện: đầu chờ, do_tuong, cao 1.2, lệch 0, mạch riêng | đầu chờ trên tường gara |
+| `thiet_bi_cap_dien` | `CD-SAC-XE-MAY` | Sạc xe máy điện: ổ cắm, do_tuong, cao 1.2, lệch 0, chống nước, mạch riêng | ổ chống nước trên tường gara |
+| `den_theo_loai_tran` | `be_tong` | DEN-OP-18W | trần bê tông không khoét được → đèn ốp trần |
+| `den_theo_loai_tran` | `thach_cao_phang` | DEN-DL-12W | trần thạch cao → đèn âm trần |
+| `den_theo_loai_tran` | `thach_cao_giat_cap` | DEN-DL-12W | trần thạch cao → đèn âm trần |
+| `den_theo_loai_tran` | `thach_cao_chong_am` | DEN-DL-9W | trần thạch cao chống ẩm → đèn âm trần |
+| `den_theo_loai_tran` | `ngoai_troi` | DEN-OP-18W | ngoài trời → đèn ốp |
+| `loai_cong_tac` | `CT-THUONG` | Công tắc: 1 cực, 10 A, tối đa 4 nút, cao 1.25 m | mặt tối đa 4 nút |
+| `loai_cong_tac` | `CT-DAO-CHIEU` | Công tắc đảo chiều: 1 cực, 10 A, tối đa 3 nút, cao 1.25 m | dùng cho cầu thang |
+| `loai_cong_tac` | `CT-BINH-NL` | Công tắc bình nóng lạnh: 2 cực, 20 A, tối đa 1 nút, cao 1.25 m | 2 cực, có đèn báo, 20 A cho bình ≤ 3,5 kW |
+| `quy_tac_cong_tac_phong` | `CTP-VE-SINH` | vai trò ve_sinh, đặt ngoài cửa | công tắc WC ở ngoài cửa (người dùng chốt 2026-12-16) |
+| `quy_tac_cong_tac_phong` | `CTP-CAU-THANG` | vai trò cau_thang | đảo chiều ở chân và đầu thang |
+| `quy_tac_cong_tac_phong` | `CTP-PHU` | vai trò phu | cửa sang phòng phụ không phải cửa chính |
+| `quy_tac_cong_tac_phong` | `CTP-LOI-DI` | vai trò loi_di | cửa từ lối đi chung là cửa chính |
+| `quy_tac_cong_tac_phong` | `CTP-MAC-DINH` | vai trò o | mọi phòng còn lại |

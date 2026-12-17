@@ -49,12 +49,16 @@ def match_ifc_equipment(
     elements: Sequence[tuple[InventoryElement, Point3 | None]],
     object_rules: Sequence[ObjectRule],
     mounting_rules: Sequence[MountingHeightRule],
+    first_classes: Iterable[str] = (),
 ) -> list[Equipment]:
     """Phần tử IFC (có phòng và điểm đặt) khớp quy tắc nhận diện có lớp đầu cuối đủ điều kiện.
-    Quy tắc xét theo ``rule_id``; phần tử khớp quy tắc đầu tiên."""
+    Quy tắc xét theo ``rule_id``; phần tử khớp quy tắc đầu tiên. ``first_classes`` xét trước: "Dàn nóng
+    điều hòa" khớp cả "dàn nóng" lẫn "điều hòa" nhưng là dàn nóng (M13)."""
+    first = set(first_classes)
     eligible = eligible_terminal_classes(mounting_rules)
     rules = sorted(
-        (r for r in object_rules if r.terminal_class_id in eligible), key=lambda r: r.rule_id
+        (r for r in object_rules if r.terminal_class_id in eligible),
+        key=lambda r: (r.terminal_class_id not in first, r.rule_id),
     )
     found: list[Equipment] = []
     for element, position in sorted(elements, key=lambda e: e[0].element_id):
@@ -109,6 +113,8 @@ def agent_equipment(devices: Sequence[PlacedDevice]) -> tuple[list[Equipment], l
                 placement_rule_id=beside.get("rule"),
                 terminal_offset_m=beside.get("terminal_offset_m"),
                 terminal_direction=beside.get("terminal_direction"),
+                outside=bool(beside.get("outside")),
+                linked_ids=list(device.linked_device_ids),
             )
         )
     return found, issues
@@ -149,6 +155,10 @@ def _beside(item: Equipment, geometry: SpaceGeometry) -> tuple[str, Point3, floa
             if _inside(geometry, x, y):
                 return item.host_id, Point3(x=round(x, ROUND_M), y=round(y, ROUND_M), z=pos.z), 0.0
         return item.host_id, pos, 0.0
+    if item.outside:  # M13: dàn nóng treo mặt ngoài, điểm chờ cùng mặt tường đó
+        yaw = math.degrees(math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x)) % 360
+        x, y = round(pos.x + dx * offset, ROUND_M), round(pos.y + dy * offset, ROUND_M)
+        return wall.wall_id, Point3(x=x, y=y, z=pos.z), round(yaw, 1)
     length = wall_length(wall)
     ux, uy = (wall.end.x - wall.start.x) / length, (wall.end.y - wall.start.y) / length
     at = (pos.x - wall.start.x) * ux + (pos.y - wall.start.y) * uy
@@ -264,6 +274,7 @@ def place_terminal_points(
                 requirement_id=item.requirement_id,
                 rule_ids=[*item.rule_ids, rule.rule_id],
                 placement_rule_id=item.placement_rule_id if beside is not None else None,
+                outside=item.outside and beside is not None,
             )
         )
     return specs, issues

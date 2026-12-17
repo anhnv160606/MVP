@@ -254,7 +254,11 @@ def test_luminaire_terminal_class_keeps_old_snapshot_hash():
         "outlet_room_rules",
         "outlet_rules",
         "appliance_rules",
-    ):  # F045, F051, sau F041
+        "supply_rules",
+        "ceiling_luminaires",
+        "switch_types",
+        "switch_room_rules",
+    ):  # F045, F051, M12–M15, sau F041
         if not legacy[name]:
             del legacy[name]
     assert snapshot_revision(old) == canonical_hash(legacy)

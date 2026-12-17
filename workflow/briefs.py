@@ -6,72 +6,43 @@ Chỉ trả **dữ liệu**: cách làm việc nằm trong ``plugin/skills/``. C
 from typing import Any
 
 from contracts.panels import PanelDesignContext
-from tools.phase1.lighting_tools import LightingTools
+from contracts.placement import PlacementPayload
 
 
-def _light_count(lighting: Any, space_id: str) -> int | None:
-    """Số đèn tính được (F038) của phòng; None khi hình học phòng không đọc được."""
-    try:
-        return lighting.room(space_id).luminaire_count or 0
-    except ValueError:
-        return None
-
-
-def room_index(
-    service: Any, lighting: Any = None, skip_requirements: set[str] | None = None
-) -> list[list[Any]]:
-    """Danh sách phòng gọn cho brief devices:
-    [space_id, tên, tầng, diện tích m², số đèn tính được, số yêu cầu bảng hỏi].
-
-    Số đèn cho AI thấy phòng không có yêu cầu bảng hỏi (phòng khách, gian thờ...) vẫn cần
-    đèn/công tắc; trước đây AI bỏ qua phòng có ``requirements = 0``. ``skip_requirements``: yêu cầu
-    engine/kỹ sư xử lý (ổ cắm F046; điều hòa, bình nóng lạnh, quạt hút F051) không đếm.
-    """
-    lighting = lighting or LightingTools(service)
+def room_index(service: Any) -> list[list[Any]]:
+    """Danh sách phòng gọn: [space_id, tên, tầng, diện tích m²]."""
     storeys = {s.storey_id: s.name for s in service.reader.storeys()}
-    counts: dict[str, int] = {}
-    for requirement in service.requirements:
-        if requirement.space_id and requirement.requirement_id not in (skip_requirements or ()):
-            counts[requirement.space_id] = counts.get(requirement.space_id, 0) + 1
-    rows = []
-    for space in sorted(
-        service.spaces(), key=lambda s: (storeys.get(s.storey_id) or "", s.space_id)
-    ):
-        rows.append(
-            [
-                space.space_id,
-                space.long_name or space.name,
-                storeys.get(space.storey_id),
-                round(space.area_m2 or 0.0, 1),
-                _light_count(lighting, space.space_id),
-                counts.get(space.space_id, 0),
-            ]
+    return [
+        [
+            space.space_id,
+            space.long_name or space.name,
+            storeys.get(space.storey_id),
+            round(space.area_m2 or 0.0, 1),
+        ]
+        for space in sorted(
+            service.spaces(), key=lambda s: (storeys.get(s.storey_id) or "", s.space_id)
         )
-    return rows
+    ]
 
 
 def device_brief(
-    state: dict,
-    load_context: dict,
-    feedback: str = "",
-    rooms: list[list[Any]] | None = None,
-    engine_loads: set[str] | None = None,
+    state: dict, payload: PlacementPayload, rooms: list[list[Any]], feedback: str = ""
 ) -> dict[str, Any]:
-    """Stage ``devices``: danh sách phòng gọn; chi tiết từng phòng lấy qua ``devices_get_room_brief``."""
-    unallocated = [
-        {k: r.get(k) for k in ("requirement_id", "load_class_id", "count")}
-        for r in load_context.get("unallocated", [])
-        if r.get("load_class_id") not in (engine_loads or ())  # F051: engine/kỹ sư xử lý
-    ]
-    context = {
+    """Stage ``devices`` (M12): kết quả lượt chạy bốn engine theo phòng, việc engine không làm được và
+    ghi chú cho kỹ sư. Chi tiết từng thiết bị lấy qua ``placement_get_draft``."""
+    counts: dict[str, dict[str, int]] = {}
+    for device in payload.devices:
+        room = counts.setdefault(device.space_id, {})
+        room[device.device_type] = room.get(device.device_type, 0) + 1
+    return {
         "project_id": state["project_id"],
-        "rooms_columns": ["space_id", "name", "storey", "area_m2", "lights", "requirements"],
-        "rooms": rooms or [],
-        "unallocated_requirements": unallocated,
+        "rooms_columns": ["space_id", "name", "storey", "area_m2", "devices"],
+        "rooms": [[*row, counts.get(row[0], {})] for row in rooms],
+        "unplaced_requirements": payload.unplaced,
+        "engine_notes": [n.message for n in payload.engine_notes],
         "current_plan": state.get("plan"),
         "engineer_feedback": feedback,
     }
-    return context
 
 
 def panel_brief(state: dict, context: PanelDesignContext, feedback: str = "") -> dict[str, Any]:

@@ -15,15 +15,24 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry.base import BaseGeometry
+from shapely.ops import nearest_points, unary_union
 
 from contracts.common import ErrorCode, Issue, Point3, Severity
 from contracts.lighting import RoomLighting
-from contracts.playbook import APPROVED_STATUS, LightingStandard, Luminaire, UtilizationFactor
-from contracts.project import Space, SpaceGeometry
+from contracts.playbook import (
+    APPROVED_STATUS,
+    CeilingLuminaireRule,
+    LightingStandard,
+    Luminaire,
+    UtilizationFactor,
+)
+from contracts.project import Space, SpaceGeometry, WallFace
 from engines.textmatch import matches_any
 
 GEOMETRY_TOL_M = 0.05
+GRID_GROWTH = 4  # trần số ô lưới thử (bội của số đèn yêu cầu) cho phòng không vuông
 ROUND_M = 3
 
 
@@ -103,14 +112,71 @@ def _issue(code: ErrorCode, message: str, space_id: str, **data: object) -> Issu
     )
 
 
+def _blocked_area(
+    polygon: Polygon, partitions: Sequence[WallFace], clearance_m: float
+) -> BaseGeometry:
+    """Vùng không đặt đèn: vách nằm bên trong phòng, nới thêm khoảng cách playbook."""
+    inner = polygon.buffer(-GEOMETRY_TOL_M)
+    shapes = []
+    for wall in partitions:
+        axis = LineString([(wall.start.x, wall.start.y), (wall.end.x, wall.end.y)])
+        if axis.length > 0 and axis.intersection(inner).length > GEOMETRY_TOL_M:
+            shapes.append(axis.buffer(wall.thickness_m / 2 + clearance_m))
+    return unary_union(shapes)
+
+
+def _grid_points(
+    polygon: Polygon,
+    blocked: BaseGeometry,
+    origin: tuple[float, float],
+    axes: Axes,
+    a: float,
+    b: float,
+    na: int,
+    nb: int,
+    top: float,
+) -> list[Point3]:
+    """Tâm ô lưới nằm trong phòng; ô bị vách chắn thì dời tới điểm gần tâm nhất còn trống trong ô."""
+    (x0, y0), (ux, uy, vx, vy) = origin, axes
+    region = polygon.buffer(GEOMETRY_TOL_M)
+    points: list[Point3] = []
+    for j in range(nb):
+        for i in range(na):
+            s, t = (i + 0.5) * a / na, (j + 0.5) * b / nb
+            x, y = x0 + s * ux + t * vx, y0 + s * uy + t * vy
+            if not region.contains(Point(x, y)):
+                continue
+            if blocked.intersects(Point(x, y)):
+                hs, ht = a / na / 2, b / nb / 2
+                cell = Polygon(
+                    [
+                        (x + p * hs * ux + q * ht * vx, y + p * hs * uy + q * ht * vy)
+                        for p, q in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+                    ]
+                )
+                free = cell.intersection(polygon).difference(blocked.buffer(GEOMETRY_TOL_M / 10))
+                if free.is_empty:
+                    continue
+                near = nearest_points(free, Point(x, y))[0]
+                x, y = near.x, near.y
+            points.append(Point3(x=round(x, ROUND_M), y=round(y, ROUND_M), z=round(top, ROUND_M)))
+    return points
+
+
 def compute_room_lighting(
     space: Space,
     geometry: SpaceGeometry,
     standards: Sequence[LightingStandard],
     luminaires: Sequence[Luminaire],
     utilization: Sequence[UtilizationFactor],
+    *,
+    ceiling_rule: CeilingLuminaireRule | None = None,
+    partitions: Sequence[WallFace] = (),
+    partition_clearance_m: float = 0.0,
 ) -> RoomLighting:
-    """Số đèn, lưới bố trí (tâm đèn trên trần), độ rọi đạt được, W/m² cho một phòng."""
+    """Số đèn, lưới bố trí (tâm đèn trên trần), độ rọi đạt được, W/m² cho một phòng. M14:
+    ``ceiling_rule`` chọn đèn theo loại trần; phòng không vuông tăng lưới tới khi số đèn nằm trong
+    phòng đủ lux; đèn cách vách trong phòng ``partition_clearance_m``."""
     sid = space.space_id
     polygon = Polygon([(p.x, p.y) for p in geometry.footprint])
     if not polygon.is_valid:
@@ -163,14 +229,17 @@ def compute_room_lighting(
     )
     if standard.required_lux <= 0 or area <= 0:
         return base.model_copy(update={"achieved_lux": 0.0, "lpd_w_m2": 0.0})
-    luminaire = next((x for x in luminaires if x.luminaire_id == standard.luminaire_id), None)
+    luminaire_id = standard.luminaire_id
+    if ceiling_rule is not None and luminaire_id not in ceiling_rule.accepted_ids:
+        luminaire_id = ceiling_rule.luminaire_id
+    luminaire = next((x for x in luminaires if x.luminaire_id == luminaire_id), None)
     if luminaire is None:
         return base.model_copy(
             update={
                 "issues": [
                     _issue(
                         ErrorCode.PLAYBOOK_MISSING_DATA,
-                        f"Playbook thiếu đèn {standard.luminaire_id} (den_chieu_sang)",
+                        f"Playbook thiếu đèn {luminaire_id} (den_chieu_sang)",
                         sid,
                         table="den_chieu_sang",
                     )
@@ -227,19 +296,17 @@ def compute_room_lighting(
     u, in_table = found
     mf = standard.maintenance_factor
     count = max(1, math.ceil(standard.required_lux * area / (u * mf * luminaire.flux_lm)))
+    blocked = _blocked_area(polygon, partitions, partition_clearance_m)
     na, nb = grid_shape(count, a, b)
-    (x0, y0), (ux, uy, vx, vy) = origin, axes
-    points: list[Point3] = []
-    region = polygon.buffer(GEOMETRY_TOL_M)
-    for j in range(nb):
-        for i in range(na):
-            s, t = (i + 0.5) * a / na, (j + 0.5) * b / nb
-            x, y = x0 + s * ux + t * vx, y0 + s * uy + t * vy
-            if region.contains(Point(x, y)):
-                points.append(
-                    Point3(x=round(x, ROUND_M), y=round(y, ROUND_M), z=round(top, ROUND_M))
-                )
-    # Lưới có thể dư đèn (n_a·n_b > N); giữ nguyên lưới đều. Điểm rơi ngoài phòng (phòng chữ L) bị bỏ.
+    points = _grid_points(polygon, blocked, origin, axes, a, b, na, nb, top)
+    # Điểm rơi ngoài phòng (chữ L) hoặc sát vách bị bỏ → tăng dần lưới tới khi đủ đèn trong phòng.
+    for total in range(count + 1, GRID_GROWTH * count + 1):
+        if len(points) >= count:
+            break
+        grid = grid_shape(total, a, b)
+        more = _grid_points(polygon, blocked, origin, axes, a, b, *grid, top)
+        if len(more) > len(points):
+            (na, nb), points = grid, more
     n = len(points)
     achieved = n * luminaire.flux_lm * u * mf / area
     power = n * luminaire.power_w

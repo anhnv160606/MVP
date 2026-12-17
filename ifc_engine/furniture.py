@@ -28,6 +28,8 @@ log = logging.getLogger(__name__)
 # Lớp IFC4 chứa nội thất và thiết bị vệ sinh/gia dụng (IfcFurniture ⊂ IfcFurnishingElement,
 # IfcSanitaryTerminal/IfcElectricAppliance ⊂ IfcFlowTerminal); proxy cho họ Revit chung chung.
 FURNITURE_CLASSES = ("IfcFurnishingElement", "IfcFlowTerminal", "IfcBuildingElementProxy")
+# Thiết bị điện có thể có sẵn trong IFC (M13): thêm bơm, thang máy.
+EQUIPMENT_CLASSES = (*FURNITURE_CLASSES, "IfcFlowMovingDevice", "IfcTransportElement")
 Z_TOLERANCE_M = (
     0.5  # sai lệch cao độ cho phép khi xét phần tử thuộc phòng (hình học, không phải giá trị điện)
 )
@@ -73,7 +75,10 @@ def _placement_z(reader: BuildingReader, item: Any) -> float:
 
 
 def read_furniture(
-    reader: BuildingReader, spaces: Sequence[Space], accept: Accept | None = None
+    reader: BuildingReader,
+    spaces: Sequence[Space],
+    accept: Accept | None = None,
+    classes: Sequence[str] = FURNITURE_CLASSES,
 ) -> list[FurnitureItem]:
     """Nội thất có dấu chân, sắp theo GlobalId. ``accept(ifc_class, name, object_type, type_name)``:
     chỉ dựng hình học cho phần tử được nhận (lọc theo playbook trước khi đọc lưới)."""
@@ -81,7 +86,7 @@ def read_furniture(
     space_ids = {s.space_id for s in spaces}
     seen: set[str] = set()
     items: list[FurnitureItem] = []
-    elements = [e for cls in FURNITURE_CLASSES for e in reader.model.by_type(cls)]
+    elements = [e for cls in classes for e in reader.model.by_type(cls)]
     for element in sorted(elements, key=lambda e: e.GlobalId):
         if element.GlobalId in seen:
             continue

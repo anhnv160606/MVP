@@ -8,7 +8,7 @@ import pytest
 
 from contracts.common import ErrorCode, Severity
 from tests.unit.phase1.test_placement_validate import HALL, make_service, reader  # noqa: F401
-from tests.unit.phase1.test_room_tools import lights, requirement
+from tests.unit.phase1.test_room_tools import requirement
 from tools.phase1.device_form import DeviceForms
 from tools.phase1.placement_drafts import device_id_for
 from tools.phase1.room_tools import RoomTools
@@ -18,7 +18,6 @@ from tools.phase1.room_tools import RoomTools
 def forms(reader):  # noqa: F811
     rooms = RoomTools(make_service(reader, requirements=[requirement()]))
     rooms.seed_devices("seed")
-    rooms.placement_upsert_room(HALL, lights(rooms.brief(HALL)), "agent")
     return DeviceForms(rooms)
 
 
@@ -93,9 +92,8 @@ def test_electrical_fields_lock_only_what_changed(forms):
         "properties.note",
         "properties.outlet.waterproof",
     ]
-    # Chạy lại engine + Agent: giá trị kỹ sư nhập còn nguyên, không LOCK_CONFLICT
+    # Chạy lại engine: giá trị kỹ sư nhập còn nguyên, không LOCK_CONFLICT
     forms.rooms.seed_devices("again")
-    forms.rooms.placement_upsert_room(HALL, lights(forms.rooms.brief(HALL)), "agent-2")
     again = devices(forms)[outlet.proposed_id]
     assert (again.p_w, again.dedicated_circuit, again.name) == (1500, True, "Ổ máy lọc nước")
     assert again.properties["note"] == "Máy lọc nước"
@@ -129,8 +127,8 @@ def test_add_form_prefills_from_playbook_and_adds_any_type(forms):
     assert added.mounting_height_m == pytest.approx(2.2)
     assert {"name", "p_w", "position_m"} == set(added.meta.locked_fields)
     assert f"tp-{added.device_id}" in devices(forms)  # điểm chờ sinh tự động
-    # Agent lưu lại phòng mà không gửi thiết bị kỹ sư thêm → vẫn còn
-    forms.rooms.placement_upsert_room(HALL, lights(forms.rooms.brief(HALL)), "agent-2")
+    # chạy lại engine → thiết bị kỹ sư thêm vẫn còn
+    forms.rooms.seed_devices("again")
     assert devices(forms)[f"{HALL}:K1"].p_w == 1200
 
 
@@ -182,7 +180,6 @@ def test_removed_devices_do_not_come_back(forms):
         {"op": "remove", "entity_id": light.device_id},
     )
     forms.rooms.seed_devices("again")
-    forms.rooms.placement_upsert_room(HALL, lights(forms.rooms.brief(HALL)), "agent-2")
     now = devices(forms)
     assert outlet.proposed_id not in now and light.proposed_id not in now
     # khôi phục → lượt chạy sau đặt lại
@@ -231,7 +228,7 @@ def test_bad_values_are_rejected_with_clear_messages(forms):
         with pytest.raises(ValueError, match=message):
             edit(forms, outlet, **values)
     version = forms.service.latest()["version"]
-    assert version == 2  # không lần nào ghi draft
+    assert version == 1  # không lần nào ghi draft
 
 
 def test_form_previews_room_and_type_change(forms):
@@ -240,6 +237,6 @@ def test_form_previews_room_and_type_change(forms):
     assert form.values["device_type"] == "switch"
     assert "socket" not in {f.key for f in form.fields}
     assert "controls_device_ids" in {f.key for f in form.fields}
-    assert form.draft_version == 2 and form.entity_id == outlet.device_id
+    assert form.draft_version == 1 and form.entity_id == outlet.device_id
     with pytest.raises(KeyError):
         forms.form("khong-co", {})

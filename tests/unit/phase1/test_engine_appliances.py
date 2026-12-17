@@ -1,4 +1,4 @@
-"""F051 — engine đặt điều hòa/bình nóng lạnh/quạt hút vào draft, Agent không đụng (fake Supabase)."""
+"""F051 — engine đặt điều hòa/bình nóng lạnh/quạt hút vào draft, AI không đụng (fake Supabase)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,9 @@ from database.playbook_store import build_snapshot
 from engines.terminals.points import serves_of
 from tests.support.playbook_fixture import appliance_tables
 from tests.unit.phase1.test_placement_validate import HALL, make_service, reader  # noqa: F401
-from tests.unit.phase1.test_room_tools import BEDROOM, lights, requirement
+from tests.unit.phase1.test_room_tools import BEDROOM, requirement
 from tools.phase1.device_form import DeviceForms
 from tools.phase1.room_tools import RoomTools
-from workflow.briefs import device_brief, room_index
 from workflow.runtime import survey_answers
 
 AC, FAN = "ĐIỂM-006", "ĐIỂM-015"
@@ -76,53 +75,6 @@ def test_seed_places_devices_with_power_terminal_point_and_valid_draft(tools):
     assert devices(tools) == placed
 
 
-def test_agent_neither_sees_nor_changes_engine_devices(tools):
-    tools.seed_devices("s1")
-    before = devices(tools)
-    brief = tools.brief(BEDROOM)
-    assert brief.requirements == [] and brief.existing == []
-    rows = room_index(tools.service, tools.lighting, tools.engine_requirement_ids())
-    assert all(r[5] == 0 for r in rows)
-    saved = tools.placement_upsert_room(BEDROOM, lights(brief), "r1").data
-    assert saved.valid and devices(tools) == before  # lưu phòng giữ nguyên máy engine đặt
-    for item in ({"tc": AC}, {"tc": "ĐIỂM-003", "req": "R-AC"}):
-        with pytest.raises(ValueError, match="engine đặt"):
-            tools.placement_upsert_room(
-                BEDROOM, [{"type": "appliance", "wall": "W1@1.0", **item}], "r2"
-            )
-    op = {
-        "op": "remove",
-        "entity_type": "device",
-        "entity_id": before["DH1"].device_id,
-        "reason": "x",
-    }
-    with pytest.raises(ValueError, match="Agent không"):
-        tools.service.modify(tools.service.latest()["version"], [op], "agent")
-
-
-def test_other_fixed_devices_stay_with_agent(reader):  # noqa: F811
-    tables = appliance_tables()
-    ac = next(r for r in tables["lop_dau_cuoi"] if r["ma_lop_dau_cuoi"] == AC)
-    tables["lop_phu_tai"].append(
-        {**tables["lop_phu_tai"][0], "ma_lop_phu_tai": "TẢI-012", "ten_lop_phu_tai": "Bơm"}
-    )
-    tables["lop_dau_cuoi"].append(
-        {
-            **ac,
-            "ma_lop_dau_cuoi": "ĐIỂM-009",
-            "ten_lop_dau_cuoi": "Bơm",
-            "lop_phu_tai_ma": "TẢI-012",
-        }
-    )
-    service = make_service(
-        reader, snapshot=build_snapshot(tables), requirements=[requirement("R-P", HALL, "TẢI-012")]
-    )
-    tools = RoomTools(service)
-    assert [r["req"] for r in tools.brief(HALL).requirements] == ["R-P"]
-    item = {"type": "appliance", "wall": "W2@1.50", "tc": "ĐIỂM-009", "req": "R-P"}
-    assert tools.placement_upsert_room(HALL, [item], "r1").data.room_devices >= 1
-
-
 def test_engineer_edits_survive_rerun(tools):
     tools.seed_devices("s1")
     first = devices(tools)
@@ -178,9 +130,8 @@ def test_unplaced_reason_reaches_engineer_and_survives_edits(tools):
     assert set(devices(tools)) == {"QH1"}
     (issue,) = issues(tools, ErrorCode.REQUIREMENT_UNPLACED)
     assert "0/2" in issue["message"] and "kiểu máy" in issue["message"]
-    tools.placement_upsert_room(HALL, lights(tools.brief(HALL)), "r1")
-    (issue,) = issues(tools, ErrorCode.REQUIREMENT_UNPLACED)
-    assert "kiểu máy" in issue["message"]
+    engineer(tools, {"op": "remove", "entity_id": devices(tools)["QH1"].device_id})
+    assert any("kiểu máy" in i["message"] for i in issues(tools, ErrorCode.REQUIREMENT_UNPLACED))
 
 
 def test_wall_fan_form_keeps_wall_mounting(tools):
@@ -219,22 +170,24 @@ def test_equipment_in_ifc_is_not_duplicated(tools):
     assert issues(tools, ErrorCode.REQUIREMENT_UNPLACED) == []
 
 
-def test_old_snapshot_without_rules_leaves_devices_to_agent(reader):  # noqa: F811
-    tools = RoomTools(make_service(reader, requirements=[requirement("R-AC", BEDROOM, "TẢI-006")]))
+def test_agent_cannot_change_engine_devices(tools):
     tools.seed_devices("s1")
-    assert devices(tools) == {}
-    assert [r["req"] for r in tools.brief(BEDROOM).requirements] == ["R-AC"]
-
-
-def test_brief_hides_engine_loads_not_assigned_to_room():
-    load = {
-        "unallocated": [
-            {"requirement_id": "A", "load_class_id": "TẢI-006", "count": 1},
-            {"requirement_id": "B", "load_class_id": "TẢI-012", "count": 1},
-        ]
+    op = {
+        "op": "remove",
+        "entity_type": "device",
+        "entity_id": devices(tools)["DH1"].device_id,
+        "reason": "x",
     }
-    brief = device_brief({"project_id": "p"}, load, engine_loads={"TẢI-006"})
-    assert [r["requirement_id"] for r in brief["unallocated_requirements"]] == ["B"]
+    with pytest.raises(ValueError, match="Agent không"):
+        tools.service.modify(tools.service.latest()["version"], [op], "agent")
+
+
+def test_old_snapshot_without_rules_places_no_machine_and_says_so(reader):  # noqa: F811
+    tools = RoomTools(make_service(reader, requirements=[requirement("R-AC", BEDROOM, "TẢI-006")]))
+    _version, notes = tools.seed_devices("s1")
+    assert devices(tools) == {}
+    assert any("thiet_bi_cap_dien" in n for n in notes)
+    assert any("loai_cong_tac" in n for n in notes)
 
 
 def test_low_ceiling_is_reported_not_forced(reader):  # noqa: F811

@@ -223,6 +223,10 @@ def test_snapshot_revision_unchanged_when_no_survey_rows():
             "survey_options",
             "prefill_rules",
             "appliance_rules",  # F051: bảng rỗng → không vào hash
+            "supply_rules",  # M12–M15: như trên
+            "ceiling_luminaires",
+            "switch_types",
+            "switch_room_rules",
         },
     )
     assert snap.appliance_rules == []

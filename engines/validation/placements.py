@@ -22,6 +22,7 @@ from contracts.playbook import (
     MountingHeightRule,
     OutletRoomRule,
     OutletRule,
+    SupplyRule,
 )
 from contracts.project import Opening, SpaceGeometry
 from contracts.questionnaire import LoadRequirement
@@ -32,6 +33,11 @@ OUTLET_PROPERTY = "outlet"  # properties["outlet"] = {"rule": ma_quy_tac quy_tac
 APPLIANCE_PROPERTY = "appliance"
 # properties["terminal_point"] = {"serves": id, "source": "ifc"|"agent", "rule"?: quy_tac_dat_thiet_bi}
 TERMINAL_PROPERTY = "terminal_point"
+# properties["supply"] = {"rule": ma_quy_tac thiet_bi_cap_dien, "serves": GlobalId | None, ...} (M13)
+SUPPLY_PROPERTY = "supply"
+# properties["switch"] = {"type", "kind": thuong|dao_chieu|binh_nong_lanh, "gangs": [...], ...} (M15)
+SWITCH_PROPERTY = "switch"
+WATER_HEATER_SWITCH = "binh_nong_lanh"
 CHECKED_RULES = [
     "placement.space",
     "placement.host",
@@ -56,6 +62,10 @@ class PlacementInputs:
     outlet_rules: Sequence[OutletRule] = ()  # F045: cao độ ổ cắm theo nội thất
     outlet_room_rules: Sequence[OutletRoomRule] = ()  # F045: cao độ ổ bổ sung theo loại phòng
     appliance_rules: Sequence[ApplianceRule] = ()  # F051: cách lắp, cao độ thiết bị engine đặt
+    supply_rules: Sequence[SupplyRule] = ()  # M13: cao độ điểm cấp điện từng thiết bị
+    external_ids: frozenset[str] = (
+        frozenset()
+    )  # M13: máy có sẵn trong IFC mà thiết bị được liên kết
     unplaced: Mapping[str, str] = field(
         default_factory=dict
     )  # F051: yêu cầu → lý do không đặt được
@@ -169,6 +179,84 @@ def placed_appliance_rule(
     )
 
 
+def supply_rule_of(device: PlacedDevice, rules: Sequence[SupplyRule]) -> SupplyRule | None:
+    """Quy tắc M13 đã đặt ổ cắm/đầu chờ của một thiết bị điện."""
+    info = device.properties.get(SUPPLY_PROPERTY)
+    if device.device_type not in ("outlet", "junction_box") or not isinstance(info, dict):
+        return None
+    return next((r for r in rules if r.rule_id == info.get("rule")), None)
+
+
+def is_outside(device: PlacedDevice) -> bool:
+    """Dàn nóng treo mặt ngoài tường, điểm chờ của nó, ổ cắm của máy đặt ngoài nhà (M13): nằm ngoài mặt
+    bằng phòng là đúng."""
+    for key in (APPLIANCE_PROPERTY, TERMINAL_PROPERTY, SUPPLY_PROPERTY):
+        info = device.properties.get(key)
+        if isinstance(info, dict) and info.get("outside"):
+            return True
+    return False
+
+
+def switch_kind(device: PlacedDevice) -> str | None:
+    info = device.properties.get(SWITCH_PROPERTY)
+    kind = info.get("kind") if isinstance(info, dict) else None
+    return kind if isinstance(kind, str) else None
+
+
+def appliance_kind(device: PlacedDevice, rules: Sequence[ApplianceRule]) -> str | None:
+    """Nhóm thiết bị engine đặt (điều hòa, quạt hút…) theo lớp đầu cuối của máy hoặc điểm chờ."""
+    if device.device_type not in ("appliance", "junction_box"):
+        return None
+    return next((r.kind for r in rules if r.terminal_class_id == device.terminal_class_id), None)
+
+
+def _check_switch(
+    device: PlacedDevice, by_id: Mapping[str, PlacedDevice], inputs: PlacementInputs
+) -> list[Issue]:
+    """Công tắc thường: đèn, quạt hút. Bình nóng lạnh chỉ đi với công tắc riêng và ngược lại (M15)."""
+    issues = []
+    for target_id in device.controls_device_ids:
+        target = by_id.get(target_id)
+        kind = appliance_kind(target, inputs.appliance_rules) if target else None
+        heater_switch = switch_kind(device) == WATER_HEATER_SWITCH
+        if target is not None and heater_switch and kind == "binh_nong_lanh":
+            continue
+        if target is not None and kind == "binh_nong_lanh":
+            message = (
+                f"{device.proposed_id}: bình nóng lạnh {target.proposed_id} cần công tắc riêng,"
+                " không dùng công tắc đèn"
+            )
+        elif target is not None and heater_switch:
+            message = f"{device.proposed_id}: công tắc bình nóng lạnh không điều khiển {target.proposed_id}"
+        elif target is not None and (target.device_type == "light" or kind == "quat_hut"):
+            continue
+        else:
+            message = (
+                f"{device.proposed_id} điều khiển thiết bị không phải đèn/quạt hút: {target_id}"
+            )
+        issues.append(_issue(device, "references", message))
+    return issues
+
+
+def _check_links(
+    device: PlacedDevice, by_id: Mapping[str, PlacedDevice], inputs: PlacementInputs
+) -> list[Issue]:
+    """Liên kết dàn nóng ↔ dàn lạnh phải trỏ tới máy có thật và có hai chiều (M13)."""
+    issues = []
+    for target_id in device.linked_device_ids:
+        target = by_id.get(target_id)
+        if target is None and target_id in inputs.external_ids:
+            continue
+        if target is None:
+            message = f"{device.proposed_id} liên kết tới máy không còn trong bản nháp: {target_id}"
+        elif device.device_type == "appliance" and device.device_id not in target.linked_device_ids:
+            message = f"{device.proposed_id} và {target.proposed_id}: liên kết chỉ có một chiều"
+        else:
+            continue
+        issues.append(_issue(device, "references", message))
+    return issues
+
+
 def _check_device(
     device: PlacedDevice, inputs: PlacementInputs, seen_rules: dict[str, MountingHeightRule]
 ) -> list[Issue]:
@@ -177,7 +265,7 @@ def _check_device(
     if geometry is None:
         return [_issue(device, "space", f"Phòng {device.space_id} không có trong model/hình học")]
     pos = device.position_m
-    if not _inside_or_on(geometry, pos.x, pos.y):
+    if not is_outside(device) and not _inside_or_on(geometry, pos.x, pos.y):
         issues.append(
             _issue(device, "space", f"{device.proposed_id} nằm ngoài phòng {device.space_id}")
         )
@@ -208,6 +296,19 @@ def _check_device(
                 "height_m": appliance.height_m,
                 "verification_status": appliance.verification_status,
                 "assumption_note": appliance.assumption_note,
+            }
+        )
+        seen_rules[rule.rule_id] = rule
+
+    supply = supply_rule_of(device, inputs.supply_rules)
+    if supply is not None:  # M13: điểm cấp điện gắn tường, cao độ theo thiết bị được cấp
+        rule = rule.model_copy(
+            update={
+                "rule_id": supply.rule_id,
+                "mounting": "tuong",
+                "height_m": supply.height_m,
+                "verification_status": supply.verification_status,
+                "assumption_note": supply.assumption_note,
             }
         )
         seen_rules[rule.rule_id] = rule
@@ -249,7 +350,9 @@ def _check_device(
     outlet_height = _outlet_height(device, inputs)
     if outlet_height is not None:  # F045: ổ theo nội thất/loại phòng có cao độ riêng
         expected = geometry.floor_z_m + outlet_height
-    if expected is None:
+    if supply is not None and supply.height_m is None:
+        pass  # mép trên cửa: cao độ theo từng cửa, không có giá trị cố định
+    elif expected is None:
         issues.append(
             _issue(
                 device,
@@ -298,7 +401,6 @@ def validate_placements(devices: Sequence[PlacedDevice], inputs: PlacementInputs
     """Trả danh sách issue (thứ tự tất định). ``valid`` = không có issue ``error``."""
     issues: list[Issue] = []
     seen_rules: dict[str, MountingHeightRule] = {}
-    ids = {d.device_id for d in devices}
     by_id = {d.device_id: d for d in devices}
     proposed = [d.proposed_id for d in devices]
     for duplicate in sorted({p for p in proposed if proposed.count(p) > 1}):
@@ -308,15 +410,8 @@ def validate_placements(devices: Sequence[PlacedDevice], inputs: PlacementInputs
     requirement_ids = {r.requirement_id for r in inputs.requirements}
     for device in devices:
         issues += _check_device(device, inputs, seen_rules)
-        for target in device.controls_device_ids:
-            if target not in ids or by_id[target].device_type != "light":
-                issues.append(
-                    _issue(
-                        device,
-                        "references",
-                        f"{device.proposed_id} điều khiển thiết bị không phải đèn: {target}",
-                    )
-                )
+        issues += _check_switch(device, by_id, inputs)
+        issues += _check_links(device, by_id, inputs)
         if device.requirement_id is not None and device.requirement_id not in requirement_ids:
             issues.append(
                 _issue(

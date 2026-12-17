@@ -32,6 +32,42 @@ Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/se
 - Mới: `frontend/viewer3d/`, `api/static/{viewer3d,viewer3d_logic}.js`, `api/static/vendor/thatopen/`, `tests/unit/api/test_viewer3d_ui.py`.
 - Sửa: `api/frontend.py`, `api/static/{index.html,app.js,plan.js,styles.css,package.json}`, `.gitignore`, `docs/{PRODUCT,architecture}.md`, `sprint-contract.md`, `feature_list.json`.
 
+## M12–M15 — Bốn engine đặt thiết bị trong một lượt chạy → `in_progress` — 2026-12-16
+
+### Quyết định (người dùng)
+- Bỏ engine thiết bị bổ sung (F051) đứng riêng; một lượt chạy: đèn → thiết bị điện → ổ chung → công tắc, lưu một version. AI không đặt thiết bị.
+- Ổ của thiết bị tính vào số ổ mục tiêu; engine đặt mọi thiết bị trong bảng hỏi, thiếu mốc thì báo; công tắc WC ngoài cửa; đảo chiều chỉ cầu thang.
+- Dàn nóng là thiết bị điện có liên kết với dàn lạnh; bình nóng lạnh có loại công tắc riêng.
+
+### Đã hoàn thành
+- Code, playbook, skill, tài liệu theo `docs/architecture.md` §10.14. Migration `20261217000000_one_run_engines.sql` đã áp lên project **test**, **chưa** áp project chính.
+- Giả định mới (65 dòng) ở cuối `docs/playbook-assumptions.md`, kỹ sư cần rà.
+- Sửa khi chạy ctr.ifc: ổ máy giặt đặt ở mặt tường phía máy (trước đó nằm trong BỂ); dàn nóng khác tầng vẫn vào tủ và mạch của dàn lạnh.
+
+### Kiểm chứng
+- `check.sh` đạt (761 unit), `check-architecture.sh` 0 vi phạm, e2e 1 passed.
+- Integration `--run-cloud`: 79 passed, 1 skipped, **3 failed**, đều do test chưa cập nhật theo migration trước M12: `test_questionnaire_api_flow` (mã `load.TẢI-001` đã bỏ từ phiếu khảo sát), `test_assumed_values_are_flagged` (bảng `muc_khao_sat` chưa khai trong `CALC_TABLES`), `test_snapshot_reads_migrated_playbook` (mong 42 tham số; đã là 59 trước M12, nay 68). Chưa sửa vì ngoài phạm vi.
+- Workbench + project test + ctr.ifc: chạy, sửa, chạy lại đạt. Dự án tạm đã dọn.
+- Thời gian một lượt trên ctr.ifc: ~145 s, phần lớn là đọc hình học cửa từ IFC.
+
+### Giao diện (2026-12-17, người dùng duyệt)
+- Nhật ký ghi `Hệ thống:` thay cho `Agent:` (`describeEvent()` trong `api/static/ui.js`); ẩn `#feedback-form` ở stage devices (`renderStageBar()` trong `api/static/app.js`).
+- Chưa có runner nào đọc `RunContext.feedback`, nên ô feedback cũng vô tác dụng ở các stage khác; xử lý ở M07.
+
+### Đổi test (AGENTS.md §2)
+- Test của `devices_get_room_brief`, `placement_upsert_room`, `switch_slots` bị bỏ hoặc viết lại vì chính các hàm đó đã gỡ theo kế hoạch.
+- Sửa hai assertion số version ở `test_device_form.py` (một lượt chạy giờ lưu một version thay vì hai).
+
+### Còn lại / rủi ro
+- 3 test integration ở trên. Chưa có integration/e2e tự động riêng cho lượt chạy 4 engine; mới thử tay qua Workbench.
+- ctr.ifc, cần kỹ sư xử lý: WC tầng 1 phía trong không có chỗ hợp lệ cho ổ cắm; 2 cầu thang không có `IfcSpace` nên chưa có đèn và công tắc đảo chiều; 3 công tắc không xác định được bên tay nắm.
+- Chưa so với `1. DIEN_NUOC.dwg`; mặt bằng SVG để so ở `out/m12-m15/`.
+
+### File chính
+- Mới: `engines/devices/{supply_plan,outdoor_plan,switch_plan}.py`, `engines/lighting/groups.py`, `tools/phase1/engine_run.py`, migration ở trên, 5 file test.
+- Sửa: `tools/phase1/{room_tools,placement_drafts,device_form,lighting_tools}.py`, `tools/phase2/panel_context.py`, `engines/{circuits,validation,terminals,questionnaire}`, `contracts/`, `ifc_engine/{reader,furniture}.py`, `workflow/`, `api/static/plan.js`.
+- `.claude/launch.json`: thêm cấu hình `workbench`. Thay đổi `_axis_ends`/`_wall_axis` trong `ifc_engine/reader.py` và `test_wall_axis.py` là của người dùng.
+
 ## M00 — Chuyển repo sang hướng MCP → `in_progress` — 2026-12-16
 
 ### Quyết định

@@ -11,8 +11,13 @@ from typing import Any
 
 from contracts.common import ErrorCode, Issue, Severity, ToolResult
 from contracts.lighting import RoomLighting
+from engines.lighting.groups import group_lights
 from engines.lighting.lumen import compute_room_lighting
 from tools.phase1.placement_drafts import PlacementService
+
+CEILING_QUESTION = "P.loai_tran"
+PARTITION_CLEARANCE = "BO_TRI_DEN_CACH_VACH_M"
+MAX_PER_GROUP = "CHIEU_SANG_DEN_TOI_DA_MOI_NHOM"
 
 
 class LightingTools:
@@ -25,12 +30,34 @@ class LightingTools:
         if space_id not in self._cache:
             space = self.service.space(space_id)
             snapshot = self.service.snapshot
+            geometry = self.service.geometry(space_id)
+            ceiling = self.service.answer(CEILING_QUESTION, space_id)
+            clearance = self.service.parameter(PARTITION_CLEARANCE)
             result = compute_room_lighting(
                 space,
-                self.service.geometry(space_id),
+                geometry,
                 snapshot.lighting_standards,
                 snapshot.luminaires,
                 snapshot.utilization_factors,
+                ceiling_rule=next(
+                    (c for c in snapshot.ceiling_luminaires if c.ceiling_type == ceiling), None
+                ),
+                # Playbook cũ chưa có khoảng cách tới vách → giữ lưới như trước.
+                partitions=self.service.storey_walls(space_id) if clearance is not None else (),
+                partition_clearance_m=clearance or 0.0,
+            )
+            limit = self.service.parameter(MAX_PER_GROUP)
+            count = len(result.points)
+            result = result.model_copy(
+                update={
+                    "groups": group_lights(
+                        result.points,
+                        geometry,
+                        # Đọc hình cửa là phần chậm nhất: chỉ cần khi phải chia nhóm theo cửa sổ.
+                        self.service.openings(space_id) if limit and count > limit else (),
+                        int(limit) if limit else max(count, 1),
+                    )
+                }
             )
             if result.points and not self.service.ceiling_hosts(space_id):
                 result = result.model_copy(

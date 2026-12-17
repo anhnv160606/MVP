@@ -358,20 +358,39 @@ class BuildingReader:
 
     # --- tường, cửa ---------------------------------------------------------------------
 
+    @staticmethod
+    def _axis_ends(item: Any) -> tuple[Any, Any] | None:
+        """Hai đầu (tọa độ cục bộ) của trục thẳng: ``IfcPolyline`` hoặc ``IfcIndexedPolyCurve``
+        (IFC4, Revit xuất) không có đoạn cung. Trục cong (``IfcArcIndex``) → None."""
+        if item.is_a("IfcPolyline") and len(item.Points) >= 2:
+            return item.Points[0].Coordinates, item.Points[-1].Coordinates
+        if item.is_a("IfcIndexedPolyCurve"):
+            coords = item.Points.CoordList
+            segments = item.Segments or ()
+            if len(coords) < 2 or any(s.is_a("IfcArcIndex") for s in segments):
+                return None
+            if segments:
+                first, last = segments[0].wrappedValue[0], segments[-1].wrappedValue[-1]
+                return coords[first - 1], coords[last - 1]  # chỉ số IFC bắt đầu từ 1
+            return coords[0], coords[-1]
+        return None
+
     def _wall_axis(self, wall: Any) -> tuple[Point2, Point2] | None:
-        """Trục tường (IfcPolyline của biểu diễn 'Axis') trong hệ thế giới, mét."""
+        """Trục thẳng của tường (biểu diễn 'Axis') trong hệ thế giới, mét."""
         for rep in wall.Representation.Representations if wall.Representation else []:
             if rep.RepresentationIdentifier != "Axis":
                 continue
             for item in rep.Items:
-                if item.is_a("IfcPolyline") and len(item.Points) >= 2:
-                    matrix = ifcopenshell.util.placement.get_local_placement(wall.ObjectPlacement)
-                    points = []
-                    for point in (item.Points[0], item.Points[-1]):
-                        coords = [*point.Coordinates, 0.0, 0.0][:3]
-                        world = matrix @ numpy.array([*coords, 1.0])
-                        points.append((float(world[0]) * self.scale, float(world[1]) * self.scale))
-                    return points[0], points[1]
+                ends = self._axis_ends(item)
+                if ends is None:
+                    continue
+                matrix = ifcopenshell.util.placement.get_local_placement(wall.ObjectPlacement)
+                points = []
+                for point in ends:
+                    coords = [*point, 0.0, 0.0][:3]
+                    world = matrix @ numpy.array([*coords, 1.0])
+                    points.append((float(world[0]) * self.scale, float(world[1]) * self.scale))
+                return points[0], points[1]
         return None
 
     def _wall_thickness(self, wall: Any, axis: tuple[Point2, Point2], verts: Any) -> float:
@@ -573,10 +592,63 @@ class BuildingReader:
                 kind="door" if filling.is_a("IfcDoor") else "window",
                 host_wall_id=wall.GlobalId,
                 bbox=box,
+                handle_dir=self._handle_dir(filling),
             )
             for filling, wall, box in self._openings_near(space, self.space_walls(space))
         }
         return [items[key] for key in sorted(items)]
+
+    @staticmethod
+    def _handle_dir(filling: Any) -> list[float] | None:
+        """Hướng bản lề → tay nắm (mặt bằng) của cửa đi một cánh (M15). IFC4: nhìn theo trục +Y của cửa,
+        ``*_LEFT`` có bản lề bên trái (gốc trục X) nên tay nắm ở phía +X; ``*_RIGHT`` ngược lại."""
+        if not filling.is_a("IfcDoor") or filling.ObjectPlacement is None:
+            return None
+        door_type = ifcopenshell.util.element.get_type(filling)
+        operation = getattr(filling, "OperationType", None)
+        if operation in (None, "NOTDEFINED", "USERDEFINED"):
+            operation = getattr(door_type, "OperationType", None)
+        sign = {"SINGLE_SWING_LEFT": 1.0, "SINGLE_SWING_RIGHT": -1.0}.get(str(operation))
+        if sign is None:
+            return None
+        matrix = ifcopenshell.util.placement.get_local_placement(filling.ObjectPlacement)
+        x, y = float(matrix[0][0]), float(matrix[1][0])
+        length = math.hypot(x, y)
+        if length < 1e-6:
+            return None
+        return [round(sign * x / length, 6), round(sign * y / length, 6)]
+
+    def interior_doors(self, space_id: str) -> list[Opening]:
+        """Cửa đi trên vách nằm bên trong phòng (IfcSpace gộp nhiều phòng) hoặc trên tường không được
+        nhận là tường bao: tâm cửa nằm trong mặt bằng phòng, cùng tầng (M15)."""
+        space = self.element(space_id, "IfcSpace")
+        found = self.footprint(space)
+        if found is None:
+            return []
+        storey = self.storey_of(space)
+        result = []
+        for wall, *_rest in self.walls():
+            for filling in self.wall_fillings(wall):
+                if not filling.is_a("IfcDoor") or self.storey_of(filling) != storey:
+                    continue
+                box = self.bbox(filling)
+                if box is None:
+                    continue
+                centre = ((box.min.x + box.max.x) / 2, (box.min.y + box.max.y) / 2)
+                if point_in_polygon(centre, found[0]):
+                    result.append(
+                        Opening(
+                            element_id=filling.GlobalId,
+                            kind="door",
+                            host_wall_id=wall.GlobalId,
+                            bbox=box,
+                            handle_dir=self._handle_dir(filling),
+                        )
+                    )
+        return sorted(result, key=lambda o: o.element_id)
+
+    def stair_count(self) -> int:
+        return len(self.model.by_type("IfcStair"))
 
     def adjacency(self, space_id: str) -> list[Adjacency]:
         """Phòng cùng tầng ở phía bên kia một tường chung; cửa đi nằm trên tường chung đó."""

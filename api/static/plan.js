@@ -710,6 +710,15 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     );
   }
 
+  // Dàn nóng ↔ dàn lạnh (M13); máy có sẵn trong IFC không nằm trong danh sách thiết bị thiết kế.
+  function linkedNames(item) {
+    const devices = st.overlay.devices || [];
+    return item.linked_device_ids
+      .map((id) => devices.find((d) => d.device_id === id))
+      .map((d) => (d ? deviceName(d) : "máy có sẵn trong IFC"))
+      .join(", ");
+  }
+
   function showInfo(entry) {
     if (entry.kind === "ifc") return showIfc(entry.rec);
     const item = entry.item;
@@ -730,7 +739,8 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
           ["Số pha", item.phases_required],
           ["Lớp phụ tải", item.load_class_id],
           ["Mạch", circuit ? `${circuit.name} (${panelName(circuit.panel_id)})` : "chưa phân mạch"],
-          ["Điều khiển", (item.controls_device_ids || []).length ? `${item.controls_device_ids.length} đèn` : undefined],
+          ["Điều khiển", (item.controls_device_ids || []).length ? `${item.controls_device_ids.length} thiết bị` : undefined],
+          ["Liên kết", (item.linked_device_ids || []).length ? linkedNames(item) : undefined],
           ["Thay đổi", changeCell(entry)],
           lockRow,
           ["GlobalId", item.ifc_global_id],

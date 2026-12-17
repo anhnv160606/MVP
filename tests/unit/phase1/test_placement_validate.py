@@ -28,7 +28,7 @@ def reader():
     return BuildingReader(FIXTURE, MODEL)
 
 
-def make_service(reader, client=None, snapshot=None, requirements=()):
+def make_service(reader, client=None, snapshot=None, requirements=(), **extra):
     client = client or fake_playbook_client()
     project_id = client.table("projects").insert({"name": "p"}).execute().data[0]["id"]
     snapshot = snapshot or PlaybookRepository(client).snapshot(project_id)
@@ -46,6 +46,7 @@ def make_service(reader, client=None, snapshot=None, requirements=()):
         revisions=RevisionStore(client),
         source_refs=refs,
         requirements=list(requirements),
+        **extra,
     )
 
 

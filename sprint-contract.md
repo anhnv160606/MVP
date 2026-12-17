@@ -6,12 +6,12 @@
 | Mục | Giá trị |
 |---|---|
 | Trạng thái | **Đề xuất ngày 2026-12-16, chờ người dùng xác nhận** |
-| Feature | M16 (người dùng duyệt kế hoạch 2026-12-17), M01 → M02 → M03 đúng thứ tự |
+| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16 (người dùng duyệt kế hoạch 2026-12-17), rồi M01 → M02 → M03 |
 | Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
 ## Mục tiêu
 
-Trả lời một câu hỏi: **Claude có đặt được thiết bị cho cả nhà qua MCP và skill, với kỹ sư duyệt ở Workbench, hay không?**
+Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết bị cho cả nhà qua MCP và skill, với kỹ sư duyệt ở Workbench, hay không?** Vị trí thiết bị do engine quyết, không phải Claude.
 
 ## Trong phạm vi
 
@@ -19,6 +19,10 @@ Trả lời một câu hỏi: **Claude có đặt được thiết bị cho cả
 |---|---|
 | M01 | Claude nối được, đọc được trạng thái và thông tin nhà |
 | M02 | `stage_start`, `stage_submit`, `stage_cancel`, phiên lưu ở Supabase |
+| M12 | Một lượt chạy 4 engine, một bản nháp |
+| M13 | Engine thiết bị điện, gồm dàn nóng nối với dàn lạnh |
+| M14 | Engine chiếu sáng: tạo đèn, chia nhóm |
+| M15 | Engine công tắc, gồm công tắc riêng cho bình nóng lạnh |
 | M16 | Tab 3D chỉ xem trong Workbench, mặt cắt ngang kéo được theo cao độ |
 | M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 
@@ -26,6 +30,7 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 
 ## Ngoài phạm vi
 
+- M12–M15: công tắc riêng cho đèn sưởi, đèn trang trí, Smart Home, camera và điện nhẹ.
 - Bảng hỏi qua chat, phân tủ, đi tuyến (M04–M06). Trong sprint này kỹ sư điền bảng hỏi ở Workbench như hiện nay.
 - ChatGPT, tunnel, đóng gói, MCP App (M08, M09).
 - M16: sửa thiết bị trong 3D, tuyến cáp 3D, cắt đứng hoặc cắt xiên, đo đạc.

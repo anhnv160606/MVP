@@ -86,13 +86,9 @@ def test_devices_toolset_uses_placement_names():
     # F019: tool chung (pipeline_*) đã hiện thực → mọi tên trong toolset đều được đăng ký.
     assert exposed == TOOLSETS[Stage.DEVICES]
     assert COMMON_TOOLS <= exposed
-    # F040: brief theo phòng + lưu từng phòng thay cho validate/save toàn bộ + tool đọc IFC/playbook.
-    assert {
-        "devices_get_room_brief",
-        "placement_upsert_room",
-        "placement_get_draft",
-        "placement_modify_draft",
-    } <= exposed
+    # M12: engine đặt toàn bộ; host AI chỉ đọc draft và sửa nhỏ.
+    assert {"placement_get_draft", "placement_modify_draft"} <= exposed
+    assert not {"devices_get_room_brief", "placement_upsert_room"} & set(registry.tools)
     assert (
         not {"placement_save_draft", "placement_validate", "playbook_get_mounting_rule"} & exposed
     )

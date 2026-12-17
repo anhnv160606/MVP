@@ -1323,8 +1323,10 @@ class SupplyAnswer(Contract):
 
 ### 10.1 Quy trình
 
+> Từ M12: bước 1–2 được thay bằng một lượt chạy 4 engine, xem §10.14.
+
 1. Orchestrator ghim `SourceRefs` (model, questionnaire, playbook), chạy Agent stage `devices`.
-2. (F040, §10.7) Prompt chứa danh sách phòng gọn. Với mỗi phòng Agent gọi `devices_get_room_brief` (yêu cầu bảng hỏi, kết quả tính toán chiếu sáng §10.5, thiết bị kiến trúc có điểm chờ §10.6, slot ứng viên) rồi `placement_upsert_room` (lưu **từng phòng**, U3). Backend suy host/tọa độ/cao độ từ slot và quy tắc playbook, sinh điểm chờ, kiểm tra toàn bộ draft. `placement_validate`/`placement_save_draft` (lưu toàn bộ) vẫn là tool đã đăng ký nhưng không còn trong `TOOLSETS[devices]`.
+2. `RoomTools.seed_devices()` chạy 4 engine cho cả nhà, sinh điểm chờ, kiểm tra và lưu một version (§10.14). Host AI chỉ đọc kết quả, giải thích và sửa nhỏ đèn/công tắc.
 3. Kỹ sư review: sửa qua `placement_modify_draft` (API), duyệt.
 4. Orchestrator: `APPLYING_DEVICES` → sinh `layer_devices` → cập nhật working model → `DEVICES_APPROVED`.
 
@@ -1550,6 +1552,8 @@ class ApplyOutput(Contract):
 
 ### 10.7 Tool Phase 1 tiết kiệm token (F040)
 
+> **Đã gỡ ở M12** (§10.14): `devices_get_room_brief`, `placement_upsert_room`, `RoomBrief`, `RoomItem`, `PlacementService.upsert_room()`, `RoomTools.save_room()` không còn trong code. `TOOLSETS[devices]` còn `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` + 2 tool pipeline. Các câu nhắc tới chúng ở §10.5–§10.13 chỉ là lịch sử.
+
 - `TOOLSETS[devices]` = `devices_get_room_brief`, `placement_upsert_room`, `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` + `pipeline_get_status`, `pipeline_propose_change` (7 tool; trước F040 là 22 tool). Hướng dẫn: `plugin/skills/design-devices/SKILL.md`; ngữ cảnh `workflow/briefs.py::device_brief()` với `room_index(service)` chỉ có danh sách phòng gọn `[space_id, tên, tầng, m², số yêu cầu]`.
 - `tools/phase1/room_tools.py::RoomTools.devices_get_room_brief(space_id)` → `RoomBrief`: tường `W1..` [dài, ngoài nhà], cửa `D*`/cửa sổ `N*` dạng `"W2@a-b"`, chiếu sáng (§10.5), slot `S*` (công tắc hai bên cửa đi), `O*` (ổ cắm dọc tường, bước/khoảng cách góc từ `tham_so_thiet_ke` nhóm `bo_tri`, migration `20261210000002`), `L*` (đèn), yêu cầu bảng hỏi của phòng (gợi ý `tc`), thiết bị kiến trúc có điểm chờ, thiết bị đang có (trường khóa). Slot do `engines/devices/slots.py` sinh: chỉ đoạn tường giáp phòng (`faces_room`), vị trí chiếu lên mặt tường trong phòng (`wall_point`).
 - `placement_upsert_room(space_id, items, request_id)`: item `RoomItem` {type, slot | wall "W2@1.25" | host+pos, id?, tc?, req?, load?, ctl?}; cao độ từ `quy_tac_cao_do_lap_dat`; công tắc mặc định điều khiển mọi đèn trong lần lưu. `PlacementService.upsert_room()` thay thiết bị của phòng, **giữ phòng khác**, kiểm tra khóa trên thiết bị của phòng (`LOCK_CONFLICT`), sinh lại điểm chờ, lưu version mới qua `design_save_revision` (idempotent theo `request_id`). Kết quả `RoomSaveOutput` chỉ có issue của phòng; `PLAYBOOK_UNVERIFIED` chỉ đếm.
@@ -1632,6 +1636,43 @@ Quyết định người dùng 2026-12-15: ba loại này do **engine thuần** 
 - **Luồng**: `RoomTools.seed_devices()` lưu cùng ổ cắm trước khi Agent chạy. Agent không thấy các yêu cầu này (`engine_requirement_ids()`), không được gửi/sửa/xóa các thiết bị này; lưu phòng giữ nguyên chúng. Lý do không đặt được lưu ở `PlacementPayload.unplaced` và hiện trong `REQUIREMENT_UNPLACED`.
 - **Điểm chờ**: cạnh máy, cùng cao độ (trước đây nằm đúng sau thân máy), đi theo khi kỹ sư dời máy. Điểm chờ gắn trần cho quạt hút có sẵn trong IFC.
 - **Validator**: thiết bị mang `properties.appliance.rule` (và điểm chờ mang `terminal_point.rule`) kiểm theo cách lắp/cao độ của quy tắc đó. Điểm chờ của thiết bị đã đặt không còn được đếm là một thiết bị khi so với số lượng bảng hỏi.
+
+### 10.14 Bốn engine trong một lượt chạy (M12–M15)
+
+Quyết định người dùng 2026-12-16, **thay** phần phân công ở §10.1, §10.7, §10.11, §10.13: AI không đặt đèn, công tắc, thiết bị nữa. Một lượt `RoomTools.seed_devices()` chạy 4 engine thuần cho cả nhà và lưu **một** version. Thứ tự **3 → 2 → 1 → 4** vì engine sau cần vị trí của engine trước.
+
+| Engine | Module | Kết quả |
+|---|---|---|
+| 3. Chiếu sáng | `engines/lighting/lumen.py`, `groups.py` | đèn `L<n>`, nhóm đèn |
+| 2. Thiết bị điện | `engines/devices/supply_plan.py`, `appliance_plan.py`, `outdoor_plan.py` | ổ/đầu chờ theo từng thiết bị; khối máy cho điều hòa, dàn nóng, bình nóng lạnh, quạt hút, đèn sưởi |
+| 1. Ổ cắm chung | `engines/devices/outlet_plan.py` (§10.10) | ổ `A<n>`; ổ của engine 2 **tính vào** số mục tiêu |
+| 4. Công tắc | `engines/devices/switch_plan.py` | `CT<n>`, công tắc bình nóng lạnh `CTNL<n>` |
+
+**Quy tắc chung**
+- Engine sở hữu mọi thiết bị trong draft trừ thiết bị kỹ sư thêm/khóa (giữ nguyên) và `removed_ids` (không đặt lại). Sửa của AI không khóa trường nên bị ghi đè ở lượt chạy sau.
+- Lỗi một phòng/engine ghi vào ghi chú lượt chạy; phần còn lại vẫn chạy. Không đặt được → `PlacementPayload.unplaced` + cảnh báo, không đoán.
+- Snapshot playbook cũ (thiếu bảng mới) vẫn chạy: thiết bị theo §10.13, TV/tủ lạnh/hút mùi theo §10.10, không có công tắc (`PLAYBOOK_MISSING_DATA`).
+
+**Engine 2 — danh mục `thiet_bi_cap_dien` → `SupplyRule`** (`PlaybookSnapshot.supply_rules`)
+- Mỗi thiết bị một hay nhiều điểm cấp (TV: 2). Cột chính: `kieu_dau_noi` (`o_cam` → `outlet`, `dau_cho` → `junction_box`), `cach_tim`, nội thất mốc, cao độ, chống nước, mạch riêng, từ khóa IFC, nguồn yêu cầu trong bảng hỏi.
+- Số cần đặt = bảng hỏi − có trong IFC − kỹ sư đã thêm. Ghép theo **mã thiết bị** qua `LoadRequirement.source_ref` (ví dụ `P.thiet_bi_khac:bom_tang_ap`) vì nhiều thiết bị dùng chung lớp phụ tải.
+- `cach_tim`: `do_vi_tri` (dò tường/trần, §10.13), `canh_moc`, `do_tuong`, `canh_cua`, `chi_ifc`, `theo_dan_lanh`. Thiết bị IFC ngoài mọi phòng → phòng gần nhất cùng tầng trong `BO_TRI_GAN_PHONG_TOI_DA_M`. Máy nằm bên kia tường so với phòng đó (máy giặt ngoài hiên) → điểm cấp điện đặt ở mặt tường phía máy, `supply.outside=true`, ổ chống nước.
+
+**Dàn nóng điều hòa** (bổ sung của người dùng 2026-12-16)
+- Là thiết bị điện có khối máy và điểm chờ riêng (lớp đầu cuối "Cấp điện dàn nóng"). `PlacedDevice.linked_device_ids` nối hai chiều dàn nóng ↔ dàn lạnh (device_id, hoặc GlobalId nếu máy có sẵn trong IFC); tên mang tên phòng của dàn lạnh.
+- Số lượng: một dàn nóng mỗi dàn lạnh; bảng hỏi chỉ chọn `multi` → một dàn nóng cho cả nhà. Dàn nóng có trong IFC được ghép với dàn lạnh gần nhất.
+- Vị trí theo `KS.2_3.vi_tri_dan_nong`: phòng ban công/logia/sân thượng (từ khóa của lựa chọn) gần dàn lạnh nhất, hoặc mặt ngoài tường ngoài của phòng có dàn lạnh (`outside=true`, được phép nằm ngoài mặt bằng phòng). Chưa trả lời → chỉ thử ban công/logia/sân thượng; không có → báo kỹ sư.
+- Công suất bảng hỏi là của cả bộ: chia `DIEU_HOA_TY_LE_CS_DAN_LANH_PCT` cho dàn lạnh, phần còn lại cho dàn nóng; **không cộng hai lần**. Không có dàn nóng → dàn lạnh giữ toàn bộ.
+- Phase 2: cả bộ đi **một mạch** (`LoadDevice.circuit_with_device_id`), ở tủ của máy dẫn mạch, kể cả khi dàn nóng ở tầng khác.
+
+**Engine 3** — đèn chọn theo `P.loai_tran` (`den_theo_loai_tran`); phòng không vuông: tăng lưới tới khi số đèn **trong phòng** đủ; dời đèn khỏi vách (`BO_TRI_DEN_CACH_VACH_M`); quá `CHIEU_SANG_DEN_TOI_DA_MOI_NHOM` đèn → chia nhóm theo hàng song song tường có cửa sổ.
+
+**Engine 4** — loại công tắc ở `loai_cong_tac` → `SwitchType`; vai trò phòng ở `quy_tac_cong_tac_phong` → `SwitchRoomRule`.
+- Cửa chính: bỏ cửa dẫn sang phòng phụ/WC, ưu tiên lối đi chung, rồi cửa rộng nhất. Bên cửa: phía tay nắm (`Opening.handle_dir`, đọc từ `OperationType` + hướng đặt cửa); IFC không ghi → bên còn chỗ. Không có cửa → đầu tường cạnh **lối mở** (đoạn biên phòng không có tường).
+- WC: đặt ở phòng ngoài, cạnh tay nắm; bên ngoài không có `IfcSpace` hoặc hết chỗ → trong WC, ngoài vùng tắm.
+- Một mặt công tắc nhiều nút: `properties.switch = {type, two_way, gangs: [{name, ids}]}`; `controls_device_ids` = hợp của mọi nút. Quạt hút theo `KS.2_4.dieu_khien_quat_hut`.
+- **Bình nóng lạnh có loại công tắc riêng** (2 cực, có đèn báo, dòng định mức theo playbook): một mặt riêng cho mỗi bình, không chung mặt với đèn, đi theo mạch của bình. Công tắc thường không được điều khiển bình và ngược lại (validator).
+- Cầu thang: hai công tắc đảo chiều ở chân và đầu thang.
 
 ---
 

@@ -53,6 +53,7 @@ class LoadDevice(Contract):
     phases_required: Literal[1, 3] = 1
     dedicated_circuit: bool | None = None
     controls_device_ids: list[str] = Field(default_factory=list)
+    circuit_with_device_id: str | None = None  # M13: đi chung mạch với thiết bị này (bộ điều hòa)
 
 
 class PanelDesignContext(Contract):
