@@ -2,6 +2,36 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M16 — Trình xem 3D có mặt cắt theo cao độ → `in_progress` — 2026-12-17
+
+### Quyết định (người dùng)
+- Tab "3D" riêng trong Workbench, dùng `@thatopen/components` và `components-front`; mặt bằng 2D giữ nguyên. Thay cho PR-63 cũ ("không cần trình xem 3D").
+- Hiện kiến trúc và thiết bị, tủ của bản nháp; chỉ xem. Mặt bị cắt tô đặc, viền đậm.
+
+### Đã hoàn thành
+- `createViewer3d()` (`api/static/viewer3d.js`), logic thuần `viewer3d_logic.js`, route `GET /projects/{id}/architecture-ifc`. Cách hoạt động: `docs/architecture.md` §16.2 mục 6.
+- Thư viện đóng gói sẵn trong `api/static/vendor/thatopen/` (khoảng 11 MB, phải commit cùng). Chạy Workbench không cần Node.
+- fragments 3.6 có lỗi: `getCoordinationMatrix()` trả ma trận chưa điền cho lời gọi thứ hai cùng lúc. Code dùng `getCoordinates()`.
+
+### Kiểm chứng
+- Unit: `tests/unit/api/test_viewer3d_ui.py`. Chưa chạy integration và e2e (việc giao diện).
+- Trình duyệt Edge, project `test5` (ctr.ifc) trên project test, chỉ đọc: thanh trượt, mũi tên, ô số, nút tầng, nhìn từ trên, bấm thiết bị, đổi project khi đang mở, không có request ra ngoài. 134 tường/cửa khớp mặt bằng 2D, lệch 0 m. IFC hỏng thì báo lỗi trong tab.
+- `Ifc4_SampleHouse.ifc`: dựng được model; chưa thử với project thật của file này.
+
+### Hiệu năng (ctr.ifc, 56 MB, card AMD tích hợp)
+- Mở lần đầu 12–30 s; mở từ cache 2–7 s. Kéo mặt cắt: trung vị 17 ms mỗi khung hình, p95 17–34 ms.
+
+### Còn lại / rủi ro
+- Chưa thử tủ điện trong 3D bằng dữ liệu thật: `test5` chưa có tủ.
+- Chưa thử trên Firefox, Chrome và máy không có WebGL.
+
+### Đổi test (AGENTS.md §2)
+- `test_frontend_ui.py`: thêm `encoding="utf-8"` khi đọc kết quả node. Test lỗi trên Windows nếu không đặt `PYTHONUTF8=1`; assertion giữ nguyên.
+
+### File chính
+- Mới: `frontend/viewer3d/`, `api/static/{viewer3d,viewer3d_logic}.js`, `api/static/vendor/thatopen/`, `tests/unit/api/test_viewer3d_ui.py`.
+- Sửa: `api/frontend.py`, `api/static/{index.html,app.js,plan.js,styles.css,package.json}`, `.gitignore`, `docs/{PRODUCT,architecture}.md`, `sprint-contract.md`, `feature_list.json`.
+
 ## M00 — Chuyển repo sang hướng MCP → `in_progress` — 2026-12-16
 
 ### Quyết định

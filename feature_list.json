@@ -2,7 +2,7 @@
   "schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py. Feature F000–F051 của hướng cũ: docs/archive/feature_list-agent.json.",
   "project": "MCP server và skill thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/mcp-architecture.md",
-  "updated_at": "2026-12-16",
+  "updated_at": "2026-12-17",
   "features": [
     {
       "id": "M00",
@@ -383,6 +383,33 @@
       "status": "not_started",
       "evidence": "",
       "notes": "UI: xác nhận phương án với người dùng trước khi code."
+    },
+    {
+      "id": "M16",
+      "title": "Trình xem 3D có mặt cắt theo cao độ trong Workbench",
+      "phase": "C",
+      "arch_refs": [
+        "docs/architecture.md §16.2",
+        "docs/PRODUCT.md PR-63"
+      ],
+      "depends_on": [],
+      "description": "Tab 3D chỉ xem dùng @thatopen/components: IFC kiến trúc và thiết bị, tủ của bản nháp; một mặt cắt ngang kéo lên xuống tới cao độ bất kỳ, mặt bị cắt tô đặc.",
+      "acceptance_criteria": [
+        "Đổi cao độ cắt bằng thanh trượt, ô nhập số, mũi tên trong cảnh và nút tầng; các chỗ luôn khớp nhau",
+        "Mặt cắt theo tầng cùng cao độ với mặt bằng 2D; thiết bị nằm đúng vị trí và cao độ của bản nháp",
+        "Trình duyệt không tải gì ngoài máy chủ Workbench; chạy Workbench không cần Node",
+        "Mở lại cùng model dùng cache; đổi project khi đang tải không hiện nhầm model"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/api/test_viewer3d_ui.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-17. Việc giao diện: chỉ unit test và chạy thử trong trình duyệt, giữ in_progress."
     }
   ]
 }

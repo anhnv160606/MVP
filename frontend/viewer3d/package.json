@@ -1,0 +1,20 @@
+{
+  "name": "workbench-viewer3d",
+  "private": true,
+  "type": "module",
+  "description": "Đóng gói thư viện 3D cho Workbench. Kết quả build được commit ở api/static/vendor/thatopen/.",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@thatopen/components": "3.6.1",
+    "@thatopen/components-front": "3.6.2",
+    "@thatopen/fragments": "3.6.2",
+    "camera-controls": "3.1.2",
+    "three": "0.182.0",
+    "web-ifc": "0.0.77"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

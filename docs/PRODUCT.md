@@ -111,7 +111,7 @@ Mã `PR-xx` dùng để truy vết từ `feature_list.json` và test.
 | PR-60 | Thấy tiến trình 6 giai đoạn và trạng thái từng giai đoạn. |
 | PR-61 | Trao đổi với AI trong Claude/ChatGPT. Workbench cập nhật khi AI lưu bản nháp, cho gửi phản hồi và hủy phiên stage. |
 | PR-62 | Xem bảng kết quả, danh sách lỗi/cảnh báo, SLD; sửa bằng form; duyệt; xử lý đề xuất của AI; tải file. |
-| PR-63 | Giao diện tiếng Việt. Không cần trình xem 3D. |
+| PR-63 | Giao diện tiếng Việt. Có trình xem 3D chỉ để xem, mặt cắt ngang kéo được theo cao độ (quyết định người dùng 2026-12-17). |
 
 ### 4.8 Kết nối AI
 
@@ -136,7 +136,7 @@ Mã `PR-xx` dùng để truy vết từ `feature_list.json` và test.
 
 ## 6. Ngoài phạm vi MVP
 
-Trạm biến áp riêng, máy phát, ATS, điện mặt trời; điện nhẹ; chống sét và nối đất chi tiết; phối hợp va chạm với hệ MEP khác; nhiều người dùng, đăng nhập, deploy cloud; trình xem IFC 3D, chỉnh hình học trên giao diện; bản vẽ 2D (DWG/PDF); dự toán giá.
+Trạm biến áp riêng, máy phát, ATS, điện mặt trời; điện nhẹ; chống sét và nối đất chi tiết; phối hợp va chạm với hệ MEP khác; nhiều người dùng, đăng nhập, deploy cloud; sửa thiết kế trong trình xem 3D, chỉnh hình học trên giao diện; bản vẽ 2D (DWG/PDF); dự toán giá.
 
 ## 7. Tiêu chí thành công của MVP
 

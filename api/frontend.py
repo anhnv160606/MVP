@@ -97,6 +97,13 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
             reader = IfcReader(Path(state["ifc_path"]))
             return reader.get_space_geometry(space_id)
 
+        @router.get("/projects/{project_id}/architecture-ifc")
+        def architecture_ifc(project_id: str, request: Request) -> FileResponse:
+            """IFC kiến trúc gốc cho trình xem 3D. Khác ``/ifc``: không có layer thiết bị đã duyệt, vì
+            thiết bị được vẽ từ bản nháp."""
+            state = request.app.state.backend.runtime_state(project_id)
+            return FileResponse(state["architecture_path"], media_type="application/x-step")
+
         @router.get("/projects/{project_id}/floor-plan")
         def floor_plan(project_id: str, request: Request) -> dict[str, Any]:
             """Mặt bằng 2D theo tầng của IFC kiến trúc (chỉ đọc): kiến trúc + thiết bị điện có sẵn."""

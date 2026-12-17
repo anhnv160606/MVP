@@ -29,3 +29,6 @@ data/logs/
 # Cache công cụ đặt trong repo vì ổ C: đầy (npx supabase, thư mục tạm)
 .npm-cache/
 .tmp/
+
+# Dependency chỉ dùng khi build thư viện 3D
+node_modules/

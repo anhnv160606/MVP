@@ -140,6 +140,18 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .swatch.route-feeder { border-color: var(--route-f); }
 .swatch.ifc-dash { border-top: 2px dashed var(--other); }
 
+/* --- Trình xem 3D --- */
+.view3d-body { flex: 1; min-height: 0; display: flex; gap: 10px; }
+.view3d-stage { min-width: 0; background: var(--bg); touch-action: none; }
+.view3d-stage canvas { position: absolute; inset: 0; display: block; }
+.view3d-stage .plan-empty { z-index: 1; }
+.view3d-info { position: absolute; left: 10px; top: 10px; z-index: 1; padding: 4px 10px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line-2); pointer-events: none; }
+.view3d-cut { width: 92px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 12px; }
+.view3d-cut[hidden] { display: none; }
+.view3d-cut input[type="range"] { flex: 1; min-height: 120px; width: 24px; writing-mode: vertical-lr; direction: rtl; accent-color: var(--accent); cursor: ns-resize; }
+.view3d-cut input[type="number"] { width: 66px; }
+#view3d-top.on { border-color: var(--accent); color: var(--accent); }
+
 /* SVG: nét không đổi khi zoom */
 #plan *, .legend svg * { vector-effect: non-scaling-stroke; }
 .shape { stroke-linejoin: round; }

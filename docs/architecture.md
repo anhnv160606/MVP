@@ -97,7 +97,7 @@ Agent (LLM) đề xuất. Engine rule-based tính toán. Kỹ sư duyệt từng
 | Chiếu sáng, ổ cắm, tải chuyên dụng (điều hòa, nóng lạnh, bơm, bếp…) | Điện nhẹ (mạng, camera, chuông), chống sét, nối đất chi tiết |
 | Đi tuyến 3D thật trên hình học IFC | Phối hợp va chạm với hệ MEP khác (nước, HVAC) |
 | Chạy local, một người dùng | Đăng nhập, phân quyền, nhiều người dùng, deploy cloud |
-| Frontend tối giản: tiến trình, SLD, duyệt/sửa; mặt bằng 2D theo tầng (xem + kéo thả vị trí thiết bị/tủ, điểm đi qua tuyến — quyết định người dùng 2026-12-07, §16.2) | Trình xem IFC 3D, vẽ/sửa hình học kiến trúc trên giao diện |
+| Frontend tối giản: tiến trình, SLD, duyệt/sửa; mặt bằng 2D theo tầng (xem + kéo thả vị trí thiết bị/tủ, điểm đi qua tuyến — quyết định người dùng 2026-12-07, §16.2); trình xem 3D chỉ xem, mặt cắt theo cao độ (quyết định người dùng 2026-12-17, §16.2) | Sửa thiết kế trong trình xem 3D, vẽ/sửa hình học kiến trúc trên giao diện |
 | Xuất IFC4, SVG, CSV | Bản vẽ 2D (DWG/PDF), dự toán giá |
 
 ### 1.3 Nguyên tắc kiến trúc
@@ -3344,6 +3344,7 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | GET | `/projects/{id}/artifacts/{artifact_id}/download` | Tải (stream từ Storage) |
 | POST | `/projects/{id}/artifacts/{artifact_id}/retry` | Render lại SLD lỗi |
 | GET | `/projects/{id}/floor-plan` | Mặt bằng 2D theo tầng của IFC kiến trúc (chỉ đọc, §16.2) |
+| GET | `/projects/{id}/architecture-ifc` | File IFC kiến trúc gốc cho trình xem 3D (chỉ đọc, §16.2); khác `/ifc` là working model |
 | GET | `/projects/{id}/floor-plan/properties/{global_id}` | Property set một phần tử IFC (chỉ đọc) |
 | WS | `/projects/{id}/events` | Sự kiện thời gian thực |
 
@@ -3388,7 +3389,7 @@ class PipelineEvent(Contract):
 
 ### 16.2 Frontend
 
-HTML + JS thuần, không build, phục vụ tĩnh từ `api/static/` (chuyển từ `electrical_design/web/`). Một trang, 4 khu vực:
+HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electrical_design/web/`). Không có bước build, trừ thư viện 3D đóng gói sẵn trong `api/static/vendor/thatopen/` (mục 6). Một trang, các khu vực:
 
 1. **Danh sách project / tạo project:** tên + chọn file IFC.
 2. **Thanh tiến trình pipeline:** 6 stage với trạng thái (màu: chưa bắt đầu, đang chạy, chờ duyệt, đã duyệt, stale, lỗi), version duyệt, nút **Chạy**, **Mở lại**, **Đối soát**, **Xuất**.
@@ -3413,7 +3414,17 @@ HTML + JS thuần, không build, phục vụ tĩnh từ `api/static/` (chuyển 
    - **Phần tử đi qua nhiều tầng** (quyết định người dùng 2026-12-08): tường, cột, cửa, lan can, kết cấu (lớp vẽ bằng mặt cắt) gán ở tầng **thấp hơn** trong IFC nhưng đi qua mặt cắt của tầng đang xem (ví dụ cột gán tầng sân cao tới mái) cũng được vẽ ở tầng này, kèm `host_storey` = tầng gán; không mượn ngược từ tầng trên xuống; không tính lại vào `summary`.
    - **Bố cục:** kéo thanh chia giữa các cột để đổi độ rộng hai cột bên (180–640 px, ≤ 45% cửa sổ); kéo hẹp hơn 120 px, bấm nút hoặc bấm đúp/Enter để thu gọn/mở; lưu `localStorage` (`mvp.layout.v1`, chỉ tùy chọn hiển thị).
 
-Không có trình xem IFC 3D; questionnaire dùng form sinh từ `QuestionnaireTemplate`.
+6. **Trình xem 3D** (M16, quyết định người dùng 2026-12-17): tab "3D", **chỉ xem**, dùng `@thatopen/components`.
+   - Hiện IFC kiến trúc (trừ khối `IfcSpace`) và thiết bị, tủ của draft mới nhất tại `position_m`. Bấm thiết bị → tên, loại, cao độ.
+   - Một mặt cắt ngang, ẩn phần phía trên. Đổi cao độ bằng thanh trượt, ô nhập số, mũi tên trong cảnh, hoặc nút tầng (cắt ở `cut_z`, giống mặt bằng 2D). Mặt bị cắt tô đặc, viền đậm.
+   - Không sửa draft, không hiện tuyến cáp.
+
+Questionnaire dùng form sinh từ `QuestionnaireTemplate`.
+
+**Triển khai (M16):** `api/static/viewer3d.js` (`createViewer3d()`), logic thuần `viewer3d_logic.js`; dữ liệu draft lấy từ `plan.js::getScene()`, không gọi API lần hai.
+- **Nạp model:** trình duyệt tải `GET /projects/{id}/architecture-ifc`, chuyển sang `.frag` trong Web Worker, lưu Cache Storage theo `model_revision` + `CONVERTER_VERSION` (giữ 5 bản, xóa được, tái tạo được). Sửa `convert.worker.js` thì tăng `CONVERTER_VERSION`.
+- **Tọa độ:** IFC `(x, y, z)` → three.js `(x, z, -y)`. `IfcImporter` còn dời model về gần gốc; thiết bị và cao độ cắt dời theo `model.getCoordinates()`. Giao diện luôn ghi cao độ IFC.
+- **Thư viện:** nguồn ở `frontend/viewer3d/` (phiên bản ghim trong `package-lock.json`), kết quả build được commit, nên chạy Workbench không cần Node và không tải gì từ CDN. Build lại: `cd frontend/viewer3d && npm ci && npm run build`. Không sửa tay file trong `vendor/`.
 
 **Triển khai (F034):** `ifc_engine/floor_plan.py` (`extract_floor_plan()`, mặt cắt ngang ở cao độ tầng + 1,2 m — tham số hiển thị, không phải giá trị kỹ thuật điện; phòng/cầu thang/thiết bị điện vẽ dấu chân). `api/frontend.py` (`load_floor_plan()`) cache kết quả cạnh file IFC kiến trúc trong `workspace_dir` theo `model_revision` (xóa được, tái tạo được). Frontend: `api/static/plan.js` (vẽ SVG, port `viewer.html`), logic thuần `planOverlay()`/`dragOperation()`/`symbolKind()`/`isOverlayEvent()` trong `ui.js`; giao diện tone tối 3 cột (project + tiến trình | mặt bằng / review | thông tin + nhật ký).
 

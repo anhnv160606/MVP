@@ -38,7 +38,12 @@ def test_ui_helpers_tolerate_missing_draft(tmp_path):
     runner = tmp_path / "runner.mjs"
     runner.write_text(RUNNER, encoding="utf-8")
     result = subprocess.run(
-        [NODE, str(runner), str(UI)], capture_output=True, text=True, timeout=60, check=True
+        [NODE, str(runner), str(UI)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=True,
     )
     out = json.loads(result.stdout)
     assert out["fields"] == []

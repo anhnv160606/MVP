@@ -53,6 +53,7 @@
       <div class="center">
         <nav class="view-tabs" role="tablist">
           <button type="button" class="on" data-view="plan-view">Mặt bằng</button>
+          <button type="button" data-view="view-3d">3D</button>
           <button type="button" data-view="review-view">Review &amp; duyệt <span id="review-stage-tab" class="muted"></span></button>
           <span class="spacer"></span>
           <span class="history" role="group" aria-label="Hoàn tác và làm lại">
@@ -83,6 +84,32 @@
             </div>
           </div>
           <div id="plan-legend" class="legend"></div>
+        </section>
+
+        <!-- 6. Trình xem 3D, mặt cắt kéo được theo cao độ (chỉ xem) -->
+        <section id="view-3d" class="view plan-view" aria-label="Trình xem 3D" hidden>
+          <div class="plan-toolbar">
+            <div id="view3d-storeys" class="seg" role="group" aria-label="Cắt theo tầng"></div>
+            <button id="view3d-uncut" type="button">Bỏ cắt</button>
+            <span class="spacer"></span>
+            <label class="switch"><input type="checkbox" id="view3d-devices" checked /><span class="slider"></span>Thiết
+              bị<small id="view3d-device-count"></small></label>
+            <button id="view3d-top" type="button">Nhìn từ trên</button>
+            <button id="view3d-fit" type="button">Vừa khung</button>
+          </div>
+          <div class="view3d-body">
+            <div id="view3d-stage" class="plan-stage view3d-stage">
+              <div id="view3d-message" class="plan-empty"></div>
+              <div id="view3d-info" class="view3d-info" hidden></div>
+            </div>
+            <div id="view3d-cut" class="view3d-cut" hidden>
+              <span class="muted">Cao độ cắt</span>
+              <input id="view3d-height" type="range" step="0.01" aria-label="Cao độ mặt cắt (m)"
+                     title="Kéo lên xuống để đổi cao độ cắt" />
+              <strong id="view3d-height-label"></strong>
+              <label><input id="view3d-height-input" type="number" step="0.1" aria-label="Nhập cao độ cắt (m)" /> m</label>
+            </div>
+          </div>
         </section>
 
         <div id="review-view" class="view" hidden>

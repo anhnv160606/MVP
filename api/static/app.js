@@ -22,6 +22,7 @@ import {
 import { initLayout } from "./layout.js";
 import { renderSurvey } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
+import { createViewer3d } from "./viewer3d.js";
 
 const PAGE = 50;
 const $ = (id) => document.getElementById(id);
@@ -89,7 +90,9 @@ const plan = createPlan({
     selectStage(stage);
     reopenStage().catch(report);
   },
+  onOverlay: () => viewer.updateOverlay().catch(report),
 });
+const viewer = createViewer3d({ api, report, getScene: plan.getScene });
 
 function selectStage(stage) {
   if (state.stage === stage) return;
@@ -105,6 +108,7 @@ function showView(id) {
     $(button.dataset.view).hidden = !on;
   }
   if (id === "plan-view") plan.fit();
+  viewer.show(id === "view-3d").catch(report);
 }
 for (const button of document.querySelectorAll(".view-tabs [data-view]")) {
   button.addEventListener("click", () => showView(button.dataset.view));
@@ -156,6 +160,7 @@ function stageInfo(stage) {
 async function refresh() {
   if (!state.projectId) return;
   state.view = await api(`/projects/${state.projectId}`);
+  viewer.load(state.projectId, state.view.model_revision);
   $("project-title").textContent = `${state.view.name} · ${state.view.phase}`;
   renderStageBar();
   await renderQuestionnaire();

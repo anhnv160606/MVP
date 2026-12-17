@@ -124,7 +124,7 @@ function drawSymbol(g, kind) {
   S("circle", { r: 1.9, class: "hit" }, g);
 }
 
-export function createPlan({ api, report, onEdited, onReopen }) {
+export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   const $ = (id) => document.getElementById(id);
   const svg = $("plan");
   const info = $("info");
@@ -299,6 +299,7 @@ export function createPlan({ api, report, onEdited, onReopen }) {
     ]);
     if (projectId !== st.projectId) return;
     st.drafts = { devices: dev.draft, panels: pan.draft, routing: rou.draft };
+    st.overlayProjectId = projectId;
     st.overlay = {
       devices: dev.devices, panels: pan.panels, circuits: pan.circuits, feeders: pan.feeders,
       routes: rou.routes, containments: rou.containments, risers: rou.risers,
@@ -306,6 +307,13 @@ export function createPlan({ api, report, onEdited, onReopen }) {
     };
     updateAddButton();
     if (rerender && st.data && !st.pending) render(st.cur, true);
+    if (onOverlay) onOverlay();
+  }
+
+  /** Dữ liệu đã tải cho trình xem 3D (chỉ đọc). */
+  function getScene() {
+    const overlay = st.overlayProjectId === st.projectId ? st.overlay : {};
+    return { projectId: st.projectId, storeys: (st.data && st.data.storeys) || [], overlay };
   }
 
   /** Agent lưu draft liên tục khi chạy: gom các sự kiện gần nhau thành một lần tải lại. */
@@ -1035,7 +1043,7 @@ export function createPlan({ api, report, onEdited, onReopen }) {
 
   reset();
   return {
-    load, reloadOverlays, scheduleReload, reset, openDevice, isEditing: () => Boolean(st.pending),
+    load, reloadOverlays, getScene, scheduleReload, reset, openDevice, isEditing: () => Boolean(st.pending),
     fit: () => st.vb && applyVB(),
   };
 }
