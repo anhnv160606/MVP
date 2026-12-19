@@ -2,6 +2,20 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Sửa lỗi CI Linux: thông tầng PHÒNG KHÁCH (M19) — 2026-12-19
+
+### Đã hoàn thành
+- CI GitHub (ubuntu) lỗi 3 test: `test_ctr_living_room_void`, `test_no_ceiling_device_floats_in_the_void`, `test_engineer_light_in_the_void_snaps_to_the_real_roof`; Windows đạt.
+- Nguyên nhân: tấm sàn mái `2anei3VCfBdhRQfWbGeEzZ` (z 6,48) có mặt trên và mặt dưới chiếu trùng khít. `shapely.union_all` bằng số thực thuần cho 80,46 m² trên Windows nhưng 51,65 m² trên Linux (cùng lưới, cùng shapely 2.2.0 / GEOS 3.14.1) → mất phần che PHÒNG KHÁCH.
+- Sửa `CoverMesh` (`ifc_engine/ceiling.py`): ba lần `union_all` dùng `grid_size=GRID_M` (1e-6 m, dung sai hình học). Kết quả 80,457 m² trên cả hai hệ.
+- Kiểm chứng: `bash scripts/check.sh` đạt trên Windows (959 passed); `tests/unit` trên WSL Ubuntu 930 passed, 29 skipped (test UI cần `node`, WSL chưa cài); `check-architecture.sh` đạt.
+
+### Còn lại
+- `ifc_engine/floor_plan.py` cũng ghép hình bằng `union_all`; chưa rà xem có rủi ro tương tự.
+
+### File đã sửa
+- `ifc_engine/ceiling.py`, `session-handoff.md`
+
 ## M20 — Tủ điện và phân mạch chạy bằng engine → `in_progress` — 2026-12-18
 
 Người dùng gọi feature này là M19; số đó đã dùng cho thông tầng nên thành M20. M05 thu hẹp còn đọc, giải thích, sửa nhỏ qua MCP.
@@ -11,9 +25,14 @@ Người dùng gọi feature này là M19; số đó đã dùng cho thông tần
 - API: `POST .../stages/panels/main-panel` (đặt/dời tủ tổng, `dry_run` chỉ kiểm tra); `POST .../stages/panels/run` nhận `panel_tree_mode`.
 - Migration `20261220000000_panel_tree_params.sql`, **chỉ áp lên project test**: ba ngưỡng chia tủ và chín dòng nhận diện loại phòng.
 
+- Giao diện Workbench theo cách làm người dùng đã duyệt: nút "Đặt tủ tổng"/"Dời tủ tổng" trên mặt bằng, Lắp âm / Lắp nổi, kiểm từng lần bấm bằng `dry_run` (hình tủ xanh/đỏ, số cm thiếu), "Lưu vị trí"; ô "Kiểu tủ" cạnh nút Chạy, Chạy bị khóa khi chưa có tủ tổng; khung lý do chia tủ và báo bản nháp cũ. Stage `panels` bỏ ô feedback cho AI. Test `tests/unit/api/test_main_panel_ui.py`.
+- Công suất ổ cắm (người dùng chọn 2026-12-18): `tham_so_thiet_ke` `CONG_SUAT_O_CAM_DON_W` = 144, `CONG_SUAT_O_CAM_DOI_W` = 300 (migration `20261221000000_outlet_power_params.sql`, **chỉ áp lên project test**). Ổ chuyên dụng thiếu công suất lấy `lua_chon_khao_sat.cong_suat_w` của thiết bị qua `thiet_bi_cap_dien.nguon_yeu_cau` (`device_power()`, `tools/phase2/panel_context.py`; nguồn ghi ở `LoadDevice.p_w_source`). `ctr.ifc` giờ ra bản nháp hợp lệ; nguồn 3 pha lệch 1,1% (tủ tổng) và 6,7% (tủ tầng 2).
+
 ### Còn lại
-1. **Giao diện Workbench** (đặt tủ tổng, chọn kiểu tủ): chờ người dùng duyệt cách làm rồi mới code.
-2. **Blocker: ổ cắm do engine đặt không có công suất**, nên mọi mạch ổ cắm không tính được Ib và bản nháp không duyệt được. Có từ trước M20; cần người dùng quyết định giá trị tính toán cho mỗi ổ (đưa vào playbook). Không tự đặt giá trị.
+1. Chưa thử giao diện trên trình duyệt thật (chỉ unit test logic và kiểm tra nối dây trong trang).
+2. Integration và e2e chưa chạy (theo yêu cầu người dùng). Migration hai file M20 chưa áp lên project chính.
+3. Engine thiết bị chỉ chép công suất sang ổ chuyên dụng khi khớp yêu cầu bảng hỏi; phân mạch đã tự lấy bù, nhưng bảng thiết bị vẫn để trống.
+4. Lần bấm đầu trên IFC lớn mất khoảng 24 giây; chưa có bước đọc trước hình khi bấm nút.
 
 ### Quyết định khi làm (kèm lý do)
 - Vị trí tủ tổng trước lần chạy đầu là một bản nháp chỉ có tủ tổng đã khóa, để dùng lại phiên bản, khóa, hoàn tác.
@@ -39,7 +58,7 @@ Người dùng gọi feature này là M19; số đó đã dùng cho thông tần
 
 ### File chính
 - Mới: `engines/circuits/split.py`, `engines/topology/tree.py`, `engines/panels/*`, migration trên, `tests/unit/engines/{plan_fixture,test_split,test_panel_tree,test_panel_plan,test_attach_devices}.py`, `tests/unit/workflow/test_panels_run.py`.
-- Sửa: `contracts/panels.py`, `engines/{circuits,location,topology,validation}/*`, `ifc_engine/floor_plan.py`, `tools/phase2/{panel_context,panel_drafts,panel_location}.py`, `workflow/{orchestrator,pipeline,runtime_panels}.py`, `api/routes/stages.py`, skill, tài liệu.
+- Sửa: `api/static/{index.html,app.js,plan.js,ui.js,styles.css}`, `tests/unit/api/test_main_panel_ui.py` (mới), `supabase/migrations/20261221000000_outlet_power_params.sql` (mới), `contracts/panels.py`, `engines/{circuits,location,topology,validation}/*`, `ifc_engine/floor_plan.py`, `tools/phase2/{panel_context,panel_drafts,panel_location}.py`, `workflow/{orchestrator,pipeline,runtime_panels}.py`, `api/routes/stages.py`, skill, tài liệu.
 
 ## M19 — Nhận ra thông tầng → `in_progress` — 2026-12-18
 

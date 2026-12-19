@@ -28,6 +28,9 @@ LEVEL_TOL_M = 0.05  # sai lệch cao độ sàn giữa các tầng
 FLAT_TOL_M = 0.001  # đáy phẳng: đỉnh lệch nhau ít hơn mức này
 FLAT_SHARE_TOL = 0.01
 MIN_AREA_M2 = 1e-4
+# Lưới làm tròn khi ghép tam giác: mặt trên và mặt dưới của tấm sàn chiếu trùng khít nhau, ghép bằng
+# số thực thuần cho kết quả khác nhau giữa bản GEOS trên Windows và Linux (mất cả mảng sàn).
+GRID_M = 1e-6
 ROUND_M = 4
 
 
@@ -49,11 +52,12 @@ class CoverMesh:
         shapes = shapely.polygons(corners[:, :, :2])
         keep = shapely.area(shapes) > 1e-9  # bỏ mặt đứng
         self.corners, self.shapes = corners[keep], shapes[keep]
-        self.shape = shapely.union_all(self.shapes).buffer(0)
+        self.shape = shapely.union_all(self.shapes, grid_size=GRID_M).buffer(0)
         self.bottom_z_m = float(vertices[:, 2].min())
         low = self.corners[:, :, 2].max(axis=1) <= self.bottom_z_m + FLAT_TOL_M
         self.flat = bool(self.shapes[low].size) and (
-            shapely.union_all(self.shapes[low]).area >= self.shape.area * (1 - FLAT_SHARE_TOL)
+            shapely.union_all(self.shapes[low], grid_size=GRID_M).area
+            >= self.shape.area * (1 - FLAT_SHARE_TOL)
         )
 
     def above(self, room: BaseGeometry, floor_z_m: float) -> Cover | None:
@@ -76,7 +80,9 @@ class CoverMesh:
                 levels.append(float(z.min()))
         if not parts:
             return None
-        return Cover(self.host_id, min(levels), shapely.union_all(parts).buffer(0))
+        return Cover(
+            self.host_id, min(levels), shapely.union_all(parts, grid_size=GRID_M).buffer(0)
+        )
 
 
 @dataclass
