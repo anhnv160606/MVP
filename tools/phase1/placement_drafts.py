@@ -10,6 +10,7 @@ trước mà thiếu ở bản mới là bị xóa (ghi trong ``RevisionDiff``).
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
@@ -24,6 +25,7 @@ from contracts.common import (
     Issue,
     ModifyDraftOutput,
     Page,
+    Point3,
     RevisionDiff,
     SaveDraftOutput,
     Severity,
@@ -36,7 +38,9 @@ from contracts.common import (
 from contracts.placement import (
     DEVICE_IFC_CLASS,
     EDITABLE_DEVICE_FIELDS,
+    EngineNote,
     Equipment,
+    FurnitureItem,
     Orientation,
     PlacedDevice,
     PlacementPayload,
@@ -45,11 +49,15 @@ from contracts.placement import (
     TerminalPointSpec,
 )
 from contracts.playbook import Luminaire, PlaybookSnapshot
+from contracts.project import WallFace
 from contracts.questionnaire import LoadRequirement
 from database.errors import StoreConflict, VersionConflict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
+from engines.devices.furniture import accepts
 from engines.devices.names import LUMINAIRE_PROPERTY, NAME_BASE_PROPERTY, assign_names
+from engines.devices.outlet_plan import polygon_distance
+from engines.devices.supply_plan import match_supply_code
 from engines.load.preliminary import preliminary_load
 from engines.terminals.points import (
     TERMINAL_POINT_TYPE,
@@ -58,14 +66,18 @@ from engines.terminals.points import (
     check_terminal_points,
     match_ifc_equipment,
     place_terminal_points,
+    point_key,
     serves_of,
 )
 from engines.validation.placements import (
     CHECKED_RULES,
+    GEOMETRY_TOL_M,
+    SWITCH_PROPERTY,
     PlacementInputs,
     has_errors,
     validate_placements,
 )
+from ifc_engine.furniture import EQUIPMENT_CLASSES, read_furniture
 from ifc_engine.ids import deterministic_global_id, deterministic_uuid
 from ifc_engine.inventory import positioned_elements
 from ifc_engine.reader import BuildingReader
@@ -73,6 +85,13 @@ from ifc_engine.reader import BuildingReader
 log = logging.getLogger(__name__)
 
 Actor = Literal["agent", "engineer", "system"]
+# F046, M13: Agent không đặt/sửa ổ cắm, đầu chờ và máy (engine đặt, kỹ sư bổ sung trên mặt bằng).
+NO_AGENT_DEVICES = (
+    "Ổ cắm, đầu chờ và thiết bị điện do engine và kỹ sư đặt; Agent không thêm/sửa/xóa"
+)
+NEAREST_ROOM = "BO_TRI_GAN_PHONG_TOI_DA_M"
+MIN_VOID_AREA = "THONG_TANG_DIEN_TICH_TOI_THIEU_M2"
+INDOOR_SHARE = "DIEU_HOA_TY_LE_CS_DAN_LANH_PCT"
 
 
 def requires_supply(device_type: str, terminal_class_id: str | None) -> bool:
@@ -84,6 +103,7 @@ def requires_supply(device_type: str, terminal_class_id: str | None) -> bool:
 
 
 SCHEMA_VERSION = 2
+_ENGINEER_ID = re.compile(r":K\d+$")  # id thiết bị kỹ sư thêm trên giao diện
 
 
 class LockConflict(StoreConflict):
@@ -118,6 +138,28 @@ def _overlaps(locked: str, path: str) -> bool:
     return locked == path or locked.startswith(path + ".") or path.startswith(locked + ".")
 
 
+def footprint_distance(geometry: Any, x: float, y: float) -> float:
+    """Khoảng cách mặt bằng từ điểm tới phòng (0 nếu nằm trong)."""
+    return polygon_distance(x, y, [(p.x, p.y) for p in geometry.footprint])
+
+
+def _synced_gangs(gangs: Any, controls: Sequence[str]) -> list[JsonValue]:
+    """Nút công tắc khớp danh sách điều khiển: bỏ thiết bị đã gỡ, thiết bị thêm mới vào một nút riêng."""
+    result: list[JsonValue] = []
+    seen: set[str] = set()
+    for gang in gangs if isinstance(gangs, list) else []:
+        if not isinstance(gang, dict) or not isinstance(gang.get("controls"), list):
+            continue
+        kept = [c for c in gang["controls"] if c in controls and c not in seen]
+        seen |= set(kept)
+        if kept:
+            result.append({**gang, "controls": kept})
+    added: list[JsonValue] = [c for c in controls if c not in seen]
+    if added:
+        result.append({"name": f"Nút {len(result) + 1}", "controls": added})
+    return result
+
+
 class PlacementService:
     def __init__(
         self,
@@ -128,6 +170,8 @@ class PlacementService:
         revisions: RevisionStore,
         source_refs: SourceRefs,
         requirements: Sequence[LoadRequirement] = (),
+        answers: Mapping[tuple[str, str | None], JsonValue] | None = None,
+        unallocated: Sequence[LoadRequirement] = (),
     ):
         self.project_id = project_id
         self.reader = reader
@@ -135,11 +179,47 @@ class PlacementService:
         self.revisions = revisions
         self.refs = source_refs
         self.requirements = list(requirements)
+        self.unallocated = list(unallocated)  # yêu cầu cấp công trình chưa gắn phòng (M13)
+        # Phiếu khảo sát: (mã câu hỏi, space_id | None) → trả lời (kiểu điều hòa, quạt hút…, F051)
+        self.answers = dict(answers or {})
+        # F051: lớp đầu cuối engine đặt (điều hòa, bình nóng lạnh, quạt hút); rỗng với snapshot cũ
+        self.engine_classes = {r.terminal_class_id for r in snapshot.appliance_rules}
         self._spaces = {s.space_id: s for s in reader.spaces()}
         self._geometry: dict[str, Any] = {}
         self._openings: dict[str, Any] = {}
         self._ceiling: dict[str, set[str]] = {}
         self._ifc_equipment: list[Equipment] | None = None
+        self._furniture: list[FurnitureItem] | None = None
+        self._supply_items: list[FurnitureItem] | None = None
+        self.outdoor_classes = {
+            r.terminal_class_id for r in snapshot.appliance_rules if r.kind == "dan_nong"
+        }
+
+    def classes_of(self, kind: str) -> set[str]:
+        """Lớp đầu cuối của một nhóm thiết bị engine đặt (``dieu_hoa``, ``quat_hut``…)."""
+        return {r.terminal_class_id for r in self.snapshot.appliance_rules if r.kind == kind}
+
+    def answer(self, question_id: str, space_id: str | None = None) -> JsonValue:
+        """Câu trả lời phiếu khảo sát của phòng, không có thì của cả nhà."""
+        value = self.answers.get((question_id, space_id))
+        return self.answers.get((question_id, None)) if value is None else value
+
+    def parameter(self, code: str) -> float | None:
+        found = self.snapshot.parameters.get(code)
+        return None if found is None or found.value_num is None else float(found.value_num)
+
+    def is_engine_device(self, device: PlacedDevice | PlacementProposal) -> bool:
+        """Ổ cắm, đầu chờ, máy do engine đặt (F046, F051, M13): Agent không thêm/sửa/xóa."""
+        if device.device_type == "outlet":
+            return True
+        if self.snapshot.supply_rules:
+            return device.device_type in ("appliance", "junction_box")
+        return device.device_type == "appliance" and device.terminal_class_id in self.engine_classes
+
+    @staticmethod
+    def engineer_owned(device: PlacedDevice) -> bool:
+        """Thiết bị kỹ sư đã thêm, sửa hoặc khóa: lượt chạy engine giữ nguyên."""
+        return device.meta.origin == "engineer" or bool(device.meta.locked_fields)
 
     # --- ngữ cảnh hình học ---------------------------------------------------------------
 
@@ -152,28 +232,53 @@ class PlacementService:
     def spaces(self) -> list[Any]:
         return list(self._spaces.values())
 
+    def storey_walls(self, space_id: str) -> list[WallFace]:
+        """Mọi tường cắt qua cao độ sàn phòng (kể cả vách nằm trong phòng, tường không thuộc phòng nào)."""
+        level = self.geometry(space_id).floor_z_m + GEOMETRY_TOL_M
+        return [
+            WallFace(
+                wall_id=wall.GlobalId,
+                start=Point3(x=start[0], y=start[1], z=z_min),
+                end=Point3(x=end[0], y=end[1], z=z_min),
+                thickness_m=thickness,
+                height_m=z_max - z_min,
+                is_external=None,
+                openings=[],
+            )
+            for wall, start, end, thickness, z_min, z_max, _storey in self.reader.walls()
+            if z_min <= level < z_max
+        ]
+
     def ceiling_hosts(self, space_id: str) -> list[str]:
         self.geometry(space_id)
         return sorted(self._ceiling.get(space_id, set()))
 
     def openings(self, space_id: str) -> list[Any]:
-        self.geometry(space_id)
-        return list(self._openings.get(space_id, []))
+        """Cửa của phòng, đọc khi cần: dựng hình cửa là phần chậm nhất với IFC lớn (F047)."""
+        if space_id not in self._openings:
+            self._openings[space_id] = self.reader.openings(space_id)
+        return list(self._openings[space_id])
 
     def geometry(self, space_id: str) -> Any:
         if space_id not in self._geometry:
-            self._geometry[space_id] = self.reader.space_geometry(space_id)
-            self._openings[space_id] = self.reader.openings(space_id)
+            # Playbook cũ chưa có ngưỡng → mọi lỗ sàn đều là thông tầng (chỉ bỏ khe hẹp khi đọc IFC).
+            self._geometry[space_id] = self.reader.space_geometry(
+                space_id, self.parameter(MIN_VOID_AREA) or 0.0
+            )
             self._ceiling[space_id] = set(self.reader.ceiling_host_ids(space_id))
         return self._geometry[space_id]
 
     def inputs(
-        self, devices: Iterable[PlacedDevice], rules: Mapping[str, JsonValue]
+        self,
+        devices: Iterable[PlacedDevice],
+        rules: Mapping[str, JsonValue],
+        unplaced: Mapping[str, str] | None = None,
     ) -> PlacementInputs:
         spaces = {d.space_id for d in devices if d.space_id in self._spaces}
         spaces |= {r.space_id for r in self.requirements if r.space_id in self._spaces}
         for space_id in sorted(s for s in spaces if s):
             self.geometry(space_id)
+            self.openings(space_id)
         return PlacementInputs(
             geometries=self._geometry,
             openings=self._openings,
@@ -182,6 +287,12 @@ class PlacementService:
             mounting_rules=self.snapshot.mounting_rules,
             requirements=self.requirements,
             rules=rules,
+            outlet_rules=self.snapshot.outlet_rules,
+            outlet_room_rules=self.snapshot.outlet_room_rules,
+            appliance_rules=self.snapshot.appliance_rules,
+            supply_rules=self.snapshot.supply_rules,
+            external_ids=frozenset(e.equipment_id for e in self.ifc_equipment()),
+            unplaced=unplaced or {},
         )
 
     # --- điểm chờ (F039) ---------------------------------------------------------------
@@ -189,15 +300,120 @@ class PlacementService:
     def ifc_equipment(self) -> list[Equipment]:
         """Thiết bị trong IFC kiến trúc cần điểm chờ (đọc một lần cho lượt chạy)."""
         if self._ifc_equipment is None:
-            elements = positioned_elements(self.reader, self.spaces())
-            self._ifc_equipment = [
+            elements = []
+            for element, position in positioned_elements(self.reader, self.spaces()):
+                if element.space_id is None and position is not None:
+                    near = self.nearest_space(position.x, position.y, element.storey_id)
+                    element = element.model_copy(update={"space_id": near})
+                elements.append((element, position))
+            self._ifc_equipment = self._with_requirements(
                 e
                 for e in match_ifc_equipment(
-                    elements, self.snapshot.object_rules, self.snapshot.mounting_rules
+                    elements,
+                    self.snapshot.object_rules,
+                    self.snapshot.mounting_rules,
+                    self.outdoor_classes,
                 )
                 if e.space_id in self._spaces
-            ]
+            )
         return self._ifc_equipment
+
+    def nearest_space(self, x: float, y: float, storey_id: str | None) -> str | None:
+        """Phòng cùng tầng gần điểm nhất trong ``BO_TRI_GAN_PHONG_TOI_DA_M`` (M13): thiết bị IFC nằm ngoài
+        mọi phòng (máy giặt ngoài hiên, dàn nóng trên mái) vẫn được cấp điện. Playbook cũ → None."""
+        limit = self.parameter(NEAREST_ROOM)
+        if limit is None or storey_id is None:
+            return None
+        best: tuple[float, str] | None = None
+        for space in self.spaces():
+            if space.storey_id != storey_id:
+                continue
+            try:
+                distance = footprint_distance(self.geometry(space.space_id), x, y)
+            except ValueError:
+                continue  # phòng không có hình học
+            key = (round(distance, 3), space.space_id)
+            if distance <= limit and (best is None or key < best):
+                best = key
+        return best[1] if best else None
+
+    def terminal_equipment(self) -> list[Equipment]:
+        """Thiết bị IFC có điểm chờ tự sinh. Từ M13 chỉ còn máy engine đặt theo khối (điều hòa, bình, quạt,
+        đèn sưởi, dàn nóng); thiết bị khác do ``thiet_bi_cap_dien`` cấp điện."""
+        if not self.snapshot.supply_rules:
+            return self.ifc_equipment()
+        return [e for e in self.ifc_equipment() if e.terminal_class_id in self.engine_classes]
+
+    def supply_items(self) -> list[FurnitureItem]:
+        """Thiết bị điện có sẵn trong IFC khớp ``thiet_bi_cap_dien`` và nội thất ngoài phòng có thể làm mốc
+        (téc nước), đã gán phòng gần nhất (M13)."""
+        if self._supply_items is None:
+            rules = self.snapshot.supply_rules
+
+            def accept(_cls: str, *texts: str | None) -> bool:
+                return match_supply_code(texts, rules) is not None
+
+            found = (
+                read_furniture(self.reader, self.spaces(), accept, EQUIPMENT_CLASSES)
+                if rules
+                else []
+            )
+            self._supply_items = [self._located(i) for i in found]
+        return self._supply_items
+
+    def supply_furniture(self, space_id: str) -> list[FurnitureItem]:
+        """Nội thất của phòng, kể cả nội thất ngoài phòng gần nó nhất."""
+        return [i for i in map(self._located, self.furniture()) if i.space_id == space_id]
+
+    def _located(self, item: FurnitureItem) -> FurnitureItem:
+        if item.space_id is not None or not item.outline:
+            return item
+        x = sum(p.x for p in item.outline) / len(item.outline)
+        y = sum(p.y for p in item.outline) / len(item.outline)
+        return item.model_copy(update={"space_id": self.nearest_space(x, y, item.storey_id)})
+
+    def requirement_units(self, space_id: str, terminal_class_id: str) -> list[str]:
+        """Mỗi máy cần cấp điện của phòng theo bảng hỏi là một phần tử (requirement_id lặp ``count`` lần)."""
+        load = next(
+            (
+                t.load_class_id
+                for t in self.snapshot.terminal_classes
+                if t.terminal_class_id == terminal_class_id
+            ),
+            None,
+        )
+        return [
+            r.requirement_id
+            for r in self.requirements
+            if load is not None and r.space_id == space_id and r.load_class_id == load
+            for _ in range(r.count)
+        ]
+
+    def _with_requirements(self, equipment: Iterable[Equipment]) -> list[Equipment]:
+        """F051: điều hòa/bình/quạt có sẵn trong IFC đáp ứng yêu cầu bảng hỏi của phòng (engine chỉ đặt
+        phần còn thiếu; điểm chờ lấy công suất từ yêu cầu)."""
+        used: dict[tuple[str, str], int] = {}
+        result = []
+        for item in equipment:
+            if item.terminal_class_id in self.engine_classes - self.outdoor_classes:
+                key = (item.space_id, item.terminal_class_id)
+                index = used.get(key, 0)
+                units = self.requirement_units(*key)
+                if index < len(units):
+                    item = item.model_copy(update={"requirement_id": units[index]})
+                    used[key] = index + 1
+            result.append(item)
+        return result
+
+    def furniture(self) -> list[FurnitureItem]:
+        """Nội thất IFC khớp ``nhan_dien_noi_that`` (F045), đọc một lần cho lượt chạy; snapshot
+        không có quy tắc nội thất → rỗng (không đọc lưới)."""
+        if self._furniture is None:
+            rules = self.snapshot.furniture_rules
+            self._furniture = (
+                read_furniture(self.reader, self.spaces(), accepts(rules)) if rules else []
+            )
+        return self._furniture
 
     def terminal_specs(
         self, devices: Sequence[PlacedDevice]
@@ -206,7 +422,7 @@ class PlacementService:
         agent, issues = agent_equipment(
             [d for d in devices if d.device_type != TERMINAL_POINT_TYPE]
         )
-        equipment = [*self.ifc_equipment(), *agent]
+        equipment = [*self.terminal_equipment(), *agent]
         for space_id in sorted({e.space_id for e in equipment}):
             self.geometry(space_id)
         specs, more = place_terminal_points(
@@ -215,20 +431,32 @@ class PlacementService:
             {k: v.space_type for k, v in self._spaces.items()},
             self.snapshot.mounting_rules,
             self.snapshot.terminal_classes,
+            self._ceiling,
         )
         return equipment, specs, issues + more
 
     def with_terminal_points(
-        self, devices: Sequence[PlacedDevice], previous: Sequence[PlacedDevice], version: int
+        self,
+        devices: Sequence[PlacedDevice],
+        previous: Sequence[PlacedDevice],
+        version: int,
+        removed_ids: Iterable[str] = (),
+        links: Mapping[str, Sequence[str]] | None = None,
     ) -> list[PlacedDevice]:
         """Thay mọi điểm chờ sinh tự động bằng bộ mới (tất định, id ổn định theo thiết bị phục vụ).
-        Điểm chờ có trường kỹ sư đã khóa được giữ nguyên."""
+        Điểm chờ có trường kỹ sư đã khóa được giữ nguyên; điểm chờ kỹ sư đã xóa không sinh lại.
+        ``links``: liên kết dàn nóng ↔ dàn lạnh vừa tính; None → giữ liên kết giữa các máy IFC cũ."""
+        removed = set(removed_ids)
         base = [d for d in devices if not (d.device_type == TERMINAL_POINT_TYPE and serves_of(d))]
-        _equipment, specs, _issues = self.terminal_specs(base)
+        equipment, specs, _issues = self.terminal_specs(base)
         old = {d.device_id: d for d in previous}
         current = {d.device_id: d for d in devices}
-        points = []
+        linked = self._machine_links(equipment, base, [*previous, *devices], links)
+        power = self._split_power(specs, linked, removed)
+        points = self._orphan_points([*previous, *devices], equipment, removed)
         for spec in specs:
+            if spec.key in removed:
+                continue
             device_id = device_id_for(self.project_id, spec.key)
             kept = current.get(device_id) or old.get(device_id)
             if kept is not None and kept.meta.locked_fields:
@@ -245,10 +473,97 @@ class PlacementService:
                 terminal_class_id=spec.terminal_class_id,
                 requirement_id=spec.requirement_id,
                 rule_ids=spec.rule_ids,
-                properties={TERMINAL_PROPERTY: {"serves": spec.serves, "source": spec.source}},
+                properties={
+                    TERMINAL_PROPERTY: {
+                        "serves": spec.serves,
+                        "source": spec.source,
+                        **({"rule": spec.placement_rule_id} if spec.placement_rule_id else {}),
+                        **({"outside": True} if spec.outside else {}),
+                    }
+                },
             )
-            points.append(self.build_device(proposal, old.get(device_id), version, "rule"))  # type: ignore[arg-type]
+            points.append(
+                self.build_device(
+                    proposal,
+                    old.get(device_id),
+                    version,
+                    "rule",  # type: ignore[arg-type]
+                    linked=linked.get(spec.serves, ()),
+                    p_w=power.get(spec.serves),
+                )
+            )
         return self.with_names([*base, *points])
+
+    def _machine_links(
+        self,
+        equipment: Sequence[Equipment],
+        base: Sequence[PlacedDevice],
+        known: Sequence[PlacedDevice],
+        links: Mapping[str, Sequence[str]] | None,
+    ) -> dict[str, list[str]]:
+        """Máy (device_id hoặc GlobalId) → các máy liên kết. Cặp hai máy cùng có trong IFC không có thiết
+        bị nào để ghi nên được giữ ở điểm chờ của chúng."""
+        in_ifc = {e.equipment_id for e in equipment if e.source == "ifc"}
+        result: dict[str, set[str]] = {e.equipment_id: set(e.linked_ids) for e in equipment}
+        for device in base:
+            for other in device.linked_device_ids:
+                if other in in_ifc:
+                    result[other].add(device.device_id)
+        if links is None:
+            for point in known:
+                served = serves_of(point)
+                if served in in_ifc:
+                    result[served] |= in_ifc & set(point.linked_device_ids)
+        else:
+            for one in in_ifc:
+                result[one] |= in_ifc & set(links.get(one, ()))
+        return {k: sorted(i for i in v if i in result) for k, v in result.items() if v}
+
+    def _split_power(
+        self,
+        specs: Sequence[TerminalPointSpec],
+        linked: Mapping[str, Sequence[str]],
+        removed: set[str],
+    ) -> dict[str, float]:
+        """Công suất bộ điều hòa (bảng hỏi khai theo dàn lạnh) chia cho điểm chờ dàn lạnh và dàn nóng. Dàn
+        lạnh chưa có dàn nóng giữ toàn bộ công suất."""
+        share = self.parameter(INDOOR_SHARE)
+        if share is None:
+            return {}
+        by_machine = {s.serves: s for s in specs if s.key not in removed}
+        result: dict[str, float] = {}
+        for spec in by_machine.values():
+            if spec.terminal_class_id not in self.outdoor_classes:
+                continue
+            total: float | None = 0.0
+            for unit in linked.get(spec.serves, ()):
+                indoor = by_machine.get(unit)
+                requirement = self._requirement(indoor.requirement_id) if indoor else None
+                if requirement is None or requirement.p_w is None:
+                    total = None
+                    continue
+                result[unit] = round(requirement.p_w * share / 100, 1)
+                if total is not None:
+                    total += requirement.p_w * (1 - share / 100)
+            if total:
+                result[spec.serves] = round(total, 1)
+        return result
+
+    def _orphan_points(
+        self, known: Sequence[PlacedDevice], equipment: Sequence[Equipment], removed: set[str]
+    ) -> list[PlacedDevice]:
+        """Điểm chờ kỹ sư đã khóa của máy IFC mà từ M13 engine thiết bị điện cấp: giữ lại."""
+        served = {e.equipment_id for e in equipment}
+        machines = {e.equipment_id for e in self.ifc_equipment()} - served
+        return list(
+            {
+                d.device_id: d
+                for d in known
+                if d.meta.locked_fields
+                and d.proposed_id not in removed
+                and serves_of(d) in machines
+            }.values()
+        )
 
     def with_names(self, devices: Sequence[PlacedDevice]) -> list[PlacedDevice]:
         """Gán tên thiết bị tất định từ playbook (F042, ``engines/devices/names.py``)."""
@@ -264,10 +579,25 @@ class PlacementService:
     def validation(
         self, payload: PlacementPayload, rules: Mapping[str, JsonValue]
     ) -> ValidationReport:
-        issues = validate_placements(payload.devices, self.inputs(payload.devices, rules))
+        issues = validate_placements(
+            payload.devices, self.inputs(payload.devices, rules, payload.unplaced)
+        )
         equipment, _specs, generation = self.terminal_specs(payload.devices)
         issues += generation
-        issues += check_terminal_points(payload.devices, [e.equipment_id for e in equipment])
+        issues += check_terminal_points(
+            payload.devices, [e.equipment_id for e in equipment], payload.removed_ids
+        )
+        issues += [
+            Issue(
+                code=note.code,
+                severity=Severity.WARNING,
+                message=note.message,
+                entity_type="space" if note.space_id else None,
+                entity_id=note.entity_id or note.space_id,
+                data={"check": "engine", "engine": note.engine, "space_id": note.space_id},
+            )
+            for note in payload.engine_notes
+        ]
         return ValidationReport(
             valid=not has_errors(issues),
             validated_payload_hash=canonical_hash(payload),
@@ -288,7 +618,11 @@ class PlacementService:
         previous: PlacedDevice | None,
         version: int,
         origin: Actor,
+        *,
+        linked: Sequence[str] = (),
+        p_w: float | None = None,
     ) -> PlacedDevice:
+        """``p_w``: công suất thay cho yêu cầu bảng hỏi (bộ điều hòa chia cho dàn lạnh, dàn nóng)."""
         space = self._spaces.get(proposal.space_id)
         if space is None:
             raise ValueError(f"space_id không phải IfcSpace của model: {proposal.space_id}")
@@ -308,7 +642,8 @@ class PlacementService:
                 ),
                 None,
             )
-        p_w = requirement.p_w if requirement else (luminaire.power_w if luminaire else None)
+        if p_w is None:
+            p_w = requirement.p_w if requirement else (luminaire.power_w if luminaire else None)
         load = next(
             (c for c in self.snapshot.load_classes if c.load_class_id == load_class_id), None
         )
@@ -336,7 +671,9 @@ class PlacementService:
             phases_required=phases,
             requires_supply=requires_supply(proposal.device_type, proposal.terminal_class_id),
             controls_device_ids=controls,
-            dedicated_circuit=requirement.dedicated_circuit if requirement else None,
+            linked_device_ids=list(linked),
+            dedicated_circuit=(requirement.dedicated_circuit if requirement else None)
+            or proposal.dedicated_circuit,
             rule_ids=proposal.rule_ids,
             properties=(
                 {**proposal.properties, NAME_BASE_PROPERTY: proposal.name}
@@ -448,10 +785,29 @@ class PlacementService:
         request_id: str,
         actor: Actor,
         rules: Mapping[str, JsonValue],
+        removed_ids: Iterable[str] | None = None,
+        unplaced: Mapping[str, str] | None = None,
+        engine_notes: Sequence[EngineNote] | None = None,
+        links: Mapping[str, Sequence[str]] | None = None,
     ) -> SaveDraftOutput:
+        """``None``: giữ danh sách thiết bị kỹ sư đã xóa (F047), lý do engine không đặt được (F051), ghi chú
+        engine (M12) của bản trước."""
         version = (int(latest["version"]) + 1) if latest else 1
-        devices = self.with_terminal_points(devices, previous, version)
-        payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
+        removed = sorted(
+            set(self.payload_of(latest).removed_ids if removed_ids is None else removed_ids)
+        )
+        devices = self._clean_references(devices)
+        devices = self.with_terminal_points(devices, previous, version, removed, links)
+        payload = PlacementPayload(
+            devices=sorted(devices, key=lambda d: d.device_id),
+            removed_ids=removed,
+            engine_notes=list(
+                self.payload_of(latest).engine_notes if engine_notes is None else engine_notes
+            ),
+            unplaced=dict(
+                self.payload_of(latest).unplaced if unplaced is None else sorted(unplaced.items())
+            ),
+        )
         validation = self.validation(payload, rules)
         diff = self.diff(previous, payload.devices, latest["version"] if latest else None)
         row = revision_to_row(
@@ -478,6 +834,31 @@ class PlacementService:
             diff=diff,
         )
 
+    def _clean_references(self, devices: Sequence[PlacedDevice]) -> list[PlacedDevice]:
+        """Gỡ tham chiếu điều khiển/liên kết tới thiết bị không còn; nút công tắc theo danh sách điều khiển."""
+        machines = {e.equipment_id for e in self.terminal_equipment()}
+        names = {d.device_id: d.proposed_id for d in devices}
+        names |= {device_id_for(self.project_id, point_key(m)): point_key(m) for m in machines}
+        result = []
+        for device in devices:
+            controls = [i for i in device.controls_device_ids if i in names]
+            links = [i for i in device.linked_device_ids if i in names or i in machines]
+            update: dict[str, Any] = {}
+            if controls != device.controls_device_ids:
+                update["controls_device_ids"] = controls
+            if links != device.linked_device_ids and not serves_of(device):
+                update["linked_device_ids"] = links
+            info = device.properties.get(SWITCH_PROPERTY)
+            if device.device_type == "switch" and isinstance(info, dict):
+                gangs = _synced_gangs(info.get("gangs"), [names[i] for i in controls])
+                if gangs != info.get("gangs"):
+                    update["properties"] = {
+                        **device.properties,
+                        SWITCH_PROPERTY: {**info, "gangs": gangs},
+                    }
+            result.append(device.model_copy(update=update) if update else device)
+        return result
+
     # --- tool agent ------------------------------------------------------------------------
 
     def placement_validate(
@@ -494,8 +875,11 @@ class PlacementService:
             )
             for p in parsed
         ]
-        devices = self.with_terminal_points(devices, list(previous.values()), version)
-        payload = PlacementPayload(devices=sorted(devices, key=lambda d: d.device_id))
+        removed = self.payload_of(latest).removed_ids
+        devices = self.with_terminal_points(devices, list(previous.values()), version, removed)
+        payload = PlacementPayload(
+            devices=sorted(devices, key=lambda d: d.device_id), removed_ids=removed
+        )
         report = self.validation(payload, rules or {})
         return ToolResult[ValidationReport](
             status="ok",
@@ -524,41 +908,73 @@ class PlacementService:
             status="ok", data=result, issues=result.validation.issues
         )
 
-    def upsert_room(
-        self, space_id: str, proposals: Sequence[PlacementProposal], request_id: str
+    def replace_engine_devices(
+        self,
+        proposals: Sequence[PlacementProposal],
+        request_id: str,
+        unplaced: Mapping[str, str] | None = None,
+        engine_notes: Sequence[EngineNote] = (),
+        links: Mapping[str, Sequence[str]] | None = None,
     ) -> SaveDraftOutput:
-        """Lưu thiết bị của MỘT phòng (U3, F040): thay thiết bị của phòng đó, giữ nguyên các phòng khác,
-        sinh lại điểm chờ, kiểm tra toàn bộ draft; mỗi lần lưu là một version mới."""
-        self.space(space_id)
-        outside = [p.proposed_id for p in proposals if p.space_id != space_id]
-        if outside:
-            raise ValueError(f"Thiết bị không thuộc phòng {space_id}: {outside}")
+        """Thay toàn bộ thiết bị của draft bằng kết quả bốn engine (M12), một version mới (revision
+        ``system``). Thiết bị kỹ sư thêm/sửa/khóa giữ nguyên, thiết bị kỹ sư đã xóa không đặt lại.
+        ``links``: dàn nóng → dàn lạnh, theo proposed_id hoặc GlobalId máy IFC."""
         latest = self.latest()
         previous = self.payload_of(latest).devices
         by_id = {d.device_id: d for d in previous}
         version = (latest["version"] + 1) if latest else 1
-        room_new = [
-            self.build_device(
-                p, by_id.get(device_id_for(self.project_id, p.proposed_id)), version, "agent"
-            )
-            for p in proposals
-        ]
-        new_ids = {d.device_id for d in room_new}
-        others = [
-            d
-            for d in previous
-            if d.space_id != space_id and not serves_of(d) and d.device_id not in new_ids
-        ]
-        room_old = [d for d in previous if d.space_id == space_id and not serves_of(d)]
-        self._check_locks_for_agent(room_old, room_new)
+        in_ifc = {e.equipment_id for e in self.ifc_equipment()}
+
+        def machine(key: str) -> str:
+            return key if key in in_ifc else device_id_for(self.project_id, key)
+
+        linked: dict[str, set[str]] = {}
+        for outdoor, indoor in (links or {}).items():
+            for unit in indoor:
+                linked.setdefault(machine(outdoor), set()).add(machine(unit))
+                linked.setdefault(machine(unit), set()).add(machine(outdoor))
+        pairs = {k: sorted(v) for k, v in linked.items()}
+        devices: dict[str, PlacedDevice] = {
+            d.device_id: d for d in previous if self.engineer_owned(d) and not serves_of(d)
+        }
+        for key, device in devices.items():
+            wanted = pairs.get(key, [])
+            if device.linked_device_ids != wanted and not any(
+                _overlaps(lock, "linked_device_ids") for lock in device.meta.locked_fields
+            ):
+                devices[key] = device.model_copy(update={"linked_device_ids": wanted})
+        for proposal in self._without_removed(proposals, latest):
+            key = device_id_for(self.project_id, proposal.proposed_id)
+            if key not in devices:
+                devices[key] = self.build_device(
+                    proposal,
+                    by_id.get(key),
+                    version,
+                    "rule",  # type: ignore[arg-type]  # EntityMeta.origin: do quy tắc/engine đặt
+                    linked=pairs.get(key, ()),
+                )
         return self._save(
-            [*others, *room_new],
+            list(devices.values()),
             previous,
             latest,
-            f"placement-room:{space_id}:{request_id}",
-            "agent",
+            f"engine:{request_id}",
+            "system",
             {},
+            unplaced=unplaced or {},
+            engine_notes=engine_notes,
+            links=pairs,
         )
+
+    def _without_removed(
+        self, proposals: Sequence[PlacementProposal], latest: Mapping[str, Any] | None
+    ) -> list[PlacementProposal]:
+        """Bỏ thiết bị kỹ sư đã xóa (F047), kể cả tham chiếu điều khiển tới đèn đã xóa."""
+        removed = set(self.payload_of(latest).removed_ids)
+        return [
+            p.model_copy(update={"controls": [c for c in p.controls if c not in removed]})
+            for p in proposals
+            if p.proposed_id not in removed
+        ]
 
     def _check_locks_for_agent(
         self, previous: Sequence[PlacedDevice], devices: Sequence[PlacedDevice]
@@ -667,16 +1083,36 @@ class PlacementService:
             )
         previous = self.payload_of(latest).devices
         devices = {d.device_id: d for d in previous}
+        removed = set(self.payload_of(latest).removed_ids)
         version = expected_version + 1
         for op in ops:
             if op.entity_type != "device":
                 raise ValueError("entity_type hợp lệ: device")
+            if op.op == "add" and isinstance(op.value, dict) and "restore" in op.value:
+                # F047: bỏ ghi nhớ "kỹ sư đã xóa"; điểm chờ sinh lại ngay, thiết bị khác ở lượt chạy sau
+                if actor != "engineer":
+                    raise ValueError("Chỉ kỹ sư được khôi phục thiết bị đã xóa")
+                if op.value["restore"] not in removed:
+                    raise ValueError(f"Thiết bị {op.value['restore']} không nằm trong mục đã xóa")
+                removed.discard(str(op.value["restore"]))
+                continue
             if op.op == "add":
                 proposal = PlacementProposal.model_validate(op.value)
+                if actor == "agent" and self.is_engine_device(proposal):
+                    raise ValueError(NO_AGENT_DEVICES)
                 device = self.build_device(proposal, None, version, actor)  # type: ignore[arg-type]
+                if (
+                    actor == "engineer"
+                ):  # F046: kỹ sư thêm → khóa vị trí, Agent/engine không dời/xóa
+                    device = device.model_copy(
+                        update={
+                            "meta": device.meta.model_copy(update={"locked_fields": ["position_m"]})
+                        }
+                    )
                 if device.device_id in devices:
                     raise ValueError(f"proposed_id đã tồn tại: {proposal.proposed_id}")
                 devices[device.device_id] = device
+                removed.discard(proposal.proposed_id)
                 continue
             target = devices.get(op.entity_id or "")
             if target is None:
@@ -688,7 +1124,13 @@ class PlacementService:
                         f"Thiết bị {target.proposed_id} có trường đã khóa; Agent không được xóa",
                         {"device_id": target.device_id},
                     )
+                if actor == "agent" and self.is_engine_device(target):
+                    raise ValueError(NO_AGENT_DEVICES)
                 del devices[target.device_id]
+                if actor == "engineer":
+                    if not _ENGINEER_ID.search(target.proposed_id):  # thiết bị tự thêm: khỏi nhớ
+                        removed.add(target.proposed_id)
+                    self._drop_control_refs(devices, target.device_id, version)
             elif op.op == "set":
                 path = op.path or ""
                 if path.split(".")[0] not in EDITABLE_DEVICE_FIELDS:
@@ -700,6 +1142,8 @@ class PlacementService:
                         f"Trường {path} của {target.proposed_id} đã được kỹ sư khóa",
                         {"device_id": target.device_id, "path": path},
                     )
+                if actor == "agent" and self.is_engine_device(target):
+                    raise ValueError(NO_AGENT_DEVICES)
                 data = target.model_dump(mode="json")
                 node = data
                 parts = path.split(".")
@@ -715,6 +1159,8 @@ class PlacementService:
                 devices[target.device_id] = updated.model_copy(
                     update={"meta": meta.model_copy(update={"updated_in_version": version})}
                 )
+                if path == "linked_device_ids":
+                    self._mirror_links(devices, target, updated, version)
             elif op.op in ("lock", "unlock"):
                 if actor != "engineer":
                     raise LockConflict(
@@ -739,13 +1185,51 @@ class PlacementService:
                 }
             )[:40]
         )
-        saved = self._save(list(devices.values()), previous, latest, request_id, actor, {})
+        saved = self._save(list(devices.values()), previous, latest, request_id, actor, {}, removed)
         return ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,
             validation=saved.validation,
             diff=saved.diff,
         )
+
+    @staticmethod
+    def _mirror_links(
+        devices: dict[str, PlacedDevice], old: PlacedDevice, new: PlacedDevice, version: int
+    ) -> None:
+        """Kỹ sư đổi liên kết dàn nóng ↔ dàn lạnh ở một máy → cập nhật máy kia (M13)."""
+        before, after = set(old.linked_device_ids), set(new.linked_device_ids)
+        for key in before ^ after:
+            other = devices.get(key)
+            if other is None:
+                continue
+            links = set(other.linked_device_ids)
+            links = links | {new.device_id} if key in after else links - {new.device_id}
+            meta = other.meta.model_copy(
+                update={
+                    "origin": "engineer",
+                    "locked_fields": sorted({*other.meta.locked_fields, "linked_device_ids"}),
+                    "updated_in_version": version,
+                }
+            )
+            devices[key] = other.model_copy(
+                update={"linked_device_ids": sorted(links), "meta": meta}
+            )
+
+    @staticmethod
+    def _drop_control_refs(devices: dict[str, PlacedDevice], gone_id: str, version: int) -> None:
+        """Xóa đèn/máy → gỡ khỏi mọi công tắc đang điều khiển và máy đang liên kết với nó."""
+        for key, device in devices.items():
+            if gone_id in (*device.controls_device_ids, *device.linked_device_ids):
+                devices[key] = device.model_copy(
+                    update={
+                        "controls_device_ids": [
+                            i for i in device.controls_device_ids if i != gone_id
+                        ],
+                        "linked_device_ids": [i for i in device.linked_device_ids if i != gone_id],
+                        "meta": device.meta.model_copy(update={"updated_in_version": version}),
+                    }
+                )
 
     def tools(self) -> list[Any]:
         return [

@@ -1,0 +1,173 @@
+# Kiến trúc MCP: thiết kế điện từ IFC qua Claude và ChatGPT
+
+> **Trạng thái:** kiến trúc đích của nhánh `MCP_SERVER`, quyết định người dùng 2026-12-16.
+> **Thứ tự ưu tiên:** tài liệu này thắng `docs/architecture.md` về Agent, tool lộ ra ngoài, giao diện và cách chạy. `docs/architecture.md` vẫn là chuẩn cho miền điện, contract, engine, IFC, Supabase.
+> Mục ghi *(Mxx)* là phần chưa có code, thuộc feature đó trong `feature_list.json`.
+
+## 1. Thay đổi cốt lõi
+
+Trước: backend tự chạy vòng lặp LLM (provider, prompt, trace, ngân sách token). Nay: **host thương mại** (Claude, ChatGPT) chạy vòng lặp đó. Dự án chỉ còn ba thứ:
+
+| Phần | Vai trò |
+|---|---|
+| **MCP server** (`mcp_server/`, M01) | Lộ tool có kiểu dữ liệu, ép quy tắc stage, trả lỗi có mã |
+| **Skill** (`plugin/skills/`) | Dạy host quy trình từng stage. Thay cho `agent/prompts/` |
+| **Workbench** (`api/`) | Trang web cho kỹ sư: tải IFC, xem mặt bằng và SLD, sửa, **duyệt**, xuất hồ sơ |
+
+Giữ nguyên: `engines/`, `ifc_engine/`, `contracts/`, `database/`, `sld/`, `exports/`, `tools/`, state machine và playbook.
+
+## 2. Thành phần
+
+```mermaid
+flowchart LR
+    ENG((Kỹ sư))
+    subgraph Host["Host AI"]
+        C["Claude Desktop / Claude Code"]
+        G["ChatGPT"]
+        SK["plugin/skills/*"]
+    end
+    subgraph P["Một process: electrical-mcp"]
+        MCP["mcp_server/ · cổng 8001 /mcp"]
+        WB["api/ Workbench · cổng 8000"]
+        WF["workflow/ · state machine, phiên stage"]
+        T["tools/ → engines/, ifc_engine/, sld/, exports/"]
+    end
+    SB[("Supabase")]
+    ENG -->|chat| C & G
+    ENG -->|xem, sửa, DUYỆT| WB
+    C -->|stdio bridge hoặc HTTP local| MCP
+    G -->|HTTPS tunnel, chỉ cổng 8001| MCP
+    MCP --> WF
+    WB --> WF
+    WF --> T --> SB
+```
+
+- **Một process, hai cổng.** Chung một `Orchestrator` nên khóa theo project có tác dụng. Tách cổng để tunnel chỉ mở `/mcp`; trang duyệt không bao giờ ra Internet.
+- **Không gọi LLM ở server.** Không dùng MCP sampling, không cần khóa API LLM.
+
+## 3. Giao diện giữa người dùng và hệ thống
+
+| Lớp | Dùng để | Không dùng để |
+|---|---|---|
+| **1. Chat** (host) | Ra yêu cầu, trả lời bảng hỏi, hỏi "vì sao chọn CB này", yêu cầu sửa bằng lời | Duyệt |
+| **2. Workbench** (trình duyệt, `127.0.0.1:8000`) | Tải IFC, nộp bảng hỏi, mặt bằng 2D, SLD, kéo thả, form, hoàn tác, **duyệt, mở lại, xuất**, quyết định đề xuất | Chạy AI |
+| **3. MCP App** (khung trong chat, M09) | Xem nhanh mặt bằng, SLD, lỗi ngay trong hội thoại | Duyệt (chỉ có nút mở Workbench) |
+
+Workbench là lớp bắt buộc vì nó chạy như nhau với mọi host. MCP App là phần làm thêm: host không hỗ trợ thì tool vẫn trả chữ và link.
+
+### Luồng chuẩn
+
+```mermaid
+sequenceDiagram
+    actor E as Kỹ sư
+    participant H as Claude / ChatGPT
+    participant M as MCP server
+    participant W as Workbench
+    E->>W: Tạo project, tải IFC
+    E->>H: "Thiết kế điện cho nhà này"
+    H->>M: questionnaire_get_template
+    H->>E: Hỏi các mục IFC không tự suy ra được
+    H->>M: questionnaire_save_draft
+    M-->>H: review_url
+    E->>W: Kiểm tra, NỘP bảng hỏi
+    loop devices, panels, routing
+        Note over E,W: panels: kỹ sư đặt tủ tổng trên mặt bằng trước
+        H->>M: stage_start → brief + phản hồi của kỹ sư
+        H->>M: tool của stage
+        H->>M: stage_submit → review_url
+        H->>E: Tóm tắt, cảnh báo, link
+        E->>W: Xem, sửa, DUYỆT
+        E->>H: "Đã duyệt, làm tiếp"
+        H->>M: pipeline_get_status (xác nhận)
+    end
+    Note over M,W: Duyệt routing tự chạy sizing
+    E->>W: Duyệt sizing, XUẤT IFC, SLD, CSV
+```
+
+Kỹ sư muốn sửa bằng lời thì nói trong chat; muốn sửa chính xác thì dùng Workbench. Chỗ sửa trong Workbench bị khóa, AI không ghi đè được.
+
+## 4. Phiên stage do host điều khiển (M02)
+
+State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNING` và `IN_REVIEW`, người gọi tool là host chứ không phải vòng lặp nội bộ.
+
+| Lệnh | Tác dụng |
+|---|---|
+| `stage_start(project_id, stage, reconcile=false)` | Kiểm tra transition → ghim playbook → chạy phần engine của stage → `RUNNING` → trả brief (`workflow/briefs.py`), phản hồi của kỹ sư, đề xuất đã chấp nhận |
+| tool của stage | Chỉ chạy khi stage đang `RUNNING` và đúng phiên; `*_modify_draft` chạy được cả khi `IN_REVIEW` |
+| `stage_submit(project_id, stage)` | Có draft mới → `IN_REVIEW` + `review_url`; không có → `NO_DRAFT_SAVED`, stage về trạng thái trước |
+| `stage_cancel(project_id, stage)` | Về trạng thái trước; draft đã lưu vẫn giữ |
+
+- Phiên lưu ở bảng mới `stage_sessions` (`project_id`, `stage`, `run_id`, `playbook_revision`, `reconcile`, `feedback`, `opened_at`, `closed_at`). Không giữ phiên trong RAM: mất chat hay khởi động lại server vẫn tiếp tục được.
+- `stage_start` khi đã có phiên mở trả **lại brief của phiên đó**, không tạo phiên mới.
+- Workbench có nút **Hủy phiên** cho phiên bị bỏ dở.
+
+| Stage | `stage_start` tự làm | Host làm | Hiện trạng code |
+|---|---|---|---|
+| `devices` | Toàn bộ: đèn, thiết bị điện (kể cả dàn nóng), ổ cắm chung, công tắc (`docs/architecture.md` §10.14) | Giải thích kết quả, sửa nhỏ đèn/công tắc theo lời kỹ sư, nộp duyệt | `DevicesRunner` chạy 4 engine, lưu một bản nháp |
+| `panels` | Toàn bộ: phân mạch, cây tủ, cân pha, nhóm RCD, vị trí tủ tầng (`docs/architecture.md` §11.1). Chưa có tủ tổng thì từ chối với `main_panel_missing`. Khi `reconcile`: đối soát và gán thiết bị mới | Đọc, giải thích, sửa nhỏ theo lời kỹ sư, nộp duyệt. Không chọn cây tủ, không đặt tủ | `PanelsRunner` chạy chuỗi engine, lưu một bản nháp (M20) |
+| `routing` | Dựng đồ thị tuyến | Chọn trục, gọi đi tuyến | Chưa có runner: Workbench trả `409 no_runner` |
+| `sizing` | Toàn bộ phép tính | Giải thích, đề xuất | `SizingRunner` chạy đủ |
+
+## 5. Tool lộ ra cho host
+
+Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` vẫn là nơi khai báo; `mcp_server/` chỉ chuyển đổi.
+
+| Nhóm | Tool | Feature |
+|---|---|---|
+| Chung | `project_list`, `workbench_open`, `pipeline_get_status`, `pipeline_propose_change` | M01 |
+| IFC | `ifc_get_building_summary`, `ifc_get_spaces` | M01 |
+| Phiên | `stage_start`, `stage_submit`, `stage_cancel` | M02 |
+| Bảng hỏi | `questionnaire_get_template`, `questionnaire_save_draft` | M04 |
+| `devices`, `panels`, `routing`, `sizing` | Đúng `TOOLSETS[stage]` trong `workflow/pipeline.py`. `panels` chỉ có `panel_get_draft`, `panel_modify_draft` và nhóm tool chung của stage | M03, M05, M06 |
+
+- **`project_id`** là tham số tường minh ở mọi tool (trước đây được bind). Server kiểm tra project tồn tại ở mọi lần gọi.
+- **Danh sách tool cố định.** Gọi sai stage trả `INVALID_TRANSITION` kèm việc cần làm, không ẩn/hiện tool theo stage vì host có thể giữ danh sách cũ.
+- **Annotation:** tool đọc có `readOnlyHint=true`; tool ghi có `readOnlyHint=false, destructiveHint=false, openWorldHint=false`. Đây chỉ là gợi ý cho host, không phải lớp bảo vệ.
+- **Kết quả:** `structuredContent` = `ToolResult`, kèm `content` dạng chữ ngắn. `review_url` không chứa token.
+- **IFC không đi qua tool.** File tới 250 MB tải bằng Workbench.
+
+## 6. Quyền duyệt và bảo mật
+
+**Bất biến: không có tool MCP nào duyệt, áp dụng, mở lại stage hay xuất.** `ToolRegistry.add()` từ chối tên đặc quyền và `scripts/check_architecture.py` quét mã nguồn.
+
+Không dựa vào `_meta.ui.visibility=["app"]` để giấu nút duyệt: đặc tả có quy định, nhưng [Cursor đã xác nhận vẫn lộ tool đó cho model](https://forum.cursor.com/t/mcp-apps-tools-with-meta-ui-visibility-app-still-exposed-to-the-agent/177395). Elicitation cũng không thay cho duyệt: kỹ sư phải nhìn thấy mặt bằng và SLD.
+
+| Rủi ro | Xử lý |
+|---|---|
+| Tunnel lộ trang duyệt | Hai cổng; tunnel chỉ trỏ 8001; Workbench chỉ bind `127.0.0.1` (M01) |
+| Người lạ gọi `/mcp` qua tunnel | Bắt buộc xác thực khi không phải localhost; từ chối khởi động nếu thiếu (M08) |
+| Trang web khác gọi vào localhost | Kiểm tra `Host` và `Origin` ở cả hai cổng (M01) |
+| Chữ trong IFC chứa lệnh cho AI | Skill ghi rõ là dữ liệu; kỹ sư vẫn phải duyệt |
+| **Host có shell (Claude Code) tự gọi API duyệt** | **Không chặn tuyệt đối được** khi cùng máy, cùng tài khoản. Giảm thiểu: skill cấm, ghi log mọi lần duyệt, khuyên dùng Claude Desktop khi thiết kế thật |
+
+## 7. Kết nối host
+
+| Host | Cách nối | Skill |
+|---|---|---|
+| Claude Code | HTTP `http://127.0.0.1:8001/mcp` | Plugin |
+| Claude Desktop | `electrical-mcp stdio` (cầu nối mỏng tới cổng 8001) | Plugin hoặc tải skill lên |
+| ChatGPT | [Cần HTTPS công khai hoặc Secure MCP Tunnel](https://developers.openai.com/plugins/deploy/connect-chatgpt) | [Plugin có thư mục `skills/`](https://developers.openai.com/plugins/build/skills) |
+
+Cùng một `SKILL.md` dùng cho cả hai. Phần khác nhau (manifest, kết nối) sinh ở M08. Quyền thêm MCP tùy chỉnh trong ChatGPT phụ thuộc gói và chính sách workspace; phải thử trên tài khoản thật.
+
+SDK: gói Python `mcp` bản 2.x (`MCPServer`; [tên `FastMCP` cũ không còn](https://py.sdk.modelcontextprotocol.io/v2/migration/)), đã có sẵn extension [MCP Apps](https://py.sdk.modelcontextprotocol.io/v2/advanced/apps/).
+
+## 8. Cấu trúc repo
+
+```
+mcp_server/        # M01: server.py (MCPServer), adapter.py (ToolRegistry → MCP), cli.py
+plugin/skills/     # skill cho host; manifest Claude/OpenAI thêm ở M08
+workflow/          # orchestrator, pipeline, briefs, runtime_* (trước là agent/)
+api/               # Workbench: REST + WebSocket + static
+tools/ engines/ ifc_engine/ contracts/ database/ sld/ exports/ config/
+supabase/migrations/
+```
+
+## 9. Điểm chưa chắc
+
+| # | Câu hỏi | Trả lời ở |
+|---|---|---|
+| K1 | Model của host có theo đúng quy trình nhiều bước, hay bỏ phòng và quên `stage_submit`? | M03, điểm quyết định đi tiếp |
+| K2 | Tool chạy lâu (đọc cửa IFC lớn ~130–170 s lần đầu) có bị host hết giờ? | M01 đo; nếu có thì tính trước sau khi tải IFC |
+| K3 | MCP App trong Claude và ChatGPT có mở được link tới `127.0.0.1`? | M09 |
+| K4 | Gói ChatGPT của người dùng có cho thêm MCP có quyền ghi? | M08 |

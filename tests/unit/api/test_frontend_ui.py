@@ -29,6 +29,7 @@ console.log(JSON.stringify({
     ifc_class: "IfcLightFixture", meta: { locked_fields: [] },
   }),
   contentEmpty: ui.contentFields(null, undefined),
+  message: ui.describeEvent({ type: "message", payload: { text: "Bắt đầu" } }),
 }));
 """
 
@@ -38,7 +39,12 @@ def test_ui_helpers_tolerate_missing_draft(tmp_path):
     runner = tmp_path / "runner.mjs"
     runner.write_text(RUNNER, encoding="utf-8")
     result = subprocess.run(
-        [NODE, str(runner), str(UI)], capture_output=True, text=True, timeout=60, check=True
+        [NODE, str(runner), str(UI)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=True,
     )
     out = json.loads(result.stdout)
     assert out["fields"] == []
@@ -46,6 +52,7 @@ def test_ui_helpers_tolerate_missing_draft(tmp_path):
     assert out["known"] == {"entity_type": "device", "entity_id": "d1"}
     assert out["unknown"] == {"entity_type": "widget", "entity_id": "w1"}
     assert out["contentEmpty"] == []
+    assert out["message"] == "Hệ thống: Bắt đầu"  # engine chạy, không phải Agent
 
 
 @pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
@@ -63,3 +70,16 @@ def test_content_fields_show_ifc_class_first_untruncated(tmp_path):
         ["host_id", "h1"],
         ["rule_ids", "[]"],
     ]
+
+
+@pytest.mark.parametrize("path", ["/", "/static/app.js"])
+def test_pages_and_assets_are_revalidated_together(path):
+    """Hồi quy F046: ``/`` thiếu ``Cache-Control`` → trình duyệt ghép HTML cũ với JS mới, ``plan.js``
+    lỗi vì thiếu ``#plan-add-outlet`` và danh sách project không được tải."""
+    from fastapi.testclient import TestClient
+
+    from api.frontend import create_preview_app
+
+    response = TestClient(create_preview_app()).get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"

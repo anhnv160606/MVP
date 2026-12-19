@@ -1,4 +1,4 @@
-"""F032 — dọn code cũ (docs/architecture.md §17.1, §17.2): module cũ không còn, route cũ không còn,
+"""Dọn code cũ (F032; chuyển sang MCP: docs/mcp-architecture.md): module cũ không còn, route cũ không còn,
 baseline kiến trúc rỗng."""
 
 from __future__ import annotations
@@ -17,6 +17,12 @@ from tests.support.playbook_fixture import fake_playbook_client
 ROOT = Path(__file__).resolve().parents[3]
 
 REMOVED_MODULES = [
+    "agent",
+    "llm",
+    "contracts.agent_trace",
+    "database.agent_trace_store",
+    "api.routes.dev_agent",
+    "api.routes.dev_devices",
     "memory",
     "electrical_design",
     "database.panel_store",
@@ -50,7 +56,16 @@ def test_removed_module_is_gone(name):
 
 
 def test_settings_have_no_legacy_fields():
-    assert {"state_db", "playbook_path", "enable_ifcmcp"}.isdisjoint(Settings.model_fields)
+    assert {
+        "state_db",
+        "playbook_path",
+        "enable_ifcmcp",
+        "llm_provider",
+        "llm_model",
+        "openrouter_api_key",
+        "max_agent_rounds",
+        "dev_tools_enabled",
+    }.isdisjoint(Settings.model_fields)
 
 
 def test_architecture_baseline_is_empty():
@@ -61,8 +76,8 @@ def test_architecture_baseline_is_empty():
 
 
 def test_legacy_routes_are_not_mounted(tmp_path):
-    from agent.runtime import PlacementBackend
     from database.questionnaire_store import QuestionnaireStore
+    from workflow.runtime import PlacementBackend
 
     client = fake_playbook_client()
     settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"))

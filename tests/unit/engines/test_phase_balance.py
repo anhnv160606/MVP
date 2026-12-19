@@ -103,3 +103,36 @@ def test_missing_unbalance_limit_reported():
     _, missing, issues = _run(_ctx(3, limit=None), [circuit(1)])
     assert [m.entity_id for m in missing] == ["LECH_PHA_MAX_PCT"]
     assert issues == []
+
+
+def test_swap_lowers_unbalance_that_greedy_leaves():
+    """M20: xếp tải lớn trước cho 7000/5000/5000; đổi chỗ hai mạch giảm còn 6000/6000/5000."""
+    circuits = [
+        circuit(n, p_demand=p) for n, p in enumerate((4000, 4000, 3000, 3000, 2000, 1000), 1)
+    ]
+    output, _, _ = _run(_ctx(3), circuits)
+    (load,) = output.phase_loads
+    assert sorted((load.l1_w, load.l2_w, load.l3_w)) == [5000.0, 6000.0, 6000.0]
+    tight = [circuit(n, p_demand=p) for n, p in enumerate((5000, 4000, 3000, 3000, 3000), 1)]
+    output, _, _ = _run(_ctx(3), tight)
+    (load,) = output.phase_loads
+    values = (load.l1_w, load.l2_w, load.l3_w)
+    assert max(values) - min(values) == 2000.0
+
+
+def test_improvement_never_moves_a_locked_circuit():
+    circuits = [
+        circuit(1, p_demand=3000.0, phases=("L1",), locked=("phases",)),
+        circuit(2, p_demand=3000.0, phases=("L1",), locked=("phases",)),
+        circuit(3, p_demand=1000.0),
+    ]
+    output, _, _ = _run(_ctx(3), circuits)
+    phases = _phases(output)
+    assert phases["c-P-01"] == phases["c-P-02"] == ["L1"] and phases["c-P-03"] != ["L1"]
+
+
+def test_circuits_without_power_are_spread_over_the_phases():
+    circuits = [circuit(1, p_demand=5000.0), *(circuit(n, p_demand=None) for n in range(2, 8))]
+    output, _, _ = _run(_ctx(3), circuits)
+    spread = [p[0] for i, p in _phases(output).items() if i != "c-P-01"]
+    assert sorted(spread) == ["L1", "L1", "L2", "L2", "L3", "L3"]

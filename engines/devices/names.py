@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 
 from contracts.placement import PlacedDevice
 from engines.terminals.points import serves_of
+from engines.validation.placements import SWITCH_PROPERTY
 
 NAME_BASE_PROPERTY = "name_base"  # tên gốc do Agent/API ghi trong PlacementProposal.name
 LUMINAIRE_PROPERTY = "luminaire"  # F041
@@ -54,7 +55,9 @@ def base_name(
         lum_id = info.get("id") if isinstance(info, dict) else None
         candidates = [luminaires.get(lum_id) if isinstance(lum_id, str) else None, tc, load]
     elif device.device_type == "switch":
-        candidates = [tc]
+        info = device.properties.get(SWITCH_PROPERTY)
+        own = info.get("name") if isinstance(info, dict) else None
+        candidates = [own if isinstance(own, str) else None, tc]
     else:
         candidates = [load, tc]
     found = next((c for c in map(_text, candidates) if c), None)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 
 import ifcopenshell
+import ifcopenshell.geom
 import ifcopenshell.util.element
 import pytest
 
@@ -53,6 +54,16 @@ def payload(*panels: Panel) -> PanelPlanPayload:
     )
 
 
+def world_box(model, element):
+    """Hộp bao thế giới (mét) của một phần tử."""
+    settings = ifcopenshell.geom.settings()
+    settings.set("use-world-coords", True)
+    shape = ifcopenshell.geom.create_shape(settings, element)
+    flat = list(shape.geometry.verts)
+    axes = [flat[i::3] for i in range(3)]
+    return tuple(min(a) for a in axes), tuple(max(a) for a in axes)
+
+
 def test_panels_layer_is_deterministic_and_on_storey(tmp_path):
     first = build_layer(Stage.PANELS, payload(panel()), {}, FIXTURE, tmp_path / "a.ifc", "proj")
     again = build_layer(Stage.PANELS, payload(panel()), {}, FIXTURE, tmp_path / "b.ifc", "proj")
@@ -69,10 +80,11 @@ def test_panels_layer_is_deterministic_and_on_storey(tmp_path):
     assert design["Status"] == "preliminary" and design["PanelId"] == "panel-main"
     (body,) = board.Representation.Representations
     assert body.RepresentationIdentifier == "Body"
-    solid = body.Items[0]
-    # Đơn vị dự án mm: chiều cao 0,5 m, rộng 0,4 m, sâu 0,1 m (theo pháp tuyến).
-    assert solid.Depth == pytest.approx(500.0)
-    assert (solid.SweptArea.XDim, solid.SweptArea.YDim) == pytest.approx((100.0, 400.0))
+    assert body.Items[0].is_a("IfcMappedItem")
+    # Tủ tại (2, -0,5, 1,75), pháp tuyến +Y: rộng 0,4 m theo X, sâu 0,1 m từ mặt sau, cao 0,5 m.
+    low, high = world_box(model, board)
+    assert low == pytest.approx((1.8, -0.5, 1.5), abs=1e-5)
+    assert high == pytest.approx((2.2, -0.4, 2.0), abs=1e-5)
     assert not model.by_type("IfcProtectiveDevice")
 
 

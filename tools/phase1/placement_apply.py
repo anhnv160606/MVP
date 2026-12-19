@@ -20,10 +20,10 @@ from contracts.playbook import PlaybookSnapshot
 from database.artifact_store import ArtifactStore
 from database.errors import StoreConflict
 from database.project_store import create_file_record, set_file_status
-from engines.validation.placements import select_mounting_rule
 from ifc_engine.layers import build_layer
 from ifc_engine.merger import merge_layers
 from ifc_engine.validator import validate_model
+from tools.phase1.device_shapes import WallSource, device_poses, device_size, device_specs
 
 log = logging.getLogger(__name__)
 
@@ -69,19 +69,14 @@ def representation_sizes(
 ) -> dict[str, Dimensions]:
     sizes: dict[str, Dimensions] = {}
     for device in payload.devices:
-        rule = select_mounting_rule(
-            snapshot.mounting_rules,
-            device.device_type,
-            device.terminal_class_id,
-            space_types.get(device.space_id),
-        )
-        if rule is None:
+        size = device_size(device, snapshot, space_types)
+        if size is None:
             raise StoreConflict(
                 ErrorCode.PLAYBOOK_MISSING_DATA,
                 f"Playbook thiếu quy tắc lắp đặt cho {device.device_type}",
                 {"device_id": device.device_id},
             )
-        sizes[device.device_id] = rule.size_m
+        sizes[device.device_id] = size
     return sizes
 
 
@@ -94,14 +89,23 @@ def placement_apply(
     snapshot: PlaybookSnapshot,
     space_types: Mapping[str, str | None],
     workdir: Path,
+    walls: WallSource | None = None,
 ) -> tuple[ToolResult[ApplyOutput], list[dict[str, Any]]]:
     """Trả (kết quả, danh sách file cho RPC ``stage_mark_applied``)."""
     plan_id, version = str(revision["plan_id"]), int(revision["version"])
     payload = PlacementPayload.model_validate(revision["payload"])
     sizes = representation_sizes(payload, snapshot, space_types)
     folder = workdir / f"devices-{plan_id}-v{version}"
+    poses = device_poses(payload.devices, walls)
     layer_path = build_layer(
-        Stage.DEVICES, payload, sizes, base_path, folder / "layer_devices.ifc", project_id
+        Stage.DEVICES,
+        payload,
+        sizes,
+        base_path,
+        folder / "layer_devices.ifc",
+        project_id,
+        poses,
+        device_specs(payload.devices, snapshot, poses),
     )
     report = merge_layers(base_path, [layer_path], folder / "working_model.ifc")
     validation = validate_model(

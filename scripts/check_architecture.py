@@ -1,7 +1,6 @@
 """Kiểm tra ranh giới tầng của dự án bằng phân tích import (AST).
 
-Quy tắc lấy từ AGENTS.md mục 3 và docs/architecture.md §2.2. Vi phạm đã biết của code cũ
-được ghi trong scripts/architecture-baseline.txt; vi phạm MỚI làm script thất bại.
+Quy tắc lấy từ AGENTS.md mục 3 và docs/mcp-architecture.md. Vi phạm đã biết được ghi trong scripts/architecture-baseline.txt; vi phạm MỚI làm script thất bại.
 
 Mã thoát: 0 = đạt, 1 = có vi phạm mới, 2 = lỗi khi chạy script.
 """
@@ -27,61 +26,71 @@ PROJECT_PACKAGES = {
     "exports",
     "tools",
     "database",
-    "agent",
+    "workflow",
+    "mcp_server",
     "api",
-    "llm",
     "config",
-    "memory",
-    "electrical_design",
     "scripts",
     "tests",
 }
 
 # Package dự án mà mỗi tầng KHÔNG được import.
+_OUTER = {"workflow", "mcp_server", "api"}
 FORBIDDEN_INTERNAL: dict[str, set[str]] = {
     "contracts": PROJECT_PACKAGES - {"contracts"},
-    "engines": {"database", "llm", "agent", "api", "tools", "memory", "electrical_design"},
-    "ifc_engine": {"database", "llm", "agent", "api", "tools", "memory", "electrical_design"},
-    "sld": {"database", "llm", "agent", "api", "tools", "memory", "electrical_design"},
-    "exports": {"database", "llm", "agent", "api", "tools", "memory", "electrical_design"},
-    "tools": {"llm", "api", "agent", "electrical_design"},
-    "database": {"engines", "llm", "agent", "api", "tools", "sld", "exports", "ifc_engine"},
-    "agent": {"api"},
-    "llm": PROJECT_PACKAGES - {"llm", "config"},
+    "engines": {"database", "tools"} | _OUTER,
+    "ifc_engine": {"database", "tools"} | _OUTER,
+    "sld": {"database", "tools"} | _OUTER,
+    "exports": {"database", "tools"} | _OUTER,
+    "tools": _OUTER,
+    "database": {"engines", "tools", "sld", "exports", "ifc_engine"} | _OUTER,
+    "workflow": {"api", "mcp_server"},
+    # Chỉ chuyển đổi tool: không gọi thẳng engine, IFC, database hay Workbench.
+    "mcp_server": {"engines", "ifc_engine", "sld", "exports", "database", "api"},
+    "api": {"mcp_server"},
     "config": PROJECT_PACKAGES - {"config"},
 }
 
 # Thư viện bên ngoài mà mỗi tầng KHÔNG được import.
 FORBIDDEN_EXTERNAL: dict[str, set[str]] = {
-    "contracts": {"supabase", "postgrest", "ifcopenshell", "fastapi", "openai", "groq", "google"},
+    "contracts": {"supabase", "postgrest", "ifcopenshell", "fastapi", "mcp"},
     "engines": {
         "supabase",
         "postgrest",
         "fastapi",
-        "openai",
-        "groq",
-        "google",
+        "mcp",
         "requests",
         "httpx",
         "urllib",
         "socket",
     },
-    "ifc_engine": {"supabase", "postgrest", "fastapi", "openai", "groq", "google"},
-    "sld": {"supabase", "postgrest", "fastapi", "openai", "groq", "google", "ifcopenshell"},
-    "exports": {"supabase", "postgrest", "fastapi", "openai", "groq", "google"},
+    "ifc_engine": {"supabase", "postgrest", "fastapi", "mcp"},
+    "sld": {"supabase", "postgrest", "fastapi", "mcp", "ifcopenshell"},
+    "exports": {"supabase", "postgrest", "fastapi", "mcp"},
+    "tools": {"fastapi", "mcp"},
+    "workflow": {"fastapi", "mcp"},
+    "mcp_server": {"supabase", "postgrest", "ifcopenshell"},
 }
 
 # Thư viện cấm ở mọi nơi (trừ các package được miễn).
 GLOBAL_FORBIDDEN: dict[str, set[str]] = {
     "sqlite3": set(),  # Supabase là nguồn dữ liệu duy nhất
     "openpyxl": set(),  # Không đọc Excel ở đâu cả: playbook chỉ qua migration (U2, F007)
+    # Vòng lặp LLM nằm ở host (Claude, ChatGPT), không nằm trong server.
+    "openai": set(),
+    "groq": set(),
+    "google": set(),
+    "anthropic": set(),
 }
 
-# Agent không được có tool duyệt/áp dụng/xuất (docs/architecture.md §7.2).
+# Không được có tool duyệt/áp dụng/xuất (docs/mcp-architecture.md §6).
+# Bắt cả `registry.add(..., name="x")` và `@server.tool(name="x")` của mcp_server.
 FORBIDDEN_TOOL_NAME = re.compile(
-    r"""registry\.add\([^)]*name\s*=\s*["'](?P<name>[a-z0-9_]*(?:_approve|_apply|stage_reopen)[a-z0-9_]*|export_[a-z0-9_]+)["']""",
+    r"""\.(?:add|tool)\([^)]*name\s*=\s*["'](?P<name>[a-z0-9_]*(?:_approve|_apply|stage_reopen)[a-z0-9_]*|export_[a-z0-9_]+)["']""",
     re.DOTALL,
 )
+# Tên hàm cũng là tên tool khi dùng decorator không có `name=`.
+FORBIDDEN_TOOL_FUNCTION = re.compile(r"^(?:\w*(?:approve|apply|reopen)\w*|export_\w+)$")
 
 SKIP_DIRS = {
     ".venv",
@@ -154,6 +163,12 @@ def check_file(path: Path) -> list[Violation]:
 
     for match in FORBIDDEN_TOOL_NAME.finditer(source):
         violations.append(Violation(rel, "agent-tool-forbidden", match.group("name")))
+    if layer == "mcp_server":
+        for node in ast.walk(tree):
+            if isinstance(
+                node, ast.FunctionDef | ast.AsyncFunctionDef
+            ) and FORBIDDEN_TOOL_FUNCTION.match(node.name):
+                violations.append(Violation(rel, "agent-tool-forbidden", node.name))
     return violations
 
 

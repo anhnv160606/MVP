@@ -14,8 +14,24 @@ from ifc_engine.floor_plan import extract_floor_plan
 from ifc_engine.reader import IfcReader
 
 WEB_ROOT = Path(__file__).resolve().parent / "static"
-FLOOR_PLAN_VERSION = 3  # tăng khi đổi cấu trúc đầu ra để bỏ cache cũ
+FLOOR_PLAN_VERSION = 4  # tăng khi đổi cấu trúc đầu ra để bỏ cache cũ
 _plan_lock = threading.Lock()
+
+
+class RevalidatedStaticFiles(StaticFiles):
+    """Tĩnh với ``Cache-Control: no-cache``: trình duyệt luôn hỏi lại (ETag → 304 nếu không đổi), nên
+    sửa JS/CSS có hiệu lực ngay khi tải lại trang thay vì dùng bản cache cũ theo heuristic."""
+
+    def file_response(self, *args, **kwargs):  # noqa: ANN002, ANN003, ANN201
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+def page(name: str) -> FileResponse:
+    """Trang HTML cũng ``no-cache`` như ``/static``: HTML cũ trong cache đi cùng JS mới làm thiếu phần
+    tử DOM mà JS cần → lỗi khởi động, danh sách project trống."""
+    return FileResponse(WEB_ROOT / name, headers={"Cache-Control": "no-cache"})
 
 
 def floor_plan_cache(architecture_path: str, model_revision: str) -> tuple[Path, Path]:
@@ -46,16 +62,11 @@ def load_floor_plan(architecture_path: str, model_revision: str) -> tuple[dict, 
 
 def attach_frontend(app: FastAPI, *, preview_only: bool = False):
     """Assets are public; project data and diagnostics retain API authentication."""
-    app.mount("/static", StaticFiles(directory=WEB_ROOT), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=WEB_ROOT), name="static")
 
     @app.get("/", include_in_schema=False)
     def index():
-        return FileResponse(WEB_ROOT / "index.html")
-
-    @app.get("/dev", include_in_schema=False)
-    def dev_page():
-        """Trang dev kiểm soát Agent (F037); dữ liệu qua ``/dev/agent/*`` (cần API token nếu bật)."""
-        return FileResponse(WEB_ROOT / "dev.html")
+        return page("index.html")
 
     router = APIRouter(tags=["demo"])
 
@@ -85,6 +96,19 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
             state = request.app.state.backend.runtime_state(project_id)
             reader = IfcReader(Path(state["ifc_path"]))
             return reader.get_space_geometry(space_id)
+
+        @router.get("/projects/{project_id}/architecture-ifc")
+        def architecture_ifc(project_id: str, request: Request) -> FileResponse:
+            """IFC kiến trúc gốc cho trình xem 3D. Khác ``/ifc``: không có layer thiết bị đã duyệt, vì
+            thiết bị được vẽ từ bản nháp."""
+            state = request.app.state.backend.runtime_state(project_id)
+            return FileResponse(state["architecture_path"], media_type="application/x-step")
+
+        @router.get("/projects/{project_id}/device-shapes")
+        def device_shapes(project_id: str, request: Request) -> dict[str, Any]:
+            """Lưới, hướng và độ dời của thiết bị trong draft, cùng nguồn với file IFC (§6.5)."""
+            request.app.state.projects.get_state(project_id)
+            return request.app.state.orchestrator.device_shapes(project_id)
 
         @router.get("/projects/{project_id}/floor-plan")
         def floor_plan(project_id: str, request: Request) -> dict[str, Any]:

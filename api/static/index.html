@@ -14,7 +14,6 @@
       <span class="spacer"></span>
       <label class="token">API token <input id="token" type="password" autocomplete="off" placeholder="(tùy chọn)" /></label>
       <span id="ws-status" class="pill">WS: ngắt</span>
-      <a href="/dev" class="muted" title="Trace token/tool và chính sách tool của Agent">Dev</a>
     </header>
 
     <main class="layout">
@@ -54,7 +53,13 @@
       <div class="center">
         <nav class="view-tabs" role="tablist">
           <button type="button" class="on" data-view="plan-view">Mặt bằng</button>
+          <button type="button" data-view="view-3d">3D</button>
           <button type="button" data-view="review-view">Review &amp; duyệt <span id="review-stage-tab" class="muted"></span></button>
+          <span class="spacer"></span>
+          <span class="history" role="group" aria-label="Hoàn tác và làm lại">
+            <button id="btn-undo" type="button" disabled title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
+            <button id="btn-redo" type="button" disabled title="Làm lại (Ctrl+Y)">↷ Làm lại</button>
+          </span>
         </nav>
 
         <!-- 5. Mặt bằng 2D theo tầng -->
@@ -62,9 +67,12 @@
           <div class="plan-toolbar">
             <div id="storey-tabs" class="seg"></div>
             <span class="spacer"></span>
+            <div id="plan-modes" class="seg" role="group" aria-label="Chế độ hiển thị"></div>
             <label class="switch" title="Kéo thiết bị/tủ để dời vị trí, kéo tuyến mạch nhánh để thêm điểm đi qua">
               <input type="checkbox" id="edit-mode" /><span class="slider"></span>Kéo thả
             </label>
+            <button id="plan-add-device" type="button" disabled
+                    title="Bấm nút này rồi bấm vị trí trong phòng để thêm ổ cắm, đèn, công tắc…">Thêm thiết bị</button>
             <button id="plan-fit" type="button">Vừa khung</button>
           </div>
           <div id="plan-layers" class="chips"></div>
@@ -77,6 +85,32 @@
             </div>
           </div>
           <div id="plan-legend" class="legend"></div>
+        </section>
+
+        <!-- 6. Trình xem 3D, mặt cắt kéo được theo cao độ (chỉ xem) -->
+        <section id="view-3d" class="view plan-view" aria-label="Trình xem 3D" hidden>
+          <div class="plan-toolbar">
+            <div id="view3d-storeys" class="seg" role="group" aria-label="Cắt theo tầng"></div>
+            <button id="view3d-uncut" type="button">Bỏ cắt</button>
+            <span class="spacer"></span>
+            <label class="switch"><input type="checkbox" id="view3d-devices" checked /><span class="slider"></span>Thiết
+              bị<small id="view3d-device-count"></small></label>
+            <button id="view3d-top" type="button">Nhìn từ trên</button>
+            <button id="view3d-fit" type="button">Vừa khung</button>
+          </div>
+          <div class="view3d-body">
+            <div id="view3d-stage" class="plan-stage view3d-stage">
+              <div id="view3d-message" class="plan-empty"></div>
+              <div id="view3d-info" class="view3d-info" hidden></div>
+            </div>
+            <div id="view3d-cut" class="view3d-cut" hidden>
+              <span class="muted">Cao độ cắt</span>
+              <input id="view3d-height" type="range" step="0.01" aria-label="Cao độ mặt cắt (m)"
+                     title="Kéo lên xuống để đổi cao độ cắt" />
+              <strong id="view3d-height-label"></strong>
+              <label><input id="view3d-height-input" type="number" step="0.1" aria-label="Nhập cao độ cắt (m)" /> m</label>
+            </div>
+          </div>
         </section>
 
         <div id="review-view" class="view" hidden>
@@ -109,7 +143,12 @@
             <h3>SLD</h3>
             <div id="sld-viewer" class="sld"></div>
 
-            <h3>Sửa draft</h3>
+            <div id="removed-box" hidden>
+              <h3>Kỹ sư đã xóa</h3>
+              <ul id="removed-list" class="list"></ul>
+            </div>
+
+            <h3 id="edit-form-h">Sửa draft</h3>
             <form id="edit-form" class="edit-form">
               <select name="entity" required></select>
               <select name="path" required></select>

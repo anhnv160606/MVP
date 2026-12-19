@@ -23,15 +23,20 @@ from pydantic import JsonValue
 
 from contracts.common import Dimensions, canonical_hash
 from contracts.playbook import (
+    ApplianceRule,
     CatalogCategory,
     CatalogItem,
+    CeilingLuminaireRule,
     CircuitRule,
     DesignParameter,
+    FurnitureRule,
     LightingStandard,
     LoadClass,
     Luminaire,
     MountingHeightRule,
     ObjectRule,
+    OutletRoomRule,
+    OutletRule,
     PanelEnvelope,
     PanelLocationRule,
     PlaybookSnapshot,
@@ -39,10 +44,13 @@ from contracts.playbook import (
     RcdRule,
     RoomRule,
     SupplyProfile,
+    SupplyRule,
     SurveyItem,
     SurveyOption,
     SurveyQuestion,
     SurveyShowIf,
+    SwitchRoomRule,
+    SwitchType,
     TerminalClass,
     UtilizationFactor,
 )
@@ -96,6 +104,17 @@ SNAPSHOT_TABLES: dict[str, tuple[str, ...]] = {
     "tieu_chuan_chieu_sang": ("ma_tieu_chuan",),
     "den_chieu_sang": ("ma_den",),
     "he_so_su_dung_den": ("kieu_phan_bo", "chi_so_phong"),
+    # Ổ cắm theo nội thất (F045)
+    "nhan_dien_noi_that": ("ma_quy_tac",),
+    "quy_tac_o_cam_phong": ("ma_quy_tac",),
+    "quy_tac_o_cam": ("ma_quy_tac",),
+    # Điều hòa, bình nóng lạnh, quạt hút (F051)
+    "quy_tac_dat_thiet_bi": ("ma_quy_tac",),
+    # Bốn engine một lượt chạy (M13–M15)
+    "thiet_bi_cap_dien": ("ma_quy_tac",),
+    "den_theo_loai_tran": ("loai_tran",),
+    "loai_cong_tac": ("ma_loai",),
+    "quy_tac_cong_tac_phong": ("ma_quy_tac",),
 }
 # Trường snapshot thêm sau: rỗng thì không tính vào revision (snapshot cũ đã ghim giữ nguyên hash).
 OPTIONAL_SNAPSHOT_FIELDS = (
@@ -106,10 +125,18 @@ OPTIONAL_SNAPSHOT_FIELDS = (
     "lighting_standards",
     "luminaires",
     "utilization_factors",
+    "furniture_rules",
+    "outlet_room_rules",
+    "outlet_rules",
+    "appliance_rules",
+    "supply_rules",
+    "ceiling_luminaires",
+    "switch_types",
+    "switch_room_rules",
 )
 # Trường thêm sau trong phần tử của danh sách snapshot: None ở mọi phần tử thì bỏ khỏi hash.
 OPTIONAL_ITEM_FIELDS: dict[str, tuple[str, ...]] = {
-    "luminaires": ("terminal_class_id",),  # F041
+    "luminaires": ("terminal_class_id", "mounting", "diameter_m", "depth_m"),  # F041, M18
 }
 CUSTOM_TABLE = "project_custom_devices"
 
@@ -581,6 +608,9 @@ def _luminaire(row: Row) -> Luminaire:
         max_spacing_ratio=row["ty_le_khoang_cach_max"],
         standard_ref=row.get("so_hieu_van_ban"),
         terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        mounting=row.get("kieu_lap"),
+        diameter_m=row.get("duong_kinh_m"),
+        depth_m=row.get("chieu_cao_m"),
         **_meta(row),
     )
 
@@ -590,6 +620,150 @@ def _utilization(row: Row) -> UtilizationFactor:
         distribution=row["kieu_phan_bo"],
         room_index=row["chi_so_phong"],
         factor=row["he_so_su_dung"],
+        **_meta(row),
+    )
+
+
+def _furniture_rule(row: Row) -> FurnitureRule:
+    return FurnitureRule(
+        rule_id=row["ma_quy_tac"],
+        furniture_kind=row["loai_noi_that"],
+        name=row["ten"],
+        keywords=list(row.get("tu_khoa_nhan_dien") or []),
+        priority=row["uu_tien"],
+        clearance_parameter=row.get("tham_so_khoang_cach"),
+        wet_zone=row.get("vung_tam"),
+        tall=bool(row.get("cao_chan_tuong")),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _outlet_room_rule(row: Row) -> OutletRoomRule:
+    return OutletRoomRule(
+        rule_id=row["ma_quy_tac"],
+        space_label=row["loai_khong_gian"],
+        keywords=list(row.get("tu_khoa_nhan_dien") or []),
+        priority=row["uu_tien"],
+        is_default=bool(row.get("mac_dinh")),
+        min_count=row["so_o_toi_thieu"],
+        target_count=row["so_o_muc_tieu"],
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        waterproof=bool(row.get("chong_nuoc")),
+        fill_height_m=row.get("cao_do_o_chung_m"),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _outlet_rule(row: Row) -> OutletRule:
+    return OutletRule(
+        rule_id=row["ma_quy_tac"],
+        furniture_kind=row["loai_noi_that"],
+        room_rule_id=row.get("quy_tac_phong_ma"),
+        purpose=row["muc_dich"],
+        arrangement=row["bo_tri"],
+        wall_side=row["canh_tua"],
+        offset_m=row["lech_m"],
+        height_m=row["cao_do_m"],
+        socket=row["loai_o"],
+        waterproof=bool(row.get("chong_nuoc")),
+        dedicated_circuit=bool(row.get("mach_rieng")),
+        skip_clearance=bool(row.get("bo_qua_khoang_cach")),
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _appliance_rule(row: Row) -> ApplianceRule:
+    return ApplianceRule(
+        rule_id=row["ma_quy_tac"],
+        kind=row["nhom_thiet_bi"],
+        device_name=row["ten_thiet_bi"],
+        terminal_class_id=row["ma_lop_dau_cuoi"],
+        priority=row["uu_tien"],
+        mounting=row["cach_lap"],
+        height_m=row.get("cao_do_m"),
+        side_clearance_m=row["cach_ben_m"],
+        ceiling_clearance_m=row["cach_tran_m"],
+        front_clearance_m=row["trong_phia_truoc_m"],
+        spacing_m=row["cach_cung_loai_m"],
+        terminal_gap_m=row["cach_diem_cho_m"],
+        avoid_above_door=bool(row["tranh_tren_cua"]),
+        avoid_wet_zone=bool(row["tranh_vung_am"]),
+        exterior_only=bool(row["chi_tuong_ngoai"]),
+        near_kinds=list(row.get("noi_that_moc") or []),
+        avoid_kinds=list(row.get("noi_that_tranh") or []),
+        question_id=row.get("ma_cau_hoi"),
+        allowed_answers=list(row.get("gia_tri_cho_phep") or []),
+        when_unanswered=bool(row["ap_dung_khi_chua_tra_loi"]),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _supply_rule(row: Row) -> SupplyRule:
+    return SupplyRule(
+        rule_id=row["ma_quy_tac"],
+        device_code=row["ma_thiet_bi"],
+        device_name=row["ten_thiet_bi"],
+        purpose=row["muc_dich"],
+        connection=row["kieu_dau_noi"],
+        method=row["cach_tim"],
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        anchor_kinds=list(row.get("noi_that_moc") or []),
+        arrangement=row["bo_tri"],
+        wall_side=row["canh_tua"],
+        opening_kind=row.get("loai_cua"),
+        offset_m=row["lech_m"],
+        height_m=row.get("cao_do_m"),
+        socket=row["loai_o"],
+        waterproof=bool(row["chong_nuoc"]),
+        dedicated_circuit=bool(row["mach_rieng"]),
+        skip_clearance=bool(row["bo_qua_khoang_cach"]),
+        ifc_keywords=list(row.get("tu_khoa_ifc") or []),
+        ifc_kinds=list(row.get("noi_that_ifc") or []),
+        requirement_refs=list(row.get("nguon_yeu_cau") or []),
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _ceiling_luminaire(row: Row) -> CeilingLuminaireRule:
+    return CeilingLuminaireRule(
+        ceiling_type=row["loai_tran"],
+        luminaire_id=row["ma_den"],
+        accepted_ids=list(row.get("den_giu_nguyen") or []),
+        **_meta(row),
+    )
+
+
+def _switch_type(row: Row) -> SwitchType:
+    return SwitchType(
+        type_id=row["ma_loai"],
+        name=row["ten"],
+        kind=row["nhom"],
+        terminal_class_id=row.get("ma_lop_dau_cuoi"),
+        poles=row["so_cuc"],
+        indicator=bool(row["den_bao"]),
+        rated_current_a=row["dong_dinh_muc_a"],
+        max_gangs=row["so_nut_toi_da"],
+        height_m=row["cao_do_m"],
+        standard_ref=row.get("so_hieu_van_ban"),
+        **_meta(row),
+    )
+
+
+def _switch_room_rule(row: Row) -> SwitchRoomRule:
+    return SwitchRoomRule(
+        rule_id=row["ma_quy_tac"],
+        space_label=row["loai_khong_gian"],
+        keywords=list(row.get("tu_khoa_nhan_dien") or []),
+        priority=row["uu_tien"],
+        is_default=bool(row["mac_dinh"]),
+        role=row["vai_tro"],
+        outside_door=bool(row["dat_ngoai_cua"]),
         **_meta(row),
     )
 
@@ -636,6 +810,14 @@ def build_snapshot(
         lighting_standards=[_lighting_standard(r) for r in rows["tieu_chuan_chieu_sang"]],
         luminaires=[_luminaire(r) for r in rows["den_chieu_sang"]],
         utilization_factors=[_utilization(r) for r in rows["he_so_su_dung_den"]],
+        furniture_rules=[_furniture_rule(r) for r in rows["nhan_dien_noi_that"]],
+        outlet_room_rules=[_outlet_room_rule(r) for r in rows["quy_tac_o_cam_phong"]],
+        outlet_rules=[_outlet_rule(r) for r in rows["quy_tac_o_cam"]],
+        appliance_rules=[_appliance_rule(r) for r in rows["quy_tac_dat_thiet_bi"]],
+        supply_rules=[_supply_rule(r) for r in rows["thiet_bi_cap_dien"]],
+        ceiling_luminaires=[_ceiling_luminaire(r) for r in rows["den_theo_loai_tran"]],
+        switch_types=[_switch_type(r) for r in rows["loai_cong_tac"]],
+        switch_room_rules=[_switch_room_rule(r) for r in rows["quy_tac_cong_tac_phong"]],
     )
     return snapshot.model_copy(
         update={"playbook_revision": snapshot_revision(snapshot), "created_at": created_at}

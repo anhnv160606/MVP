@@ -8,21 +8,31 @@ import {
   changeStatusMap,
   circuitOfDevice,
   contentFields,
-  defaultHiddenLayers,
+  PLAN_MODES,
+  detailMinPx,
   deviceLayer,
   deviceName,
   dragOperation,
+  drawSequence,
+  editBlock,
   elementLayer,
   fmtPoint,
+  formOperation,
+  modeHiddenLayers,
+  planMode,
   planOverlay,
+  removeOperation,
+  showsDetail,
+  spaceAt,
   storeyLayers,
   symbolKind,
 } from "./ui.js";
+import { openEntityForm } from "./entity_form.js";
 
 const NS = "http://www.w3.org/2000/svg";
 // Lớp (chip) do ui.js::PLAN_LAYERS/storeyLayers() quyết định; đây là thứ tự vẽ (dưới → trên).
 const DRAW_ORDER = [
-  "slab", "covering", "space", "structure", "furniture", "equipment", "other", "wall", "window", "door",
+  "slab", "covering", "space", "structure", "furniture", "plant", "kitchen", "sanitary", "equipment", "other", "wall", "window", "door",
   "stair", "rail", "grounding", "lightning", "ifcelec", "lighting", "containments", "routes", "panels",
   "devices", "label", "ghost",
 ];
@@ -32,6 +42,7 @@ const ZONE_LABELS = {
   floor_screed: "trong sàn", shaft: "hộp kỹ thuật", panel_entry: "vào tủ", device_entry: "vào thiết bị",
 };
 const PLAN_LAYER_LABEL = Object.fromEntries(PLAN_LAYERS.map((l) => [l.key, l.label]));
+const MODE_KEY = "mvp.plan-mode.v1"; // chỉ là tùy chọn hiển thị
 const SYMBOL_PX = 8; // bán kính ký hiệu trên màn hình (px), không đổi khi zoom
 
 const f = (n) => Math.round(n * 1000) / 1000;
@@ -53,6 +64,13 @@ function h(tag, props, ...kids) {
 }
 const ringD = (r) => "M" + r.map((p) => f(p[0]) + " " + f(-p[1])).join("L") + "Z";
 const elD = (rec) => rec.geometry.map((p) => ringD(p.exterior) + p.holes.map(ringD).join("")).join("");
+const linesD = (rec) => rec.lines.map((l) => "M" + l.map((p) => f(p[0]) + " " + f(-p[1])).join("L")).join("");
+/** Cạnh dài của khung bao dấu chân (m). */
+function longSide(rec) {
+  const pts = rec.geometry.flatMap((p) => p.exterior);
+  const span = (i) => pts.reduce((m, p) => Math.max(m, p[i]), -Infinity) - pts.reduce((m, p) => Math.min(m, p[i]), Infinity);
+  return Math.max(span(0), span(1));
+}
 function fmt(v) {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "number") return String(Math.round(v * 1000) / 1000);
@@ -119,7 +137,7 @@ function drawSymbol(g, kind) {
   S("circle", { r: 1.9, class: "hit" }, g);
 }
 
-export function createPlan({ api, report, onEdited }) {
+export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   const $ = (id) => document.getElementById(id);
   const svg = $("plan");
   const info = $("info");
@@ -128,8 +146,8 @@ export function createPlan({ api, report, onEdited }) {
     projectId: null, data: null, cur: 0, base: null, vb: null, k: 0.1, seq: 0,
     rooms: new Map(), storeyNames: new Map(), props: new Map(),
     drafts: {}, overlay: {}, entries: new Map(), markers: [], sel: null,
-    hidden: defaultHiddenLayers(), groups: {},
-    editMode: false, pending: null, ptr: null, reloadTimer: null,
+    mode: null, hidden: new Set(), groups: {}, details: [], detailScale: 0,
+    editMode: false, addMode: false, pending: null, ptr: null, reloadTimer: null,
   };
 
   // --- Thanh công cụ, chú giải -----------------------------------------------------------------
@@ -162,6 +180,33 @@ export function createPlan({ api, report, onEdited }) {
   function applyLayerVisibility() {
     for (const [key, group] of Object.entries(st.groups)) group.style.display = st.hidden.has(key) ? "none" : "";
   }
+  /** Chọn chế độ: đặt lại chip lớp theo chế độ, sau đó người dùng vẫn bật tắt từng lớp. */
+  function setMode(key) {
+    st.mode = planMode(key);
+    st.hidden = modeHiddenLayers(st.mode);
+    for (const m of PLAN_MODES) svg.classList.toggle(`mode-${m.key}`, m.key === st.mode);
+    for (const b of $("plan-modes").children) {
+      b.classList.toggle("on", b.dataset.mode === st.mode);
+      b.setAttribute("aria-pressed", String(b.dataset.mode === st.mode));
+    }
+    for (const chip of layersBox.children) chip.classList.toggle("on", !st.hidden.has(chip.dataset.layer));
+    applyLayerVisibility();
+    try {
+      localStorage.setItem(MODE_KEY, st.mode);
+    } catch { /* trình duyệt chặn lưu: chỉ mất ghi nhớ chế độ */ }
+  }
+  /** Thêm/sửa thiết bị cần thấy thiết bị điện. */
+  function ensureDevicesVisible() {
+    if (st.mode === "architecture") setMode("design");
+  }
+  for (const m of PLAN_MODES) {
+    $("plan-modes").append(h("button", { type: "button", "data-mode": m.key, title: m.title, onclick: () => setMode(m.key) }, m.label));
+  }
+  let savedMode = null;
+  try {
+    savedMode = localStorage.getItem(MODE_KEY);
+  } catch { /* dùng chế độ mặc định */ }
+  setMode(savedMode);
   const legend = $("plan-legend");
   for (const kind of ["outlet", "light", "switch", "junction_box", "appliance", "isolator", "panel", "earth", "lightning", "other"]) {
     const icon = S("svg", { viewBox: "-2.2 -2.2 4.4 4.4", width: 18, height: 18 });
@@ -174,10 +219,30 @@ export function createPlan({ api, report, onEdited }) {
     h("span", { class: "legend-item" }, h("i", { class: "swatch route-feeder" }), "Cáp trục"),
     h("span", { class: "legend-item" }, h("i", { class: "swatch ifc-dash" }), "Có sẵn trong IFC"),
   );
+  const addBtn = $("plan-add-device");
+  const deviceStatus = () => st.drafts.devices && st.drafts.devices.stage_status;
+  function updateAddButton() {
+    addBtn.disabled = deviceStatus() !== "in_review";
+    if (addBtn.disabled) setAddMode(false);
+  }
+  function setAddMode(on) {
+    st.addMode = on && !addBtn.disabled;
+    addBtn.classList.toggle("on", st.addMode);
+    svg.classList.toggle("adding", st.addMode);
+  }
   $("edit-mode").addEventListener("change", (e) => {
     st.editMode = e.target.checked;
     svg.classList.toggle("editing", st.editMode);
     if (!st.editMode) cancelPending();
+  });
+  // F047: kỹ sư bấm "Thêm thiết bị" rồi bấm lên mặt bằng → form đầy đủ, điền sẵn từ playbook.
+  addBtn.addEventListener("click", () => {
+    cancelPending();
+    setAddMode(!st.addMode);
+    if (st.addMode) {
+      ensureDevicesVisible();
+      put(h("h2", {}, "Thêm thiết bị"), h("p", { class: "sub" }, "Bấm vào vị trí cần đặt, bên trong một phòng. Nhấn Esc để thôi."));
+    }
   });
   $("plan-fit").addEventListener("click", fit);
   svg.addEventListener("dblclick", fit);
@@ -185,7 +250,12 @@ export function createPlan({ api, report, onEdited }) {
   // Khung mặt bằng đổi kích thước khi kéo/thu gọn cột bên: vẽ lại ký hiệu theo tỉ lệ mới.
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => st.vb && applyVB()).observe($("plan-stage"));
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && st.pending) cancelPending();
+    if (e.key !== "Escape") return;
+    if (st.pending) cancelPending();
+    else if (st.addMode) {
+      setAddMode(false);
+      select(st.sel);
+    }
   });
 
   const put = (...nodes) => info.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
@@ -270,12 +340,21 @@ export function createPlan({ api, report, onEdited }) {
     ]);
     if (projectId !== st.projectId) return;
     st.drafts = { devices: dev.draft, panels: pan.draft, routing: rou.draft };
+    st.overlayProjectId = projectId;
     st.overlay = {
       devices: dev.devices, panels: pan.panels, circuits: pan.circuits, feeders: pan.feeders,
       routes: rou.routes, containments: rou.containments, risers: rou.risers,
       changes: { devices: dev.changes, panels: pan.changes, routing: rou.changes },
     };
+    updateAddButton();
     if (rerender && st.data && !st.pending) render(st.cur, true);
+    if (onOverlay) onOverlay();
+  }
+
+  /** Dữ liệu đã tải cho trình xem 3D (chỉ đọc). */
+  function getScene() {
+    const overlay = st.overlayProjectId === st.projectId ? st.overlay : {};
+    return { projectId: st.projectId, storeys: (st.data && st.data.storeys) || [], overlay };
   }
 
   /** Agent lưu draft liên tục khi chạy: gom các sự kiện gần nhau thành một lần tải lại. */
@@ -340,6 +419,8 @@ export function createPlan({ api, report, onEdited }) {
     st.cur = i;
     st.entries = new Map();
     st.markers = [];
+    st.details = [];
+    st.detailScale = 0;
     renderTabs();
     svg.replaceChildren();
     const g = {};
@@ -355,13 +436,14 @@ export function createPlan({ api, report, onEdited }) {
       ys.push(y);
     };
 
-    for (const rec of storey.elements) {
+    for (const rec of drawSequence(storey.elements)) {
       const layer = elementLayer(rec);
       if (rec.electrical || rec.point) {
         // Thiết bị điện, phần tử nối đất/chống sét: dấu chân (nét đứt) + ký hiệu tại điểm.
         if (rec.electrical && ov.hiddenIfcGuids.has(rec.guid)) continue; // thiết bị do hệ thống sinh: vẽ từ draft
         const key = "ifc:" + rec.guid;
         if (rec.geometry.length) addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape elec-shape" }, g[layer]));
+        addDetail(key, rec, g[layer]);
         if (rec.point) {
           const m = marker(g[layer], symbolKind(rec), rec.point[0], rec.point[1], "from-ifc");
           addEntry(key, { kind: "ifc", rec }, m);
@@ -372,6 +454,7 @@ export function createPlan({ api, report, onEdited }) {
       if (!rec.geometry.length) continue;
       const key = "ifc:" + rec.guid;
       addEntry(key, { kind: "ifc", rec }, S("path", { d: elD(rec), class: "shape" }, g[layer]));
+      addDetail(key, rec, g[layer]);
       if ((layer === "door" || layer === "window") && rec.origin && rec.x_axis && rec.OverallWidth) {
         const [ox, oy] = rec.origin;
         const [ax, ay] = rec.x_axis;
@@ -451,12 +534,34 @@ export function createPlan({ api, report, onEdited }) {
     }
   }
 
+  /** Nét chi tiết nằm trên dấu chân, không nhận chuột: bấm chọn vẫn theo dấu chân. */
+  function addDetail(key, rec, group) {
+    if (!rec.lines || !rec.lines.length || !rec.geometry.length) return;
+    const shape = group.lastChild;
+    const lines = S("path", { d: linesD(rec), class: "detail" }, group);
+    addEntry(key, {}, lines);
+    st.details.push({ shape, lines, size: longSide(rec), minPx: detailMinPx(rec.lines), on: null });
+  }
+  function applyDetail(pxPerM) {
+    if (pxPerM === st.detailScale) return;
+    st.detailScale = pxPerM;
+    for (const d of st.details) {
+      const on = showsDetail(d.size, d.minPx, pxPerM);
+      if (on === d.on) continue;
+      d.on = on;
+      d.lines.style.display = on ? "" : "none";
+      d.shape.classList.toggle("lined", on);
+    }
+  }
+
   function applyVB() {
     const vb = st.vb;
     svg.setAttribute("viewBox", [vb.x, vb.y, vb.w, vb.h].map(f).join(" "));
     const w = svg.clientWidth || 800;
     const hgt = svg.clientHeight || 600;
-    st.k = Math.max(vb.w / w, vb.h / hgt) * SYMBOL_PX;
+    const mPerPx = Math.max(vb.w / w, vb.h / hgt);
+    st.k = mPerPx * SYMBOL_PX;
+    applyDetail(1 / mPerPx);
     for (const m of st.markers) placeMarker(m);
   }
   function fit() {
@@ -492,7 +597,8 @@ export function createPlan({ api, report, onEdited }) {
     const node = e.target.closest && e.target.closest("[data-key]");
     const key = node ? node.getAttribute("data-key") : null;
     const entry = key ? st.entries.get(key) : null;
-    let drag = st.editMode && entry && entry.drag && !st.pending ? entry : null;
+    let drag = st.editMode && !st.addMode && entry && entry.drag && !st.pending ? entry : null;
+    if (key === "ghost" && st.pending && st.pending.form) drag = entry; // ký hiệu của form đang mở
     let z = null;
     if (drag && drag.kind === "route") {
       const seg = node._segment;
@@ -528,9 +634,20 @@ export function createPlan({ api, report, onEdited }) {
     st.ptr = null;
     svg.classList.remove("drag");
     if (!ptr) return;
-    if (!ptr.moved) return select(ptr.key);
+    if (!ptr.moved && st.addMode && !st.pending) {
+      const p = toSvg(e);
+      return openAddForm({ x: p.x, y: -p.y });
+    }
+    if (st.pending && st.pending.form && (!ptr.moved || ptr.drag)) {
+      const p = toSvg(e);
+      return moveFormPoint({ x: p.x, y: -p.y });
+    }
+    if (!ptr.moved) return st.pending ? undefined : select(ptr.key);
     if (ptr.drag && ptr.ghost) {
       const p = toSvg(e);
+      if (ptr.drag.kind === "device") {
+        return openDeviceForm(ptr.drag.item, formPoint({ x: p.x, y: -p.y }));
+      }
       startPending(ptr.drag, { x: p.x, y: -p.y, z: ptr.z }, ptr.key);
     }
   });
@@ -581,6 +698,7 @@ export function createPlan({ api, report, onEdited }) {
   };
   function titleOf(entry) {
     if (entry.kind === "ifc") return entry.rec.long_name || entry.rec.name || entry.rec.type;
+    if (entry.kind === "ghost") return "Vị trí đang nhập · kéo để đổi";
     if (entry.kind === "device") return `${deviceName(entry.item)} · ${roomLabel(entry.item.space_id)}`;
     if (entry.kind === "panel") return `Tủ ${entry.item.name}`;
     if (entry.kind === "route") return `Tuyến ${ownerName(entry.item)}`;
@@ -610,6 +728,7 @@ export function createPlan({ api, report, onEdited }) {
     const lines = [
       "Bấm vào phòng, tường, cửa, nội thất, thiết bị, tủ điện hoặc tuyến cáp để xem thông tin. Bấm chip lớp để ẩn/hiện.",
       "Cuộn chuột để zoom, kéo để di chuyển, bấm đúp để vừa khung.",
+      "Bấm một thiết bị rồi chọn Sửa hoặc Xóa; bấm “Thêm thiết bị” để đặt thiết bị mới. Ctrl+Z hoàn tác, Ctrl+Y làm lại.",
       "Bật “Kéo thả” rồi kéo thiết bị/tủ để dời vị trí, hoặc kéo một tuyến mạch nhánh để thêm điểm đi qua. Mỗi lần thả cần xác nhận trước khi ghi vào draft.",
     ];
     put(h("h2", {}, "Thông tin"), ...lines.map((t) => h("p", { class: "sub" }, t)));
@@ -628,6 +747,43 @@ export function createPlan({ api, report, onEdited }) {
   }
   function allFields(section, item) {
     return h("details", {}, h("summary", {}, "Tất cả trường"), table(contentFields(section, item)));
+  }
+
+  /** Lỗi/cảnh báo của một phần tử trong lần kiểm tra draft gần nhất. */
+  function issueList(stage, entityId) {
+    const draft = st.drafts[stage];
+    const issues = ((draft && draft.validation && draft.validation.issues) || []).filter((i) => i.entity_id === entityId);
+    if (!issues.length) return null;
+    return h("ul", { class: "entity-issues" }, ...issues.map((i) => h("li", { class: `sev-${i.severity}` }, i.message)));
+  }
+
+  function deviceActions(item) {
+    const block = editBlock(deviceStatus());
+    if (!block) {
+      return h(
+        "div",
+        { class: "actions entity-actions" },
+        h("button", { type: "button", class: "primary", "data-act": "edit", onclick: () => openDeviceForm(item) }, "Sửa"),
+        h("button", { type: "button", class: "danger", "data-act": "remove", onclick: () => confirmRemove(item) }, "Xóa"),
+      );
+    }
+    return h(
+      "div",
+      { class: "entity-actions" },
+      h("p", { class: "sub warn-text" }, block.text),
+      block.canReopen && onReopen
+        ? h("button", { type: "button", "data-act": "reopen", onclick: () => onReopen("devices") }, "Mở lại để sửa")
+        : null,
+    );
+  }
+
+  // Dàn nóng ↔ dàn lạnh (M13); máy có sẵn trong IFC không nằm trong danh sách thiết bị thiết kế.
+  function linkedNames(item) {
+    const devices = st.overlay.devices || [];
+    return item.linked_device_ids
+      .map((id) => devices.find((d) => d.device_id === id))
+      .map((d) => (d ? deviceName(d) : "máy có sẵn trong IFC"))
+      .join(", ");
   }
 
   function showInfo(entry) {
@@ -650,11 +806,14 @@ export function createPlan({ api, report, onEdited }) {
           ["Số pha", item.phases_required],
           ["Lớp phụ tải", item.load_class_id],
           ["Mạch", circuit ? `${circuit.name} (${panelName(circuit.panel_id)})` : "chưa phân mạch"],
-          ["Điều khiển", (item.controls_device_ids || []).length ? `${item.controls_device_ids.length} đèn` : undefined],
+          ["Điều khiển", (item.controls_device_ids || []).length ? `${item.controls_device_ids.length} thiết bị` : undefined],
+          ["Liên kết", (item.linked_device_ids || []).length ? linkedNames(item) : undefined],
           ["Thay đổi", changeCell(entry)],
           lockRow,
           ["GlobalId", item.ifc_global_id],
         ].filter(([k]) => k)),
+        issueList("devices", item.device_id),
+        deviceActions(item),
         allFields("devices", item),
       );
     } else if (entry.kind === "panel") {
@@ -743,6 +902,7 @@ export function createPlan({ api, report, onEdited }) {
     }
     if (rec.OverallWidth) rows.push(["Rộng × cao", rec.OverallWidth + " × " + rec.OverallHeight + " m"]);
     if (rec.geometry_mode) rows.push(["Hình vẽ lấy từ", rec.geometry_mode === "section" ? "mặt cắt" : "dấu chân"]);
+    if (rec.lines_source) rows.push(["Nét nội thất", rec.lines_source === "symbol" ? "ký hiệu vẽ sẵn" : "nét chiếu từ mẫu 3D"]);
     const layerLabel = (PLAN_LAYER_LABEL[elementLayer(rec)] || "").toLowerCase();
     const source = `${rec.electrical ? "Thiết bị điện có sẵn trong IFC" : "IFC kiến trúc"} · lớp ${layerLabel} · ${st.data.storeys[st.cur].name}`;
     const render = (props) => {
@@ -820,17 +980,125 @@ export function createPlan({ api, report, onEdited }) {
     reason.focus();
   }
 
-  async function submitOps(stage, operations, key) {
+  // --- Form thêm/sửa/xóa thiết bị (§8.3.1, F047) -------------------------------------------------
+  const currentStorey = () => st.data && st.data.storeys[st.cur];
+  function formPoint(point) {
+    const space = spaceAt(currentStorey(), point.x, point.y);
+    const values = { x_m: Math.round(point.x * 1000) / 1000, y_m: Math.round(point.y * 1000) / 1000 };
+    return space ? { ...values, space_id: space.guid } : values;
+  }
+
+  /** Ký hiệu vàng tại vị trí trong form; chỉ vẽ khi phòng đang chọn thuộc tầng đang xem. */
+  function previewForm(values) {
+    const layer = svg.querySelector(".layer.ghost");
+    if (!layer || !st.pending || !st.pending.form) return;
+    layer.replaceChildren();
+    st.markers = st.markers.filter((m) => m !== st.pending.ghost);
+    st.entries.delete("ghost");
+    st.pending.ghost = null;
+    const here = ((currentStorey() || {}).elements || []).some((rec) => rec.guid === values.space_id);
+    if (!here || typeof values.x_m !== "number" || typeof values.y_m !== "number") return;
+    const ghost = marker(layer, values.device_type || "outlet", values.x_m, values.y_m, "ghost form-ghost");
+    addEntry("ghost", { kind: "ghost", drag: true }, ghost);
+    st.pending.ghost = ghost;
+  }
+
+  function openForm(entityId, initial, key, defaultReason) {
+    st.pending = { entry: null, key, form: null, ghost: null };
+    const pending = st.pending;
+    pending.form = openEntityForm(info, {
+      initial,
+      defaultReason,
+      load: (values) =>
+        api(`/projects/${st.projectId}/stages/devices/draft/form`, { method: "POST", json: { entity_id: entityId, values } }),
+      onPreview: (values) => st.pending === pending && previewForm(values),
+      onCancel: cancelPending,
+      onSave: async (values, reason, form) => {
+        const saved = await submitOps(
+          "devices", [formOperation("device", entityId, values, reason)], key, form.draft_version,
+        );
+        if (entityId) return;
+        // Thiết bị tiêu thụ thêm kèm điểm chờ tự sinh: chọn đúng thiết bị kỹ sư vừa thêm.
+        const added = new Set(((saved.diff && saved.diff.changes) || []).filter((c) => c.change === "added").map((c) => c.entity_id));
+        const device = (st.overlay.devices || []).find((d) => added.has(d.device_id) && /:K\d+$/.test(d.proposed_id));
+        if (device) select("device:" + device.device_id);
+      },
+    });
+  }
+
+  function openDeviceForm(item, moved = {}) {
+    openForm(item.device_id, moved, "device:" + item.device_id, "Kỹ sư sửa thông tin thiết bị");
+  }
+
+  function openAddForm(point) {
+    const values = formPoint(point);
+    if (!values.space_id) {
+      put(h("h2", {}, "Thêm thiết bị"), h("p", { class: "sub warn-text" }, "Điểm vừa bấm không nằm trong phòng nào. Bấm vào bên trong một phòng."));
+      return;
+    }
+    setAddMode(false);
+    openForm(null, { device_type: "outlet", ...values }, null, "Kỹ sư thêm thiết bị");
+  }
+
+  function moveFormPoint(point) {
+    const { space_id: spaceId } = formPoint(point);
+    return st.pending.form.setPoint(point, spaceId);
+  }
+
+  function confirmRemove(item) {
+    const key = "device:" + item.device_id;
+    st.pending = { entry: null, key };
+    const circuit = circuitOfDevice(st.overlay.circuits, item.device_id);
+    const reason = h("input", { value: "Kỹ sư xóa thiết bị", maxlength: "500" });
+    const msg = h("p", { class: "sub", role: "status" });
+    const remove = h("button", { type: "button", class: "danger", "data-act": "confirm-remove" }, "Xóa thiết bị");
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      msg.textContent = "Đang kiểm tra và lưu…";
+      try {
+        await submitOps("devices", [removeOperation("device", item.device_id, reason.value)], null);
+      } catch (error) {
+        msg.textContent = `Không xóa được: ${error.message}`;
+        msg.classList.add("error-text");
+        remove.disabled = false;
+      }
+    });
+    put(
+      h("h2", {}, `Xóa ${deviceName(item)}?`),
+      h("p", { class: "sub" }, `${roomLabel(item.space_id)}. Chạy lại giai đoạn sẽ không đặt lại thiết bị này. Có thể hoàn tác bằng Ctrl+Z.`),
+      circuit ? h("p", { class: "sub warn-text" }, `Đang thuộc mạch ${circuit.name}: cần đối soát Tủ & mạch sau khi duyệt.`) : null,
+      h("label", { class: "field" }, "Lý do", reason),
+      h("div", { class: "actions entity-actions" }, remove, h("button", { type: "button", onclick: cancelPending }, "Hủy")),
+      msg,
+    );
+  }
+
+  /** Mở form/xác nhận xóa một thiết bị từ bảng Review: chuyển đúng tầng rồi chọn. */
+  function openDevice(deviceId, action) {
+    const item = (st.overlay.devices || []).find((d) => d.device_id === deviceId);
+    const storey = item && st.data ? st.data.storeys.findIndex((s) => s.guid === item.storey_id) : -1;
+    if (storey < 0) return false;
+    cancelPending();
+    ensureDevicesVisible();
+    st.sel = "device:" + deviceId;
+    render(storey, true);
+    if (action === "remove") confirmRemove(item);
+    else openDeviceForm(item);
+    return true;
+  }
+
+  async function submitOps(stage, operations, key, version) {
     const draft = st.drafts[stage];
     if (!draft) throw new Error("Stage chưa có draft");
-    await api(`/projects/${st.projectId}/stages/${stage}/draft/operations`, {
+    const saved = await api(`/projects/${st.projectId}/stages/${stage}/draft/operations`, {
       method: "POST",
-      json: { expected_version: draft.version, operations },
+      json: { expected_version: version || draft.version, operations },
     });
     st.pending = null;
     st.sel = key;
     await reloadOverlays();
     if (onEdited) await onEdited(stage);
+    return saved;
   }
 
   function cancelPending() {
@@ -853,5 +1121,8 @@ export function createPlan({ api, report, onEdited }) {
   }
 
   reset();
-  return { load, reloadOverlays, scheduleReload, reset, fit: () => st.vb && applyVB() };
+  return {
+    load, reloadOverlays, getScene, scheduleReload, reset, openDevice, isEditing: () => Boolean(st.pending),
+    fit: () => st.vb && applyVB(),
+  };
 }

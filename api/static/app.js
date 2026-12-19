@@ -10,6 +10,8 @@ import {
   editableFields,
   entityOf,
   groupIssues,
+  historyKey,
+  historyState,
   isOverlayEvent,
   parseValue,
   rowView,
@@ -20,6 +22,7 @@ import {
 import { initLayout } from "./layout.js";
 import { renderSurvey } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
+import { createViewer3d } from "./viewer3d.js";
 
 const PAGE = 50;
 const $ = (id) => document.getElementById(id);
@@ -75,17 +78,39 @@ function report(error) {
 // --- 5. Mặt bằng 2D + tab giữa ---------------------------------------------------------------
 
 initLayout();
-const plan = createPlan({ api, report, onEdited: () => refresh() });
+// Sửa trên mặt bằng → chọn luôn giai đoạn vừa sửa để nút Hoàn tác/Làm lại, Duyệt áp dụng cho nó.
+const plan = createPlan({
+  api,
+  report,
+  onEdited: (stage) => {
+    selectStage(stage);
+    return refresh();
+  },
+  onReopen: (stage) => {
+    selectStage(stage);
+    reopenStage().catch(report);
+  },
+  onOverlay: () => viewer.updateOverlay().catch(report),
+});
+const viewer = createViewer3d({ api, report, getScene: plan.getScene });
+
+function selectStage(stage) {
+  if (state.stage === stage) return;
+  state.stage = stage;
+  state.section = null;
+  state.offset = 0;
+}
 
 function showView(id) {
-  for (const button of document.querySelectorAll(".view-tabs button")) {
+  for (const button of document.querySelectorAll(".view-tabs [data-view]")) {
     const on = button.dataset.view === id;
     button.classList.toggle("on", on);
     $(button.dataset.view).hidden = !on;
   }
   if (id === "plan-view") plan.fit();
+  viewer.show(id === "view-3d").catch(report);
 }
-for (const button of document.querySelectorAll(".view-tabs button")) {
+for (const button of document.querySelectorAll(".view-tabs [data-view]")) {
   button.addEventListener("click", () => showView(button.dataset.view));
 }
 
@@ -135,6 +160,7 @@ function stageInfo(stage) {
 async function refresh() {
   if (!state.projectId) return;
   state.view = await api(`/projects/${state.projectId}`);
+  viewer.load(state.projectId, state.view.model_revision);
   $("project-title").textContent = `${state.view.name} · ${state.view.phase}`;
   renderStageBar();
   await renderQuestionnaire();
@@ -145,6 +171,8 @@ async function refresh() {
 }
 
 function renderStageBar() {
+  // M12: engine đặt thiết bị, không đọc feedback; kỹ sư sửa trên mặt bằng.
+  $("feedback-form").hidden = state.stage === "devices";
   const bar = $("stage-bar");
   bar.replaceChildren();
   const notices = [];
@@ -160,9 +188,7 @@ function renderStageBar() {
     li.dataset.status = info.status;
     li.addEventListener("click", () => {
       if (stage === "questionnaire") showView("review-view");
-      state.stage = stage;
-      state.section = null;
-      state.offset = 0;
+      selectStage(stage);
       refresh().catch(report);
     });
     bar.append(li);
@@ -189,9 +215,54 @@ async function stageAction(action, body = {}) {
 }
 
 $("btn-run").addEventListener("click", () => stageAction("run", { message: `Chạy stage ${state.stage}` }).catch(report));
-$("btn-reopen").addEventListener("click", () => {
-  const reason = prompt("Lý do mở lại?") || "";
-  stageAction("reopen", { reason }).catch(report);
+async function reopenStage() {
+  const reason = prompt(
+    `Mở lại ${STAGE_LABELS[state.stage]} để sửa? Các giai đoạn phía sau sẽ cần đối soát lại.\nLý do mở lại:`,
+    "Kỹ sư chỉnh sửa",
+  );
+  if (reason === null) return; // bấm Hủy
+  await stageAction("reopen", { reason });
+}
+$("btn-reopen").addEventListener("click", () => reopenStage().catch(report));
+
+// --- Hoàn tác / Làm lại (§8.3.2) --------------------------------------------------------------
+
+let restoring = false;
+
+function renderHistory() {
+  const { undo, redo } = historyState(state.draft, (stageInfo(state.stage) || {}).status);
+  for (const [id, item, label, keys] of [
+    ["btn-undo", undo, "Hoàn tác", "Ctrl+Z"],
+    ["btn-redo", redo, "Làm lại", "Ctrl+Y"],
+  ]) {
+    $(id).disabled = restoring || item.disabled;
+    $(id).title = `${label} thao tác sửa ở ${STAGE_LABELS[state.stage]} (${keys}) · còn ${item.count}`;
+  }
+}
+
+async function restoreDraft(direction) {
+  const button = $(direction === "undo" ? "btn-undo" : "btn-redo");
+  if (button.disabled || restoring || plan.isEditing()) return;
+  restoring = true;
+  renderHistory();
+  try {
+    await api(`/projects/${state.projectId}/stages/${state.stage}/draft/${direction}`, {
+      method: "POST",
+      json: { expected_version: state.draft.version },
+    });
+    await refresh();
+  } finally {
+    restoring = false;
+    renderHistory();
+  }
+}
+$("btn-undo").addEventListener("click", () => restoreDraft("undo").catch(report));
+$("btn-redo").addEventListener("click", () => restoreDraft("redo").catch(report));
+window.addEventListener("keydown", (event) => {
+  const direction = historyKey(event);
+  if (!direction) return;
+  event.preventDefault();
+  restoreDraft(direction).catch(report);
 });
 $("btn-reconcile").addEventListener("click", () => stageAction("reconcile", { mode: "partial" }).catch(report));
 $("btn-cancel").addEventListener("click", () => stageAction("cancel").catch(report));
@@ -323,7 +394,7 @@ async function loadDraft() {
     : "Chưa có bản nháp";
   const tabs = $("section-tabs");
   tabs.replaceChildren();
-  const sections = draft ? Object.keys(draft.sections) : [];
+  const sections = draft ? Object.keys(draft.sections).filter((s) => s !== "removed_ids") : [];
   if (!state.section || !sections.includes(state.section)) {
     state.section = sections[0] || null;
     state.offset = 0;
@@ -339,8 +410,61 @@ async function loadDraft() {
     tabs.append(button);
   }
   await loadSection();
+  await renderRemoved();
   renderIssues();
   renderApprove();
+  renderHistory();
+}
+
+/** Thiết bị kỹ sư đã xóa: hệ thống không đặt lại cho tới khi khôi phục (§8.3.1). */
+async function renderRemoved() {
+  const draft = state.draft;
+  const total = (draft && draft.sections.removed_ids) || 0;
+  const list = $("removed-list");
+  $("removed-box").hidden = !total;
+  list.replaceChildren();
+  if (!total) return;
+  const open = (stageInfo(state.stage) || {}).status === "in_review";
+  const base = `/projects/${state.projectId}/stages/${state.stage}/draft`;
+  const { items } = await api(`${base}?section=removed_ids&limit=1000`);
+  list.replaceChildren();
+  for (const id of items) {
+    const restore = el("button", { textContent: "Cho phép đặt lại", disabled: !open });
+    restore.title = "Điểm chờ được sinh lại ngay; thiết bị khác được đặt lại ở lần chạy sau";
+    restore.addEventListener("click", async () => {
+      restore.disabled = true;
+      try {
+        await api(`${base}/operations`, {
+          method: "POST",
+          json: {
+            expected_version: draft.version,
+            operations: [
+              { op: "add", entity_type: "device", value: { restore: id }, reason: "Kỹ sư cho phép đặt lại" },
+            ],
+          },
+        });
+        await refresh();
+      } catch (error) {
+        report(error);
+        restore.disabled = false;
+      }
+    });
+    list.append(el("li", {}, el("code", { textContent: id }), " ", restore));
+  }
+}
+
+/** Nút Sửa/Xóa trên từng dòng: mở form trên mặt bằng (giai đoạn Thiết bị). */
+function rowActions(row) {
+  if (row.entity_type !== "device" || (stageInfo(state.stage) || {}).status !== "in_review") return "";
+  const open = (action) => () => {
+    showView("plan-view");
+    if (!plan.openDevice(row.entity_id, action)) report(new Error("Mặt bằng chưa tải xong, thử lại sau giây lát"));
+  };
+  const edit = el("button", { type: "button", textContent: "Sửa" });
+  edit.addEventListener("click", open("edit"));
+  const remove = el("button", { type: "button", className: "danger", textContent: "Xóa" });
+  remove.addEventListener("click", open("remove"));
+  return el("div", { className: "row-actions" }, edit, remove);
 }
 
 /** Cột "Nội dung": từng trường một dòng (ifc_class lên đầu) + JSON đầy đủ có thể mở. */
@@ -373,7 +497,7 @@ async function loadSection() {
     const tr = el(
       "tr",
       { className: row.status ? `row-${row.status}` : "" },
-      el("td", {}, el("code", { textContent: row.entity_id })),
+      el("td", {}, item.name ? el("strong", { textContent: item.name }) : "", el("code", { textContent: row.entity_id }), rowActions(row)),
       el("td", {}, row.status ? el("span", { className: `change change-${row.status}`, textContent: row.status }) : ""),
       el("td", { title: row.lockedFields.join(", "), textContent: row.locked ? "🔒" : "" }),
       el("td", {}, contentCell(state.section, item)),
@@ -430,6 +554,8 @@ $("btn-approve").addEventListener("click", async () => {
 
 function renderEditForm() {
   const form = $("edit-form");
+  // Thiết bị có form đầy đủ trên mặt bằng; giai đoạn khác tạm dùng form theo trường này.
+  form.hidden = $("edit-form-h").hidden = state.stage === "devices";
   const entity = form.elements.entity;
   const path = form.elements.path;
   entity.replaceChildren();

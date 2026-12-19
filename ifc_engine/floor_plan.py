@@ -35,6 +35,8 @@ import shapely
 from shapely.geometry import LineString
 from shapely.ops import polygonize, unary_union
 
+from ifc_engine.plan_lines import KIND_LAYER, PlanLines, display_kind
+
 # Phần tử kiến trúc được vẽ; is_a() nên lớp con (IfcWallStandardCase…) cũng khớp.
 ARCH_TYPES: tuple[str, ...] = (
     "IfcSpace",
@@ -122,6 +124,9 @@ EQUIPMENT_RE = re.compile(
     r"tu lanh|tulanh|tivi|\btv\b|may giat|dieu hoa|nong lanh|lo vi song|may loc|may say|"
     r"fridge|refrigerator|television|washing|washer|dryer|air ?condition|microwave|water heater"
 )
+
+# Lớp có nét chi tiết (``plan_lines``, M17).
+LINE_LAYERS = frozenset({"furniture", "sanitary", "kitchen", "plant", "equipment"})
 
 DEFAULT_CUT_OFFSET_M = (
     1.2  # độ cao mặt cắt hiển thị so với cao độ tầng (không phải giá trị kỹ thuật điện)
@@ -282,6 +287,8 @@ def layer_of(element: Any, category: str) -> str:
         base = "ifcelec"
     else:
         base = dict(EXTRA_LAYER_TYPES).get(category, "other")
+    if base == "furniture":
+        return _fixture_layer(element) or base
     if base not in RENAMEABLE_LAYERS:
         return base
     text = _search_text(element)
@@ -289,9 +296,17 @@ def layer_of(element: Any, category: str) -> str:
         return "grounding"
     if LIGHTNING_RE.search(text):
         return "lightning"
-    if base == "other" and EQUIPMENT_RE.search(text):
+    if EQUIPMENT_RE.search(text) and base in ("other", "equipment"):
         return "equipment"
+    if base == "other" or category == "IfcFlowTerminal":
+        return _fixture_layer(element) or base
     return base
+
+
+def _fixture_layer(element: Any) -> str | None:
+    """Thiết bị vệ sinh, bếp, cây/trang trí (M17): theo tên, rồi theo lớp ``IfcSanitaryTerminal``."""
+    layer = KIND_LAYER.get(display_kind(element) or "")
+    return layer or ("sanitary" if _is_a(element, "IfcSanitaryTerminal") else None)
 
 
 ROOF_NAME_RE = re.compile(r"\bmai\b|roof|tum")
@@ -383,11 +398,18 @@ def _mesh_parts(item: Any, matrix: Any, out: list[Any]) -> bool:
     return True
 
 
-def fast_footprint(element: Any, unit_scale: float) -> list[Any] | None:
-    """Dấu chân nhanh cho phần tử chỉ gồm lưới (IfcTriangulated/PolygonalFaceSet, kể cả mapped):
-    hợp bao lồi XY của từng face set, không qua kernel hình học (nội thất/thiết bị xuất từ Revit có
-    mặt đa giác hàng chục nghìn đỉnh làm ``create_shape`` chạy hàng phút). ``None`` = không áp dụng.
-    """
+def fast_z_range(element: Any, unit_scale: float) -> tuple[float, float] | None:
+    """(cao độ thấp nhất, cao nhất) tính thẳng từ lưới, cùng điều kiện với ``fast_footprint``."""
+    parts = _body_points(element)
+    if not parts:
+        return None
+    low = min(float(p[:, 2].min()) for p in parts)
+    high = max(float(p[:, 2].max()) for p in parts)
+    return low * unit_scale, high * unit_scale
+
+
+def _body_points(element: Any) -> list[Any] | None:
+    """Điểm của từng face set (đơn vị model); ``None`` khi phần tử không chỉ gồm lưới."""
     rep = getattr(element, "Representation", None)
     if rep is None or getattr(element, "ObjectPlacement", None) is None:
         return None
@@ -402,6 +424,17 @@ def fast_footprint(element: Any, unit_scale: float) -> list[Any] | None:
                 if not _mesh_parts(item, base, parts):
                     return None
     except Exception:  # noqa: BLE001 - dữ liệu lưới/placement hỏng → dùng kernel
+        return None
+    return parts
+
+
+def fast_footprint(element: Any, unit_scale: float) -> list[Any] | None:
+    """Dấu chân nhanh cho phần tử chỉ gồm lưới (IfcTriangulated/PolygonalFaceSet, kể cả mapped):
+    hợp bao lồi XY của từng face set, không qua kernel hình học (nội thất/thiết bị xuất từ Revit có
+    mặt đa giác hàng chục nghìn đỉnh làm ``create_shape`` chạy hàng phút). ``None`` = không áp dụng.
+    """
+    parts = _body_points(element)
+    if parts is None:
         return None
     hulls = [shapely.MultiPoint(p[:, :2] * unit_scale).convex_hull for p in parts if len(p) >= 3]
     hulls = [hl for hl in hulls if hl.geom_type == "Polygon" and hl.area > MIN_AREA]
@@ -419,8 +452,12 @@ def extract_element(
     settings: Any,
     unit_scale: float,
     shape_of: Callable[[Any], tuple[Any, Any, str | None]] | None = None,
+    plan_lines: PlanLines | None = None,
 ) -> dict[str, Any]:
-    """Bản ghi 2D của một phần tử ở mặt cắt ``cut_z``; ``shape_of`` cho phép dùng lại lưới đã dựng."""
+    """Bản ghi 2D của một phần tử ở mặt cắt ``cut_z``; ``shape_of`` cho phép dùng lại lưới đã dựng.
+
+    ``plan_lines`` thêm ``lines``/``lines_source``/``z_level`` cho nội thất, thiết bị (M17); không có nét
+    thì bản ghi giữ như cũ và frontend vẽ đường bao."""
     electrical = cat in ELECTRICAL_TYPES
     layer = layer_of(element, cat)
     pointed = electrical or layer in POINT_LAYERS  # có ký hiệu tại một điểm
@@ -487,6 +524,8 @@ def extract_element(
                     rec["point"] = [round(c.x, ROUND), round(c.y, ROUND)]
     if pointed and "point" not in rec and "origin" in rec:
         rec["point"] = rec["origin"]
+    if plan_lines is not None and layer in LINE_LAYERS and rec["geometry"]:
+        rec.update(plan_lines.of(element))
     return rec
 
 
@@ -575,6 +614,7 @@ def extract_floor_plan(
     properties: dict[str, Any] = {}
     status_count: dict[str, Counter[str]] = defaultdict(Counter)
     shapes: dict[int, tuple[Any, Any, str | None]] = {}
+    plan_lines = PlanLines(unit_scale)
 
     def shape_of(element: Any) -> tuple[Any, Any, str | None]:
         """Dựng lưới một lần cho mỗi phần tử (dùng lại khi cắt ở tầng khác)."""
@@ -592,7 +632,7 @@ def extract_floor_plan(
             cat = category_of(el)
             if cat is None:
                 continue
-            rec = extract_element(el, cat, cut_z, settings, unit_scale, shape_of)
+            rec = extract_element(el, cat, cut_z, settings, unit_scale, shape_of, plan_lines)
             items.append(rec)
             if is_cut_candidate(cat, rec["layer"]):
                 cut_candidates.append((el, cat, storey))

@@ -366,6 +366,10 @@ class Luminaire(Contract):
     terminal_class_id: str | None = (
         None  # den_chieu_sang.ma_lop_dau_cuoi (F041): lớp đầu cuối của đèn
     )
+    # M18: hình 3D của đèn; None → kích thước của quy tắc lắp đặt
+    mounting: Literal["am_tran", "op_tran"] | None = None
+    diameter_m: float | None = None
+    depth_m: float | None = None  # chiều cao đèn, gồm phần âm trần
 
 
 class UtilizationFactor(Contract):
@@ -374,6 +378,167 @@ class UtilizationFactor(Contract):
     distribution: str
     room_index: float
     factor: float
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class FurnitureRule(Contract):
+    """``nhan_dien_noi_that`` (F045): nhận diện nội thất/thiết bị vệ sinh IFC theo từ khóa."""
+
+    rule_id: str
+    furniture_kind: str  # giuong, ke_tivi, bep_nau, lavabo... khóa sang OutletRule
+    name: str
+    keywords: list[str]  # không dấu, khớp theo từ trên Name/ObjectType/tên kiểu
+    priority: int
+    clearance_parameter: str | None = None  # mã tham số: ổ cắm cách nội thất tối thiểu
+    wet_zone: Literal["bon_tam", "sen_khong_khay"] | None = None  # vùng khu tắm
+    tall: bool = False  # nội thất cao che kín tường: không đặt ổ phía sau ở mọi cao độ
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class OutletRoomRule(Contract):
+    """``quy_tac_o_cam_phong`` (F045): số vị trí ổ cắm và lớp đầu cuối theo loại phòng."""
+
+    rule_id: str
+    space_label: str
+    keywords: list[str]  # không dấu, khớp theo từ trên Name/LongName của IfcSpace
+    priority: int
+    is_default: bool
+    min_count: int
+    target_count: int
+    terminal_class_id: str | None
+    waterproof: bool
+    fill_height_m: float | None = None  # cao độ ổ bổ sung; None = quy tắc cao độ lắp đặt
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class OutletRule(Contract):
+    """``quy_tac_o_cam`` (F045): điểm ổ cắm sinh theo một loại nội thất."""
+
+    rule_id: str
+    furniture_kind: str
+    room_rule_id: str | None  # None = mọi phòng
+    purpose: str
+    arrangement: Literal["hai_ben", "mot_ben", "giua"]
+    wall_side: Literal["ngan", "dai", "gan_nhat"]  # cạnh nội thất tựa tường
+    offset_m: float
+    height_m: float
+    socket: Literal["don", "doi"]
+    waterproof: bool
+    dedicated_circuit: bool
+    skip_clearance: bool  # không xét khoảng cách chậu rửa/bếp nấu
+    terminal_class_id: str | None
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class ApplianceRule(Contract):
+    """``quy_tac_dat_thiet_bi`` (F051): cách engine đặt điều hòa, bình nóng lạnh, quạt hút.
+
+    Một lớp đầu cuối có thể có nhiều quy tắc, thử theo ``priority`` (ví dụ bình nóng lạnh thấp, rồi cao
+    trên vùng khu tắm). ``question_id``/``allowed_answers``: chỉ áp dụng khi phiếu khảo sát chọn kiểu
+    máy này; chưa trả lời thì theo ``when_unanswered``."""
+
+    rule_id: str
+    kind: Literal["dieu_hoa", "binh_nong_lanh", "quat_hut", "den_suoi", "dan_nong"]
+    device_name: str
+    terminal_class_id: str
+    priority: int
+    mounting: Literal["tuong", "tran"]
+    height_m: float | None  # tâm máy so với sàn; None khi gắn trần
+    side_clearance_m: float  # khoảng trống mỗi bên thân máy
+    ceiling_clearance_m: float  # khoảng trống trên đỉnh máy
+    front_clearance_m: float  # khoảng trống phía trước (gió, bảo trì)
+    spacing_m: float  # cách máy cùng loại (gắn trần: cả đèn)
+    terminal_gap_m: float  # từ mép máy tới tâm điểm chờ đặt bên cạnh
+    avoid_above_door: bool
+    avoid_wet_zone: bool
+    exterior_only: bool
+    near_kinds: list[str] = Field(default_factory=list)  # loại nội thất mốc, theo ưu tiên
+    avoid_kinds: list[str] = Field(default_factory=list)  # không thổi vào / không treo phía trên
+    question_id: str | None = None
+    allowed_answers: list[str] = Field(default_factory=list)
+    when_unanswered: bool = True
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class SupplyRule(Contract):
+    """``thiet_bi_cap_dien`` (M13): một điểm cấp điện của một loại thiết bị (TV có hai dòng).
+
+    Playbook quyết định kiểu đấu nối (``o_cam`` → outlet, ``dau_cho`` → junction_box) và cách tìm vị trí.
+    Thiết bị "có sẵn trong IFC" khi khớp ``ifc_keywords`` hoặc nội thất thuộc ``ifc_kinds``."""
+
+    rule_id: str
+    device_code: str
+    device_name: str
+    purpose: str
+    connection: Literal["o_cam", "dau_cho"]
+    method: Literal["canh_moc", "do_tuong", "canh_cua", "chi_ifc"]
+    terminal_class_id: str | None  # None = lớp ổ cắm của phòng (quy_tac_o_cam_phong)
+    anchor_kinds: list[str] = Field(default_factory=list)
+    arrangement: Literal["mot_ben", "giua"]
+    wall_side: Literal["ngan", "dai", "gan_nhat"]
+    opening_kind: Literal["door", "window"] | None = None  # với canh_cua
+    offset_m: float
+    height_m: float | None  # None: mép trên cửa (canh_cua)
+    socket: Literal["don", "doi"]
+    waterproof: bool
+    dedicated_circuit: bool
+    skip_clearance: bool
+    ifc_keywords: list[str] = Field(default_factory=list)
+    ifc_kinds: list[str] = Field(default_factory=list)
+    requirement_refs: list[str] = Field(
+        default_factory=list
+    )  # LoadRequirement.source_ref / câu hỏi
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class CeilingLuminaireRule(Contract):
+    """``den_theo_loai_tran`` (M14): đèn theo câu trả lời loại trần."""
+
+    ceiling_type: str  # P.loai_tran
+    luminaire_id: str
+    accepted_ids: list[str] = Field(default_factory=list)  # đèn mặc định của phòng được giữ nguyên
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class SwitchType(Contract):
+    """``loai_cong_tac`` (M15)."""
+
+    type_id: str
+    name: str
+    kind: Literal["thuong", "dao_chieu", "binh_nong_lanh"]
+    terminal_class_id: str | None
+    poles: int
+    indicator: bool
+    rated_current_a: float
+    max_gangs: int = Field(ge=1)
+    height_m: float
+    standard_ref: str | None = None
+    verification_status: str
+    assumption_note: str | None = None
+
+
+class SwitchRoomRule(Contract):
+    """``quy_tac_cong_tac_phong`` (M15): vai trò phòng khi chọn cửa và chỗ đặt công tắc."""
+
+    rule_id: str
+    space_label: str
+    keywords: list[str]
+    priority: int
+    is_default: bool
+    role: Literal["o", "loi_di", "ve_sinh", "phu", "cau_thang"]
+    outside_door: bool  # đặt ở phòng bên ngoài cửa
     verification_status: str
     assumption_note: str | None = None
 
@@ -409,6 +574,17 @@ class PlaybookSnapshot(Contract):
     lighting_standards: list[LightingStandard] = Field(default_factory=list)
     luminaires: list[Luminaire] = Field(default_factory=list)
     utilization_factors: list[UtilizationFactor] = Field(default_factory=list)
+    # Ổ cắm theo nội thất (F045). Snapshot cũ không có → không sinh ổ tự động (PLAYBOOK_MISSING_DATA).
+    furniture_rules: list[FurnitureRule] = Field(default_factory=list)
+    outlet_room_rules: list[OutletRoomRule] = Field(default_factory=list)
+    outlet_rules: list[OutletRule] = Field(default_factory=list)
+    # Điều hòa, bình nóng lạnh, quạt hút (F051). Rỗng → Agent đặt như trước.
+    appliance_rules: list[ApplianceRule] = Field(default_factory=list)
+    # Bốn engine một lượt chạy (M13–M15). Rỗng → chạy theo quy tắc cũ, không có công tắc.
+    supply_rules: list[SupplyRule] = Field(default_factory=list)
+    ceiling_luminaires: list[CeilingLuminaireRule] = Field(default_factory=list)
+    switch_types: list[SwitchType] = Field(default_factory=list)
+    switch_room_rules: list[SwitchRoomRule] = Field(default_factory=list)
 
 
 # --- tool §8.6 -------------------------------------------------------------------

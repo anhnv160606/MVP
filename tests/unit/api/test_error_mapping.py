@@ -11,12 +11,12 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel
 from storage3.exceptions import StorageApiError
 
-from agent.pipeline import TransitionError
 from api.errors import install_error_handlers
 from api.events import EventBus
 from contracts.common import ErrorCode
 from contracts.events import PipelineEvent
 from database.errors import StoreConflict, VersionConflict
+from workflow.pipeline import TransitionError
 
 
 class Body(BaseModel):

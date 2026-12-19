@@ -5,19 +5,10 @@ import logging
 
 from fastapi import FastAPI, HTTPException, Request
 
-from agent.dev_control import AgentDevControl
-from agent.orchestrator import Orchestrator
-from agent.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
-from agent.runtime_artifacts import ArtifactRetrier
-from agent.runtime_export import ProjectExporter
-from agent.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
-from agent.runtime_routing import RoutingBackend, RoutingEditor, RoutingRunner
-from agent.runtime_sizing import SizingApplier, SizingBackend, SizingEditor, SizingRunner
 from api.errors import error_response, install_error_handlers
 from api.events import EventBus
 from api.frontend import attach_frontend
 from api.routes.artifacts import create_artifact_router
-from api.routes.dev_agent import create_dev_agent_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
 from api.routes.questionnaire import create_questionnaire_router
@@ -25,7 +16,6 @@ from api.routes.stages import create_stage_router
 from api.websocket import create_websocket_router
 from config.settings import Settings
 from contracts.common import Stage
-from database.agent_trace_store import AgentTraceStore
 from database.event_store import EventStore
 from database.project_store import ProjectStore
 from database.proposal_store import ProposalStore
@@ -34,10 +24,17 @@ from database.revision_store import RevisionStore
 from database.supabase_client import get_supabase_client
 from ifc_engine.inventory import read_inventory
 from ifc_engine.reader import BuildingReader
+from workflow.orchestrator import Orchestrator
+from workflow.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
+from workflow.runtime_artifacts import ArtifactRetrier
+from workflow.runtime_export import ProjectExporter
+from workflow.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
+from workflow.runtime_routing import RoutingBackend, RoutingEditor
+from workflow.runtime_sizing import SizingApplier, SizingBackend, SizingEditor, SizingRunner
 
 log = logging.getLogger(__name__)
 
-PUBLIC_PATHS = {"/", "/dev", "/health", "/favicon.ico"}
+PUBLIC_PATHS = {"/", "/health", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/static/",)
 
 
@@ -74,10 +71,10 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
         backend.revisions,
         events=backend.events,
         proposals=getattr(backend, "proposals", None) or ProposalStore(backend.client),
+        # routing không có runner: host AI đi tuyến qua MCP (docs/mcp-architecture.md §4)
         runners={
             Stage.DEVICES: DevicesRunner(backend),
             Stage.PANELS: PanelsRunner(panels),
-            Stage.ROUTING: RoutingRunner(routing),
             Stage.SIZING: SizingRunner(sizing),
         },
         # routing: duyệt chỉ ghi DB (§12.4) → không có applier; sizing: design_apply (§12.6)
@@ -104,8 +101,6 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.state.event_bus = bus
     app.state.orchestrator.event_sink = bus.publish
     app.state.artifact_retrier = ArtifactRetrier(backend.client, backend.revisions)
-    traces = getattr(backend, "traces", None) or AgentTraceStore(backend.client)
-    app.state.agent_dev = AgentDevControl(traces)
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
@@ -184,7 +179,6 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.include_router(create_artifact_router())
     app.include_router(create_proposal_router())
     app.include_router(create_websocket_router())
-    app.include_router(create_dev_agent_router())
     if hasattr(backend, "questionnaires"):
         app.include_router(
             create_questionnaire_router(

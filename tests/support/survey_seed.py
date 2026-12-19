@@ -13,12 +13,9 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-MIGRATION = (
-    Path(__file__).resolve().parents[2]
-    / "supabase"
-    / "migrations"
-    / "20261208000000_questionnaire_survey.sql"
-)
+MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
+MIGRATION = MIGRATIONS / "20261208000000_questionnaire_survey.sql"
+ONE_RUN_MIGRATION = MIGRATIONS / "20261217000000_one_run_engines.sql"  # M12–M15
 SURVEY_TABLES = ("muc_khao_sat", "cau_hoi_khao_sat", "lua_chon_khao_sat", "quy_tac_dien_san")
 _INSERT = re.compile(r"insert into (\w+) \(([^)]*)\) values\n(.*?)\non conflict", re.S)
 _NUMBER = re.compile(r"-?\d+(\.\d+)?")
@@ -81,9 +78,9 @@ def _row(line: str) -> list[Any]:
 
 
 @cache
-def migration_rows() -> dict[str, tuple[dict[str, Any], ...]]:
+def migration_rows(path: Path = MIGRATION) -> dict[str, tuple[dict[str, Any], ...]]:
     """Mọi khối ``insert`` của migration → {bảng: các dòng}."""
-    text = MIGRATION.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
     tables: dict[str, list[dict[str, Any]]] = {}
     for table, columns, body in _INSERT.findall(text):
         names = [c.strip() for c in columns.split(",")]

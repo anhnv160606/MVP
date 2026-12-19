@@ -1,5 +1,5 @@
 {
   "private": true,
   "type": "module",
-  "description": "Frontend tối giản (§16.2): HTML + JS thuần, không build, không dependency npm."
+  "description": "Frontend tối giản (§16.2): HTML + JS thuần, không build. Thư viện 3D trong vendor/ được build từ frontend/viewer3d."
 }

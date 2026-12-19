@@ -1,78 +1,51 @@
-# Sprint contract — Sprint 3: Agent Phase 1 — kiểm soát token/tool, tính toán chiếu sáng, điểm chờ
+# Sprint contract — MCP Sprint 1: lát dọc mỏng
 
-> Hợp đồng phạm vi giữa người dùng và coding Agent cho sprint hiện tại.
-> Agent **không được** tự mở rộng phạm vi hoặc thay đổi tiêu chí chấp nhận. Muốn thay đổi thì đề xuất trong báo cáo cuối phiên và chờ người dùng sửa file này.
-> Hợp đồng Sprint 1 (F000–F005) và Sprint 2 (F006–F011) xem trong lịch sử git của file này. F012–F036 làm theo yêu cầu trực tiếp của người dùng, không có hợp đồng riêng.
+> Hợp đồng phạm vi giữa người dùng và coding Agent. Agent **không được** tự mở rộng phạm vi hoặc đổi tiêu chí chấp nhận.
+> Hợp đồng của hướng cũ: `git show fdeb9e8:sprint-contract.md`.
 
 | Mục | Giá trị |
 |---|---|
-| Sprint | 3 — Agent Phase 1: kiểm soát token/tool, tính toán chiếu sáng, điểm chờ |
-| Bắt đầu | 2026-12-08 |
-| Tài liệu gốc | `docs/architecture.md` §7, §8, §10, §14, §16; `docs/RELIABILITY.md` §2 |
-| Feature trong phạm vi | F037, F038, F039, F040 (`feature_list.json`) |
-| Thứ tự | F037 → F038 → F039 → F040 (F037 trước để đo baseline token của Phase 1 hiện tại) |
+| Trạng thái | **Đề xuất ngày 2026-12-16, chờ người dùng xác nhận** |
+| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), rồi M01 → M02 → M03 |
+| Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
-## 1. Mục tiêu sprint
+## Mục tiêu
 
-Phase 1 (stage `devices`): Agent đặt ổ cắm, đèn, công tắc và điểm chờ với **ít token nhất**. Phần tất định (tính toán chiếu sáng theo quy chuẩn/tiêu chuẩn VN, sinh điểm chờ, sinh vị trí ứng viên, kiểm tra) do engine làm; Agent chỉ chọn và suy luận. Dev có công cụ xem lại toàn bộ luồng suy luận, token và tool của mỗi lượt Agent, và giới hạn tool/token theo stage.
+Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết bị cho cả nhà qua MCP và skill, với kỹ sư duyệt ở Workbench, hay không?** Vị trí thiết bị do engine quyết, không phải Claude.
 
-## 2. Trong phạm vi
+## Trong phạm vi
 
-| ID | Phải giao |
+| Feature | Phải giao |
 |---|---|
-| F037 | Trace Agent trên Supabase (`agent_runs`, `agent_steps`: prompt, lịch sử, schema tool, mỗi vòng LLM gồm text/suy luận/tool call/usage token, mỗi tool call gồm tham số/kết quả đầy đủ/kích thước đã gửi LLM); đọc `usage` từ OpenRouter (provider `openai`), Groq, Gemini; chính sách tool theo stage trên Supabase (`agent_stage_policies`: bật/tắt tool, giới hạn số lần gọi, trần vòng/token); API `/dev/agent/*`; trang dev `/dev`. |
-| F038 | Tính toán chiếu sáng theo phương pháp quang thông: bảng playbook mới (độ rọi theo loại phòng, hệ số sử dụng theo chỉ số phòng, hệ số suy giảm, catalog đèn, giới hạn mật độ công suất chiếu sáng) bằng migration mới, số liệu giả định `Cần xác minh`; engine `engines/lighting/` (số đèn, lưới bố trí, W/m², kiểm tra LPD); tool Agent đọc kết quả. |
-| F039 | Bộ sinh điểm chờ tất định cho **mọi** thiết bị cần cấp điện: thiết bị có sẵn trong IFC kiến trúc (ghép qua `quy_tac_doi_tuong`) và thiết bị Agent đặt (chưa có trong kiến trúc). Kiểm tra: mỗi thiết bị cần cấp điện có đúng một điểm chờ. |
-| F040 | Tối ưu tool + prompt Phase 1: `devices_get_room_brief` (gói gọn yêu cầu, chiếu sáng, điểm chờ, slot ứng viên), proposal dạng gọn theo slot, lưu từng phòng (`placement_upsert_room`), thu gọn toolset `devices`, prompt mới + `agent/prompts/common.py`; replay một lượt đã ghi bằng LLM giả lập; so token với baseline F037. |
+| M01 | Claude nối được, đọc được trạng thái và thông tin nhà |
+| M02 | `stage_start`, `stage_submit`, `stage_cancel`, phiên lưu ở Supabase |
+| M12 | Một lượt chạy 4 engine, một bản nháp |
+| M13 | Engine thiết bị điện, gồm dàn nóng nối với dàn lạnh |
+| M14 | Engine chiếu sáng: tạo đèn, chia nhóm |
+| M15 | Engine công tắc, gồm công tắc riêng cho bình nóng lạnh |
+| M16 | Tab 3D chỉ xem trong Workbench, mặt cắt ngang kéo được theo cao độ |
+| M17 | Nội thất trên mặt bằng 2D vẽ như bản vẽ kiến trúc, ba chế độ hiển thị |
+| M18 | Ổ cắm, công tắc, đèn, hộp nối/điểm chờ, cầu dao, tủ điện có hình 3D giống sản phẩm, giống nhau ở tab 3D và trong IFC |
+| M19 | Nhận ra thông tầng: không đặt thiết bị gắn trần vào khoảng hở, cảnh báo phần chưa chiếu sáng |
+| M20 | Tủ điện và phân mạch chạy bằng engine: kỹ sư đặt tủ tổng, chọn kiểu tủ, bấm chạy |
+| M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 
-## 3. Ngoài phạm vi
+Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_list.json`.
 
-- Phase 2/3 (chỉ được nối trace/chính sách vào runner của chúng, không đổi hành vi).
-- Áp migration lên Supabase **project chính**; gọi LLM thật (trừ khi người dùng cho phép trong phiên).
-- Số liệu chiếu sáng đã kiểm chứng (người dùng cung cấp sau; sprint này dùng giả định).
+## Ngoài phạm vi
 
-## 3a. Quyết định của người dùng (2026-12-08)
+- M12–M15: công tắc riêng cho đèn sưởi, đèn trang trí, Smart Home, camera và điện nhẹ.
+- Bảng hỏi qua chat, phân tủ qua MCP, đi tuyến (M04–M06). Trong sprint này kỹ sư điền bảng hỏi ở Workbench như hiện nay.
+- ChatGPT, tunnel, đóng gói, MCP App (M08, M09).
+- M16: sửa thiết bị trong 3D, tuyến cáp 3D, cắt đứng hoặc cắt xiên, đo đạc.
+- M17: thiết bị điện 3D, xuất IFC/Revit, đổi trình xem 3D.
+- M19: đi dây tránh thông tầng, đèn hắt tường và đèn thả cho thông tầng.
+- M18: hình của máy (`appliance`) và đồ gia dụng, mặt bằng 2D, tuyến cáp 3D, family Revit.
+- M20: ATS, máy phát, tải ưu tiên, chọn CB/cáp/vỏ tủ (sizing), đi tuyến, form sửa tủ và mạch đầy đủ (M11).
+- Đổi giao diện Workbench, ngoài M16, M17, M18, M20 và tham số link cần cho `review_url`.
+- Áp migration lên Supabase project chính.
 
-| # | Quyết định |
-|---|---|
-| U1 | Chưa có số liệu chiếu sáng: dùng số liệu giả định trong migration seed (`Cần xác minh` + `Giả định MVP`), liệt kê trong `docs/playbook-assumptions.md`. |
-| U2 | Lưu **toàn bộ** prompt, kết quả tool và phần suy luận của model vào Supabase (`agent_runs`/`agent_steps`) để xem lại luồng suy luận. Không ghi các nội dung đó vào file log (RELIABILITY §1.4); secret vẫn bị che trước khi lưu. |
-| U3 | Agent lưu draft theo **từng phòng** (backend ghép vào draft chung, mỗi lần lưu vẫn là version mới, kiểm tra toàn bộ); cập nhật §10.3 ở F040. |
-| U4 | Chính sách tool/ngân sách token lưu trong bảng Supabase, sửa trên trang dev, có hiệu lực ở lượt chạy kế tiếp. Chính sách chỉ được **thu hẹp** `TOOLSETS`; không thể thêm tool cấm (§7.2). |
-| U5 | Provider chính là OpenRouter (`LLM_PROVIDER=openai`). |
-| U6 | Mọi thiết bị cần cấp điện, kể cả thiết bị không có trong kiến trúc mà Agent tự đặt, phải có điểm chờ. |
+## Cần người dùng
 
-## 4. Tiêu chí chấp nhận
-
-### F037 — Trace và kiểm soát tool/token
-1. Mỗi lượt Agent tạo một dòng `agent_runs` (prompt hệ thống, tin nhắn, lịch sử, schema tool, chính sách áp dụng, tổng vòng/tool call/lỗi/token/thời gian, trạng thái cuối) và các dòng `agent_steps` theo thứ tự (`llm`: text, suy luận, tool call, usage; `tool`: tham số, kết quả đầy đủ, số ký tự kết quả và số ký tự đã gửi LLM, mã lỗi, thời gian).
-2. Usage token đọc từ phản hồi OpenRouter/OpenAI-compatible (prompt, completion, cached, reasoning, cost nếu có), Groq và Gemini; provider không trả usage → trường `null`, không đoán.
-3. Tool bị tắt không có trong schema gửi LLM; gọi vượt `max_calls` trả `TOOL_CALL_LIMIT` (không chạy tool); vượt trần token dừng lượt với `AGENT_BUDGET_EXCEEDED`, draft đã lưu giữ nguyên.
-4. Chính sách không nhận tool ngoài `TOOLSETS[stage]` (API trả lỗi), nên không thể bật tool `*_approve/*_apply/export_*`.
-5. Ghi trace lỗi không làm hỏng lượt chạy (log `WARNING`); secret (`sb_secret_*`, `sk-*`, JWT) bị che trong dữ liệu trace.
-6. Cuối lượt ghi log `INFO` tóm tắt: số vòng, tool call theo tên, số lỗi tool, thời gian, token (RELIABILITY §2).
-7. Trang `/dev`: danh sách lượt chạy, chi tiết từng vòng (token, suy luận, tool call/kết quả), phân rã chi phí cố định (prompt, schema từng tool, lịch sử), sửa chính sách tool theo stage.
-
-### F038 — Tính toán chiếu sáng
-1. Mọi số liệu (độ rọi, U, MF, quang thông, công suất, LPD) đọc từ playbook; thiếu → `PLAYBOOK_MISSING_DATA`.
-2. Tính tất định (cùng đầu vào → cùng hash); kết quả có số đèn, lưới, E trung bình đạt được, W/m², cảnh báo vượt LPD.
-
-### F039 — Điểm chờ
-1. Thiết bị có sẵn trong IFC kiến trúc (ghép qua `quy_tac_doi_tuong`) sinh điểm chờ trên tường host gần nhất, cao độ theo `quy_tac_cao_do_lap_dat`.
-2. Thiết bị Agent đặt (không có trong kiến trúc) cũng sinh điểm chờ; thiếu điểm chờ → issue error, không duyệt được.
-
-### F040 — Tool/prompt Phase 1 tối ưu
-1. Toolset `devices` mới không chứa tool cấm; luồng Phase 1 với LLM giả lập đạt end-to-end.
-2. Lưu từng phòng giữ nguyên thiết bị các phòng khác; trường khóa vẫn `LOCK_CONFLICT`.
-3. Báo cáo so sánh token/vòng trên cùng kịch bản giữa baseline F037 và bản mới (ghi trong `session-handoff.md`).
-
-### Chung cho sprint
-1. Không thêm dòng baseline kiến trúc.
-2. Không giá trị kỹ thuật điện/chiếu sáng nào hard-code trong `engines/`, `tools/`, `ifc_engine/`.
-
-## 5. Điều kiện kết thúc sprint
-
-- Mọi feature trong phạm vi có `status: "pass"` với evidence đạt `AGENTS.md` mục 6, **hoặc** `blocked` kèm lý do cụ thể.
-- `bash scripts/check.sh` và `bash scripts/check-architecture.sh` đạt; `uv run python scripts/cleanup_test_cloud.py --check` không sót.
-- Điểm `evaluator-rubric.md` đạt ngưỡng.
-- `session-handoff.md` cập nhật.
+- Trả lời D1–D4 và xác nhận ngưỡng của điểm quyết định 1 trong `docs/implementation-plan.md`.
+- Chạy thử bằng tài khoản Claude ở cuối M01 và M03.

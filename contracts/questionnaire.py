@@ -204,6 +204,8 @@ class LoadRequirement(Contract):
     phases: Literal[1, 3]
     dedicated_circuit: bool | None
     hint: str | None
+    # M13: câu hỏi/lựa chọn sinh ra yêu cầu ("P.thiet_bi_khac:tu_lanh"): nhiều thiết bị chung lớp tải
+    source_ref: str | None = None
 
 
 class SupplyAnswer(Contract):

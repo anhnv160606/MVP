@@ -24,11 +24,9 @@ run() {
 run "ruff check" uv run ruff check .
 run "ruff format --check" uv run ruff format --check .
 
-# Type check chỉ áp cho các package theo kiến trúc đích (docs/architecture.md §2.4).
-# Code cũ chưa chuyển đổi không nằm trong danh sách; khi một package mới được tạo,
-# nó tự động được kiểm tra.
+# Type check các package lõi và mcp_server (tự thêm khi M01 tạo package).
 TYPED_PACKAGES=()
-for pkg in contracts engines sld exports; do
+for pkg in contracts engines sld exports mcp_server; do
   [ -d "$pkg" ] && TYPED_PACKAGES+=("$pkg")
 done
 if [ "${#TYPED_PACKAGES[@]}" -gt 0 ]; then

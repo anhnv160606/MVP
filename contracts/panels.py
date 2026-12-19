@@ -14,11 +14,13 @@ from contracts.common import (
     Contract,
     Dimensions,
     EntityMeta,
+    ErrorCode,
     GlobalId,
     Issue,
     MissingData,
     PhaseName,
     Point3,
+    Severity,
     SourceRefs,
 )
 from contracts.placement import Orientation
@@ -53,6 +55,7 @@ class LoadDevice(Contract):
     phases_required: Literal[1, 3] = 1
     dedicated_circuit: bool | None = None
     controls_device_ids: list[str] = Field(default_factory=list)
+    circuit_with_device_id: str | None = None  # M13: đi chung mạch với thiết bị này (bộ điều hòa)
 
 
 class PanelDesignContext(Contract):
@@ -65,6 +68,7 @@ class PanelDesignContext(Contract):
     circuit_rules: list[CircuitRule]
     rcd_rules: list[RcdRule] = Field(default_factory=list)
     panel_location_rules: list[PanelLocationRule] = Field(default_factory=list)
+    space_labels: dict[str, str] = Field(default_factory=dict)  # space_type → tên hiển thị (M20)
     panel_envelopes: list[PanelEnvelope] = Field(default_factory=list)
     parameters: list[DesignParameter] = Field(default_factory=list)
     missing_data: list[MissingData] = Field(default_factory=list)
@@ -296,6 +300,27 @@ class SuggestLocationOutput(Contract):
 # --- §11.3 Payload draft Phase 2 (F015) ------------------------------------------------------
 
 
+PanelTreeMode = Literal["auto", "single", "per_storey"]  # kiểu tủ kỹ sư chọn trước khi chạy (M20)
+
+
+class PanelEngineNote(Contract):
+    """Việc engine không làm được hoặc phải giả định trong lượt chạy (M20); validator đổi thành issue."""
+
+    code: ErrorCode
+    severity: Severity = Severity.WARNING
+    entity_type: str | None = None
+    entity_id: str | None = None
+    message: str
+
+
+class PlanBasis(Contract):
+    """Đầu vào của lượt chạy gần nhất. ``main_*`` khác tủ tổng hiện tại → bản nháp đã cũ."""
+
+    tree_mode: PanelTreeMode
+    main_storey_id: GlobalId
+    main_location: PanelLocation
+
+
 class PanelPlanPayload(Contract):
     schema_version: Literal[3] = 3
     context_id: str
@@ -307,76 +332,44 @@ class PanelPlanPayload(Contract):
     rcd_groups: list[RcdGroup] = Field(max_length=200)
     phase_loads: list[PhaseLoad]
     unassigned_device_ids: list[str] = Field(default_factory=list)
+    # M20. ``basis=None`` và chưa có mạch: kỹ sư mới đặt tủ tổng, engine chưa chạy.
+    basis: PlanBasis | None = None
+    rationale: list[str] = Field(default_factory=list)  # lý do chia tủ, kèm số
+    engine_notes: list[PanelEngineNote] = Field(default_factory=list)
 
 
 PANEL_DRAFT_SECTIONS = ("panels", "feeders", "circuits", "rcd_groups", "phase_loads")
 
 
-# --- F043: tool gộp cho Agent (docs/architecture.md §11.4.1) ----------------------------------
-
-TopologyMode = Literal["centralized", "per_storey", "service_groups"]
+# --- M20: kỹ sư đặt tủ tổng trên mặt bằng (docs/architecture.md §11.1) -------------------------
 
 
-class TopologyOverview(Contract):
-    """Một phương án cây tủ, rút gọn cho Agent (không có device_ids/meta)."""
-
-    mode: TopologyMode
-    status: Literal["ok", "partial", "blocked", "error"]
-    # [panel_id, tên, vai trò, tên tầng đặt tủ, số tầng phục vụ]
-    panels: list[list[str | int]] = Field(default_factory=list)
-    metrics: dict[str, float] = Field(default_factory=dict)
-    rationale: list[str] = Field(default_factory=list)
-    blocked_reasons: list[str] = Field(default_factory=list)
+class PlaceMainPanelInput(Contract):
+    storey_id: GlobalId
+    x_m: float  # điểm kỹ sư bấm, tọa độ thế giới
+    y_m: float
+    mounting: Literal["recessed", "surface"]
+    expected_version: int | None = Field(default=None, ge=1)  # None = chưa có bản nháp
+    dry_run: bool = False  # True: chỉ kiểm tra, không lưu
 
 
-class PanelOverviewOutput(Contract):
-    total_p_installed_w: float | None
-    total_p_demand_w: float | None
-    total_ib_a: float | None
-    exceeds_supply_max_demand: bool | None
-    loads_columns: list[str]
-    loads: list[list[str | int | float | None]]  # theo tầng × nhóm mạch
-    # [tên tầng, x, y, z, trọng số W] — tâm tải từng tầng
-    load_centers: list[list[str | float]]
-    circuit_groups: dict[str, int]  # nhóm mạch → số thiết bị (gợi ý service_groups)
-    options: list[TopologyOverview]
-    missing_data: dict[str, int]  # "entity_type.field: reason" → số lần
+class LocationProblem(Contract):
+    reason: str  # mã, ví dụ "wall_too_thin"
+    shortfall_m: float | None = None  # còn thiếu bao nhiêu mét để vừa; None khi không đo được
+    message: str = ""
 
 
-class PanelPlacementPreference(Contract):
-    """Ưu tiên vị trí cho một tủ khi dựng phương án (panel_id lấy từ panel_get_overview)."""
-
-    panel_id: str
-    preferred_space_ids: list[GlobalId] = Field(default_factory=list)
-    mounting: Literal["recessed", "surface"] | None = None
-
-
-class BuildPlanInput(Contract):
-    mode: TopologyMode
-    service_groups: list[ServiceGroupSpec] = Field(default_factory=list)
-    dedicated_device_ids: list[str] = Field(default_factory=list)
-    placements: list[PanelPlacementPreference] = Field(default_factory=list)
-    request_id: str = Field(min_length=1, max_length=120)
+class MainPanelCheck(Contract):
+    location: PanelLocation
+    storey_id: GlobalId
+    envelope_m: Dimensions  # cỡ tạm, chưa biết số mạch
+    fits: bool
+    problem: LocationProblem | None = None
 
 
-class BuildPlanOutput(Contract):
-    plan_id: str
-    version: int
-    valid: bool
-    topology_mode: TopologyMode
-    rationale: list[str]
-    # [panel_id, tên, vai trò, tên tầng, space_id đặt tủ | None, kiểu lắp | None, điểm | None]
-    panels: list[list[str | float | None]]
-    # [feeder_id, tên, Ptt W, Ib A, pha]
-    feeders: list[list[str | float | None]]
-    circuits_columns: list[str]
-    circuits: list[list[str | int | float | None]]
-    # [rcd_group_id, tên, tên tủ, số mạch, kiểu, IΔn mA]
-    rcd_groups: list[list[str | int | None]]
-    # [tên tủ, L1 W, L2 W, L3 W, lệch %]
-    phase_loads: list[list[str | float]]
-    unassigned_device_ids: list[str]
-    issues: dict[str, dict[str, str | int | list[str]]]  # mã → {severity, count, examples}
-    missing_data: dict[str, int]
-    notes: list[str]
-    artifacts: dict[str, str]  # artifact_id → status
+class PlaceMainPanelOutput(Contract):
+    check: MainPanelCheck
+    saved: bool = False
+    plan_id: str | None = None
+    version: int | None = None
+    needs_rerun: bool = False  # đã từng chạy engine với vị trí khác

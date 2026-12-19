@@ -4,19 +4,23 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from contracts.common import ModifyDraftInput, Stage
+from contracts.editing import RestoreDraftInput
+from contracts.panels import PanelTreeMode, PlaceMainPanelInput
 
 
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(default="", max_length=20000)
     feedback: str = Field(default="", max_length=20000)
+    panel_tree_mode: PanelTreeMode | None = None  # chỉ stage panels (M20); bỏ trống = auto
 
 
 class StageApproveRequest(BaseModel):
@@ -39,6 +43,12 @@ class ReconcileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["partial", "full"] = "partial"
     message: str = Field(default="", max_length=20000)
+
+
+class EntityFormRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    entity_id: str | None = Field(default=None, max_length=200)
+    values: dict[str, JsonValue] = Field(default_factory=dict)
 
 
 def _draft_view(row: dict, stage_status: str) -> dict:
@@ -65,12 +75,29 @@ def create_stage_router() -> APIRouter:
 
     @router.post("/run", status_code=202)
     async def run(project_id: str, stage: Stage, payload: RunRequest, request: Request):
-        """Chạy Agent/engine nền; tiến trình qua WebSocket ``/projects/{id}/events``."""
+        """Chạy engine nền; tiến trình qua WebSocket ``/projects/{id}/events``."""
+        if payload.panel_tree_mode is not None and stage != Stage.PANELS:
+            raise HTTPException(422, "Chỉ stage panels có kiểu tủ")
+        options = {"panel_tree_mode": payload.panel_tree_mode or "auto"}
         request.app.state.projects.get_state(project_id)
         run_id = orchestrator(request).start_stage(
-            project_id, stage, payload.message or f"Chạy stage {stage}", feedback=payload.feedback
+            project_id,
+            stage,
+            payload.message or f"Chạy stage {stage}",
+            feedback=payload.feedback,
+            options=options if stage == Stage.PANELS else None,
         )
         return {"run_id": run_id, "project_id": project_id, "stage": str(stage)}
+
+    @router.post("/main-panel")
+    async def main_panel(
+        project_id: str, stage: Stage, payload: PlaceMainPanelInput, request: Request
+    ):
+        """Kỹ sư đặt hoặc dời tủ tổng (M20); ``dry_run`` chỉ kiểm tra điểm vừa bấm."""
+        if stage != Stage.PANELS:
+            raise HTTPException(422, "Chỉ stage panels có tủ tổng")
+        request.app.state.projects.get_state(project_id)
+        return await orchestrator(request).place_main_panel(project_id, payload)
 
     @router.post("/cancel")
     async def cancel(project_id: str, stage: Stage, request: Request):
@@ -96,6 +123,9 @@ def create_stage_router() -> APIRouter:
         payload = row.get("payload") or {}
         if section is None:
             view["payload"] = {k: v for k, v in payload.items() if not isinstance(v, list)}
+            view["history"] = (
+                orchestrator(request).draft_history(project_id, stage).model_dump(mode="json")
+            )
             return view
         if section not in view["sections"]:
             raise HTTPException(400, f"Không có section {section!r} trong draft {stage}")
@@ -124,6 +154,27 @@ def create_stage_router() -> APIRouter:
             payload.expected_version,
             [op.model_dump(mode="json") for op in payload.operations],
             actor="engineer",
+        )
+
+    @router.post("/draft/form")
+    async def form(project_id: str, stage: Stage, payload: EntityFormRequest, request: Request):
+        """Form thêm (``entity_id=null``) / sửa phần tử: ô nhập, lựa chọn, giá trị điền sẵn (§8.3.1).
+        Chỉ đọc; ``values`` là giá trị đang nhập."""
+        return await asyncio.to_thread(
+            orchestrator(request).edit_form, project_id, stage, payload.entity_id, payload.values
+        )
+
+    @router.post("/draft/undo")
+    async def undo(project_id: str, stage: Stage, payload: RestoreDraftInput, request: Request):
+        """Hoàn tác lần kỹ sư sửa gần nhất: tạo version mới từ bản trước (§8.3.2)."""
+        return await orchestrator(request).restore_draft(
+            project_id, stage, payload.expected_version, "undo"
+        )
+
+    @router.post("/draft/redo")
+    async def redo(project_id: str, stage: Stage, payload: RestoreDraftInput, request: Request):
+        return await orchestrator(request).restore_draft(
+            project_id, stage, payload.expected_version, "redo"
         )
 
     @router.post("/approve")

@@ -9,6 +9,7 @@
 
 Tham chiếu chéo layer (F028): thực thể có ``Description == EXTERNAL_REF`` là "cuống" của phần tử/port
 đã gộp từ layer trước (cùng GlobalId) → ánh xạ sang thực thể đó, không sao chép; thiếu → ``MergeError``.
+Màu (``IfcStyledItem``) trỏ ngược vào hình nên được sao chép sau phần tử, chỉ cho hình đã gộp.
 Quan hệ sao chép thêm: ``IfcRelAggregates`` (trừ khung không gian), ``IfcRelAssignsToGroup``,
 ``IfcRelConnectsPorts``, ``IfcRelServicesBuildings``.
 GlobalId tất định + thứ tự sao chép cố định → gộp lại cho cùng SHA-256.
@@ -160,6 +161,9 @@ def merge_layers(base_path: Path, layer_paths: list[Path], output_path: Path) ->
             merged = copier.copy(element)
             counts[merged.is_a()] = counts.get(merged.is_a(), 0) + 1
             system_ids.append(merged.GlobalId)
+        for styled in sorted(layer.by_type("IfcStyledItem"), key=lambda s: s.id()):
+            if styled.Item is not None and styled.Item.id() in memo:
+                copier.copy(styled)
         # Quan hệ phòng: Pset_MVP_Link.SpaceGlobalId → IfcRelReferencedInSpatialStructure.
         by_space: dict[str, list[Any]] = {}
         for element in added:

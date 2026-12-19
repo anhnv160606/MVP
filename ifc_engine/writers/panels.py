@@ -1,8 +1,8 @@
 """Layer ``panels`` (docs/architecture.md §6.2, §11.4 ``panel_apply``, §12.6 ``design_apply``): tủ điện.
 
 Mỗi tủ một ``IfcElectricDistributionBoard`` (``SWITCHBOARD`` cho tủ tổng, ``DISTRIBUTIONBOARD``
-cho tủ tầng/phụ) hình hộp tại ``location``: ``position_m`` là tâm mặt sau tủ,
-``orientation.yaw_deg`` là pháp tuyến hướng ra phòng; hộp chạy từ mặt sau theo pháp tuyến một
+cho tủ tầng/phụ) dùng hình của ``ifc_engine/shapes`` (§6.5) tại ``location``: ``position_m`` là tâm mặt sau tủ,
+``orientation.yaw_deg`` là pháp tuyến hướng ra phòng; tủ chạy từ mặt sau theo pháp tuyến một
 đoạn bằng chiều sâu. Chứa trong ``IfcBuildingStorey`` của tủ; ``Pset_MVP_Link`` cho phòng/tường.
 
 - Sơ bộ (Phase 2): kích thước ``envelope_m``, ``Pset_MVP_Design.Status = "preliminary"``, chưa có
@@ -10,7 +10,7 @@ cho tủ tầng/phụ) hình hộp tại ``location``: ``position_m`` là tâm m
 - Cuối (duyệt sizing, F028): kích thước tủ thật ``PanelSelection.cabinet_dimensions_m``,
   ``Status = "final"``; mỗi CB/RCCB/RCBO một ``IfcProtectiveDevice`` aggregate vào tủ
   (``IfcRelAggregates``), cùng tầng với tủ, hai port ``in`` (SINK) / ``out`` (SOURCE). Hình học thiết
-  bị: lát cắt của hộp tủ theo bề rộng, tỉ lệ số mô đun (không thêm kích thước nào ngoài tủ).
+  bị xếp theo hàng trong lòng tủ, bước mô đun suy từ kích thước tủ (§6.5).
 
 GlobalId tất định (``protective_device_global_id`` dùng được từ layer khác).
 """
@@ -26,14 +26,15 @@ from contracts.common import Dimensions
 from contracts.panels import Panel
 from contracts.sizing import PanelSelection, ProtectionSpec
 from ifc_engine.ids import deterministic_global_id
+from ifc_engine.shapes import Shape, Slot, build_cabinet, front_shift_m
 from ifc_engine.writers.common import (
     LayerFile,
-    body_shape,
     direction,
     nest_ports,
     point,
     property_set,
 )
+from ifc_engine.writers.shapes import mapped_body
 
 PREDEFINED_TYPE: dict[str, str] = {
     "main": "SWITCHBOARD",
@@ -50,6 +51,7 @@ PROTECTIVE_TYPE: dict[str, str] = {
 PRELIMINARY = "preliminary"
 FINAL = "final"
 PORT_IN, PORT_OUT = "in", "out"
+FRONT_TURN_DEG = -90.0  # mặt trước của hình là Y, pháp tuyến của tủ là trục X cục bộ
 # Thứ tự thiết bị trong tủ (trái → phải): CB tổng, CB đầu feeder ra, RCCB, CB mạch nhánh.
 ROLE_ORDER = {"main": 0, "feeder": 1, "rcd": 2, "circuit": 3}
 
@@ -106,42 +108,24 @@ def _placement(layer: LayerFile, panel: Panel) -> Any:
     )
 
 
-def _box(layer: LayerFile, size: Dimensions, y_center_m: float = 0.0) -> Any:
-    """Hộp: trục X cục bộ = pháp tuyến (chiều sâu), Y = chiều rộng, Z = chiều cao (tâm ở z=0)."""
-    model, k = layer.file, 1.0 / layer.scale
-    profile = model.create_entity(
-        "IfcRectangleProfileDef",
-        ProfileType="AREA",
-        Position=model.create_entity(
-            "IfcAxis2Placement2D",
-            Location=point(model, (size.depth_m * k / 2, y_center_m * k)),
-        ),
-        XDim=size.depth_m * k,
-        YDim=size.width_m * k,
-    )
-    solid = model.create_entity(
-        "IfcExtrudedAreaSolid",
-        SweptArea=profile,
-        Position=model.create_entity(
-            "IfcAxis2Placement3D", Location=point(model, (0.0, 0.0, -size.height_m * k / 2))
-        ),
-        ExtrudedDirection=direction(model, (0.0, 0.0, 1.0)),
-        Depth=size.height_m * k,
-    )
-    return body_shape(layer, [solid], "SweptSolid")
+def arrange(
+    size: Dimensions, devices: Sequence[PanelDevice], modules_available: float = 0.0
+) -> tuple[Shape, list[tuple[PanelDevice, Slot]]]:
+    """Vỏ tủ và chỗ của từng thiết bị trong tủ; Workbench dùng cùng hàm này."""
+    ordered = sorted(devices, key=lambda d: (ROLE_ORDER.get(d.role, 9), d.order, d.owner_id))
+    shape, slots = build_cabinet(size, [d.protection for d in ordered], modules_available)
+    return shape, list(zip(ordered, slots, strict=True))
 
 
 def _write_devices(
-    layer: LayerFile, board: Any, panel: Panel, size: Dimensions, devices: Sequence[PanelDevice]
+    layer: LayerFile, board: Any, panel: Panel, placed: Sequence[tuple[PanelDevice, Slot]]
 ) -> list[Any]:
     model = layer.file
-    ordered = sorted(devices, key=lambda d: (ROLE_ORDER.get(d.role, 9), d.order, d.owner_id))
-    total = sum(max(d.protection.modules, 0.0) for d in ordered)
+    assert panel.location is not None
+    shift = front_shift_m(panel.location.mounting)
     created: list[Any] = []
-    left = -size.width_m / 2
-    for device in ordered:
-        share = device.protection.modules / total if total > 0 else 1.0 / len(ordered)
-        width = size.width_m * share
+    for device, slot in placed:
+        x, y, z = slot.at_m
         key = protective_device_key(device.role, device.owner_id)
         placement = model.create_entity(
             "IfcLocalPlacement",
@@ -157,14 +141,9 @@ def _write_devices(
             Name=device.name,
             ObjectType=spec.kind,
             ObjectPlacement=placement,
-            Representation=_box(
-                layer,
-                Dimensions(width_m=width, height_m=size.height_m, depth_m=size.depth_m),
-                left + width / 2,
-            ),
+            Representation=mapped_body(layer, slot.shape, FRONT_TURN_DEG, (y + shift, -x, z)),
             PredefinedType=PROTECTIVE_TYPE[spec.kind],
         )
-        left += width
         nest_ports(layer, element, key, [(PORT_IN, "SINK"), (PORT_OUT, "SOURCE")], placement)
         property_set(
             layer,
@@ -228,13 +207,23 @@ def write_panels(
         if final and selection is None:
             raise ValueError(f"Tủ {panel.name} chưa có lựa chọn vỏ tủ (sizing)")
         size = selection.cabinet_dimensions_m if selection is not None else panel.envelope_m
+        shape, placed = arrange(
+            size,
+            by_panel.get(panel.panel_id, []),
+            selection.modules_available if selection is not None else 0.0,
+        )
         element = model.create_entity(
             "IfcElectricDistributionBoard",
             GlobalId=layer.gid(panel.panel_id, "element"),
             Name=panel.name,
             ObjectType=panel.role,
             ObjectPlacement=_placement(layer, panel),
-            Representation=_box(layer, size),
+            Representation=mapped_body(
+                layer,
+                shape,
+                FRONT_TURN_DEG,
+                (front_shift_m(panel.location.mounting), 0.0, 0.0),
+            ),
             PredefinedType=PREDEFINED_TYPE[panel.role],
         )
         property_set(
@@ -265,7 +254,7 @@ def write_panels(
                 "BusbarIkMaxKA": selection.busbar_ik_max_ka,
             }
         property_set(layer, element, "Pset_MVP_Design", design)
-        parts = _write_devices(layer, element, panel, size, by_panel.get(panel.panel_id, []))
+        parts = _write_devices(layer, element, panel, placed)
         by_storey.setdefault(panel.storey_id, []).extend([element, *parts])
         written += [element.GlobalId, *(p.GlobalId for p in parts)]
     for storey_id, elements in sorted(by_storey.items()):

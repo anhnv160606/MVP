@@ -28,6 +28,8 @@ class LayerFile:
     storeys: dict[str, Any]  # GlobalId → IfcBuildingStorey của layer
     key: str  # tiền tố định danh tất định (project_id + stage)
     refs: dict[str, Any] = field(default_factory=dict)  # cuống tham chiếu chéo layer theo GlobalId
+    shape_maps: dict[str, Any] = field(default_factory=dict)  # khóa hình → IfcRepresentationMap
+    styles: dict[str, Any] = field(default_factory=dict)  # tên màu → IfcSurfaceStyle
 
     def gid(self, *parts: str) -> str:
         return deterministic_global_id(self.key, *parts)

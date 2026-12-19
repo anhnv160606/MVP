@@ -13,7 +13,6 @@ from engines.devices.slots import (
     opening_labels,
     outlet_slots,
     parse_wall_ref,
-    switch_slots,
     wall_point,
 )
 from tests.support.playbook_fixture import playbook_tables
@@ -65,11 +64,10 @@ def test_layout_parameters_from_playbook_and_missing():
     assert layout_parameters({})[1] == list(PARAMS)
 
 
-def test_switch_slots_beside_door_and_outlets_avoid_door():
+def test_outlets_avoid_door():
     geometry = room()
     openings = [door(1.0, 1.9)]
     assert opening_labels(geometry, openings)["D1"][1:] == ("W1", (1.0, 1.9))
-    assert switch_slots(geometry, openings, PARAMS) == {"S1": "W1@0.80", "S2": "W1@2.10"}
     outlets = outlet_slots(geometry, openings, PARAMS, outlet_top_z=0.45)
     ats = [parse_wall_ref(v) for v in outlets.values()]
     # tường A: chỉ đoạn giáp phòng (x ≤ 4,3), tránh cửa ± 0,3 m

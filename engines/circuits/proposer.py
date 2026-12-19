@@ -37,10 +37,11 @@ from engines.circuits.common import (
     rule_meta,
     stable_id,
 )
+from engines.circuits.split import KIND_ORDER as _KIND_ORDER
+from engines.circuits.split import power_w, split_shared
 from engines.load.summary import dedupe_missing, supply_devices
 
 SPARE_GROUP = "Dự phòng"
-_KIND_ORDER = {"lighting": 0, "socket": 1, "dedicated": 2}
 
 
 @dataclass
@@ -77,44 +78,15 @@ def _reference_point(panel: Panel, devices: Sequence[LoadDevice]) -> Point3 | No
     )
 
 
-def _fits(rule: CircuitRule, points: int, p_w: float) -> bool:
-    if rule.max_points is not None and points > rule.max_points:
-        return False
-    return rule.max_p_w is None or p_w <= rule.max_p_w
-
-
-def _power(devices: Sequence[LoadDevice]) -> float:
-    return sum(d.p_w for d in devices if d.p_w is not None)
-
-
 def _split(rule: CircuitRule, devices: Sequence[LoadDevice]) -> list[list[LoadDevice]]:
-    """Cắt danh sách đã sắp thành các mạch; khối cùng phòng giữ nguyên nếu vừa một mạch."""
-    blocks: list[list[LoadDevice]] = []
+    """Cắt danh sách đã sắp thành các mạch bằng ``split_shared``; khối cùng phòng giữ nguyên nếu vừa."""
+    rooms: list[list[list[LoadDevice]]] = []
     for device in devices:
-        if blocks and blocks[-1][0].space_id == device.space_id:
-            blocks[-1].append(device)
+        if rooms and rooms[-1][0][0].space_id == device.space_id:
+            rooms[-1].append([device])
         else:
-            blocks.append([device])
-    chunks: list[list[LoadDevice]] = []
-    current: list[LoadDevice] = []
-    for block in blocks:
-        if _fits(rule, len(current) + len(block), _power(current) + _power(block)):
-            current += block
-            continue
-        if current:
-            chunks.append(current)
-            current = []
-        if _fits(rule, len(block), _power(block)):
-            current = list(block)
-            continue
-        for device in block:  # khối một phòng vượt giới hạn → tách theo thiết bị
-            if current and not _fits(rule, len(current) + 1, _power(current) + _power([device])):
-                chunks.append(current)
-                current = []
-            current.append(device)
-    if current:
-        chunks.append(current)
-    return chunks
+            rooms.append([[device]])
+    return split_shared(rule, rooms)
 
 
 def propose_circuits(
@@ -145,12 +117,17 @@ def propose_circuits(
     issues: list[Issue] = []
     unassigned: list[str] = []
     by_panel: dict[str, list[tuple[LoadDevice, CircuitRule]]] = {}
-    for device in supply_devices(context.devices):
-        if selected is not None and device.device_id not in selected:
-            continue
+    chosen = {
+        d.device_id: d
+        for d in supply_devices(context.devices)
+        if selected is None or d.device_id in selected
+    }
+    for device in chosen.values():
+        # M13: dàn nóng trên mái theo tủ của dàn lạnh dẫn mạch, không theo tủ tầng mái.
+        leader = chosen.get(device.circuit_with_device_id or "", device)
         panel_id = request.circuit_group_to_panel.get(
             device.circuit_group or ""
-        ) or request.storey_to_panel.get(device.storey_id)
+        ) or request.storey_to_panel.get(leader.storey_id)
         rule = rules.get(device.circuit_group or "")
         if panel_id is None:
             unassigned.append(device.device_id)
@@ -217,8 +194,15 @@ def propose_circuits(
             )
 
         shared: dict[str, list[LoadDevice]] = {}
+        here = {d.device_id for d, _ in items}
+        followers: dict[str, list[LoadDevice]] = {}
+        for device, _rule in items:
+            if device.circuit_with_device_id in here:
+                followers.setdefault(str(device.circuit_with_device_id), []).append(device)
         for device, rule in items:
             applied.add(f"quy_tac_phan_mach:{rule.circuit_group}")
+            if device.circuit_with_device_id in here:
+                continue  # M13: dàn nóng/dàn lạnh đi chung mạch với máy dẫn
             if device.dedicated_circuit or rule.dedicated or device.phases_required == 3:
                 drafts.append(
                     _Draft(
@@ -226,18 +210,20 @@ def propose_circuits(
                         circuit_group=rule.circuit_group,
                         kind="dedicated",
                         dedicated=True,
-                        devices=[device],
+                        devices=[device, *followers.get(device.device_id, ())],
                         phases=list(panel.phases) if device.phases_required == 3 else ["L1"],
                         demand_factor=rule.demand_factor,
                         sort_key=(1, *place_key(device)),
                     )
                 )
             else:
-                shared.setdefault(rule.circuit_group, []).append(device)
+                shared.setdefault(rule.circuit_group, []).extend(
+                    [device, *followers.get(device.device_id, ())]
+                )
         for group in sorted(shared, key=lambda g: (_KIND_ORDER[rules[g].kind], g)):
             rule = rules[group]
             for index, chunk in enumerate(_split(rule, sorted(shared[group], key=place_key))):
-                too_big = rule.max_p_w is not None and _power(chunk) > rule.max_p_w
+                too_big = rule.max_p_w is not None and power_w(chunk) > rule.max_p_w
                 if too_big:
                     issues.append(
                         Issue(

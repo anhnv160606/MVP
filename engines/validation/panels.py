@@ -37,7 +37,7 @@ from engines.circuits.common import (
 )
 from engines.circuits.currents import feeder_loads
 from engines.circuits.rcd_groups import circuit_rcd_rule
-from engines.location.panel_location import StoreyGeometry, verify_location
+from engines.location.panel_location import StoreyGeometry, location_problem
 
 CHECKED_RULES = [
     "panels.topology",
@@ -395,11 +395,13 @@ def _circuit_rules(payload: PanelPlanPayload, context: PanelDesignContext) -> li
         needs_own = needs_own or any(
             d.dedicated_circuit or d.phases_required == 3 for d in supplied
         )
-        if needs_own and len(supplied) > 1:
+        in_circuit = {d.device_id for d in supplied}
+        machines = [d for d in supplied if d.circuit_with_device_id not in in_circuit]
+        if needs_own and len(machines) > 1:  # M13: bộ điều hòa (dàn nóng + dàn lạnh) là một tải
             issues.append(
                 _issue(
                     ErrorCode.CIRCUIT_OVERLOADED,
-                    f"Mạch chuyên dụng {circuit.name} cấp cho {len(supplied)} thiết bị",
+                    f"Mạch chuyên dụng {circuit.name} cấp cho {len(machines)} thiết bị",
                     "circuit",
                     circuit.circuit_id,
                     check="dedicated_shared",
@@ -683,7 +685,7 @@ def _geometry(
             )
             continue
         try:
-            reason = verify_location(
+            problem = location_problem(
                 context,
                 panel.panel_id,
                 panel.role,
@@ -703,6 +705,7 @@ def _geometry(
                 for m in blocked.missing
             ]
             continue
+        reason = problem.reason if problem else None
         if reason == "geometry_missing":
             issues.append(
                 _issue(
@@ -714,14 +717,15 @@ def _geometry(
                     check=reason,
                 )
             )
-        elif reason is not None:
+        elif problem is not None:
             issues.append(
                 _issue(
                     ErrorCode.PANEL_LOCATION_INVALID,
-                    f"Vị trí tủ {panel.name} không hợp lệ: {reason}",
+                    f"Vị trí tủ {panel.name} không hợp lệ: {problem.message}",
                     "panel",
                     panel.panel_id,
                     check=reason,
+                    shortfall_m=problem.shortfall_m,
                     space_id=location.space_id,
                     host_id=location.host_id,
                 )

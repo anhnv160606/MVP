@@ -127,7 +127,7 @@ export function describeEvent(event) {
   const p = event.payload || {};
   switch (event.type) {
     case "message":
-      return `Agent: ${p.text || ""}`;
+      return `Hệ thống: ${p.text || ""}`;
     case "tool_start":
       return `→ gọi tool ${p.name}`;
     case "tool_result":
@@ -244,7 +244,10 @@ export const PLAN_LAYERS = [
   { key: "stair", label: "Cầu thang" },
   { key: "rail", label: "Lan can" },
   { key: "structure", label: "Dầm / kết cấu" },
-  { key: "furniture", label: "Nội thất" },
+  { key: "furniture", label: "Đồ rời" },
+  { key: "sanitary", label: "Thiết bị vệ sinh" },
+  { key: "kitchen", label: "Bếp" },
+  { key: "plant", label: "Cây / trang trí" },
   { key: "equipment", label: "Thiết bị (TV, tủ lạnh…)" },
   { key: "other", label: "Khác" },
   { key: "label", label: "Nhãn phòng", always: true },
@@ -309,6 +312,52 @@ export function storeyLayers(storey, overlay) {
 /** Lớp tắt sẵn khi mở mặt bằng. */
 export function defaultHiddenLayers() {
   return new Set(PLAN_LAYERS.filter((l) => l.off).map((l) => l.key));
+}
+
+// --- Nội thất và chế độ hiển thị (M17) ----------------------------------------------------------
+
+/** Lớp nội thất, thiết bị có nét chi tiết (`ifc_engine/floor_plan.py::LINE_LAYERS`). */
+export const FURNISHING_LAYERS = ["furniture", "sanitary", "kitchen", "plant", "equipment"];
+/** Lớp hệ điện: thiết bị, tủ, tuyến, nối đất, chống sét. */
+export const ELECTRIC_LAYERS = [
+  "lighting", "ifcelec", "devices", "panels", "routes", "containments", "grounding", "lightning",
+];
+export const DEFAULT_PLAN_MODE = "design";
+export const PLAN_MODES = [
+  { key: "architecture", label: "Kiến trúc", hide: ELECTRIC_LAYERS, title: "Nội thất đủ nét, ẩn hệ điện" },
+  { key: "design", label: "Thiết kế điện", hide: [], title: "Nội thất xám nhạt, thiết bị điện nổi bật" },
+  { key: "electrical", label: "Chỉ điện", hide: FURNISHING_LAYERS, title: "Ẩn nội thất" },
+];
+
+/** Chế độ hợp lệ; giá trị lạ (localStorage cũ) → mặc định. */
+export function planMode(key) {
+  return PLAN_MODES.some((m) => m.key === key) ? key : DEFAULT_PLAN_MODE;
+}
+
+/** Lớp bị ẩn khi vừa chọn chế độ; sau đó người dùng bật tắt từng chip. */
+export function modeHiddenLayers(key) {
+  const mode = PLAN_MODES.find((m) => m.key === planMode(key));
+  return new Set([...defaultHiddenLayers(), ...mode.hide]);
+}
+
+/** Thứ tự vẽ trong một tầng: món thấp trước để món cao che món thấp (mặt bàn che mặt ghế). */
+export function drawSequence(elements) {
+  const top = (rec) => (FURNISHING_LAYERS.includes(elementLayer(rec)) ? (rec.z_level ?? -Infinity) : -Infinity);
+  return [...(elements || [])].sort((a, b) => {
+    const [x, y] = [top(a), top(b)];
+    return x === y ? 0 : x - y;
+  });
+}
+
+/** Cỡ tối thiểu trên màn hình (px) để hiện nét chi tiết; món nhiều nét cần phóng to hơn. */
+export function detailMinPx(lines) {
+  const points = (lines || []).reduce((n, line) => n + line.length, 0);
+  return Math.min(40, Math.max(24, Math.sqrt(points)));
+}
+
+/** Thu nhỏ thì ẩn nét chi tiết, còn đường bao. `sizeM`: cạnh dài của món đồ; `pxPerM`: tỉ lệ đang xem. */
+export function showsDetail(sizeM, minPx, pxPerM) {
+  return sizeM * pxPerM >= minPx;
 }
 
 // --- Bố cục: kéo đổi độ rộng / thu gọn hai cột bên ---------------------------------------------
@@ -458,6 +507,137 @@ export function dragOperation(kind, item, point, reason) {
     return { op: "set", entity_type: "route", entity_id: item.route_id, path: "via_points", value: via, reason: text };
   }
   throw new Error(`Không kéo thả được ${kind}`);
+}
+
+/** Điểm (x, y) nằm trong vòng đa giác [[x, y], ...] (ray casting). */
+function inRing(ring, x, y) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Phòng (IfcSpace của bản ghi floor-plan) chứa điểm (x, y) trên một tầng; null nếu không có (F046). */
+export function spaceAt(storey, x, y) {
+  for (const rec of (storey && storey.elements) || []) {
+    if (rec.type !== "IfcSpace" && rec.layer !== "space") continue;
+    for (const poly of rec.geometry || []) {
+      if (inRing(poly.exterior, x, y) && !(poly.holes || []).some((h) => inRing(h, x, y))) return rec;
+    }
+  }
+  return null;
+}
+
+// --- Form thêm/sửa phần tử, Undo/Redo (§8.3.1, §8.3.2, F047) ------------------------------------
+
+const sameValue = (a, b) => {
+  const norm = (v) => (v === undefined || v === "" ? null : v);
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+};
+
+/** Giá trị một ô nhập (chuỗi) → kiểu của trường; số nhận cả dấu phẩy thập phân. Sai → Error. */
+export function parseFieldValue(field, raw) {
+  if (field.kind === "bool") return Boolean(raw);
+  if (field.kind === "multiselect") return [...raw];
+  if (field.kind === "select") {
+    if (raw === "" || raw === null || raw === undefined) return null;
+    const option = field.options[Number(raw)];
+    return option ? option.value : null;
+  }
+  const text = String(raw ?? "").trim();
+  if (text === "") return null;
+  if (field.kind !== "number") return text;
+  const number = Number(text.replace(",", "."));
+  if (!Number.isFinite(number)) throw new Error(`${field.label}: "${text}" không phải là số`);
+  return number;
+}
+
+/** Lỗi nhập thấy được ngay ở form (backend vẫn kiểm tra lại): [{key, message}]. */
+export function fieldErrors(fields, values) {
+  const errors = [];
+  for (const field of fields) {
+    const value = values[field.key];
+    const empty = value === null || value === undefined || value === "";
+    const unit = field.unit ? ` ${field.unit}` : "";
+    if (empty) {
+      if (field.required) errors.push({ key: field.key, message: `${field.label}: không được để trống` });
+    } else if (field.kind === "number") {
+      if (field.minimum !== null && field.minimum !== undefined && value < field.minimum)
+        errors.push({ key: field.key, message: `${field.label}: tối thiểu ${field.minimum}${unit}` });
+      if (field.maximum !== null && field.maximum !== undefined && value > field.maximum)
+        errors.push({ key: field.key, message: `${field.label}: tối đa ${field.maximum}${unit}` });
+    }
+  }
+  return errors;
+}
+
+// Backend tự suy khi bắt vào tường: chỉ gửi khi kỹ sư tự nhập, nếu không sẽ ghim nhầm tường/góc cũ.
+const DERIVED_KEYS = new Set(["host_id", "yaw_deg"]);
+
+/**
+ * Giá trị gửi đi của form. Sửa (`original` có): chỉ trường khác giá trị gốc. Thêm (`original` = null):
+ * loại, phòng, x, y và các trường kỹ sư đã chạm vào; trường còn lại để backend lấy từ playbook.
+ */
+export function formChanges(fields, original, values, touched) {
+  const out = {};
+  for (const { key, readonly } of fields) {
+    if (readonly) continue;
+    const always = !original && ["device_type", "space_id", "x_m", "y_m"].includes(key);
+    const changed = original && !DERIVED_KEYS.has(key) ? !sameValue(values[key], original[key]) : touched.has(key);
+    if (always || changed) out[key] = values[key] ?? null;
+  }
+  return out;
+}
+
+/** Thao tác `draft/operations` của form: thêm (`entityId` null) hoặc sửa phần tử. */
+export function formOperation(entityType, entityId, values, reason) {
+  const text = String(reason || "").trim();
+  if (entityId) {
+    return { op: "set", entity_type: entityType, entity_id: entityId, path: "form", value: values,
+      reason: text || "Kỹ sư sửa thông tin" };
+  }
+  if (!values.space_id) throw new Error("Bấm vào bên trong một phòng để đặt thiết bị");
+  return { op: "add", entity_type: entityType, value: values, reason: text || "Kỹ sư thêm thiết bị" };
+}
+
+export function removeOperation(entityType, entityId, reason) {
+  return { op: "remove", entity_type: entityType, entity_id: entityId,
+    reason: String(reason || "").trim() || "Kỹ sư xóa" };
+}
+
+/** Trạng thái nút Undo/Redo theo draft (`history` của GET draft) và trạng thái stage. */
+export function historyState(draft, stageStatus) {
+  const history = (draft && draft.history) || {};
+  const open = stageStatus === "in_review";
+  return {
+    undo: { disabled: !open || !history.undo_version, count: history.undo_count || 0 },
+    redo: { disabled: !open || !history.redo_version, count: history.redo_count || 0 },
+  };
+}
+
+/** Phím tắt: "undo" (Ctrl+Z), "redo" (Ctrl+Y, Ctrl+Shift+Z) hoặc null; bỏ qua khi đang gõ chữ. */
+export function historyKey(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return null;
+  const target = event.target || {};
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || "") || target.isContentEditable) return null;
+  const key = String(event.key || "").toLowerCase();
+  if (key === "z") return event.shiftKey ? "redo" : "undo";
+  return key === "y" && !event.shiftKey ? "redo" : null;
+}
+
+/** Vì sao chưa sửa được draft của stage; `canReopen`: có thể bấm "Mở lại để sửa". */
+export function editBlock(stageStatus) {
+  if (stageStatus === "in_review") return null;
+  if (stageStatus === "approved") {
+    return { canReopen: true, text: "Giai đoạn này đã duyệt. Mở lại để sửa; các giai đoạn sau sẽ cần đối soát lại." };
+  }
+  if (stageStatus === "stale") return { canReopen: false, text: "Giai đoạn đang lỗi thời: bấm Đối soát trước khi sửa." };
+  if (stageStatus === "running" || stageStatus === "applying")
+    return { canReopen: false, text: "Giai đoạn đang chạy, chờ chạy xong rồi sửa." };
+  return { canReopen: false, text: `Chưa sửa được (${STATUS_LABELS[stageStatus] || stageStatus || "chưa có bản nháp"}).` };
 }
 
 /** Mạch chứa một thiết bị (từ draft panels), null nếu chưa phân mạch. */

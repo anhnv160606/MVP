@@ -12,17 +12,60 @@ from typing import Any
 from contracts.common import Dimensions, ErrorCode, Issue, Point3, Severity, ToolResult
 from contracts.panels import PanelDesignContext, SuggestLocationInput, SuggestLocationOutput
 from contracts.placement import PlacedDevice
-from contracts.project import Opening, SpaceGeometry
+from contracts.project import Opening, Space, SpaceGeometry
 from engines.circuits.common import PlaybookBlocked
-from engines.location.panel_location import StoreyGeometry, suggest_location
+from engines.devices.furniture import FURNISHING_CLASSES
+from engines.location.panel_location import Furniture, StoreyGeometry, suggest_location
+from ifc_engine.floor_plan import fast_z_range
+from ifc_engine.furniture import read_furniture
 from ifc_engine.reader import SHAFT_SPACE_TYPE, BuildingReader
 
 
+def _furniture(reader: BuildingReader, spaces: Sequence[Space]) -> list[Furniture]:
+    """Nội thất của các phòng, kèm khoảng cao độ lấy thẳng từ lưới (kernel mất hàng phút với họ Revit)."""
+    found = []
+    for item in read_furniture(reader, spaces, lambda cls, *_: cls in FURNISHING_CLASSES):
+        element = reader.element(item.element_id, item.ifc_class)
+        z_range = fast_z_range(element, reader.scale)
+        if z_range is None:
+            box = reader.bbox(element)
+            if box is None:
+                continue
+            z_range = box.min.z, box.max.z
+        found.append(
+            Furniture(
+                element_id=item.element_id,
+                name=item.name,
+                outline=tuple((p.x, p.y) for p in item.outline),
+                z_min_m=z_range[0],
+                z_max_m=z_range[1],
+            )
+        )
+    return found
+
+
+def spaces_near(
+    reader: BuildingReader, storey_id: str, x_m: float, y_m: float, radius_m: float
+) -> list[str]:
+    """Phòng có hộp bao cách điểm không quá ``radius_m``: đủ để kiểm một vị trí tủ mà không đọc cả tầng."""
+    return [
+        s.space_id
+        for s in reader.spaces(storey_id)
+        if s.bbox is not None
+        and s.bbox.min.x - radius_m <= x_m <= s.bbox.max.x + radius_m
+        and s.bbox.min.y - radius_m <= y_m <= s.bbox.max.y + radius_m
+    ]
+
+
 def storey_geometry(
-    reader: BuildingReader, storey_id: str, devices: Sequence[PlacedDevice] = ()
+    reader: BuildingReader,
+    storey_id: str,
+    devices: Sequence[PlacedDevice] = (),
+    space_ids: Sequence[str] | None = None,
 ) -> StoreyGeometry:
-    """Phòng, mặt tường, cửa của một tầng; tâm hộp kỹ thuật (``hop_ky_thuat``) làm điểm trục."""
-    spaces = reader.spaces(storey_id)
+    """Phòng, mặt tường, cửa, nội thất của một tầng (hoặc chỉ các phòng ``space_ids``); tâm hộp kỹ thuật
+    (``hop_ky_thuat``) làm điểm trục."""
+    spaces = [s for s in reader.spaces(storey_id) if space_ids is None or s.space_id in space_ids]
     geometries: dict[str, SpaceGeometry] = {}
     openings: dict[str, list[Opening]] = {}
     missing: list[str] = []
@@ -53,6 +96,7 @@ def storey_geometry(
         devices=[d for d in devices if d.storey_id == storey_id],
         riser_points_m=risers,
         missing_space_ids=missing,
+        furniture=_furniture(reader, spaces),
     )
 
 

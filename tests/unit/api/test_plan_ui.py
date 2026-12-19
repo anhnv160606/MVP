@@ -88,6 +88,22 @@ console.log(JSON.stringify({
   ],
   layoutStates: [ui.parseLayoutState(null), ui.parseLayoutState("{bad"),
     ui.parseLayoutState(JSON.stringify({ left: 9999, right: 300, leftCollapsed: 1 }))],
+  modes: (() => {
+    const has = (key, layer) => ui.modeHiddenLayers(key).has(layer);
+    const rec = (guid, layer, z_level) => ({ guid, layer, z_level });
+    return {
+      keys: ui.PLAN_MODES.map((m) => m.key),
+      fallback: [ui.planMode(null), ui.planMode("cũ"), ui.planMode("architecture")],
+      hidden: Object.fromEntries(ui.PLAN_MODES.map((m) => [m.key, [...ui.modeHiddenLayers(m.key)].sort()])),
+      known: [...ui.FURNISHING_LAYERS, ...ui.ELECTRIC_LAYERS].every((k) => ui.PLAN_LAYERS.some((l) => l.key === k)),
+      newLayers: ["sanitary", "kitchen", "plant"].map((layer) => ui.elementLayer({ layer })),
+      wall: ui.PLAN_MODES.some((m) => has(m.key, "wall") || has(m.key, "space") || has(m.key, "door")),
+      order: ui.drawSequence([rec("table", "furniture", 0.75), rec("wall", "wall"), rec("chair", "furniture", 0.5),
+        rec("old", "furniture")]).map((r) => r.guid),
+      detail: [ui.detailMinPx([[[0, 0], [1, 0]]]), ui.detailMinPx([Array(2500).fill([0, 0])]),
+        ui.showsDetail(2, 30, 10), ui.showsDetail(2, 30, 20)],
+    };
+  })(),
   noCircuit: ui.circuitOfDevice(undefined, "d1"),
   deviceNames: [ui.deviceName({ ...data.devices[0], name: "Ổ cắm phòng khách 2" }),
     ui.deviceName(data.devices[1]), ui.deviceName({ ...data.devices[0], device_type: "appliance", name: null })],
@@ -173,6 +189,24 @@ def test_storey_layers_split_lighting_and_role_layers(tmp_path):
     assert layers["lightDraft"] == "lighting" and layers["outletDraft"] == "devices"
     assert layers["hidden"] == ["covering"]  # trần/ốp tắt sẵn; sàn/mái hiện
     assert layers["symbols"] == ["earth", "lightning"]
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_display_modes_and_furniture_layers(tmp_path):
+    modes = run_ui(tmp_path)["modes"]
+    assert modes["keys"] == ["architecture", "design", "electrical"]
+    assert modes["fallback"] == ["design", "design", "architecture"]  # giá trị lạ → mặc định
+    hidden = modes["hidden"]
+    assert hidden["design"] == ["covering"]
+    assert {"devices", "lighting", "panels", "routes", "ifcelec"} <= set(hidden["architecture"])
+    assert not {"furniture", "sanitary", "kitchen", "plant"} & set(hidden["architecture"])
+    assert {"furniture", "sanitary", "kitchen", "plant", "equipment"} <= set(hidden["electrical"])
+    assert "devices" not in hidden["electrical"]
+    assert modes["known"] and modes["newLayers"] == ["sanitary", "kitchen", "plant"]
+    assert modes["wall"] is False  # tường, phòng, cửa hiện ở mọi chế độ
+    # Món cao vẽ sau để che món thấp; bản ghi không có z_level giữ thứ tự, nằm dưới.
+    assert modes["order"] == ["wall", "old", "chair", "table"]
+    assert modes["detail"] == [24, 40, False, True]  # thu nhỏ: ẩn nét chi tiết
 
 
 @pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")

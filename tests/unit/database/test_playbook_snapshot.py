@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from agent.orchestrator import Orchestrator, RunOutcome
 from config.settings import Settings
 from contracts.common import ErrorCode, Stage
 from contracts.playbook import PlaybookSnapshot
@@ -34,6 +33,7 @@ from tools.common.playbook_tools import (
     register_playbook_tools,
 )
 from tools.registry import ToolRegistry
+from workflow.orchestrator import Orchestrator, RunOutcome
 
 ROOT = Path(__file__).resolve().parents[3]
 CXM, OK = "Cần xác minh", "Đã phê duyệt"
@@ -242,11 +242,24 @@ def test_luminaire_terminal_class_keeps_old_snapshot_hash():
     old = build_snapshot(sample_tables()).model_copy(update={"luminaires": [lum]})
     legacy = old.model_dump(mode="json", exclude={"playbook_revision", "created_at"})
     for item in legacy["luminaires"]:
-        del item["terminal_class_id"]
+        for name in ("terminal_class_id", "mounting", "diameter_m", "depth_m"):  # F041, M18
+            del item[name]
     for name in ("survey_items", "survey_questions", "survey_options", "prefill_rules"):
         if not legacy[name]:
             del legacy[name]
     for name in ("lighting_standards", "utilization_factors"):
+        if not legacy[name]:
+            del legacy[name]
+    for name in (
+        "furniture_rules",
+        "outlet_room_rules",
+        "outlet_rules",
+        "appliance_rules",
+        "supply_rules",
+        "ceiling_luminaires",
+        "switch_types",
+        "switch_room_rules",
+    ):  # F045, F051, M12–M15, sau F041
         if not legacy[name]:
             del legacy[name]
     assert snapshot_revision(old) == canonical_hash(legacy)

@@ -85,7 +85,7 @@ class IfcInspection:
         return ToolResult[list[Space]](status="ok", data=self.reader.spaces(storey_id))
 
     def ifc_get_space_geometry(self, space_id: str) -> ToolResult[SpaceGeometry]:
-        """Room geometry in world metres: floor footprint polygon, floor_z_m, ceiling_z_m from IfcCovering(CEILING), bottom of the slab above, and bounding walls with thickness, external flag and door/window GlobalIds."""
+        """Room geometry in world metres: floor footprint polygon, floor_z_m, ceiling_z_m from IfcCovering(CEILING), bottom of the slab above, ceiling_zones (tran = ceiling of this storey, thong_tang = open to the storey above, ho_troi = open to the sky), and bounding walls with thickness, external flag and door/window GlobalIds."""
         geometry = self.reader.space_geometry(space_id)
         issues = []
         if geometry.ceiling_z_m is None:

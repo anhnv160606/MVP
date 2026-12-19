@@ -5,13 +5,14 @@ Với mỗi mạch có thiết bị: tra ``RcdRule`` khớp ``circuit_group`` (N
 nhất (hòa → ``rule_id``). Mạch bắt buộc nếu một loại phòng bất kỳ ra ``bat_buoc``; khi nhiều quy tắc
 bắt buộc, chọn nghiêm nhất (IΔn nhỏ nhất, rồi loại RCD B > F > A > AC, rồi ``per_circuit_rcbo``).
 
-Mạch bắt buộc gom theo ``(tủ, idn_ma, rcd_type)``; nhóm ``shared_rccb`` tối đa
-``SO_MACH_TOI_DA_MOI_RCCB`` mạch (theo số mạch tăng dần); ``per_circuit_rcbo`` mỗi mạch một nhóm.
+Mạch bắt buộc gom theo ``(tủ, tầng, pha, idn_ma, rcd_type)`` để một RCCB không ôm nhiều mạch 1 pha khác
+pha (M20); nhóm ``shared_rccb`` tối đa ``SO_MACH_TOI_DA_MOI_RCCB`` mạch, chia đều (7 mạch → 4 + 3); ``per_circuit_rcbo`` mỗi mạch một nhóm.
 ``khuyen_nghi`` → ghi chú (assumption), không tự gom.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Literal
 
@@ -37,7 +38,7 @@ _TYPE_STRICTNESS = {"B": 0, "F": 1, "A": 2, "AC": 3, None: 4}
 _IMPL_ORDER = {"per_circuit_rcbo": 0, "shared_rccb": 1}
 
 
-def _best_rule(
+def best_rcd_rule(
     rules: Sequence[RcdRule], circuit_group: str, space_type: str | None
 ) -> RcdRule | None:
     matches = [
@@ -66,7 +67,7 @@ def circuit_rcd_rule(
     chosen = [
         rule
         for space_type in space_types
-        if (rule := _best_rule(context.rcd_rules, circuit.circuit_group, space_type or None))
+        if (rule := best_rcd_rule(context.rcd_rules, circuit.circuit_group, space_type or None))
         is not None
     ]
     required = [r for r in chosen if r.requirement == "bat_buoc"]
@@ -91,7 +92,8 @@ def group_rcd(
     """Gom mạch bắt buộc RCD thành nhóm; trả (output, ghi chú khuyến nghị). ``PlaybookBlocked`` khi cần RCCB chung mà thiếu tham số."""
     panels = {p.panel_id: p for p in request.panels}
     notes: list[str] = []
-    shared: dict[tuple[str, int | None, str | None], list[tuple[Circuit, RcdRule]]] = {}
+    storey_of = {d.device_id: d.storey_id for d in context.devices}
+    shared: dict[tuple[object, ...], list[tuple[Circuit, RcdRule]]] = {}
     single: list[tuple[Circuit, RcdRule]] = []
     for circuit in sorted(request.circuits, key=lambda c: (c.panel_id, c.number, c.circuit_id)):
         if circuit.panel_id not in panels:
@@ -107,9 +109,9 @@ def group_rcd(
         if rule.implementation == "per_circuit_rcbo":
             single.append((circuit, rule))
         else:
-            shared.setdefault((circuit.panel_id, rule.idn_ma, rule.rcd_type), []).append(
-                (circuit, rule)
-            )
+            storey = next((storey_of[i] for i in circuit.device_ids if i in storey_of), None)
+            key = (circuit.panel_id, storey, tuple(circuit.phases), rule.idn_ma, rule.rcd_type)
+            shared.setdefault(key, []).append((circuit, rule))
 
     limit_value = num_parameter(context.parameters, MAX_CIRCUITS_PER_RCCB) if shared else None
     if shared and (limit_value is None or limit_value < 1):
@@ -122,10 +124,14 @@ def group_rcd(
         )
 
     raw: list[tuple[str, Impl, list[tuple[Circuit, RcdRule]]]] = []
-    for (panel_id, _, _), items in shared.items():
-        size = int(limit_value or 1)
-        for start in range(0, len(items), size):
-            raw.append((panel_id, "shared_rccb", items[start : start + size]))
+    for items in shared.values():
+        count = math.ceil(len(items) / int(limit_value or 1))
+        size, extra = divmod(len(items), count)
+        start = 0
+        for index in range(count):
+            end = start + size + (index < extra)
+            raw.append((items[0][0].panel_id, "shared_rccb", items[start:end]))
+            start = end
     for circuit, rule in single:
         raw.append((circuit.panel_id, "per_circuit_rcbo", [(circuit, rule)]))
     raw.sort(key=lambda g: (g[0], g[2][0][0].number, g[2][0][0].circuit_id))
@@ -138,8 +144,8 @@ def group_rcd(
         counters[panel_id] = counters.get(panel_id, 0) + 1
         circuit_ids = [c.circuit_id for c, _ in items]
         rule = items[0][1]
-        key = f"{panel_id}:{implementation}:{','.join(circuit_ids)}"
-        group_id = stable_id(project_id, "rcd_group", key)
+        group_key = f"{panel_id}:{implementation}:{','.join(circuit_ids)}"
+        group_id = stable_id(project_id, "rcd_group", group_key)
         labels = ", ".join(dict.fromkeys(c.circuit_group for c, _ in items))
         group_rule_ids = sorted({r.rule_id for _, r in items})
         groups.append(
@@ -155,7 +161,7 @@ def group_rcd(
                     f"Bắt buộc chống dòng rò theo quy_tac_bao_ve_dong_ro ({', '.join(group_rule_ids)})"
                 ),
                 rule_ids=group_rule_ids,
-                meta=rule_meta(context, "rcd_group", key, circuit_ids),
+                meta=rule_meta(context, "rcd_group", group_key, circuit_ids),
             )
         )
         for circuit_id in circuit_ids:

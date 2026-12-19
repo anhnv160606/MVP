@@ -5,6 +5,7 @@ Tọa độ là mét trong hệ tọa độ thế giới của model (đã quy �
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 from pydantic import Field
@@ -68,6 +69,43 @@ class WallFace(Contract):
     openings: list[GlobalId]
 
 
+CeilingKind = Literal["tran", "thong_tang", "ho_troi"]
+
+
+class CeilingZone(Contract):
+    """Phần mặt bằng phòng có cùng mặt che phía trên (M19). ``tran``: trần/đáy sàn của chính tầng đó;
+    ``thong_tang``: mặt che nằm trên sàn một tầng cao hơn; ``ho_troi``: không có gì che."""
+
+    kind: CeilingKind
+    outline: list[Point3]  # biên ngoài; z = mặt che, hoặc cao độ sàn phòng khi hở trời
+    holes: list[list[Point3]] = Field(default_factory=list)
+    area_m2: float
+    bottom_z_m: float | None  # mặt che; None khi hở trời
+    host_id: GlobalId | None  # IfcCovering/IfcSlab/IfcRoof che vùng này
+
+    def contains(self, x: float, y: float) -> bool:
+        return _in_ring(self.outline, x, y) and not any(_in_ring(h, x, y) for h in self.holes)
+
+
+def _in_ring(ring: list[Point3], x: float, y: float) -> bool:
+    inside = False
+    for a, b in zip(ring, [*ring[1:], ring[0]], strict=True):
+        if (a.y > y) != (b.y > y) and x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x:
+            inside = not inside
+    return inside
+
+
+def _ring_distance(ring: list[Point3], x: float, y: float) -> float:
+    best = math.inf
+    for a, b in zip(ring, [*ring[1:], ring[0]], strict=True):
+        dx, dy = b.x - a.x, b.y - a.y
+        length2 = dx * dx + dy * dy
+        t = 0.0 if length2 == 0 else ((x - a.x) * dx + (y - a.y) * dy) / length2
+        t = max(0.0, min(1.0, t))
+        best = min(best, math.hypot(x - a.x - t * dx, y - a.y - t * dy))
+    return best
+
+
 class SpaceGeometry(Contract):
     space_id: GlobalId
     footprint: list[Point3]  # đa giác sàn, z = cao độ sàn
@@ -75,6 +113,22 @@ class SpaceGeometry(Contract):
     ceiling_z_m: float | None  # từ IfcCovering(CEILING) nếu có
     slab_above_bottom_z_m: float | None
     walls: list[WallFace]
+    # M19: mặt bằng phòng chia theo mặt che phía trên; rỗng khi không tính được (dùng hai cao độ trên)
+    ceiling_zones: list[CeilingZone] = Field(default_factory=list)
+
+    def ceiling_at(self, x: float, y: float) -> CeilingZone | None:
+        """Vùng trần phía trên điểm (x, y); điểm nằm ngoài mọi vùng → vùng gần nhất."""
+        for zone in self.ceiling_zones:
+            if zone.contains(x, y):
+                return zone
+        return min(self.ceiling_zones, key=lambda z: _ring_distance(z.outline, x, y), default=None)
+
+    def ceiling_z_at(self, x: float, y: float) -> float | None:
+        """Cao độ mặt che phía trên điểm (x, y)."""
+        zone = self.ceiling_at(x, y)
+        if zone is not None:
+            return zone.bottom_z_m
+        return self.ceiling_z_m or self.slab_above_bottom_z_m
 
 
 class Opening(Contract):
@@ -82,6 +136,8 @@ class Opening(Contract):
     kind: Literal["door", "window"]
     host_wall_id: GlobalId | None
     bbox: BBox3
+    # M15: vector đơn vị mặt bằng từ bản lề tới tay nắm (cửa đi một cánh); None khi IFC không ghi
+    handle_dir: list[float] | None = None
 
 
 class Adjacency(Contract):

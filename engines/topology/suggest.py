@@ -56,7 +56,7 @@ class TopologyBlocked(Exception):
         self.missing = missing
 
 
-def _stable_id(project_id: str, kind: str, key: str) -> str:
+def topology_id(project_id: str, kind: str, key: str) -> str:
     return str(uuid.uuid5(PANEL_NAMESPACE, f"{project_id}:{kind}:{key}"))
 
 
@@ -75,9 +75,13 @@ def _bool_parameter(parameters: Sequence[DesignParameter], code: str) -> bool | 
     return None
 
 
-def _envelope(envelopes: Sequence[PanelEnvelope], role: str, phases: int) -> PanelEnvelope | None:
-    """Khớp (vai trò, số pha); nhiều kiểu lắp thì lấy kích thước lớn nhất (bảo thủ cho vị trí)."""
+def envelope_for(
+    envelopes: Sequence[PanelEnvelope], role: str, phases: int, mounting: str | None = None
+) -> PanelEnvelope | None:
+    """Khớp (vai trò, số pha) và kiểu lắp khi có chỉ định; còn nhiều thì lấy kích thước lớn nhất
+    (bảo thủ cho vị trí)."""
     matches = [e for e in envelopes if e.panel_role == role and e.phases == phases]
+    matches = [e for e in matches if e.mounting == mounting] or matches
     if not matches:
         return None
     return max(
@@ -208,7 +212,7 @@ def suggest_topology(
     phases: list[PhaseName] = ["L1", "L2", "L3"] if supply_phases == 3 else ["L1"]
     envelopes: dict[str, PanelEnvelope] = {}
     for role in sorted({_role(k) for k in keys}):
-        found = _envelope(context.panel_envelopes, role, supply_phases)
+        found = envelope_for(context.panel_envelopes, role, supply_phases)
         if found is None:
             blocking.append(
                 MissingData(
@@ -226,7 +230,7 @@ def suggest_topology(
 
     project_id = context.source_refs.project_id
     playbook_revision = context.source_refs.playbook_revision
-    ids = {key: _stable_id(project_id, "panel", key) for key in keys}
+    ids = {key: topology_id(project_id, "panel", key) for key in keys}
 
     def meta(kind: str, key: str, device_ids: Iterable[str]) -> EntityMeta:
         fingerprint = canonical_hash(
@@ -285,7 +289,7 @@ def suggest_topology(
         upstream_name = "Nguồn" if upstream is None else by_key[_MAIN].name
         feeders.append(
             Feeder(
-                feeder_id=_stable_id(project_id, "feeder", key),
+                feeder_id=topology_id(project_id, "feeder", key),
                 name=f"{upstream_name} → {by_key[key].name}",
                 upstream_panel_id=upstream,
                 downstream_panel_id=ids[key],

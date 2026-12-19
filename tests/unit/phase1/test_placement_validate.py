@@ -28,7 +28,7 @@ def reader():
     return BuildingReader(FIXTURE, MODEL)
 
 
-def make_service(reader, client=None, snapshot=None, requirements=()):
+def make_service(reader, client=None, snapshot=None, requirements=(), **extra):
     client = client or fake_playbook_client()
     project_id = client.table("projects").insert({"name": "p"}).execute().data[0]["id"]
     snapshot = snapshot or PlaybookRepository(client).snapshot(project_id)
@@ -46,6 +46,7 @@ def make_service(reader, client=None, snapshot=None, requirements=()):
         revisions=RevisionStore(client),
         source_refs=refs,
         requirements=list(requirements),
+        **extra,
     )
 
 
@@ -168,7 +169,16 @@ def test_engineer_unlock_then_agent_may_edit(reader):
     with pytest.raises(StoreConflict):
         service.modify(2, [{**base, "op": "unlock", "path": "host_id"}], "agent")
     service.modify(2, [{**base, "op": "unlock", "path": "host_id"}], "engineer")
-    assert service.modify(3, [{**base, "op": "remove"}], "agent").version == 4
+    # F046: Agent không còn được xóa/sửa ổ cắm kể cả khi đã mở khóa (ổ do engine/kỹ sư quản lý)
+    with pytest.raises(ValueError, match="Agent không"):
+        service.modify(3, [{**base, "op": "remove"}], "agent")
+    box = {**outlet("j1"), "device_type": "junction_box"}
+    service.modify(
+        3, [{"op": "add", "entity_type": "device", "value": box, "reason": "x"}], "engineer"
+    )
+    other = {"entity_type": "device", "entity_id": device_id_for(service.project_id, "j1")}
+    service.modify(4, [{**other, "op": "unlock", "path": "position_m", "reason": "x"}], "engineer")
+    assert service.modify(5, [{**other, "op": "remove", "reason": "x"}], "agent").version == 6
 
 
 def test_modify_draft_stale_version_conflicts(reader):
