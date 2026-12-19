@@ -112,7 +112,7 @@ def test_frontend_smoke(tmp_path):
             'id="feedback-form"',
             'id="draft-table"',
             'id="issue-list"',
-            'id="sld-viewer"',
+            'id="sld-canvas"',  # tab Sơ đồ SLD (M21)
             'id="edit-form"',
             'id="btn-approve"',
             'id="proposal-list"',

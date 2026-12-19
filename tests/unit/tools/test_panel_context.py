@@ -74,3 +74,80 @@ def test_context_is_deterministic_and_reports_missing_circuit_group():
     assert {p.code for p in first.parameters} >= {"HE_SO_DONG_THOI_TU_TONG", "CAO_DO_DAY_TU_M"}
     # Đổi thiết bị → context mới.
     assert build(devices[1:]).context_id != first.context_id
+
+
+def test_missing_power_comes_from_survey_option_then_socket_parameter():
+    """M20: ổ chuyên dụng lấy công suất lựa chọn bảng hỏi; ổ chung lấy theo ổ đơn/đôi."""
+    from contracts.playbook import DesignParameter, SupplyRule, SurveyOption
+    from tools.phase2.panel_context import device_power
+
+    def param(code, value):
+        return DesignParameter(
+            code=code,
+            group="phan_mach",
+            value_num=value,
+            value_text=None,
+            unit="W",
+            description=code,
+            standard_ref=None,
+            verification_status="Cần xác minh",
+        )
+
+    rule = SupplyRule(
+        rule_id="CD-MAY-GIAT",
+        device_code="may_giat",
+        device_name="Máy giặt",
+        purpose="may_giat",
+        connection="o_cam",
+        method="canh_moc",
+        terminal_class_id="ĐIỂM-010",
+        arrangement="mot_ben",
+        wall_side="gan_nhat",
+        offset_m=0.3,
+        height_m=1.2,
+        socket="don",
+        waterproof=True,
+        dedicated_circuit=True,
+        skip_clearance=False,
+        requirement_refs=["P.thiet_bi_khac:may_giat"],
+        verification_status="Cần xác minh",
+    )
+    option = SurveyOption(
+        question_id="P.thiet_bi_khac",
+        value="may_giat",
+        label="Máy giặt",
+        order=70,
+        item_no=None,
+        load_class_id="TẢI-010",
+        p_w=2000.0,
+        phases=1,
+        max_area_m2=None,
+        room_keywords=[],
+        verification_status="Cần xác minh",
+    )
+    base = snapshot()
+    snap = base.model_copy(
+        update={
+            "supply_rules": [rule],
+            "survey_options": [option],
+            "parameters": {
+                **base.parameters,
+                "CONG_SUAT_O_CAM_DON_W": param("CONG_SUAT_O_CAM_DON_W", 144),
+                "CONG_SUAT_O_CAM_DOI_W": param("CONG_SUAT_O_CAM_DOI_W", 300),
+            },
+        }
+    )
+    outlet = placed(1, "outlet", "IfcOutlet", "W" * 22, 0.4)
+
+    def socket(kind, rule_id=None, p_w=None):
+        props = {"outlet": {"rule": rule_id, "socket": kind}}
+        return outlet.model_copy(update={"properties": props, "p_w": p_w})
+
+    assert device_power(socket("don", "CD-MAY-GIAT"), snap) == (
+        2000.0,
+        "lua_chon_khao_sat:P.thiet_bi_khac:may_giat",
+    )
+    assert device_power(socket("doi"), snap) == (300.0, "tham_so_thiet_ke:CONG_SUAT_O_CAM_DOI_W")
+    assert device_power(socket("don"), snap) == (144.0, "tham_so_thiet_ke:CONG_SUAT_O_CAM_DON_W")
+    assert device_power(socket("doi", p_w=50.0), snap) == (50.0, None)  # đã có công suất thì giữ
+    assert device_power(socket("doi"), base) == (None, None)  # thiếu tham số: không đoán

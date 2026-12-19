@@ -35,6 +35,11 @@
           <ol id="stage-bar" class="stage-bar"></ol>
           <div id="stale-banner" class="banner warn" hidden></div>
           <div id="last-error" class="banner error" hidden></div>
+          <label id="tree-mode-box" class="field" hidden
+                 title="Engine chia tủ theo kiểu này; Tự động dùng ngưỡng trong playbook">Kiểu tủ
+            <select id="panel-tree-mode"></select>
+          </label>
+          <p id="run-hint" class="sub warn-text" hidden></p>
           <div class="actions grid">
             <button id="btn-run" class="primary">▶ Chạy</button>
             <button id="btn-reopen">Mở lại</button>
@@ -42,6 +47,7 @@
             <button id="btn-cancel">Hủy</button>
             <button id="btn-export">Xuất</button>
           </div>
+          <div id="panel-run-note" class="run-note" hidden></div>
         </section>
       </aside>
 
@@ -54,6 +60,7 @@
         <nav class="view-tabs" role="tablist">
           <button type="button" class="on" data-view="plan-view">Mặt bằng</button>
           <button type="button" data-view="view-3d">3D</button>
+          <button type="button" data-view="sld-view">Sơ đồ SLD</button>
           <button type="button" data-view="review-view">Review &amp; duyệt <span id="review-stage-tab" class="muted"></span></button>
           <span class="spacer"></span>
           <span class="history" role="group" aria-label="Hoàn tác và làm lại">
@@ -73,6 +80,8 @@
             </label>
             <button id="plan-add-device" type="button" disabled
                     title="Bấm nút này rồi bấm vị trí trong phòng để thêm ổ cắm, đèn, công tắc…">Thêm thiết bị</button>
+            <button id="plan-main-panel" type="button" hidden
+                    title="Bấm nút này rồi bấm sát mặt tường để đặt hoặc dời tủ tổng">Đặt tủ tổng</button>
             <button id="plan-fit" type="button">Vừa khung</button>
           </div>
           <div id="plan-layers" class="chips"></div>
@@ -85,6 +94,30 @@
             </div>
           </div>
           <div id="plan-legend" class="legend"></div>
+        </section>
+
+        <!-- 5b. Sơ đồ nguyên lý (SLD) vẽ trên trình duyệt, bấm được từng phần tử (M21) -->
+        <section id="sld-view" class="view plan-view sld-view" aria-label="Sơ đồ SLD" hidden>
+          <div class="plan-toolbar">
+            <div id="sld-pages" class="seg" role="group" aria-label="Trang SLD"></div>
+            <span class="spacer"></span>
+            <label id="sld-sizing-box" class="switch" hidden title="Hiện CB, cáp, ΔU, Ik từ bản nháp Tiết diện">
+              <input type="checkbox" id="sld-sizing" checked /><span class="slider"></span>Kết quả Tiết diện
+            </label>
+            <span class="seg" role="group" aria-label="Thu phóng">
+              <button id="sld-zoom-out" type="button" title="Thu nhỏ (Ctrl + cuộn)">−</button>
+              <span id="sld-zoom-level" class="muted zoom-level"></span>
+              <button id="sld-zoom-in" type="button" title="Phóng to (Ctrl + cuộn)">+</button>
+              <button id="sld-fit" type="button">Vừa khung</button>
+            </span>
+          </div>
+          <div id="sld-head" class="sld-head"></div>
+          <div id="sld-stage" class="plan-stage sld-stage">
+            <div id="sld-scroll" class="sld-scroll">
+              <svg id="sld-canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+            <div id="sld-empty" class="plan-empty"></div>
+          </div>
         </section>
 
         <!-- 6. Trình xem 3D, mặt cắt kéo được theo cao độ (chỉ xem) -->
@@ -139,9 +172,6 @@
 
             <h3>Issue</h3>
             <ul id="issue-list" class="list"></ul>
-
-            <h3>SLD</h3>
-            <div id="sld-viewer" class="sld"></div>
 
             <div id="removed-box" hidden>
               <h3>Kỹ sư đã xóa</h3>

@@ -2,6 +2,34 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M21 — Tab SLD vẽ trên trình duyệt và lớp phân mạch trên mặt bằng → `in_progress` — 2026-12-19
+
+### Đã hoàn thành
+- Người dùng duyệt kế hoạch: SLD chỉ xem + nút "Xem trên mặt bằng"; lớp phân mạch vẽ cung nối như ảnh mẫu; thông tin mạch chỉ đọc. Sau lượt đầu (hiển thị file SVG máy chủ), người dùng giữ nội dung SLD nhưng yêu cầu đổi cách hiển thị: vẽ trên trình duyệt, nền tối, cây tủ theo tầng/phòng như ảnh mẫu, SLD từng tủ thanh cái ngang.
+- `sld/renderer.py`: `_Svg.open_group()/close_group()` gắn `data-kind`/`data-ref` cho tủ, mạch, nhóm RCD, feeder; `data-page-id`/`data-panel-id` ở gốc. Hình in không đổi. (Tab SLD không còn đọc file này nhưng giữ lại vì đã có test, tiện cho MCP App M09.)
+- Tab "Sơ đồ SLD": `api/static/sld_layout.js` (bố cục thuần) + `api/static/sld.js` (vẽ, chọn, thu phóng, công tắc Kết quả Tiết diện). Cây tủ: dải theo tầng, cột theo phòng, cáp trục có màu, lên tầng đi trục đứng lề trái; bấm đúp tủ mở SLD tủ. SLD tủ: thanh cái ngang, mạch dọc, thẻ giá trị, cụm RCD nét đứt.
+- Lớp "Phân mạch" trên mặt bằng (`ui.js::circuitSchematic()`, `plan.js::drawCircuit()`), thông tin mạch/RCD/cáp trục, `plan.focus()`, `plan.showEntity()`.
+- Bỏ ảnh SLD trong tab Review (danh sách artifact, Tải, Render lại giữ nguyên).
+
+### Còn lại
+1. Chưa thử trên Workbench với dữ liệu thật; chỉ chụp Chrome headless một trang thử (dữ liệu mẫu 3 tầng, 4 tủ, 27 mạch, RCCB chung và RCBO, có/không Tiết diện).
+2. Integration, e2e chưa chạy (quy tắc việc giao diện). `tests/e2e/test_frontend_smoke.py` đổi marker `id="sld-viewer"` → `id="sld-canvas"`; chưa chạy.
+3. Feeder đi xuống tầng dưới (tủ cấp ở tầng trên) vẫn đi thẳng, có thể cắt qua hộp tủ ở tầng giữa; nhà phố thường không có.
+
+### Quyết định khi làm (kèm lý do)
+- Vẽ SLD trên trình duyệt từ bản nháp (người dùng chọn): luôn khớp bản nháp đang mở, bấm/hover mượt. Định dạng số giống `sld/renderer.py`; hai nơi phải sửa cùng nhau nếu đổi nội dung.
+- Lượt đầu có làm sạch SVG (`cleanSvgTree`, `pickSldVersion`…) để chèn file máy chủ vào DOM; đã gỡ cùng test của chúng khi chuyển sang vẽ trên trình duyệt (không còn chèn markup).
+- Màu mạch/cáp trục chỉ để hiển thị, theo thứ tự ổn định; không phải giá trị kỹ thuật.
+
+### Kiểm chứng
+- `bash scripts/check.sh` đạt (972 unit test); `bash scripts/check-architecture.sh` đạt.
+- Test mới: `tests/unit/sld/test_renderer.py::test_every_entity_has_one_clickable_group_with_its_id`, `::test_entity_ids_are_escaped_and_output_stays_deterministic`, `tests/unit/api/test_circuit_layer_ui.py` (6 test), `tests/unit/api/test_sld_layout_ui.py` (5 test).
+
+### File đã sửa
+- `sld/renderer.py`, `api/static/{index.html,app.js,plan.js,ui.js,styles.css}`, mới `api/static/sld.js`, `api/static/sld_layout.js`
+- `tests/unit/sld/test_renderer.py`, mới `tests/unit/api/test_circuit_layer_ui.py`, `tests/unit/api/test_sld_layout_ui.py`, `tests/e2e/test_frontend_smoke.py`
+- `docs/architecture.md`, `feature_list.json`, `sprint-contract.md`, `session-handoff.md`
+
 ## Sửa lỗi CI Linux: thông tầng PHÒNG KHÁCH (M19) — 2026-12-19
 
 ### Đã hoàn thành

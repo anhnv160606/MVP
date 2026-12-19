@@ -51,6 +51,8 @@ class LoadDevice(Contract):
     terminal_class_id: str | None
     circuit_group: str | None  # từ lop_dau_cuoi.nhom_mach; None với công tắc
     p_w: float | None
+    # M20: nguồn của p_w khi thiết bị không tự có ("lua_chon_khao_sat:…" | "tham_so_thiet_ke:…")
+    p_w_source: str | None = None
     power_factor: float | None
     phases_required: Literal[1, 3] = 1
     dedicated_circuit: bool | None = None

@@ -196,3 +196,41 @@ def test_feeder_cycle_without_source_still_renders():
     )
     tree = render_preliminary_sld(looped)[0]
     assert {"TĐ-P", "TĐ-Q", "TĐ-R"} <= set(texts(tree))
+
+
+# --- M21: phần tử bấm được trên Workbench -------------------------------------------------------
+
+
+def groups(page: SldPage) -> list[tuple[str | None, str | None]]:
+    root = ET.fromstring(page.svg.encode("utf-8"))
+    return [(g.get("data-kind"), g.get("data-ref")) for g in root.iter(f"{SVG_NS}g")]
+
+
+def test_every_entity_has_one_clickable_group_with_its_id():
+    base = [circuit(1, "P"), circuit(2, "P"), circuit(3, "P")]
+    group = rcd("G1", "P", [base[0].circuit_id, base[1].circuit_id])
+    pages = {p.page_id: p for p in render_preliminary_sld(plan(with_rcd(base, group), [group]))}
+    found = groups(pages["P"])
+    assert sorted(r for k, r in found if k == "circuit") == sorted(c.circuit_id for c in base)
+    assert [r for k, r in found if k == "rcd"] == ["G1"]
+    assert [r for k, r in found if k == "panel"] == ["P"]
+    assert [r for k, r in found if k == "feeder"] == ["f-P"]
+    tree = groups(pages["tree"])
+    assert sorted(r for k, r in tree if k == "panel") == ["P", "Q", "R"]
+    assert sorted(r for k, r in tree if k == "feeder") == ["f-P", "f-Q", "f-R"]
+    # trang mang id trang/tủ để Workbench xếp trang; mỗi nhóm có khung bấm trong suốt
+    root = ET.fromstring(pages["P"].svg.encode("utf-8"))
+    assert (root.get("data-page-id"), root.get("data-panel-id")) == ("P", "P")
+    assert ET.fromstring(pages["tree"].svg.encode("utf-8")).get("data-page-id") == "tree"
+    for g in root.iter(f"{SVG_NS}g"):
+        hit = g.find(f"{SVG_NS}rect")
+        assert hit is not None and hit.get("class") == "hit" and hit.get("stroke") == "none"
+
+
+def test_entity_ids_are_escaped_and_output_stays_deterministic():
+    odd = circuit(1, "P").model_copy(update={"circuit_id": 'c"<&>1'})
+    payload = plan([odd])
+    first = render_preliminary_sld(payload)
+    assert [p.svg for p in render_preliminary_sld(payload)] == [p.svg for p in first]
+    page = next(p for p in first if p.page_id == "P")
+    assert ("circuit", 'c"<&>1') in groups(page)  # parse được → đã escape đúng

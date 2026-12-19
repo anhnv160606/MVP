@@ -256,6 +256,7 @@ export const PLAN_LAYERS = [
   { key: "devices", label: "Thiết bị điện (draft)", always: true },
   { key: "panels", label: "Tủ điện", always: true },
   { key: "routes", label: "Tuyến cáp", always: true },
+  { key: "circuits", label: "Phân mạch", always: true },
   { key: "containments", label: "Ống / máng", always: true },
   { key: "grounding", label: "Nối đất", role: "ground" },
   { key: "lightning", label: "Chống sét", role: "roof" },
@@ -299,6 +300,7 @@ export function storeyLayers(storey, overlay) {
   add("panels", (ov.panels || []).length);
   add("routes", (ov.routes || []).length + (ov.risers || []).length);
   add("containments", (ov.containments || []).length);
+  add("circuits", (ov.circuits || []).length); // M21: sơ đồ phân mạch của tầng (circuitSchematic)
   add("label", 0);
   const role = storey && storey.role;
   return PLAN_LAYERS.filter((l) => counts.get(l.key) || l.always || (l.role && l.role === role)).map((l) => ({
@@ -320,7 +322,7 @@ export function defaultHiddenLayers() {
 export const FURNISHING_LAYERS = ["furniture", "sanitary", "kitchen", "plant", "equipment"];
 /** Lớp hệ điện: thiết bị, tủ, tuyến, nối đất, chống sét. */
 export const ELECTRIC_LAYERS = [
-  "lighting", "ifcelec", "devices", "panels", "routes", "containments", "grounding", "lightning",
+  "lighting", "ifcelec", "devices", "panels", "routes", "circuits", "containments", "grounding", "lightning",
 ];
 export const DEFAULT_PLAN_MODE = "design";
 export const PLAN_MODES = [
@@ -477,7 +479,8 @@ export function planOverlay(storeyId, data) {
     .filter((r) => (r.storey_ids || []).includes(storeyId) && r.axis_point_m)
     .map((r) => ({ id: r.riser_id, x: r.axis_point_m.x, y: r.axis_point_m.y, item: r }));
   const hiddenIfcGuids = new Set((d.devices || []).map((item) => item.ifc_global_id).filter(Boolean));
-  return { devices, panels, routes, containments, risers, hiddenIfcGuids };
+  const circuits = circuitSchematic(storeyId, d); // M21: sơ đồ phân mạch (chỉ để xem)
+  return { devices, panels, routes, containments, risers, circuits, hiddenIfcGuids };
 }
 
 const round4 = (v) => Math.round(v * 10000) / 10000;
@@ -647,3 +650,220 @@ export function circuitOfDevice(circuits, deviceId) {
 
 export const fmtPoint = (p) =>
   p ? [p.x, p.y, p.z].map((v) => (typeof v === "number" ? v.toFixed(3) : "?")).join(", ") + " m" : "—";
+
+// --- M20: tủ tổng do kỹ sư đặt, kiểu tủ chọn trước khi chạy ------------------------------------
+
+export const PANEL_TREE_MODES = [
+  { value: "auto", label: "Tự động", title: "Engine chọn một tủ hay mỗi tầng một tủ theo ngưỡng trong playbook" },
+  { value: "single", label: "Một tủ", title: "Mọi mạch về tủ tổng" },
+  { value: "per_storey", label: "Mỗi tầng một tủ", title: "Mỗi tầng có tải có tủ riêng" },
+];
+
+export const MOUNTING_LABELS = { recessed: "Lắp âm", surface: "Lắp nổi" };
+
+/** Tủ tổng đã đặt trong draft panels, null nếu chưa có. */
+export function mainPanelOf(panels) {
+  return (panels || []).find((p) => p.role === "main" && p.location) || null;
+}
+
+/** Nút Chạy: stage panels cần tủ tổng trước (engine không tự chọn chỗ tủ tổng). */
+export function runGate(stage, mainPanel) {
+  if (stage === "panels" && !mainPanel) {
+    return { disabled: true, reason: "Hãy đặt tủ tổng trước: bấm “Đặt tủ tổng” trên mặt bằng rồi bấm sát mặt tường." };
+  }
+  return { disabled: false, reason: "" };
+}
+
+/** Thân yêu cầu `run`; chỉ stage panels mang kiểu tủ (giá trị lạ → "auto"). */
+export function runBody(stage, treeMode) {
+  const body = { message: `Chạy stage ${stage}` };
+  if (stage === "panels") {
+    body.panel_tree_mode = PANEL_TREE_MODES.some((m) => m.value === treeMode) ? treeMode : "auto";
+  }
+  return body;
+}
+
+/** Thân yêu cầu `POST stages/panels/main-panel` từ điểm kỹ sư bấm (tọa độ thế giới, mét). */
+export function mainPanelRequest(storeyId, point, mounting, draftVersion, dryRun) {
+  return {
+    storey_id: storeyId,
+    x_m: round4(point.x),
+    y_m: round4(point.y),
+    mounting: mounting === "surface" ? "surface" : "recessed",
+    expected_version: draftVersion || null,
+    dry_run: Boolean(dryRun),
+  };
+}
+
+const metres = (v) => v.toFixed(2).replace(".", ",");
+
+/** Kết quả kiểm tra một điểm: vừa (xanh) hoặc không vừa kèm lý do và số cm thiếu (đỏ, vẫn lưu được). */
+export function mainPanelVerdict(check) {
+  const size = check.envelope_m ? ` cỡ ${metres(check.envelope_m.width_m)} × ${metres(check.envelope_m.height_m)} m` : "";
+  const mounting = (MOUNTING_LABELS[check.location && check.location.mounting] || "").toLowerCase();
+  if (check.fits) return { ok: true, text: `Vừa chỗ: tủ ${mounting}${size}.` };
+  const problem = check.problem || {};
+  return {
+    ok: false,
+    text: `Không vừa: ${problem.message || "vị trí không đạt"}. Vẫn lưu được; engine giữ nguyên chỗ này và báo trong bản nháp.`,
+  };
+}
+
+/** Tủ tổng đã dời sau lượt chạy gần nhất (issue `main_panel_moved` của validator). */
+export function mainPanelMoved(draft) {
+  const issues = (draft && draft.validation && draft.validation.issues) || [];
+  return issues.some((i) => i.data && i.data.check === "main_panel_moved");
+}
+
+/** Nhãn kiểu tủ của lượt chạy (`payload.basis.tree_mode`). */
+export function treeModeLabel(value) {
+  const mode = PANEL_TREE_MODES.find((m) => m.value === value);
+  return mode ? mode.label : value || "";
+}
+
+// --- M21: lớp phân mạch trên mặt bằng, tab SLD ---------------------------------------------------
+
+/** Màu hiển thị của mạch (chỉ để phân biệt trên màn hình, không phải giá trị kỹ thuật). */
+export const CIRCUIT_COLORS = [
+  "#ef5350", "#42a5f5", "#66bb6a", "#ffa726", "#ab47bc", "#26c6da", "#d4e157", "#ec407a",
+  "#8d6e63", "#5c6bc0", "#9ccc65", "#ffca28", "#26a69a", "#7e57c2", "#ff7043", "#78909c",
+];
+const ARC_BULGE = 0.25; // độ cong của cung nối: lệch vuông góc 25 % độ dài đoạn
+
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Thứ tự mạch dùng chung cho màu và danh sách: theo tên tủ, số mạch, id. */
+export function sortedCircuits(circuits, panels) {
+  const name = new Map((panels || []).map((p) => [p.panel_id, p.name || p.panel_id]));
+  return [...(circuits || [])].sort(
+    (a, b) =>
+      byText(name.get(a.panel_id) || a.panel_id, name.get(b.panel_id) || b.panel_id) ||
+      (a.number || 0) - (b.number || 0) ||
+      byText(a.circuit_id, b.circuit_id),
+  );
+}
+
+/** Nhãn ngắn của mạch trên mặt bằng: "TĐ-T1/C3". */
+export function circuitLabel(circuit, panels) {
+  const panel = (panels || []).find((p) => p.panel_id === circuit.panel_id);
+  return `${panel ? panel.name : circuit.panel_id}/C${circuit.number}`;
+}
+
+function arc(a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  const mx = (a.x + b.x) / 2;
+  const my = (a.y + b.y) / 2;
+  if (len < 1e-9) return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, cx: mx, cy: my };
+  // pháp tuyến bên trái hướng a→b; quy về một phía cố định để các cung cùng cong một kiểu
+  let nx = -dy / len;
+  let ny = dx / len;
+  if (ny < 0 || (ny === 0 && nx < 0)) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return { x1: a.x, y1: a.y, x2: b.x, y2: b.y, cx: mx + nx * len * ARC_BULGE, cy: my + ny * len * ARC_BULGE };
+}
+
+/** Chuỗi láng giềng gần nhất từ `start` (điểm tham chiếu); hòa khoảng cách → theo id. Tất định. */
+function chainOrder(points, start) {
+  const left = [...points].sort((a, b) => byText(a.id, b.id));
+  if (!left.length) return [];
+  const out = [];
+  let cur = start;
+  if (!cur) cur = left[0];
+  while (left.length) {
+    let best = 0;
+    let bestD = Infinity;
+    left.forEach((p, i) => {
+      const d = Math.hypot(p.x - cur.x, p.y - cur.y);
+      if (d < bestD - 1e-9) {
+        best = i;
+        bestD = d;
+      }
+    });
+    cur = left.splice(best, 1)[0];
+    out.push(cur);
+  }
+  return out;
+}
+
+/**
+ * Sơ đồ phân mạch của một tầng (chỉ để xem, không phải tuyến cáp): mỗi mạch có thiết bị ở tầng này →
+ * {circuit_id, item, color, label, device_ids, segments[{x1,y1,x2,y2,cx,cy}], homeRun, offStorey, anchor}.
+ * Thiết bị nối theo chuỗi gần nhất bắt đầu từ thiết bị gần tủ nhất; `homeRun` = cung từ thiết bị đầu
+ * mạch về tủ khi tủ cùng tầng, ngược lại `offStorey` = tên tủ ở tầng khác.
+ */
+export function circuitSchematic(storeyId, data) {
+  const d = data || {};
+  const panels = d.panels || [];
+  const pos = new Map();
+  for (const dev of d.devices || []) {
+    if (dev.storey_id === storeyId && dev.position_m) pos.set(dev.device_id, dev.position_m);
+  }
+  const out = [];
+  sortedCircuits(d.circuits, panels).forEach((c, index) => {
+    const points = (c.device_ids || []).filter((id) => pos.has(id)).map((id) => ({ id, x: pos.get(id).x, y: pos.get(id).y }));
+    if (!points.length) return;
+    const panel = panels.find((p) => p.panel_id === c.panel_id);
+    const ploc = panel && panel.location && panel.location.position_m;
+    const pp = ploc ? { x: ploc.x, y: ploc.y } : null;
+    const order = chainOrder(points, pp);
+    const segments = [];
+    for (let i = 1; i < order.length; i++) segments.push(arc(order[i - 1], order[i]));
+    const sameStorey = Boolean(pp && panel.storey_id === storeyId);
+    out.push({
+      circuit_id: c.circuit_id,
+      item: c,
+      color: CIRCUIT_COLORS[index % CIRCUIT_COLORS.length],
+      label: circuitLabel(c, panels),
+      device_ids: order.map((p) => p.id),
+      points: order.map((p) => ({ id: p.id, x: p.x, y: p.y })),
+      segments,
+      homeRun: sameStorey ? arc(order[0], pp) : null,
+      offStorey: sameStorey ? null : panel ? panel.name : c.panel_id,
+      anchor: { x: order[0].x, y: order[0].y },
+    });
+  });
+  return out;
+}
+
+const dash = (v) => (v === null || v === undefined || v === "" ? "—" : v);
+const num = (v, digits) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—");
+
+/** Dòng bảng thông tin mạch (chỉ đọc) theo nhóm: [[tiêu đề nhóm, [[nhãn, giá trị]…]]…]. */
+export function circuitInfoSections(circuit, data) {
+  const d = data || {};
+  const panel = (d.panels || []).find((p) => p.panel_id === circuit.panel_id);
+  const rcd = circuit.rcd_group_id ? (d.rcd_groups || []).find((g) => g.rcd_group_id === circuit.rcd_group_id) : null;
+  const kw = (w) => (typeof w === "number" && Number.isFinite(w) ? `${(w / 1000).toFixed(2)} kW` : "—");
+  const rcdText = !circuit.rcd_group_id
+    ? "không"
+    : rcd
+      ? `${rcd.name}${rcd.required_idn_ma ? ` · IΔn ${rcd.required_idn_ma} mA` : ""}${rcd.required_type ? ` · loại ${rcd.required_type}` : ""}`
+      : circuit.rcd_group_id;
+  return [
+    ["Mạch", [
+      ["Tủ", panel ? panel.name : circuit.panel_id],
+      ["Tên mạch", circuit.name],
+      ["Nhóm mạch", dash(circuit.circuit_group)],
+      ["Kiểu", dash(circuit.kind)],
+      ["Mạch riêng", circuit.dedicated ? "có" : "không"],
+      ["Pha", (circuit.phases || []).join(", ") || "—"],
+      ["Số thiết bị", (circuit.device_ids || []).length],
+    ]],
+    ["Tải", [
+      ["Công suất đặt", kw(circuit.p_installed_w)],
+      ["Hệ số nhu cầu", num(circuit.demand_factor, 2)],
+      ["Công suất tính toán", kw(circuit.p_demand_w)],
+      ["Hệ số công suất", num(circuit.power_factor, 2)],
+      ["Dòng Ib", typeof circuit.ib_a === "number" ? `${circuit.ib_a.toFixed(1)} A` : "—"],
+    ]],
+    ["Bảo vệ & cáp", [
+      ["Chống dòng rò (RCD)", rcdText],
+      ["CB", "— (chờ stage Tiết diện)"],
+      ["Cáp", "— (chờ stage Tiết diện)"],
+    ]],
+  ];
+}
