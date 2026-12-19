@@ -2,6 +2,7 @@
 import {
   STAGES,
   STAGE_LABELS,
+  PANEL_TREE_MODES,
   STATUS_LABELS,
   approveState,
   changeStatusMap,
@@ -13,18 +14,24 @@ import {
   historyKey,
   historyState,
   isOverlayEvent,
+  mainPanelMoved,
   parseValue,
   rowView,
+  runBody,
+  runGate,
   staleNotice,
   statusClass,
   tokenProtocol,
+  treeModeLabel,
 } from "./ui.js";
 import { initLayout } from "./layout.js";
 import { renderSurvey } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
 import { createViewer3d } from "./viewer3d.js";
+import { createSldView } from "./sld.js";
 
 const PAGE = 50;
+const HIDDEN_SECTIONS = new Set(["removed_ids", "rationale", "engine_notes"]);
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
   const node = document.createElement(tag);
@@ -90,9 +97,24 @@ const plan = createPlan({
     selectStage(stage);
     reopenStage().catch(report);
   },
-  onOverlay: () => viewer.updateOverlay().catch(report),
+  onOverlay: () => {
+    renderRunGate();
+    sld.invalidate(state.projectId).catch(report);
+    return viewer.updateOverlay().catch(report);
+  },
 });
 const viewer = createViewer3d({ api, report, getScene: plan.getScene });
+// M21: tab SLD — bấm phần tử → thông tin ở cột phải, nút "Xem trên mặt bằng" chuyển tab và tô sáng.
+const sld = createSldView({
+  api,
+  report,
+  getData: () => ({ ...plan.getScene(), draft: plan.panelsDraft() }),
+  onSelect: (kind, ref) =>
+    plan.showEntity(kind, ref, () => {
+      showView("plan-view");
+      plan.focus(kind, ref);
+    }),
+});
 
 function selectStage(stage) {
   if (state.stage === stage) return;
@@ -109,6 +131,8 @@ function showView(id) {
   }
   if (id === "plan-view") plan.fit();
   viewer.show(id === "view-3d").catch(report);
+  if (id === "sld-view") sld.show().catch(report);
+  else sld.hide();
 }
 for (const button of document.querySelectorAll(".view-tabs [data-view]")) {
   button.addEventListener("click", () => showView(button.dataset.view));
@@ -171,8 +195,11 @@ async function refresh() {
 }
 
 function renderStageBar() {
-  // M12: engine đặt thiết bị, không đọc feedback; kỹ sư sửa trên mặt bằng.
-  $("feedback-form").hidden = state.stage === "devices";
+  // M12/M20: engine đặt thiết bị và chia tủ, không đọc feedback; kỹ sư sửa trên mặt bằng.
+  $("feedback-form").hidden = state.stage === "devices" || state.stage === "panels";
+  $("tree-mode-box").hidden = state.stage !== "panels";
+  plan.setStage(state.stage);
+  renderRunGate();
   const bar = $("stage-bar");
   bar.replaceChildren();
   const notices = [];
@@ -214,7 +241,20 @@ async function stageAction(action, body = {}) {
   await refresh();
 }
 
-$("btn-run").addEventListener("click", () => stageAction("run", { message: `Chạy stage ${state.stage}` }).catch(report));
+// M20: kiểu tủ chọn trước khi chạy; stage panels cần tủ tổng do kỹ sư đặt.
+for (const mode of PANEL_TREE_MODES) {
+  $("panel-tree-mode").append(el("option", { value: mode.value, textContent: mode.label, title: mode.title }));
+}
+function renderRunGate() {
+  const { disabled, reason } = runGate(state.stage, plan.mainPanel());
+  $("btn-run").disabled = disabled;
+  $("btn-run").title = reason;
+  $("run-hint").hidden = !disabled;
+  $("run-hint").textContent = reason;
+}
+$("btn-run").addEventListener("click", () =>
+  stageAction("run", runBody(state.stage, $("panel-tree-mode").value)).catch(report),
+);
 async function reopenStage() {
   const reason = prompt(
     `Mở lại ${STAGE_LABELS[state.stage]} để sửa? Các giai đoạn phía sau sẽ cần đối soát lại.\nLý do mở lại:`,
@@ -394,7 +434,8 @@ async function loadDraft() {
     : "Chưa có bản nháp";
   const tabs = $("section-tabs");
   tabs.replaceChildren();
-  const sections = draft ? Object.keys(draft.sections).filter((s) => s !== "removed_ids") : [];
+  // rationale/engine_notes (M20) hiện ở khung lý do chia tủ và danh sách lỗi, không thành tab.
+  const sections = draft ? Object.keys(draft.sections).filter((s) => !HIDDEN_SECTIONS.has(s)) : [];
   if (!state.section || !sections.includes(state.section)) {
     state.section = sections[0] || null;
     state.offset = 0;
@@ -411,9 +452,36 @@ async function loadDraft() {
   }
   await loadSection();
   await renderRemoved();
+  await renderPanelNote();
   renderIssues();
   renderApprove();
   renderHistory();
+}
+
+/** M20: lý do chia tủ của lượt chạy gần nhất, và báo bản nháp cũ khi tủ tổng bị dời sau đó. */
+async function renderPanelNote() {
+  const box = $("panel-run-note");
+  const draft = state.draft;
+  box.replaceChildren();
+  box.hidden = state.stage !== "panels" || !draft;
+  if (box.hidden) return;
+  const basis = draft.payload && draft.payload.basis;
+  if (!basis) {
+    box.append(el("p", { className: "sub", textContent: "Đã đặt tủ tổng. Chọn kiểu tủ rồi bấm Chạy." }));
+    return;
+  }
+  if (mainPanelMoved(draft)) {
+    box.append(el("div", { className: "banner warn", textContent: "Bản nháp đã cũ: tủ tổng đã dời sau lượt chạy gần nhất. Bấm Chạy lại." }));
+  }
+  box.append(el("strong", { textContent: `Lượt chạy gần nhất · kiểu tủ: ${treeModeLabel(basis.tree_mode)}` }));
+  if (draft.sections.rationale) {
+    const base = `/projects/${state.projectId}/stages/panels/draft`;
+    const { items } = await api(`${base}?section=rationale&limit=100`);
+    box.append(el("ul", {}, ...items.map((text) => el("li", { textContent: text }))));
+  }
+  if (draft.sections.engine_notes) {
+    box.append(el("p", { className: "sub", textContent: `Engine có ${draft.sections.engine_notes} ghi chú: xem lỗi và cảnh báo ở tab Review.` }));
+  }
 }
 
 /** Thiết bị kỹ sư đã xóa: hệ thống không đặt lại cho tới khi khôi phục (§8.3.1). */
@@ -625,7 +693,7 @@ async function loadProposals() {
   }
 }
 
-// Artifact: tải xuống + SLD viewer (ảnh SVG qua blob, không chèn markup vào DOM)
+// Artifact: tải xuống (SLD xem ở tab "Sơ đồ SLD", sld.js)
 async function fetchBlobUrl(url) {
   const response = await api(url, { raw: true });
   if (!response.ok) throw new Error(`HTTP_${response.status}`);
@@ -634,11 +702,8 @@ async function fetchBlobUrl(url) {
 
 async function loadArtifacts() {
   const list = $("artifact-list");
-  const viewer = $("sld-viewer");
   list.replaceChildren();
-  viewer.replaceChildren();
   const { items } = await api(`/projects/${state.projectId}/artifacts?stage=${state.stage}`);
-  const version = state.draft ? state.draft.version : null;
   for (const artifact of items) {
     const label = `${artifact.kind} v${artifact.version} · ${artifact.status}`;
     const li = el("li", {}, label, " ");
@@ -651,11 +716,6 @@ async function loadArtifacts() {
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       });
       li.append(link);
-      if (artifact.kind.startsWith("sld_") && artifact.version === version) {
-        fetchBlobUrl(artifact.download_url)
-          .then((url) => viewer.append(el("img", { src: url, alt: label })))
-          .catch(report);
-      }
     } else if (artifact.status === "failed" && artifact.kind.startsWith("sld_")) {
       const retry = el("button", { textContent: "Render lại" });
       retry.addEventListener("click", async () => {

@@ -15,6 +15,7 @@ from contracts.placement import PlacedDevice
 from contracts.playbook import PanelLocationRule, PlaybookSnapshot, RcdRule, SupplyProfile
 from contracts.project import Storey
 from engines.terminals.points import serves_of
+from engines.validation.placements import OUTLET_PROPERTY, SUPPLY_PROPERTY
 from ifc_engine.reader import space_type_label
 
 
@@ -61,6 +62,36 @@ def shared_circuits(devices: Sequence[PlacedDevice]) -> dict[str, str]:
     return leaders
 
 
+SOCKET_POWER = {"don": "CONG_SUAT_O_CAM_DON_W", "doi": "CONG_SUAT_O_CAM_DOI_W"}
+
+
+def device_power(
+    device: PlacedDevice, snapshot: PlaybookSnapshot
+) -> tuple[float | None, str | None]:
+    """Công suất dùng để phân mạch (M20). Thiết bị có công suất thì giữ nguyên. Thiếu thì lấy, theo thứ
+    tự: công suất của lựa chọn bảng hỏi cùng thiết bị (``lua_chon_khao_sat.cong_suat_w``, qua
+    ``thiet_bi_cap_dien.nguon_yeu_cau``), rồi công suất ổ đơn/đôi trong ``tham_so_thiet_ke``.
+    Trả (công suất, nguồn); không có nguồn nào thì (None, None)."""
+    if device.p_w is not None or not device.requires_supply:
+        return device.p_w, None
+    props = device.properties
+    info = {
+        **(props.get(OUTLET_PROPERTY) if isinstance(props.get(OUTLET_PROPERTY), dict) else {}),
+        **(props.get(SUPPLY_PROPERTY) if isinstance(props.get(SUPPLY_PROPERTY), dict) else {}),
+    }
+    rule = next((r for r in snapshot.supply_rules if r.rule_id == info.get("rule")), None)
+    options = {(o.question_id, o.value): o.p_w for o in snapshot.survey_options}
+    for ref in sorted(rule.requirement_refs) if rule else []:
+        question, _, value = ref.partition(":")
+        if (power := options.get((question, value))) is not None:
+            return power, f"lua_chon_khao_sat:{ref}"
+    code = SOCKET_POWER.get(str(info.get("socket"))) if device.device_type == "outlet" else None
+    found = snapshot.parameters.get(code) if code else None
+    if code and found is not None and found.value_num is not None:
+        return float(found.value_num), f"tham_so_thiet_ke:{code}"
+    return None, None
+
+
 def build_panel_design_context(
     *,
     source_refs: SourceRefs,
@@ -77,6 +108,7 @@ def build_panel_design_context(
     points = {served: d.device_id for d in devices if (served := serves_of(d)) is not None}
     for device in sorted(devices, key=lambda d: d.device_id):
         group = circuit_group_for(device, snapshot)
+        power, source = device_power(device, snapshot)
         if device.requires_supply and group is None:
             missing.append(
                 MissingData(
@@ -99,7 +131,8 @@ def build_panel_design_context(
                 load_class_id=device.load_class_id,
                 terminal_class_id=device.terminal_class_id,
                 circuit_group=group,
-                p_w=device.p_w,
+                p_w=power,
+                p_w_source=source,
                 power_factor=device.power_factor,
                 phases_required=device.phases_required,
                 dedicated_circuit=device.dedicated_circuit,

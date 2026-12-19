@@ -2,7 +2,7 @@
   "schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py. Feature F000–F051 của hướng cũ: docs/archive/feature_list-agent.json.",
   "project": "MCP server và skill thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/mcp-architecture.md",
-  "updated_at": "2026-12-18",
+  "updated_at": "2026-12-19",
   "features": [
     {
       "id": "M00",
@@ -658,14 +658,49 @@
           "tests/unit/engines/test_panel_tree.py",
           "tests/unit/engines/test_panel_plan.py",
           "tests/unit/engines/test_attach_devices.py",
-          "tests/unit/workflow/test_panels_run.py"
+          "tests/unit/workflow/test_panels_run.py",
+          "tests/unit/tools/test_panel_context.py",
+          "tests/unit/api/test_main_panel_ui.py"
         ],
         "integration": [],
         "e2e": []
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Người dùng duyệt thiết kế 2026-12-18 (gọi là M19; số đó đã dùng cho thông tầng nên đổi thành M20). Engine, runner, API, skill xong; giao diện Workbench chờ người dùng duyệt cách làm. Ổ cắm do engine đặt chưa có công suất nên bản nháp chưa duyệt được (xem session-handoff)."
+      "notes": "Người dùng duyệt thiết kế 2026-12-18 (gọi là M19; số đó đã dùng cho thông tầng nên đổi thành M20). Engine, runner, API, skill, giao diện Workbench xong (người dùng duyệt cách làm 2026-12-18). Ổ thiếu công suất lấy công suất lựa chọn bảng hỏi rồi 144 W ổ đơn / 300 W ổ đôi (người dùng chọn). Chưa thử giao diện trên trình duyệt; chưa chạy integration và e2e."
+    },
+    {
+      "id": "M21",
+      "title": "Tab SLD bấm được và lớp phân mạch trên mặt bằng",
+      "phase": "B",
+      "arch_refs": [
+        "docs/architecture.md §15.2",
+        "docs/architecture.md §16.2"
+      ],
+      "depends_on": [
+        "M20"
+      ],
+      "description": "Workbench: tab riêng xem SLD, bấm tủ/mạch/RCD/cáp trục để xem thông tin và nhảy tới mặt bằng; lớp Phân mạch vẽ cung nối thiết bị cùng mạch, mũi tên về tủ, nhãn mạch, bấm xem thông tin mạch chỉ đọc. Không sửa từ SLD, không chọn CB/cáp.",
+      "acceptance_criteria": [
+        "SVG SLD có data-kind/data-ref cho mọi tủ, mạch, nhóm RCD, feeder; hình in không đổi, vẫn tất định",
+        "Tab Sơ đồ SLD vẽ trên trình duyệt từ bản nháp, nền tối, cùng nội dung với SLD của renderer (kèm Tiết diện khi có)",
+        "Cây tủ: dải theo tầng, cột theo phòng, cáp trục có màu không cắt qua hộp tủ; bấm đúp tủ mở SLD của tủ",
+        "SLD từng tủ: thanh cái ngang, mạch dọc, thẻ giá trị, cụm RCD khung nét đứt; bấm phần tử hiện thông tin, nút Xem trên mặt bằng chuyển tầng, chọn và zoom",
+        "Lớp Phân mạch: cung theo chuỗi gần nhất từ thiết bị gần tủ, mũi tên về tủ cùng tầng, nhãn tủ/C số, màu ổn định; ẩn ở chế độ Kiến trúc",
+        "Bấm mạch: mạch khác mờ, thiết bị của mạch nổi bật, bảng thông tin chỉ đọc (CB/cáp — tới stage Tiết diện)"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/sld/test_renderer.py",
+          "tests/unit/api/test_circuit_layer_ui.py",
+          "tests/unit/api/test_sld_layout_ui.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-19 (xem + nhảy mặt bằng, cung nối như ảnh mẫu, thông tin chỉ đọc); cùng ngày duyệt cách vẽ lại tab SLD trên trình duyệt (cây theo tầng/phòng như ảnh mẫu, SLD tủ thanh cái ngang). Theo quy tắc việc giao diện: chỉ unit test, giữ in_progress. Đã chụp Chrome headless trang thử với dữ liệu mẫu; chưa thử trên Workbench với dữ liệu thật."
     }
   ]
 }

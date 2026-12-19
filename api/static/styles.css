@@ -254,8 +254,60 @@ td details pre { font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere
 tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
 .pager { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .sev-error { color: #fca5a5; } .sev-warning { color: #fcd34d; } .sev-info { color: var(--muted); }
-.sld { display: grid; gap: 8px; }
-.sld img { max-width: 100%; border: 1px solid var(--line); background: #fff; border-radius: 6px; }
+/* --- Tab SLD (M21): vẽ trên trình duyệt, nền tối --- */
+.sld-head { display: grid; gap: 2px; }
+.sld-head h3 { margin: 0; font-size: 15px; }
+.sld-head .sub { color: var(--muted); font-size: 12.5px; }
+.sld-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; margin-top: 2px; }
+.sld-badges .pill.warn { color: #fca5a5; border-color: rgba(248, 113, 113, 0.5); }
+.zoom-level { min-width: 44px; text-align: center; font-size: 12px; align-self: center; }
+.sld-stage { background: #07090c; }
+.sld-scroll { position: absolute; inset: 0; overflow: auto; }
+#sld-canvas { display: block; font-family: inherit; }
+#sld-canvas text { font-family: inherit; }
+#sld-canvas .hit, #sld-canvas .hit-line { fill: transparent; stroke: transparent; }
+#sld-canvas .hit-line { fill: none; stroke-width: 12px; }
+#sld-canvas [data-kind] { cursor: pointer; }
+/* cây tủ */
+.band-line { stroke: #5b6673; stroke-width: 1.2; stroke-dasharray: 14 8; }
+.band-label { fill: #c8d3dd; font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em; }
+.col-box { fill: none; stroke: #3a4552; stroke-dasharray: 2 3; }
+.col-label { fill: #8b98a5; font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; }
+.source-box { fill: #0d1218; stroke: #c8d3dd; stroke-width: 1.2; }
+.source-label { fill: #c8d3dd; font-size: 11px; text-anchor: middle; }
+.feeder-line { fill: none; stroke: var(--fc); stroke-width: 2.4; stroke-linejoin: round; }
+.feeder-dot { fill: var(--fc); }
+.feeder-label { fill: var(--fc); font-size: 10px; font-weight: 600; paint-order: stroke; stroke: #07090c; stroke-width: 3px; }
+.panel-box .box { fill: #0d1218; stroke: #d0d7de; stroke-width: 1.2; }
+.panel-box.role-main .box { stroke-width: 2.2; }
+.panel-box .box-name { fill: #f1f5f9; font-size: 12px; font-weight: 700; text-anchor: middle; }
+.panel-box .box-sub { fill: #8b98a5; font-size: 10px; text-anchor: middle; }
+.panel-box:hover .box { stroke: var(--accent); }
+.panel-box.sel .box { stroke: #ef5350; stroke-width: 2.6; }
+#sld-canvas.has-sel .feeder:not(.sel):not(.rel) { opacity: 0.25; }
+.feeder:hover .feeder-line, .feeder.sel .feeder-line, .feeder.rel .feeder-line { stroke-width: 4; }
+/* SLD một tủ */
+.sld-panel .wire { stroke: #c8d3dd; stroke-width: 1.4; fill: none; }
+.sld-panel .wire.contact { stroke-width: 2; }
+.sld-panel .dot { fill: #c8d3dd; }
+.sld-panel .bus { stroke: #e2e8f0; stroke-width: 5; stroke-linecap: round; }
+.sld-panel .bus.sub { stroke-width: 3.5; }
+.sld-panel .txt-strong { fill: #e2e8f0; font-size: 12px; font-weight: 600; }
+.sld-panel .txt-sub { fill: #8b98a5; font-size: 11px; }
+.sld-panel .rcd-group text { paint-order: stroke; stroke: #07090c; stroke-width: 4px; }
+.sld-panel .row-label { fill: #8b98a5; font-size: 11px; font-weight: 600; }
+.sld-panel .rcd-frame { pointer-events: none; fill: rgba(76, 194, 255, 0.04); stroke: #4cc2ff; stroke-width: 1.2; stroke-dasharray: 6 4; }
+.sld-panel .device-box { fill: #0d1218; stroke: #c8d3dd; stroke-width: 1.2; }
+.sld-panel .device-text { fill: #e2e8f0; font-size: 10px; font-weight: 700; text-anchor: middle; }
+.sld-panel .card { fill: #0d1218; stroke: #3a4552; stroke-width: 1; }
+.sld-panel .card-no { fill: #f1f5f9; font-size: 12px; font-weight: 700; text-anchor: middle; }
+.sld-panel .card-name { fill: #8b98a5; font-size: 9.5px; text-anchor: middle; }
+.sld-panel .card-val { fill: #e2e8f0; font-size: 11px; text-anchor: middle; }
+.sld-panel .circuit-col:hover .card { stroke: var(--accent); }
+.sld-panel .circuit-col:hover .wire { stroke: var(--accent); }
+.sld-panel .sel .card, .sld-panel .rcd-frame.sel, .sld-panel .sel .device-box { stroke: #ef5350; stroke-width: 2.2; }
+.sld-panel .sel .wire, .sld-panel .sel.busbar .bus, .sld-panel .incoming.sel .wire { stroke: #ef5350; }
+.sld-panel .busbar:hover .bus, .sld-panel .incoming:hover .wire { stroke: var(--accent); }
 .edit-form { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr auto; gap: 6px; }
 #questionnaire-form { display: grid; gap: 8px; }
 #questionnaire-form label { display: grid; grid-template-columns: 1fr 220px; gap: 8px; align-items: center; }
@@ -389,3 +441,33 @@ button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, 0.16); }
 .sidebar.right:has(.entity-form) #feedback-form { display: none; }
 #draft-table td > strong + code { display: block; }
 [hidden] { display: none !important; }
+/* M20: đặt tủ tổng, kiểu tủ, lý do chia tủ */
+#plan .main-ghost .sym-body { stroke: #111; }
+#plan .main-ghost.fits .sym-body { fill: #22c55e; }
+#plan .main-ghost.bad .sym-body { fill: #ef4444; }
+#plan .main-ghost .sym-fill { fill: #111; }
+#plan-main-panel.on { background: rgba(76, 194, 255, 0.14); border-color: var(--accent); color: var(--accent); }
+.ok-text { color: #4ade80; }
+.run-note { margin-top: 8px; font-size: 12.5px; }
+.run-note ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* --- Lớp phân mạch trên mặt bằng (M21): sơ đồ, không phải tuyến cáp --- */
+.circuit { --cc: var(--route-c); }
+.circuit-arc { fill: none; stroke: var(--cc); stroke-width: 1.6px; stroke-linecap: round; opacity: 0.9; pointer-events: none; }
+.circuit-arc.home-run { stroke-dasharray: 6 3; }
+.circuit-arc.sel { stroke-width: 3px; opacity: 1; }
+.circuit .hit-line { fill: none; }
+.circuit-ring { pointer-events: none; }
+.circuit-ring circle { fill: none; stroke: var(--cc); stroke-width: 1.4px; }
+.circuit-arrow path { fill: var(--cc); stroke: none; }
+.circuit-tag rect { fill: #0a1016; stroke: var(--cc); stroke-width: 1px; }
+.circuit-tag text { fill: var(--cc); font-family: inherit; font-weight: 700; }
+.circuit-tag.sel rect { fill: var(--cc); }
+.circuit-tag.sel text { fill: #0a1016; }
+#plan.circuit-focus .circuit:not(.sel) { opacity: 0.18; }
+#plan .marker.circuit-member .sym-body { stroke: var(--sel); stroke-width: 2.4px; }
+.swatch.circuit-arc-swatch { border-top: 2.5px dashed #ef5350; }
+.link-btn { background: none; border: none; padding: 0; color: var(--accent); text-align: left; cursor: pointer; font: inherit; }
+.link-btn:hover { text-decoration: underline; }
+.device-links { font-size: 12.5px; }
+.kv-h { margin: 10px 0 2px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }

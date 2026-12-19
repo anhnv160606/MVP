@@ -1739,12 +1739,14 @@ Kỹ sư đặt tủ tổng trên mặt bằng, chọn kiểu tủ rồi bấm c
 - Engine **không bao giờ dời tủ tổng**. Không vừa thì giữ nguyên vị trí và báo thiếu bao nhiêu cm.
 - Chưa có tủ tổng do kỹ sư đặt: từ chối chạy với `main_panel_missing`, không đổi trạng thái stage.
 - Dời tủ tổng sau khi đã chạy: bản nháp có lỗi `STALE_SOURCE` (`data.check="main_panel_moved"`), cần chạy lại. So với `payload.basis.main_location`.
+- Workbench (`api/static/plan.js`, `app.js`, logic trong `ui.js`): ở stage `panels`, nút "Đặt tủ tổng" ("Dời tủ tổng" khi đã có) trên thanh công cụ mặt bằng, chọn Lắp âm / Lắp nổi. Mỗi lần bấm gọi `dry_run`, hình tủ hiện đúng chỗ engine chiếu lên tường, xanh nếu vừa, đỏ kèm lý do và số cm thiếu. "Lưu vị trí" gọi một lần với `expected_version` (vị trí đỏ vẫn lưu được). Cạnh nút Chạy có ô "Kiểu tủ" (Tự động / Một tủ / Mỗi tầng một tủ); chưa có tủ tổng thì nút Chạy bị khóa kèm lời nhắc. Sau lượt chạy, khung dưới các nút hiện kiểu tủ, `rationale` và số ghi chú engine; tủ tổng bị dời thì báo bản nháp đã cũ. Stage `panels` không còn ô feedback cho AI.
 
 **Chia mạch.**
 - Mạch riêng khi quy tắc playbook yêu cầu, thiết bị có cờ mạch riêng, hoặc thiết bị 3 pha. Dàn nóng đi theo dàn lạnh (`circuit_with_device_id`), kể cả khi ở tầng khác.
 - Mạch chung gom theo (tầng, nhóm mạch, yêu cầu RCD của phòng). Nhờ vậy đèn và ổ cắm WC có mạch riêng theo tầng, không kéo cả mạch của tầng sang RCBO. Loại phòng nhận theo tên IfcSpace bằng `quy_tac_doi_tuong` (`NHẬN-016`…`NHẬN-029`); phòng không khớp từ khóa nào thì không có yêu cầu riêng.
 - Phòng xếp theo "phòng gần nhất chưa đi". Điểm bắt đầu: tủ tổng ở tầng có tủ tổng; tầng khác là hộp kỹ thuật, không có thì điểm thẳng trục với tủ tổng.
 - Phòng tự vượt giới hạn thì cắt trước. Sau đó xét mọi cách cắt chuỗi phòng liền kề: ít mạch nhất, rồi tải đều nhất. Các phòng 4, 4, 4, 1 đèn với giới hạn 12 cho 8 + 5.
+- Công suất: thiết bị chưa có công suất lấy công suất của lựa chọn bảng hỏi cùng thiết bị (`lua_chon_khao_sat.cong_suat_w` qua `thiet_bi_cap_dien.nguon_yeu_cau`), rồi `CONG_SUAT_O_CAM_DON_W`/`CONG_SUAT_O_CAM_DOI_W` theo loại ổ (`device_power()`, `tools/phase2/panel_context.py`). Nguồn ghi ở `LoadDevice.p_w_source`. Không có nguồn nào thì để trống.
 - Cân pha: mạch chưa biết công suất được rải đều theo số mạch, không dồn vào pha đang nhẹ nhất.
 - Thiết bị thiếu nhóm mạch hoặc nhóm không có quy tắc: để "chưa gán" và báo lỗi, không đoán.
 
@@ -3346,7 +3348,9 @@ class PanelEnvelope(Contract):
 | Tủ: mã catalog, số module dùng/tổng | — | ✓ |
 | Chú thích "giá trị chưa kiểm chứng" khi có `PLAYBOOK_UNVERIFIED` | ✓ | ✓ |
 
-Bố cục: thanh cái ngang ở trên, mạch ra dọc xuống, nhóm RCD là thanh cái phụ; khổ A3 ngang (420 × 297 mm, `viewBox` theo mm); nhiều mạch hơn một trang thì chia trang. Frontend hiển thị bằng `sld_viewer.js` (zoom/pan).
+Bố cục: thanh cái ngang ở trên, mạch ra dọc xuống, nhóm RCD là thanh cái phụ; khổ A3 ngang (420 × 297 mm, `viewBox` theo mm); nhiều mạch hơn một trang thì chia trang. Workbench không hiển thị file này: tab "Sơ đồ SLD" vẽ lại cùng nội dung trên trình duyệt (§16.2 mục 7, M21).
+
+**Định danh phần tử (M21):** mỗi tủ (thanh cái; ô tủ ở trang cây tủ), mạch, nhóm RCD, feeder được bọc trong `<g data-kind="panel|circuit|rcd|feeder" data-ref="{id thực thể}">` kèm một `<rect class="hit">` trong suốt (`fill="none" stroke="none"`) để bấm trúng nét mảnh; gốc `<svg>` có `data-page-id` (`tree`, `{panel_id}`, `{panel_id}-p{n}`) và `data-panel-id`. Không đổi hình in, vẫn tất định.
 
 SLD hoàn chỉnh (F027, `render_final_sld`): cùng bố cục và chia trang; bảng dưới mỗi mạch thêm hàng CB (loại, đường cong, In, số cực), Icn (kA), cáp (vật liệu/cách điện, tiết diện), L (m), phương pháp lắp, ΔU cộng dồn (%), Ik max (tại thanh cái) và Ik min (cuối tuyến); tuyến chưa có `LineSizing` ghi "—". Tiêu đề tủ ghi mã vỏ tủ, mô đun dùng/tổng và dự phòng; nhãn thanh cái ghi CB tổng và Ik max; feeder vào (và cạnh cây tủ) ghi thiết bị, cáp, ΔU%; nhóm RCCB ghi thiết bị thật (In, IΔn, loại).
 
@@ -3482,7 +3486,6 @@ HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electric
 4. **Khu review** của stage đang chọn:
    - Bảng draft phân trang theo `section` (thiết bị / mạch / tuyến / sizing) với cột trạng thái thay đổi (`new`, `affected`, `removed`, `lock_conflict`) và biểu tượng khóa.
    - Danh sách issue theo mức độ.
-   - **SLD viewer** (panels, sizing).
    - Sửa thiết bị bằng form đầy đủ trên mặt bằng (§10.12); stage khác tạm dùng form tối giản: chọn thực thể → chọn trường cho phép → nhập giá trị + lý do → gửi `draft/operations`.
    - Nút **Hoàn tác** / **Làm lại** cho stage đang chọn (§8.3.2).
    - Nút **Duyệt** (khóa khi `validation.valid=false`), **Yêu cầu sửa** (gửi feedback và chạy lại).
@@ -3498,12 +3501,20 @@ HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electric
    - **Nối đất / chống sét chỉ là lớp xem** dữ liệu có sẵn trong IFC (nhận diện theo tên: tiếp địa, cọc, earth… / thu sét, kim thu, lightning…), **không** thiết kế (vẫn ngoài phạm vi §1.2). Lớp nối đất luôn có chip ở tầng 1 (`role="ground"`: tên tầng 1/trệt/ground, nếu không thì tầng thấp nhất cao độ ≥ 0), chống sét ở tầng mái (`role="roof"`: tên mái/roof/tum, nếu không thì tầng cao nhất); không có dữ liệu → chip ghi "không có dữ liệu".
    - **Phần tử đi qua nhiều tầng** (quyết định người dùng 2026-12-08): tường, cột, cửa, lan can, kết cấu (lớp vẽ bằng mặt cắt) gán ở tầng **thấp hơn** trong IFC nhưng đi qua mặt cắt của tầng đang xem (ví dụ cột gán tầng sân cao tới mái) cũng được vẽ ở tầng này, kèm `host_storey` = tầng gán; không mượn ngược từ tầng trên xuống; không tính lại vào `summary`.
    - **Nội thất và chế độ hiển thị** (M17, quyết định người dùng 2026-12-17): nội thất, thiết bị vệ sinh, bếp, cây, đồ gia dụng vẽ bằng nét nhìn từ trên xuống. Ba chế độ: **Kiến trúc** (nội thất đủ nét, ẩn hệ điện), **Thiết kế điện** (mặc định, nội thất xám nhạt), **Chỉ điện** (ẩn nội thất). Chọn chế độ sẽ đặt lại các chip lớp, sau đó vẫn bật tắt từng lớp. Món quá nhỏ trên màn hình chỉ còn đường bao. Bấm "Thêm thiết bị" ở chế độ Kiến trúc thì chuyển sang Thiết kế điện. Chế độ lưu `localStorage` (`mvp.plan-mode.v1`).
+   - **Lớp "Phân mạch"** (M21, quyết định người dùng 2026-12-19): sơ đồ, **không phải tuyến cáp**. Mỗi mạch có thiết bị ở tầng đang xem: cung cong (Bézier bậc 2, lệch 25 % độ dài đoạn, cùng một phía) nối thiết bị theo chuỗi láng giềng gần nhất bắt đầu từ thiết bị gần tủ nhất; cung nét đứt kèm mũi tên về tủ khi tủ cùng tầng, ngược lại nhãn có "↗"; vòng màu quanh thiết bị; nhãn `{tên tủ}/C{số mạch}`. Màu theo thứ tự mạch (tên tủ, số mạch), chỉ để phân biệt. Bấm mạch → mạch khác mờ đi, thiết bị của mạch nổi bật, cột phải hiện thông tin chỉ đọc (tủ, nhóm, kiểu, pha, Pb, hệ số nhu cầu, Ptt, cosφ, Ib, RCD, danh sách thiết bị; CB/cáp "—" tới stage Tiết diện). Thuộc nhóm lớp điện (ẩn ở chế độ Kiến trúc).
    - **Bố cục:** kéo thanh chia giữa các cột để đổi độ rộng hai cột bên (180–640 px, ≤ 45% cửa sổ); kéo hẹp hơn 120 px, bấm nút hoặc bấm đúp/Enter để thu gọn/mở; lưu `localStorage` (`mvp.layout.v1`, chỉ tùy chọn hiển thị).
 
 6. **Trình xem 3D** (M16, quyết định người dùng 2026-12-17): tab "3D", **chỉ xem**, dùng `@thatopen/components`.
    - Hiện IFC kiến trúc (trừ khối `IfcSpace`) và thiết bị, tủ của draft mới nhất tại `position_m`. Bấm thiết bị → tên, loại, cao độ.
    - Một mặt cắt ngang, ẩn phần phía trên. Đổi cao độ bằng thanh trượt, ô nhập số, mũi tên trong cảnh, hoặc nút tầng (cắt ở `cut_z`, giống mặt bằng 2D). Mặt bị cắt tô đặc, viền đậm.
    - Không sửa draft, không hiện tuyến cáp.
+
+7. **Sơ đồ SLD** (M21, quyết định người dùng 2026-12-19): tab riêng, **chỉ xem**, vẽ trên trình duyệt từ bản nháp Tủ & mạch (kèm bản nháp Tiết diện khi có, công tắc "Kết quả Tiết diện"), nền tối. Nội dung giống SLD của `sld/renderer.py`; file SVG in/tải vẫn do máy chủ sinh.
+   - **Cây tủ:** mỗi tầng một dải ngang (tầng cao ở trên, vạch đứt và tên tầng + cao độ bên trái), tủ là hộp trong cột theo phòng (`location.space_id`, tên phòng ở trên, cột xếp theo x của tủ). Cáp trục mỗi tuyến một màu: ra từ đáy tủ cấp, chạy làn ngang dưới dải tủ, vào đáy tủ nhận; lên tầng trên thì đi trục đứng ở lề trái, không cắt qua hộp tủ. Điểm đấu nối nguồn ở dưới cùng. Bấm tủ: viền đỏ, cáp trục vào/ra nổi bật, cáp khác mờ; bấm đúp: mở SLD của tủ.
+   - **SLD từng tủ:** feeder vào, thanh cái ngang, mỗi mạch một đường dọc (RCBO "R", tiếp điểm CB khi đã có Tiết diện) xuống thẻ giá trị (số mạch, tên, Pha, Pb, Ptt, Ib; thêm CB, Icn, cáp, L, PP lắp, ΔU, Ik khi có Tiết diện), cột nhãn hàng bên trái; cụm RCD là khung nét đứt (RCCB chung có hộp RCD và thanh cái phụ). Không chia trang, rộng thì cuộn ngang.
+   - Bấm tủ / mạch / cụm RCD / feeder → thông tin ở cột phải; nút **Xem trên mặt bằng** chuyển tab, sang đúng tầng, chọn và zoom tới phần tử (RCD → mạch đầu của cụm, feeder → tủ nhận). Thu phóng bằng nút hoặc Ctrl + cuộn; cuộn thường để cuộn trang.
+
+**Triển khai (M21):** `api/static/sld_layout.js` (logic thuần: `treeLayout()`, `panelLayout()`, `circuitBlocks()`, `sizingIndex()`, định dạng giống renderer), `api/static/sld.js` (`createSldView()`: vẽ bằng `createElementNS` + `textContent`, dữ liệu từ `plan.js::getScene()` + `plan.panelsDraft()`, tải bản nháp Tiết diện `lines`, `rcd_selections`, `panel_selections`). Logic thuần lớp phân mạch trong `ui.js`: `circuitSchematic()` (gọi từ `planOverlay()`), `circuitInfoSections()`. `plan.js` thêm `drawCircuit()`, `focus(kind, ref)`, `showEntity(kind, ref, onLocate)`; overlay tải thêm section `rcd_groups`.
 
 Questionnaire dùng form sinh từ `QuestionnaireTemplate`.
 
@@ -3526,7 +3537,7 @@ Questionnaire dùng form sinh từ `QuestionnaireTemplate`.
 - **Nhận diện loại đồ:** từ khóa trong `plan_lines.py`, không đọc playbook để cache không phụ thuộc playbook; unit test đối chiếu với `nhan_dien_noi_that`. Từ khóa này **không** ảnh hưởng engine.
 - `FLOOR_PLAN_VERSION=4`. Nét chi tiết không nhận chuột, bấm chọn vẫn theo dấu chân.
 
-**Triển khai (F031):** `api/static/index.html`, `app.js` (DOM + gọi API), `ui.js` (logic thuần, kiểm bằng node trong `tests/e2e/test_frontend_smoke.py`), `styles.css`; phục vụ tại `/` và `/static/*` (không cần token, dữ liệu vẫn cần). Cột trạng thái thay đổi suy từ `diff.changes` (`added`→`new`, `modified`→`affected`, `removed`→`removed`) và issue `LOCK_CONFLICT` (ưu tiên, → `lock_conflict`); khóa = `meta.locked_fields`. Form sửa liệt kê trường của thực thể (trừ `meta`, id), backend quyết định trường nào được sửa. SVG SLD hiển thị bằng `<img>` từ blob (không chèn markup). `electrical_design/web/` đã bị bỏ.
+**Triển khai (F031):** `api/static/index.html`, `app.js` (DOM + gọi API), `ui.js` (logic thuần, kiểm bằng node trong `tests/e2e/test_frontend_smoke.py`), `styles.css`; phục vụ tại `/` và `/static/*` (không cần token, dữ liệu vẫn cần). Cột trạng thái thay đổi suy từ `diff.changes` (`added`→`new`, `modified`→`affected`, `removed`→`removed`) và issue `LOCK_CONFLICT` (ưu tiên, → `lock_conflict`); khóa = `meta.locked_fields`. Form sửa liệt kê trường của thực thể (trừ `meta`, id), backend quyết định trường nào được sửa. SVG SLD ban đầu hiển thị bằng `<img>` từ blob; từ M21 tab SLD vẽ trên trình duyệt từ bản nháp (xem mục 7), file SVG chỉ để tải. `electrical_design/web/` đã bị bỏ.
 
 ---
 

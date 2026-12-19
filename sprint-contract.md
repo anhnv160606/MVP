@@ -6,7 +6,7 @@
 | Mục | Giá trị |
 |---|---|
 | Trạng thái | **Đề xuất ngày 2026-12-16, chờ người dùng xác nhận** |
-| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), rồi M01 → M02 → M03 |
+| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), rồi M01 → M02 → M03 |
 | Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
 ## Mục tiêu
@@ -28,6 +28,7 @@ Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết 
 | M18 | Ổ cắm, công tắc, đèn, hộp nối/điểm chờ, cầu dao, tủ điện có hình 3D giống sản phẩm, giống nhau ở tab 3D và trong IFC |
 | M19 | Nhận ra thông tầng: không đặt thiết bị gắn trần vào khoảng hở, cảnh báo phần chưa chiếu sáng |
 | M20 | Tủ điện và phân mạch chạy bằng engine: kỹ sư đặt tủ tổng, chọn kiểu tủ, bấm chạy |
+| M21 | Workbench: tab Sơ đồ SLD bấm được từng phần tử, lớp Phân mạch trên mặt bằng (chỉ xem) |
 | M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 
 Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_list.json`.
@@ -42,7 +43,8 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 - M19: đi dây tránh thông tầng, đèn hắt tường và đèn thả cho thông tầng.
 - M18: hình của máy (`appliance`) và đồ gia dụng, mặt bằng 2D, tuyến cáp 3D, family Revit.
 - M20: ATS, máy phát, tải ưu tiên, chọn CB/cáp/vỏ tủ (sizing), đi tuyến, form sửa tủ và mạch đầy đủ (M11).
-- Đổi giao diện Workbench, ngoài M16, M17, M18, M20 và tham số link cần cho `review_url`.
+- M21: sửa từ SLD, chọn CB/cáp, tuyến cáp thật.
+- Đổi giao diện Workbench, ngoài M16, M17, M18, M20, M21 và tham số link cần cho `review_url`.
 - Áp migration lên Supabase project chính.
 
 ## Cần người dùng

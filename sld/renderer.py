@@ -198,12 +198,28 @@ class _Svg:
             f"{transform}{extra}>{escape(content, quote=False)}</text>"
         )
 
-    def document(self, title: str) -> str:
+    def open_group(self, kind: str, ref: str, box: tuple[float, float, float, float]) -> None:
+        """Nhóm một phần tử bấm được trên Workbench (M21): ``data-kind`` + ``data-ref`` (id thực thể)
+        và một khung trong suốt ``box`` (x, y, w, h) để bấm trúng nét mảnh. Không đổi hình in."""
+        x, y, w, h = box
+        self.parts.append(
+            f'<g data-kind="{kind}" data-ref="{escape(ref, quote=True)}">'
+            f'<rect class="hit" x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" '
+            f'fill="none" stroke="none" pointer-events="all"/>'
+        )
+
+    def close_group(self) -> None:
+        self.parts.append("</g>")
+
+    def document(self, title: str, page_id: str | None = None, panel_id: str | None = None) -> str:
+        page = "" if page_id is None else f' data-page-id="{escape(page_id, quote=True)}"'
+        if panel_id is not None:
+            page += f' data-panel-id="{escape(panel_id, quote=True)}"'
         head = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{_n(PAGE_W)}mm" '
             f'height="{_n(PAGE_H)}mm" viewBox="0 0 {_n(PAGE_W)} {_n(PAGE_H)}" '
-            f'font-family="{FONT}">\n'
+            f'font-family="{FONT}"{page}>\n'
             f"<title>{escape(title, quote=False)}</title>\n"
             f'<rect x="0" y="0" width="{_n(PAGE_W)}" height="{_n(PAGE_H)}" fill="#fff"/>\n'
         )
@@ -337,6 +353,10 @@ def _draw_circuit(
     sizing: _Sizing | None = None,
 ) -> None:
     end_y = layout.circuit_end_y
+    bottom = max(layout.rows.values(), default=layout.name_bottom_y) + 2.0
+    svg.open_group(
+        "circuit", c.circuit_id, (x - SLOT_PITCH / 2 + 1.0, top_y, SLOT_PITCH - 2.0, bottom - top_y)
+    )
     svg.line(x, top_y, x, end_y)
     if rcbo:  # RCBO từng mạch: ký hiệu ô nhỏ trên đường mạch
         svg.rect(x - 2.5, top_y + 8.0, 5.0, 6.0)
@@ -349,6 +369,7 @@ def _draw_circuit(
     values = _circuit_values(c, sizing)
     for key, y in layout.rows.items():
         svg.text(x, y, values[key], size=layout.row_size, anchor="middle")
+    svg.close_group()
 
 
 def _draw_group(
@@ -362,6 +383,8 @@ def _draw_group(
     group = block.group
     assert group is not None
     left, right = x_first - SLOT_PITCH / 2 + 1.0, x_last + SLOT_PITCH / 2 - 1.0
+    # khung bấm chỉ phủ dải tiêu đề + thiết bị RCD, để các mạch bên trong vẫn bấm được riêng
+    svg.open_group("rcd", group.rcd_group_id, (left, RCD_BOX_Y - 6.0, right - left, 34.0))
     svg.rect(
         left,
         RCD_BOX_Y - 6.0,
@@ -385,6 +408,7 @@ def _draw_group(
         svg.text(center, RCD_BOX_Y + 6.5, "RCD", size=2.6, anchor="middle")
         svg.line(center, RCD_BOX_Y + 10.0, center, SUB_BUS_Y)
         svg.line(min(x_first, center - 3.0), SUB_BUS_Y, max(x_last, center + 3.0), SUB_BUS_Y, 1.0)
+    svg.close_group()
 
 
 def _panel_page(
@@ -397,6 +421,7 @@ def _panel_page(
     unverified: bool,
     layout: _Layout = PRELIMINARY,
     sizing: _Sizing | None = None,
+    page_id: str | None = None,
 ) -> str:
     svg = _Svg()
     paging = f" · Trang {page_no}/{page_count}" if page_count > 1 else ""
@@ -409,11 +434,21 @@ def _panel_page(
         )
     _frame(svg, f"{layout.title} — {panel.name}", subtitle, unverified, layout.note)
     # feeder vào + thanh cái
+    incoming = _incoming_label(feeder, panels, sizing)
+    if feeder is not None:
+        svg.open_group(
+            "feeder", feeder.feeder_id, (SLOT_X0 - 19.0, FEED_Y - 2.0, 200.0, BUS_Y - FEED_Y - 2.0)
+        )
     svg.line(SLOT_X0 - 16.0, FEED_Y, SLOT_X0 - 16.0, BUS_Y)
-    for i, label in enumerate(_incoming_label(feeder, panels, sizing)):
+    for i, label in enumerate(incoming):
         svg.text(SLOT_X0 - 13.0, FEED_Y + 4.0 + i * 4.5, label, size=2.8)
+    if feeder is not None:
+        svg.close_group()
     slots = sum(len(b.circuits) for b in blocks)
     bus_end = max(SLOT_X0 + (slots - 1) * SLOT_PITCH + 6.0, SLOT_X0 + 20.0)
+    svg.open_group(
+        "panel", panel.panel_id, (SLOT_X0 - 20.0, BUS_Y - 6.0, bus_end - SLOT_X0 + 20.0, 8.0)
+    )
     svg.line(SLOT_X0 - 20.0, BUS_Y, bus_end, BUS_Y, width=1.4)
     bus_label = f"{panel.name} · {_phases(panel.phases)} + N"
     if selection is not None:
@@ -422,6 +457,7 @@ def _panel_page(
             f" · Ik max {selection.busbar_ik_max_ka:.2f} kA"
         )
     svg.text(SLOT_X0 - 20.0, BUS_Y - 2.0, bus_label, size=2.8)
+    svg.close_group()
     # bảng nhãn
     svg.text(LABEL_COL_X, layout.row_no_y, "Mạch", size=2.6, font_weight="bold")
     svg.text(
@@ -454,7 +490,7 @@ def _panel_page(
                 sizing=sizing,
             )
         slot += len(block.circuits)
-    return svg.document(f"{layout.title} — {panel.name}{paging}")
+    return svg.document(f"{layout.title} — {panel.name}{paging}", page_id, panel.panel_id)
 
 
 # --- trang cây tủ ---------------------------------------------------------------------------
@@ -547,6 +583,9 @@ def _tree_page(
         else:
             x1, y1 = cx(parent), cy(parent) + box_h
         mid = (y1 + y2) / 2
+        svg.open_group(
+            "feeder", link.feeder_id, (min(x1, x2) - 2.0, y1, abs(x2 - x1) + 4.0, y2 - y1)
+        )
         svg.line(x1, y1, x1, mid)
         svg.line(x1, mid, x2, mid)
         svg.line(x2, mid, x2, y2)
@@ -566,9 +605,11 @@ def _tree_page(
                 f"{line.voltage_drop.du_total_pct:.2f} %",
                 size=font * 0.8,
             )
+        svg.close_group()
     for pid in sorted(depth, key=lambda k: (depth[k], x_pos[k], k)):
         p = panels[pid]
         x, y = cx(pid), cy(pid)
+        svg.open_group("panel", pid, (x - box_w / 2, y, box_w, box_h))
         svg.rect(x - box_w / 2, y, box_w, box_h, width=0.6)
         svg.text(x, y + 6.0, p.name, size=font * 1.1, anchor="middle", font_weight="bold")
         n_circuits = sum(1 for c in payload.circuits if c.panel_id == pid)
@@ -579,7 +620,8 @@ def _tree_page(
             size=font * 0.85,
             anchor="middle",
         )
-    return svg.document(f"{layout.title} — Cây tủ điện")
+        svg.close_group()
+    return svg.document(f"{layout.title} — Cây tủ điện", "tree")
 
 
 # --- API ------------------------------------------------------------------------------------
@@ -648,6 +690,7 @@ def _render(
                         unverified,
                         layout,
                         sizing,
+                        page_id,
                     ),
                 )
             )
