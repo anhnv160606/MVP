@@ -2,6 +2,36 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M22 — Đi tuyến chạy bằng engine, không LLM → `in_progress` — 2026-12-21
+
+### Đã hoàn thành
+- Người dùng duyệt kế hoạch: engine tự chọn trục (ứng viên đứng đầu), kỹ sư bấm Chạy, chỉ unit test; **phần MCP chưa làm** (giữ nguyên `TOOLSETS[routing]` và skill `design-routing`).
+- `engines/routing/run.py` (mới, hàm thuần): `assign_risers()` nhóm feeder theo trục (feeder khác tầng → ứng viên đứng đầu; trục kỹ sư khóa được giữ), `routable_circuits()`, `locked_orders()` (stops/via kỹ sư khóa).
+- `RoutingDraftService.compute()`/`routing_run()` (`tools/phase3/routing_drafts.py`): đi tuyến feeder theo nhóm trục + mạch nhánh một lượt, giữ `kind` ống/máng đã khóa, lưu draft `created_by="system"`; trùng bản mới nhất thì không lưu. `stamp()` giữ `origin` của thực thể kỹ sư đã khóa khi engine đi lại. `_save()` nhận thêm issue (cảnh báo trục).
+- Contract `RoutingRunOutput` (`contracts/routing.py`).
+- `RoutingRunner` (`workflow/runtime_routing.py`), đăng ký trong `api/app.py`: Workbench không còn `409 no_runner`. Thiếu tham số → `TransitionError(PLAYBOOK_MISSING_DATA)`.
+- Workbench: ẩn ô feedback AI ở stage routing (`api/static/app.js`).
+- Tài liệu: `docs/architecture.md` §12.1, §12.4 (mục "Chạy stage routing bằng engine"), `docs/mcp-architecture.md` §4.
+
+### Còn lại
+1. Chưa chạy integration, e2e (theo lựa chọn người dùng); chưa thử trên Workbench với IFC thật. `tests/integration/phase3/test_route_feeders.py` cho thấy `ctr.ifc` không có ứng viên trục → feeder giữa tầng sẽ `NO_ROUTE` và bản nháp không duyệt được cho tới khi có cách chọn/khai báo trục.
+2. Phần MCP: thu hẹp `TOOLSETS[routing]` về `routing_get_draft`/`routing_modify_draft`, viết lại skill `design-routing` (cùng thay đổi), cập nhật `docs/mcp-architecture.md` §5.
+3. Phương án tủ đổi làm mất mạch có route kỹ sư đã khóa → kiểm tra khóa báo `LOCK_CONFLICT` mà kỹ sư không còn thực thể để mở khóa; chưa xử lý.
+4. Duyệt panels khi routing đang `STALE` sẽ tự đối soát bằng runner này (§5.4); không tự chạy routing lần đầu.
+
+### Quyết định khi làm (kèm lý do)
+- Trục chỉ cần khi có feeder nối hai tủ khác tầng; cảnh báo "không có ứng viên trục" chỉ gắn vào bản nháp trong trường hợp đó, để nhà một tầng không bị cảnh báo thừa.
+- Stops kỹ sư khóa nhưng không còn khớp thiết bị của mạch: engine tự xếp lại thay vì dừng, để lượt chạy vẫn ra bản nháp; `LOCK_CONFLICT` cho kỹ sư thấy.
+- Test `tests/unit/api/test_main_panel_ui.py` đọc đúng chuỗi điều kiện ẩn feedback; viết điều kiện mới theo cùng dạng thay vì sửa test.
+
+### Kiểm chứng
+- `tests/unit/workflow/test_routing_run.py` (10 test): chọn ứng viên đứng đầu và lưu draft rule, chạy lại không tạo version, khóa stops/riser_id/kind được giữ, không có ứng viên → `NO_ROUTE` error, nhà một tầng không cần trục, thiếu tham số, runner.
+- `bash scripts/check.sh` đạt (982 unit test); `bash scripts/check-architecture.sh` đạt (0 vi phạm).
+
+### File đã sửa
+- Mới: `engines/routing/run.py`, `tests/unit/workflow/test_routing_run.py`
+- Sửa: `contracts/routing.py`, `tools/phase3/routing_drafts.py`, `workflow/runtime_routing.py`, `api/app.py`, `api/static/app.js`, `docs/architecture.md`, `docs/mcp-architecture.md`, `feature_list.json`, `sprint-contract.md`, `session-handoff.md`
+
 ## M21 — Tab SLD vẽ trên trình duyệt và lớp phân mạch trên mặt bằng → `in_progress` — 2026-12-19
 
 ### Đã hoàn thành

@@ -195,8 +195,9 @@ async function refresh() {
 }
 
 function renderStageBar() {
-  // M12/M20: engine đặt thiết bị và chia tủ, không đọc feedback; kỹ sư sửa trên mặt bằng.
-  $("feedback-form").hidden = state.stage === "devices" || state.stage === "panels";
+  // M12/M20/M22: engine đặt thiết bị, chia tủ, đi tuyến, không đọc feedback; kỹ sư sửa trên mặt bằng.
+  $("feedback-form").hidden =
+    state.stage === "devices" || state.stage === "panels" || state.stage === "routing";
   $("tree-mode-box").hidden = state.stage !== "panels";
   plan.setStage(state.stage);
   renderRunGate();

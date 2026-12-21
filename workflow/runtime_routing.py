@@ -1,8 +1,9 @@
 """Bind tool, store và provider cho stage ``routing`` (docs/architecture.md §12).
 
 - ``RoutingBackend.build()``/``registry()``: dựng ``RoutingTools`` (working model kiến trúc + playbook đã
-  ghim) và ``RoutingDraftService`` từ revision ``devices`` + ``panels`` đã duyệt. Không có runner: host AI
-  đi tuyến qua MCP (docs/mcp-architecture.md §4).
+  ghim) và ``RoutingDraftService`` từ revision ``devices`` + ``panels`` đã duyệt.
+- Runner (M22): ``RoutingDraftService.routing_run()`` chọn trục, đi tuyến feeder + mạch nhánh và lưu một
+  draft ``created_by="system"``. Không gọi LLM.
 - Editor: kỹ sư sửa draft (riser_id/stops/via_points/kind) với đúng nguồn đã ghim của draft
   (``source_refs.upstream``).
 - Duyệt routing chỉ ghi DB (không có applier, không ghi IFC); Orchestrator tự chạy ``sizing``.
@@ -10,14 +11,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any
 
-from contracts.common import RevisionRef, SourceRefs, Stage
+from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage
 from contracts.panels import PanelPlanPayload
 from contracts.placement import PlacementPayload
 from contracts.routing import RoutingPayload
+from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import GraphCache
 from ifc_engine.reader import BuildingReader
 from tools.common.playbook_tools import register_playbook_tools
@@ -139,6 +142,39 @@ class RoutingBackend:
             "version": latest["version"],
             "review_status": latest["review_status"],
         }
+
+
+class RoutingRunner:
+    """StageRunner cho ``routing`` (M22): engine đi tuyến cả phương án, lưu một draft."""
+
+    def __init__(self, backend: RoutingBackend):
+        self.backend = backend
+
+    async def run(self, context):  # noqa: ANN001, ANN201
+        from workflow.orchestrator import RunOutcome
+
+        backend = self.backend
+        state = await asyncio.to_thread(backend.base.runtime_state, context.project_id)
+        state = {**state, "playbook_revision": context.playbook_revision}
+        rows = await asyncio.to_thread(backend.approved_rows, context.project_id)
+        _tools, service = await asyncio.to_thread(backend.build, state, rows)
+        try:
+            result = await asyncio.to_thread(service.routing_run)
+        except PlaybookBlocked as error:
+            raise TransitionError(
+                "Playbook thiếu dữ liệu: "
+                + "; ".join(f"{m.entity_id} ({m.reason})" for m in error.missing),
+                code=ErrorCode.PLAYBOOK_MISSING_DATA,
+                missing=[m.model_dump(mode="json") for m in error.missing],
+            ) from error
+        data = result.data
+        assert data is not None
+        text = (
+            f"Engine đi tuyến: {data.routes} tuyến, tổng {data.length_total_m:.1f} m"
+            + (f", trục {', '.join(data.riser_ids)}" if data.riser_ids else "")
+            + ("." if data.saved else " (không đổi so với bản nháp, không lưu bản mới).")
+        )
+        return RunOutcome(text=text, data=data.model_dump(mode="json"))
 
 
 class RoutingEditor:

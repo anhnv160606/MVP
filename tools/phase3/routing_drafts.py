@@ -5,6 +5,8 @@ playbook + phương án tủ đã duyệt, ``RevisionStore``, ``SourceRefs``) v�
 ``routing_validate``, ``routing_save_draft``, ``routing_get_draft``, ``routing_modify_draft``; kỹ sư
 sửa qua ``modify(..., actor="engineer")`` (API, trường sửa bị khóa).
 
+- M22: ``routing_run()`` (runner, không LLM) chọn trục, đi tuyến feeder + mạch nhánh và lưu một
+  draft ``created_by="system"``, giữ phần kỹ sư đã khóa (``engines/routing/run.py``).
 - ``routing_graph_revision`` của payload do backend gán (đồ thị với các trục đã chọn).
 - Sửa tay MVP (§12.4): ``set`` route ``riser_id`` (feeder), ``stops`` (mạch, hoán vị thiết bị),
   ``via_points`` (mạch, điểm bắt buộc đi qua) rồi **tính lại đường**; ``set`` containment ``kind``.
@@ -44,11 +46,18 @@ from contracts.routing import (
     RiserCandidate,
     Route,
     RoutingPayload,
+    RoutingRunOutput,
 )
 from database.errors import VersionConflict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
 from engines.routing.router import route_circuits, route_feeders
+from engines.routing.run import (
+    assign_risers,
+    crosses_storeys,
+    locked_orders,
+    routable_circuits,
+)
 from engines.validation.routing import (
     CHECKED_RULES,
     ENTITY_SECTIONS,
@@ -162,6 +171,8 @@ class RoutingDraftService:
                         else (before.meta.locked_fields if before is not None else [])
                     )
                     origin = meta.origin if actor == "system" else _origin(actor)
+                    if actor == "system" and before is not None and locked:
+                        origin = before.meta.origin  # engine đi lại phần kỹ sư đã khóa
                     if actor == "agent" and before is None and meta.origin == "rule":
                         origin = "rule"  # route/ống do engine sinh, Agent chỉ lưu
                     meta = meta.model_copy(
@@ -222,9 +233,10 @@ class RoutingDraftService:
         latest: Mapping[str, Any] | None,
         request_id: str,
         actor: Actor,
+        extra: Sequence[Issue] = (),
     ) -> SaveDraftOutput:
         base = int(latest["version"]) if latest else None
-        validation = self.validation(payload, previous)
+        validation = self.validation(payload, previous, extra)
         diff = self.diff(previous, payload, base)
         refs = self.source_refs.model_copy(
             update={"routing_graph_revision": payload.routing_graph_revision}
@@ -350,6 +362,115 @@ class RoutingDraftService:
         result, notes = self.modify(expected_version, operations, "agent")
         return ToolResult[ModifyDraftOutput](
             status="ok", data=result, issues=result.validation.issues, assumptions=notes
+        )
+
+    # --- M22: engine đi tuyến cả phương án ------------------------------------------------------
+
+    def compute(self, previous: RoutingPayload | None) -> tuple[RoutingPayload, list[Issue]]:
+        """Trục (ứng viên đứng đầu, hoặc trục kỹ sư đã khóa) → feeder → mạch nhánh → payload.
+
+        Giữ ``riser_id``/``stops``/``via_points`` và ``kind`` ống/máng kỹ sư đã khóa. Feeder/mạch
+        không có đường → issue ``NO_ROUTE``, không có route (không bịa tuyến).
+        """
+        tools = self.tools
+        params = list(tools.snapshot.parameters.values())
+        before = list(previous.routes) if previous else []
+        candidates, riser_issues = tools._candidates(None)
+        known = {c.riser_id: c for c in [*(previous.risers if previous else []), *candidates]}
+        groups = assign_risers(tools.feeders, tools.panels, candidates, before)
+        routes: list[Route] = []
+        runs: list[ContainmentRun] = []
+        issues: list[Issue] = []
+        risers: dict[str, RiserCandidate] = {}
+        storey_of = {p.panel_id: p.storey_id for p in tools.panels}
+        if any(crosses_storeys(f, storey_of) for f in tools.feeders):
+            issues += riser_issues  # không có / thiếu trục chỉ đáng báo khi cần trục
+        for riser_id, feeders in sorted(groups.items(), key=lambda kv: kv[0] or ""):
+            riser = known.get(riser_id) if riser_id is not None else None
+            got, got_runs, got_issues = route_feeders(
+                tools.graph([riser] if riser is not None else ()), riser, feeders, params
+            )
+            routes += got
+            runs += got_runs
+            issues += got_issues
+            if riser is not None and any(r.riser_id == riser.riser_id for r in got):
+                risers[riser.riser_id] = riser
+        circuits = routable_circuits(tools.circuits)
+        got, got_runs, got_issues = route_circuits(
+            tools.graph(()), circuits, tools.devices, params, locked_orders(circuits, before)
+        )
+        routes += got
+        runs += got_runs
+        issues += got_issues
+        runs = self._keep_locked_kinds(runs, previous)
+        payload = RoutingPayload(
+            routing_graph_revision=tools.graph(list(risers.values())).revision,
+            risers=list(risers.values()),
+            routes=routes,
+            containments=runs,
+        )
+        return payload, issues
+
+    @staticmethod
+    def _keep_locked_kinds(
+        runs: list[ContainmentRun], previous: RoutingPayload | None
+    ) -> list[ContainmentRun]:
+        old = {c.containment_id: c for c in previous.containments} if previous else {}
+        kept = []
+        for run in runs:
+            before = old.get(run.containment_id)
+            if before is not None and "kind" in before.meta.locked_fields:
+                run = run.model_copy(update={"kind": before.kind})
+            kept.append(run)
+        return kept
+
+    def routing_run(self, actor: Actor = "system") -> ToolResult[RoutingRunOutput]:
+        """Engine đi tuyến cả phương án và lưu một draft (``created_by="system"``). Idempotent: kết quả
+        trùng draft mới nhất → không tạo version mới; cùng bản nền + kết quả → cùng ``request_id``."""
+        latest = self.latest()
+        previous = self.payload_of(latest)
+        base = int(latest["version"]) if latest else None
+        payload, issues = self.compute(previous)
+        stamped = self.stamp(payload, previous, (base or 0) + 1, actor)
+        if previous is not None and latest is not None and stamped == previous:
+            report = ValidationReport.model_validate(latest["validation"])
+            plan_id, version, saved = str(latest["plan_id"]), base, False
+            stored = previous
+        else:
+            request_id = "routing:run:" + canonical_hash({"base": base, "payload": stamped})[:40]
+            # NO_ROUTE từng feeder/mạch đã có ở kiểm tra; chỉ thêm cảnh báo về trục đứng.
+            extra = [i for i in issues if i.entity_type == "riser"]
+            result = self._save(stamped, previous, latest, request_id, actor, extra)
+            report, plan_id, version, saved = (
+                result.validation,
+                result.plan_id,
+                result.version,
+                True,
+            )
+            stored = stamped
+        log.info(
+            "routing engine finished",
+            extra={
+                "project_id": self.project_id,
+                "version": version,
+                "saved": saved,
+                "risers": [r.riser_id for r in stored.risers],
+                "issues": len(issues),
+            },
+        )
+        return ToolResult[RoutingRunOutput](
+            status="ok" if report.valid else "partial",
+            data=RoutingRunOutput(
+                plan_id=plan_id,
+                version=version,
+                saved=saved,
+                riser_ids=[r.riser_id for r in stored.risers],
+                routes=len(stored.routes),
+                containments=len(stored.containments),
+                length_total_m=round(sum(r.length_total_m for r in stored.routes), 3),
+                validation=report,
+            ),
+            issues=[i for i in report.issues if i.severity != Severity.INFO],
         )
 
     def tools_list(self) -> list[Any]:

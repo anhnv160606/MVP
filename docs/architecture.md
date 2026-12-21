@@ -2205,7 +2205,7 @@ Sinh `layer_panels`: mỗi panel một `IfcElectricDistributionBoard` hình hộ
 
 | Bước | Nội dung | Stage | Tool | Ai làm |
 |---|---|---|---|---|
-| 3.1 | Đi tuyến trục: tủ tổng → tủ tầng qua hộp kỹ thuật/trục đứng | `routing` | `routing_list_riser_candidates`, `routing_route_feeders` | Rule (hình học) + Agent chọn trục |
+| 3.1 | Đi tuyến trục: tủ tổng → tủ tầng qua hộp kỹ thuật/trục đứng | `routing` | `routing_list_riser_candidates`, `routing_route_feeders` | Rule (hình học); engine chọn trục (M22) |
 | 3.2 | Đi tuyến mạch nhánh: tủ → thiết bị (đi nối tiếp), chọn âm tường/âm trần/trên máng; ra chiều dài + dự phòng | `routing` | `routing_route_circuits` | Rule (hình học) |
 | — | Kiểm tra tuyến, lưu, kỹ sư duyệt tuyến | `routing` | `routing_validate`, `routing_save_draft`, `routing_modify_draft` | Rule + Kỹ sư |
 | 3.3 | Phương pháp lắp đặt + hệ số giảm dòng | `sizing` | `sizing_assign_installation` | Rule |
@@ -2378,6 +2378,18 @@ F023: lỗi cấu trúc dùng `ROUTE_INVALID` (`data.check`, §8.5); thiếu rou
 Theo §8.3–8.4. `section` ∈ `routes`, `containments`, `risers`. Thao tác sửa tay MVP hỗ trợ: đổi `riser_id`, đổi thứ tự `stops`, đặt `via_points` (điểm bắt buộc đi qua) cho một route rồi tính lại đường; đổi `kind` của containment. Sửa trực tiếp tọa độ đoạn **không** hỗ trợ.
 
 F023 (`tools/phase3/routing_drafts.py`): `DraftOperation(op="set", entity_type="route", path="riser_id"|"stops"|"via_points")` (`entity_id` = `route_id` hoặc `owner_id`), `entity_type="containment", path="kind"`. `via_points` và `stops` chỉ cho route mạch nhánh (MVP); điểm via bắt vào nút đồ thị gần nhất rồi chèn rẻ nhất vào chuỗi tủ→stops (giữ thứ tự via). Tính lại: mọi mạch nhánh đi lại với stops/via hiện có (tất định) để gom máng lại; mọi feeder đi lại theo trục của chúng. Agent lưu lại payload làm mất trường kỹ sư đã khóa → `LOCK_CONFLICT`.
+
+#### Chạy stage routing bằng engine (M22)
+
+`RoutingRunner` (`workflow/runtime_routing.py`) gọi `RoutingDraftService.routing_run()` (`tools/phase3/routing_drafts.py`), không gọi LLM. Kỹ sư bấm Chạy ở Workbench (`POST /projects/{id}/stages/routing/run`); đối soát tự động §5.4 cũng dùng runner này.
+
+1. **Trục** (`engines/routing/run.py::assign_risers`): feeder nối hai tủ khác tầng đi qua ứng viên đứng đầu của `list_riser_candidates` (xếp theo số tầng có tủ không được phục vụ, điểm, `riser_id`). Feeder cùng tầng hoặc từ điểm đấu nối nguồn không cần trục. Feeder kỹ sư đã khóa `riser_id` giữ trục đó. Không có ứng viên mà có feeder khác tầng → feeder đó `NO_ROUTE` (error, chặn duyệt) kèm cảnh báo về trục; nhà không có feeder khác tầng thì không báo gì về trục.
+2. **Feeder** đi theo từng nhóm trục bằng `route_feeders`; **mạch nhánh** (không phải `spare`, có thiết bị) đi một lượt bằng `route_circuits` để gom máng chung. Mạch kỹ sư đã khóa `stops`/`via_points` đi lại đúng thứ tự/điểm đó (`locked_orders`); `stops` khóa không còn khớp thiết bị của mạch thì engine tự xếp lại và kiểm tra báo `LOCK_CONFLICT`.
+3. Ống/máng có `kind` kỹ sư đã khóa giữ `kind` cũ khi `containment_id` không đổi.
+4. Lưu một revision `created_by="system"`, thực thể mới `origin="rule"`, thực thể kỹ sư đã khóa giữ `origin` và `locked_fields`. Kết quả trùng bản nháp mới nhất → không tạo version mới; `request_id` = `routing:run:` + hash(bản nền, payload).
+5. Thiếu tham số → `PlaybookBlocked` → `TransitionError(code=PLAYBOOK_MISSING_DATA)`, không lưu.
+
+Tool đi tuyến cũ vẫn đăng ký cho API/test; `TOOLSETS[routing]` chưa đổi (phần MCP làm sau).
 
 #### Duyệt routing
 

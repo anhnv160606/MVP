@@ -701,6 +701,36 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Người dùng duyệt kế hoạch 2026-12-19 (xem + nhảy mặt bằng, cung nối như ảnh mẫu, thông tin chỉ đọc); cùng ngày duyệt cách vẽ lại tab SLD trên trình duyệt (cây theo tầng/phòng như ảnh mẫu, SLD tủ thanh cái ngang). Theo quy tắc việc giao diện: chỉ unit test, giữ in_progress. Đã chụp Chrome headless trang thử với dữ liệu mẫu; chưa thử trên Workbench với dữ liệu thật."
+    },
+    {
+      "id": "M22",
+      "title": "Đi tuyến chạy bằng engine, không LLM",
+      "phase": "B",
+      "arch_refs": [
+        "docs/architecture.md §12.4",
+        "docs/mcp-architecture.md §4"
+      ],
+      "depends_on": [
+        "M20"
+      ],
+      "description": "Kỹ sư bấm Chạy ở stage routing; engine chọn trục (ứng viên đứng đầu), đi tuyến feeder và mạch nhánh, gán ống/máng và lưu một bản nháp. Không có LLM. Phần MCP (thu hẹp TOOLSETS[routing], skill) chưa làm theo yêu cầu người dùng.",
+      "acceptance_criteria": [
+        "Workbench chạy được stage routing (không còn 409 no_runner)",
+        "Feeder khác tầng đi qua ứng viên trục đứng đầu; nhà một tầng không cần trục",
+        "Feeder khác tầng mà không có ứng viên trục trả NO_ROUTE (error), không bịa tuyến",
+        "Chạy lại giữ trục, thứ tự thiết bị, điểm via, loại ống kỹ sư đã khóa; chạy hai lần không tạo version mới",
+        "Thiếu tham số trả PLAYBOOK_MISSING_DATA, không lưu bản nháp"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/workflow/test_routing_run.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-21: engine tự chọn trục, kỹ sư bấm Chạy, chỉ unit test, bỏ phần MCP. Chưa chạy integration, e2e; chưa thử trên Workbench với IFC thật."
     }
   ]
 }
