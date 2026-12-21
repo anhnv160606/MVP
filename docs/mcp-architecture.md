@@ -43,6 +43,7 @@ flowchart LR
 ```
 
 - **Một process, hai cổng.** Chung một `Orchestrator` nên khóa theo project có tác dụng. Tách cổng để tunnel chỉ mở `/mcp`; trang duyệt không bao giờ ra Internet.
+  - *Hiện trạng M01 (quyết định người dùng 2026-12-21):* MCP chạy process riêng (`electrical-mcp serve`), Workbench vẫn chạy bằng `uvicorn` như trước. Lý do: theo AGENTS.md §3, `mcp_server/` và `api/` không import được nhau, nên chưa có chỗ nào được phép dựng cả hai cổng. Tool M01 chỉ đọc nên chưa cần khóa chung. Việc gộp một process (cần một module ghép mới) quyết ở M02.
 - **Không gọi LLM ở server.** Không dùng MCP sampling, không cần khóa API LLM.
 
 ## 3. Giao diện giữa người dùng và hệ thống
@@ -114,9 +115,9 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
 
 | Nhóm | Tool | Feature |
 |---|---|---|
-| Chung | `project_list`, `workbench_open`, `pipeline_get_status`, `pipeline_propose_change` | M01 |
+| Chung | `project_list`, `workbench_open`, `pipeline_get_status` | M01 |
 | IFC | `ifc_get_building_summary`, `ifc_get_spaces` | M01 |
-| Phiên | `stage_start`, `stage_submit`, `stage_cancel` | M02 |
+| Phiên | `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change` | M02 |
 | Bảng hỏi | `questionnaire_get_template`, `questionnaire_save_draft` | M04 |
 | `devices`, `panels`, `routing`, `sizing` | Đúng `TOOLSETS[stage]` trong `workflow/pipeline.py`. `panels` chỉ có `panel_get_draft`, `panel_modify_draft` và nhóm tool chung của stage | M03, M05, M06 |
 
@@ -124,6 +125,10 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
 - **Danh sách tool cố định.** Gọi sai stage trả `INVALID_TRANSITION` kèm việc cần làm, không ẩn/hiện tool theo stage vì host có thể giữ danh sách cũ.
 - **Annotation:** tool đọc có `readOnlyHint=true`; tool ghi có `readOnlyHint=false, destructiveHint=false, openWorldHint=false`. Đây chỉ là gợi ý cho host, không phải lớp bảo vệ.
 - **Kết quả:** `structuredContent` = `ToolResult`, kèm `content` dạng chữ ngắn. `review_url` không chứa token.
+  - M01: `content` có một dòng tóm tắt (trạng thái, số mục, lỗi đầu tiên) và một khối JSON của `ToolResult`. Đặc tả MCP khuyên gửi kèm JSON cho client chỉ đọc `content`. `isError=true` khi `status="error"`.
+- **`project_id` không tồn tại** (hoặc sai dạng UUID): `ToolResult` lỗi `INVALID_TOOL_CALL`, `entity_type="project"`, `entity_id=<project_id>` (quyết định người dùng 2026-12-21: dùng mã sẵn có, không thêm mã mới vào §8.5). Project có dòng nhưng chưa có trạng thái (chưa tải xong IFC) cũng trả lỗi này kèm việc cần làm.
+- **`pipeline_propose_change` thuộc M02** (quyết định người dùng 2026-12-21): tool ghi, cần stage đang chạy của phiên stage.
+- **Cài đặt M01:** `workflow/host_tools.py` dựng một `ToolRegistry` cố định. `mcp_server/adapter.py` lấy nguyên schema của registry làm `inputSchema` qua low-level `mcp.server.Server`; `MCPServer` không dùng được vì nó sinh schema từ chữ ký hàm. Tool IFC đọc quy tắc đối tượng bằng `PlaybookRepository.object_rules()` (không ghim, không ghi Storage). Các lần gọi tool chạy tuần tự, vì client Supabase dùng chung không an toàn khi nhiều thread gọi cùng lúc; một lần đọc IFC lâu sẽ làm các lần gọi khác chờ.
 - **IFC không đi qua tool.** File tới 250 MB tải bằng Workbench.
 
 ## 6. Quyền duyệt và bảo mật
@@ -136,7 +141,7 @@ Không dựa vào `_meta.ui.visibility=["app"]` để giấu nút duyệt: đặ
 |---|---|
 | Tunnel lộ trang duyệt | Hai cổng; tunnel chỉ trỏ 8001; Workbench chỉ bind `127.0.0.1` (M01) |
 | Người lạ gọi `/mcp` qua tunnel | Bắt buộc xác thực khi không phải localhost; từ chối khởi động nếu thiếu (M08) |
-| Trang web khác gọi vào localhost | Kiểm tra `Host` và `Origin` ở cả hai cổng (M01) |
+| Trang web khác gọi vào localhost | Kiểm tra `Host` và `Origin` ở cả hai cổng (M01): Workbench dùng `api/host_guard.py` (HTTP và WebSocket; 421/403, WebSocket đóng mã 1008), MCP dùng `TransportSecuritySettings` của SDK. Tên host được phép: `ALLOWED_HOSTS` (mặc định `127.0.0.1`, `localhost`, `[::1]`, mọi cổng). `electrical-mcp serve` từ chối bind ngoài localhost cho tới M08 |
 | Chữ trong IFC chứa lệnh cho AI | Skill ghi rõ là dữ liệu; kỹ sư vẫn phải duyệt |
 | **Host có shell (Claude Code) tự gọi API duyệt** | **Không chặn tuyệt đối được** khi cùng máy, cùng tài khoản. Giảm thiểu: skill cấm, ghi log mọi lần duyệt, khuyên dùng Claude Desktop khi thiết kế thật |
 
@@ -144,8 +149,8 @@ Không dựa vào `_meta.ui.visibility=["app"]` để giấu nút duyệt: đặ
 
 | Host | Cách nối | Skill |
 |---|---|---|
-| Claude Code | HTTP `http://127.0.0.1:8001/mcp` | Plugin |
-| Claude Desktop | `electrical-mcp stdio` (cầu nối mỏng tới cổng 8001) | Plugin hoặc tải skill lên |
+| Claude Code | HTTP `http://127.0.0.1:8001/mcp` (chạy `electrical-mcp serve` trước) | Plugin |
+| Claude Desktop | `electrical-mcp stdio` (cầu nối mỏng tới cổng 8001, cần `serve` đang chạy; tự gắn header `MCP-Protocol-Version` sau `initialize`) | Plugin hoặc tải skill lên |
 | ChatGPT | [Cần HTTPS công khai hoặc Secure MCP Tunnel](https://developers.openai.com/plugins/deploy/connect-chatgpt) | [Plugin có thư mục `skills/`](https://developers.openai.com/plugins/build/skills) |
 
 Cùng một `SKILL.md` dùng cho cả hai. Phần khác nhau (manifest, kết nối) sinh ở M08. Quyền thêm MCP tùy chỉnh trong ChatGPT phụ thuộc gói và chính sách workspace; phải thử trên tài khoản thật.
@@ -168,6 +173,6 @@ supabase/migrations/
 | # | Câu hỏi | Trả lời ở |
 |---|---|---|
 | K1 | Model của host có theo đúng quy trình nhiều bước, hay bỏ phòng và quên `stage_submit`? | M03, điểm quyết định đi tiếp |
-| K2 | Tool chạy lâu (đọc cửa IFC lớn ~130–170 s lần đầu) có bị host hết giờ? | M01 đo; nếu có thì tính trước sau khi tải IFC |
+| K2 | Tool chạy lâu (đọc cửa IFC lớn ~130–170 s lần đầu) có bị host hết giờ? | M01 đo; nếu có thì tính trước sau khi tải IFC. Đo 2026-12-21 trên `ctr.ifc` (55,9 MB, máy dev Windows, fake store): `ifc_get_building_summary` lần đầu 9,3 s, lần sau 0,1 s; `ifc_get_spaces` 0,1 s. Hai tool này không dựng hình cửa. Còn phải đo trên host thật và cho tool đọc cửa (M03) |
 | K3 | MCP App trong Claude và ChatGPT có mở được link tới `127.0.0.1`? | M09 |
 | K4 | Gói ChatGPT của người dùng có cho thêm MCP có quyền ghi? | M08 |

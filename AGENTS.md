@@ -53,9 +53,9 @@ Script `scripts/check-architecture.sh` kiểm tra tự động các quy tắc n�
 | `tools/` | `contracts/`, `engines/`, `ifc_engine/`, `database/`, `sld/`, `exports/` | `workflow/`, `mcp_server/`, `api/`, `fastapi`, `mcp` |
 | `database/` | `contracts/`, `supabase`, `config/` | `engines/`, `ifc_engine/`, `tools/`, `sld/`, `exports/`, `workflow/`, `mcp_server/`, `api/` |
 | `workflow/` | mọi tầng trừ `mcp_server/`, `api/` | `mcp_server/`, `api/`, `fastapi`, `mcp` |
-| `mcp_server/` | `workflow/`, `tools/`, `contracts/`, `config/`, SDK `mcp` | `engines/`, `ifc_engine/`, `sld/`, `exports/`, `database/`, `api/` |
+| `mcp_server/` | `workflow/`, `tools/`, `contracts/`, `config/`, SDK `mcp` | `engines/`, `ifc_engine/`, `sld/`, `exports/`, `database/`, `api/`, `fastapi`, `supabase`, `ifcopenshell` |
 | `api/` (Workbench) | `workflow/`, `contracts/`, `database/` (chỉ đọc) | `mcp_server/`; gọi `engines/` trực tiếp cho thao tác ghi |
-| mọi nơi | | `openai`, `groq`, `google`, `anthropic`, `sqlite3`, `openpyxl` |
+| mọi nơi | | `openai`, `groq`, `google`, `anthropic`, `sqlite3`, `openpyxl`; SDK `mcp`/`mcp_types` ngoài `mcp_server/` và `tests/` |
 
 Các bất biến khác:
 

@@ -23,6 +23,25 @@ class PipelineStatusOutput(Contract):
     pending_proposals: int
 
 
+class ProjectSummary(Contract):
+    """Một dòng của ``project_list`` (MCP, docs/mcp-architecture.md §5)."""
+
+    project_id: str
+    name: str
+    created_at: str | None = None
+    phase: str | None = None  # None: project chưa có trạng thái (chưa tải IFC xong)
+    last_error: JsonValue = None
+
+
+class WorkbenchLink(Contract):
+    """Kết quả ``workbench_open``: link Workbench cho kỹ sư, không chứa token (§5, §6)."""
+
+    url: str
+    project_id: str | None = None
+    project_name: str | None = None
+    note: str
+
+
 class ProposeChangeInput(Contract):
     target_stage: Stage  # stage cần mở lại, phải đứng trước hoặc bằng stage hiện tại
     reason: str = Field(min_length=10, max_length=1000)

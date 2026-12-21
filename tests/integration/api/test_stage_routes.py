@@ -16,7 +16,7 @@ from api.app import create_app
 from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.support.playbook_fixture import fake_playbook_client
-from tests.support.stage_api import approve, run_stage
+from tests.support.stage_api import TESTCLIENT_HOSTS, approve, run_stage
 from tools.phase1.placement_drafts import device_id_for
 from workflow.runtime import PlacementBackend
 
@@ -26,7 +26,12 @@ HALL = "3w0zWKm7n8SB1qbfwUzt0G"
 
 def make_app(tmp_path, **settings_kwargs):
     client = fake_playbook_client()
-    settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"), **settings_kwargs)
+    settings = Settings(
+        _env_file=None,
+        workspace_dir=str(tmp_path / "ws"),
+        allowed_hosts=TESTCLIENT_HOSTS,
+        **settings_kwargs,
+    )
     backend = PlacementBackend(settings, client, QuestionnaireStore(client))
     return create_app(settings, backend=backend), client, settings
 

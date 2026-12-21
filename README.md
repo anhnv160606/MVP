@@ -2,7 +2,7 @@
 
 MCP server và bộ skill để Claude hoặc ChatGPT thiết kế hệ thống điện cho nhà phố 2–5 tầng từ file IFC, theo quy chuẩn trong playbook. Engine Python tính toán, AI chọn phương án, **kỹ sư duyệt trong Workbench**.
 
-> Nhánh `MCP_SERVER` đang chuyển đổi: lõi và Workbench chạy được, **MCP server chưa có** (M01 trong `feature_list.json`).
+> Nhánh `MCP_SERVER` đang chuyển đổi: lõi và Workbench chạy được. MCP server mới có các tool chỉ đọc (M01 trong `feature_list.json`).
 
 | Tài liệu | Nội dung |
 |---|---|
@@ -20,6 +20,17 @@ uv run uvicorn api.app:create_app --factory --host 127.0.0.1 --port 8000 --worke
 ```
 
 Mở http://127.0.0.1:8000. Cần `SUPABASE_URL`, `SUPABASE_KEY` trong `.env` (mẫu `.env.example`) và đã áp `supabase/migrations/`.
+
+## Chạy MCP server
+
+```sh
+uv run electrical-mcp serve     # Streamable HTTP ở http://127.0.0.1:8001/mcp (process riêng, cùng .env)
+```
+
+- Claude Code: `claude mcp add --transport http electrical-design http://127.0.0.1:8001/mcp`.
+- Claude Desktop: thêm server stdio với lệnh `uv`, tham số `--directory <đường dẫn repo> run electrical-mcp stdio`. Đây là cầu nối tới cổng 8001, nên `serve` phải đang chạy.
+
+Tool hiện có (chỉ đọc): `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces`.
 
 ## Kiểm chứng
 

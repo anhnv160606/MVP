@@ -35,7 +35,8 @@ _CONTEXT: ContextVar[dict[str, Any]] = ContextVar("mvp_log_context", default={})
 
 
 class _SettingsLike(Protocol):
-    log_level: str
+    @property
+    def log_level(self) -> str: ...
 
 
 def redact(text: str) -> str:

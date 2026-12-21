@@ -15,6 +15,7 @@ from contracts.project import IfcUploadInput
 from database.playbook_store import PlaybookRepository
 from database.storage_codec import GZIP_MAGIC
 from tests.support.cloud_cleanup import delete_projects
+from tests.support.stage_api import TESTCLIENT_HOSTS
 from tests.support.storage_read import stored_ifc
 from tests.unit.phase0.test_ifc_inspect_contracts import write_ifc2x3, write_without
 from tools.phase0.ifc_upload import ifc_upload_architecture
@@ -31,6 +32,7 @@ def api(cloud_config, cloud_client, tmp_path):
         supabase_url=cloud_config.url,
         supabase_key=cloud_config.key,
         workspace_dir=str(tmp_path / "workspace"),
+        allowed_hosts=TESTCLIENT_HOSTS,
     )
     created: list[str] = []
     with TestClient(create_app(settings)) as client:

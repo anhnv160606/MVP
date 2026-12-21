@@ -74,7 +74,7 @@ Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 | Đọc Supabase (select, download) | 30 s | Tối đa 3 lần, backoff 1 s → 4 s |
 | Ghi Supabase (RPC, upload) | 60 s | **Chỉ** retry khi thao tác idempotent (có `request_id` hoặc object path tất định + SHA-256) |
 | Dựng đồ thị routing / sizing | Không timeout cứng; log cảnh báo nếu > 60 s | Không |
-| Tool MCP | Đo ở M01; host có giới hạn riêng | Host có thể gọi lại, nên mọi tool ghi phải idempotent theo `request_id` |
+| Tool MCP | Server không đặt timeout; host có giới hạn riêng. Đo M01 trên `ctr.ifc` 55,9 MB: `ifc_get_building_summary` lần đầu 9,3 s, các lần sau và `ifc_get_spaces` 0,1 s (model giữ trong cache LRU 3 model, `workflow/host_tools.py`) | Host có thể gọi lại, nên mọi tool ghi phải idempotent theo `request_id` |
 
 ## 5. Idempotency và toàn vẹn dữ liệu
 

@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from api.errors import error_response, install_error_handlers
 from api.events import EventBus
 from api.frontend import attach_frontend
+from api.host_guard import HostOriginGuard
 from api.routes.artifacts import create_artifact_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
@@ -192,4 +193,6 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
             )
         )
     attach_frontend(app)
+    # Đăng ký cuối → middleware ngoài cùng: Host/Origin lạ bị chặn trước cả xác thực (§6 MCP).
+    app.add_middleware(HostOriginGuard, allowed_hosts=settings.allowed_hosts)
     return app

@@ -27,6 +27,16 @@ class Settings(BaseSettings):
     api_token: SecretStr | None = None
     # Người duyệt của API local (§16.1): ghi vào design_revisions.reviewed_by khi kỹ sư bấm Duyệt.
     local_reviewer_id: UUID = UUID("00000000-0000-4000-8000-000000000001")
+    # docs/mcp-architecture.md §2, §6: Workbench ở 8000, MCP ở 8001, chỉ bind localhost.
+    workbench_url: str = "http://127.0.0.1:8000"
+    mcp_host: str = "127.0.0.1"
+    mcp_port: int = 8001
+    # Tên host (không kèm cổng) được nhận ở header Host/Origin của cả hai cổng; chống DNS rebinding.
+    allowed_hosts: list[str] = ["127.0.0.1", "localhost", "[::1]"]
+
+    @property
+    def mcp_url(self) -> str:
+        return f"http://{self.mcp_host}:{self.mcp_port}/mcp"
 
     @property
     def supabase_configured(self) -> bool:

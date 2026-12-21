@@ -52,5 +52,12 @@ def test_privileged_tools_are_rejected_in_mcp_server(checker):
 
 
 def test_allowed_mcp_server_code_passes(checker):
-    source = "import mcp\nimport workflow.pipeline\n\ndef stage_submit(): ...\n"
+    source = "import mcp\nimport mcp_types\nimport workflow.pipeline\n\ndef stage_submit(): ...\n"
     assert rules(checker, "mcp_server", source) == set()
+
+
+@pytest.mark.parametrize("package", ["api", "workflow", "tools", "database", "contracts", "config"])
+@pytest.mark.parametrize("sdk", ["mcp", "mcp_types"])
+def test_mcp_sdk_only_in_mcp_server(checker, package, sdk):
+    found = rules(checker, package, f"import {sdk}\n")
+    assert (f"forbidden-lib:{sdk}", sdk) in found

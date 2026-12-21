@@ -2,7 +2,7 @@
   "schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py. Feature F000–F051 của hướng cũ: docs/archive/feature_list-agent.json.",
   "project": "MCP server và skill thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/mcp-architecture.md",
-  "updated_at": "2026-12-19",
+  "updated_at": "2026-12-21",
   "features": [
     {
       "id": "M00",
@@ -71,9 +71,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": ""
+      "status": "in_progress",
+      "evidence": "HostTools.project_list()/workbench_open()/pipeline_get_status()/ifc_get_building_summary()/ifc_get_spaces() trong workflow/host_tools.py dựng một ToolRegistry cố định (host_registry()); RegistryAdapter.list_tools()/call_tool() trong mcp_server/adapter.py lấy nguyên ToolRegistry.schemas() làm inputSchema và trả CallToolResult với structuredContent = ToolResult; create_http_app() trong mcp_server/server.py phục vụ Streamable HTTP tại /mcp (cổng 8001) với TransportSecuritySettings; HostOriginGuard trong api/host_guard.py chặn Host/Origin lạ ở Workbench (HTTP 421/403, WebSocket đóng 1008); lệnh electrical-mcp serve|stdio (mcp_server/cli.py, bridge() gắn header MCP-Protocol-Version). Test đạt: tests/unit/mcp_server/test_tools.py::test_lists_exact_m01_toolset_with_explicit_project_id, ::test_no_privileged_tool_is_exposed, ::test_unknown_project_is_a_coded_error_not_a_stack_trace (INVALID_TOOL_CALL, entity_type=project), tests/unit/mcp_server/test_adapter.py::test_error_codes_are_kept_in_structured_content (VERSION_CONFLICT, STALE_SOURCE), ::test_adapter_refuses_privileged_tool_even_if_registry_holds_one, tests/unit/mcp_server/test_transport.py::test_mcp_port_does_not_serve_workbench_routes, ::test_workbench_port_does_not_serve_mcp, ::test_workbench_websocket_rejects_foreign_origin, tests/integration/mcp/test_http_transport.py::test_foreign_host_and_origin_are_rejected_on_both_ports, ::test_stdio_bridge_stdout_carries_only_protocol_messages, ::test_sdk_stdio_client_works_through_bridge[legacy|auto]. K2 (ctr.ifc 55,9 MB, fake store): ifc_get_building_summary lần đầu 9,3 s, lần sau 0,1 s; ifc_get_spaces 0,1 s.",
+      "notes": "Bắt đầu 2026-12-21, nhánh feature/m01-mcp-server. Người dùng quyết 2026-12-21: MCP chạy process riêng ở M01 (gộp một process để M02); pipeline_propose_change chuyển sang M02; stdio là cầu nối tới 8001; project_id không tồn tại dùng INVALID_TOOL_CALL. Còn lại trước khi pass: (1) mức 2 cloud (2026-12-22): 88 passed, 1 skipped, 3 failed có từ trước, không do M01 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook, đã ghi ở handoff M12–M15); tests/integration/mcp/test_host_tools_cloud.py đạt; (2) người dùng thử bằng Claude thật; (3) M00 (depends_on) vẫn in_progress."
     },
     {
       "id": "M02",

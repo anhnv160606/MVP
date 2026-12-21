@@ -895,6 +895,14 @@ class PlaybookRepository:
             }
             return {name: future.result() for name, future in futures.items()}
 
+    def object_rules(self) -> list[ObjectRule]:
+        """Quy tắc nhận diện đối tượng IFC hiện hành (bảng ``quy_tac_doi_tuong``), chỉ đọc.
+
+        Dùng cho tool đọc IFC của MCP (M01): khác ``snapshot()``, không ghim và không ghi Storage.
+        """
+        table = "quy_tac_doi_tuong"
+        return [_object_rule(row) for row in self._read_table(table, SNAPSHOT_TABLES[table])]
+
     # --- snapshot -----------------------------------------------------------------
 
     def snapshot(self, project_id: str) -> PlaybookSnapshot:

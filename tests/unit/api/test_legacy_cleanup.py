@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 from api.app import create_app
 from config.settings import Settings
 from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import TESTCLIENT_HOSTS
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -80,7 +81,9 @@ def test_legacy_routes_are_not_mounted(tmp_path):
     from workflow.runtime import PlacementBackend
 
     client = fake_playbook_client()
-    settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"))
+    settings = Settings(
+        _env_file=None, workspace_dir=str(tmp_path / "ws"), allowed_hosts=TESTCLIENT_HOSTS
+    )
     app = create_app(
         settings, backend=PlacementBackend(settings, client, QuestionnaireStore(client))
     )

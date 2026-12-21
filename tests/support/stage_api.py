@@ -10,6 +10,8 @@ import time
 from typing import Any
 
 WAIT_S = 120.0
+# Workbench chặn Host lạ (api/host_guard.py); ``TestClient`` gửi ``Host: testserver``.
+TESTCLIENT_HOSTS = ["127.0.0.1", "localhost", "[::1]", "testserver"]
 
 
 def wait_idle(api, project_id: str, timeout_s: float = WAIT_S) -> None:  # noqa: ANN001

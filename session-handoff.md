@@ -2,6 +2,56 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M01 — Khung MCP server và tool chỉ đọc → `in_progress` — 2026-12-21
+
+Nhánh `feature/m01-mcp-server` (tạo từ `MCP_SERVER`). Chưa push.
+
+### Đã hoàn thành
+- Thêm SDK `mcp` 2.4.0 (`uv add "mcp>=2.4,<3"`), lệnh `electrical-mcp` (`pyproject.toml` `[project.scripts]`).
+- `workflow/host_tools.py`:
+  - `HostTools` có 5 tool chỉ đọc: `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces`. Mọi tool trừ hai tool đầu nhận `project_id` tường minh; server kiểm project tồn tại ở mọi lần gọi.
+  - `host_registry()` dựng `ToolRegistry` cố định; `create_backend()` dựng backend Supabase cho MCP.
+  - `IfcInspection` được cache LRU 3 model, mỗi model giữ khóa riêng vì ifcopenshell không an toàn đa luồng.
+- `mcp_server/`:
+  - `adapter.py`: `RegistryAdapter` dùng low-level `Server`, lấy nguyên `ToolRegistry.schemas()` làm `inputSchema`. Kết quả: `structuredContent` = `ToolResult`, `content` = một dòng tóm tắt + JSON, `isError` khi lỗi. Từ chối tool đặc quyền lần thứ hai. Các lần gọi tool chạy tuần tự.
+  - `server.py`: Streamable HTTP chỉ có `/mcp`, kiểm Host/Origin bằng `TransportSecuritySettings`.
+  - `cli.py`: `serve` (8001; từ chối bind ngoài localhost) và `stdio` (cầu nối tới 8001; log ra stderr; tự gắn header `MCP-Protocol-Version`).
+- Workbench: `api/host_guard.py` (`HostOriginGuard`) chặn Host/Origin lạ cho cả HTTP và WebSocket, gắn ngoài cùng trong `create_app()`.
+- `config/settings.py`: thêm `workbench_url`, `mcp_host`, `mcp_port`, `allowed_hosts`, `mcp_url`. `contracts/pipeline.py`: thêm `ProjectSummary`, `WorkbenchLink`.
+- `database/playbook_store.py`: thêm `PlaybookRepository.object_rules()`. Hàm này chỉ đọc bảng `quy_tac_doi_tuong`; khác với `snapshot()`, nó không ghi lên Storage.
+
+### Quyết định của người dùng (2026-12-21)
+- MCP chạy process riêng ở M01. Lý do: AGENTS.md §3 không cho chỗ nào được dựng cả hai cổng. Việc gộp một process để M02 quyết.
+- `pipeline_propose_change` chuyển sang M02.
+- stdio là cầu nối tới 8001 (theo §7 của `docs/mcp-architecture.md`).
+- `project_id` không tồn tại trả `INVALID_TOOL_CALL` (`entity_type="project"`); không thêm mã lỗi mới.
+
+### Thay đổi quy tắc kiểm chứng (kèm lý do)
+- `scripts/check_architecture.py`: `mcp` và `mcp_types` thành thư viện cấm ở mọi nơi trừ `mcp_server/` và `tests/` (người dùng yêu cầu: chỉ `mcp_server/` được import `mcp`). Bỏ `mcp` khỏi các bộ cấm riêng của từng tầng để không báo trùng. Thêm `fastapi` vào danh sách cấm của `mcp_server/`, đúng bảng AGENTS.md §3 đã cập nhật. Test mới: `tests/unit/test_check_architecture.py::test_mcp_sdk_only_in_mcp_server`.
+- Test Workbench dựng `Settings(allowed_hosts=TESTCLIENT_HOSTS)` (thêm `testserver`, Host mặc định của `TestClient`) vì Workbench giờ chặn Host lạ. Logic kiểm chứng không đổi. Các file: `tests/integration/api/test_stage_routes.py`, `tests/integration/phase0/{test_upload,test_questionnaire_store}.py`, `tests/unit/api/{test_legacy_cleanup,test_viewer3d_ui}.py`.
+
+### Sửa ngoài phạm vi (hẹp)
+- `config/logging.py`: `_SettingsLike.log_level` thành property, để mypy nhận `Settings` (trường `Literal`) khi `cli.serve()` gọi `configure_logging`.
+
+### Còn lại
+1. **Mức 2 cloud có 3 test fail có từ trước** (không do M01, đã ghi ở mục M12–M15 ngày 2026-12-16 phía dưới): `test_questionnaire_api_flow`, `test_assumed_values_are_flagged`, `test_snapshot_reads_migrated_playbook`. Test chưa cập nhật theo migration playbook. Chạy `test_questionnaire_api_flow` trên commit gốc `098c13c` (worktree) cũng fail đúng assertion đó. Chưa sửa vì ngoài phạm vi; cần một feature riêng.
+2. Người dùng thử bằng Claude thật (cách nối: README "Chạy MCP server").
+3. M00 (`depends_on`) vẫn `in_progress`, nên M01 chưa thể `pass` dù các mức kiểm chứng đạt.
+4. Frontend chưa có link sâu theo project; `workbench_open` trả URL gốc kèm tên project (link sâu đi với `review_url`, M03).
+
+### Kiểm chứng
+- Unit: `tests/unit/mcp_server/` (66 test), `tests/unit/workflow/test_host_tools.py` (4 test), `tests/unit/test_check_architecture.py`.
+- Integration không cloud: `tests/integration/mcp/test_http_transport.py` (uvicorn thật trên localhost, client Streamable HTTP, cầu nối stdio thành tiến trình con, SDK stdio client ở chế độ `legacy` và `auto`).
+- Benchmark K2 (`ctr.ifc` 55,9 MB, fake store, Windows): `ifc_get_building_summary` lần đầu 9,3 s, lần sau 0,1 s; `ifc_get_spaces` 0,1 s; tải IFC qua Workbench 26,9 s.
+- `bash scripts/check.sh`: đạt (1054 unit test passed). `bash scripts/check-architecture.sh`: 0 vi phạm.
+- `uv run pytest tests/integration --run-cloud` trên project test (2026-12-21/22): 88 passed, 1 skipped, 3 failed (3 test có từ trước, xem mục Còn lại). `tests/integration/mcp/test_host_tools_cloud.py` đạt. Mất 1 giờ 43 phút, phần lớn do mạng upload chậm (~56 KB/s) khi đẩy `ctr.ifc` lên Storage.
+- `.env.test`: mật khẩu DB có ký tự `@` phải viết `%40` trong `SUPABASE_TEST_DB_URL`. psycopg (dọn dữ liệu test) đọc sai host nếu không mã hóa; Supabase CLI thì không bị. Đã dọn 27 project `pytest-*` sót từ lượt bị dừng (`scripts/cleanup_test_cloud.py --check` sạch).
+- Mức 3 (`tests/e2e`): chỉ có smoke frontend, không liên quan MCP; không chạy lại.
+
+### File đã sửa
+- Mới: `mcp_server/{__init__,__main__,adapter,server,cli}.py`, `workflow/host_tools.py`, `api/host_guard.py`, `tests/support/mcp_harness.py`, `tests/unit/mcp_server/{test_tools,test_adapter,test_transport,test_cli,test_skills}.py`, `tests/unit/workflow/test_host_tools.py`, `tests/integration/mcp/{test_http_transport,test_host_tools_cloud}.py`
+- Sửa: `pyproject.toml`, `uv.lock`, `api/app.py`, `config/settings.py`, `config/logging.py`, `contracts/pipeline.py`, `database/playbook_store.py`, `scripts/check_architecture.py`, `.env.example`, `README.md`, `AGENTS.md` (§3), `docs/mcp-architecture.md` (§2, §5, §6, §7, §9), `docs/RELIABILITY.md` (§4), `feature_list.json`, các test nêu ở mục quy tắc kiểm chứng.
+
 ## M21 — Tab SLD vẽ trên trình duyệt và lớp phân mạch trên mặt bằng → `in_progress` — 2026-12-19
 
 ### Đã hoàn thành
