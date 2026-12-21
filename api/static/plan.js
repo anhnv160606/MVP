@@ -28,6 +28,7 @@ import {
   planMode,
   planOverlay,
   removeOperation,
+  riserLockOps,
   showsDetail,
   spaceAt,
   storeyLayers,
@@ -341,17 +342,19 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   async function reloadOverlays(rerender = true) {
     if (!st.projectId) return;
     const projectId = st.projectId;
-    const [dev, pan, rou] = await Promise.all([
+    const [dev, pan, rou, siz] = await Promise.all([
       fetchStage("devices", ["devices"]),
       fetchStage("panels", ["panels", "circuits", "feeders", "rcd_groups"]),
-      fetchStage("routing", ["routes", "containments", "risers"]),
+      fetchStage("routing", ["routes", "containments", "risers", "riser_candidates"]),
+      fetchStage("sizing", ["lines"]).catch(() => ({ lines: [] })), // cáp đã chọn (3D, M23)
     ]);
     if (projectId !== st.projectId) return;
     st.drafts = { devices: dev.draft, panels: pan.draft, routing: rou.draft };
     st.overlayProjectId = projectId;
     st.overlay = {
       devices: dev.devices, panels: pan.panels, circuits: pan.circuits, feeders: pan.feeders, rcd_groups: pan.rcd_groups,
-      routes: rou.routes, containments: rou.containments, risers: rou.risers,
+      routes: rou.routes, containments: rou.containments, risers: rou.risers, riser_candidates: rou.riser_candidates,
+      lines: siz.lines || [],
       changes: { devices: dev.changes, panels: pan.changes, routing: rou.changes },
     };
     updateAddButton();
@@ -552,7 +555,13 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       }
     }
     for (const r of ov.risers) {
-      addEntry("riser:" + r.id, { kind: "riser", item: r.item }, marker(g.routes, "riser", r.x, r.y, ""));
+      const m = marker(g.routes, "riser", r.x, r.y, r.locked ? "riser-locked" : "riser-unconfirmed");
+      statusRing(m, null, r.locked);
+      addEntry("riser:" + r.id, { kind: "riser", item: r.item, locked: r.locked }, m);
+      grow(r.x, r.y);
+    }
+    for (const r of ov.riserCandidates || []) {
+      addEntry("riser:" + r.id, { kind: "riser_candidate", item: r.item, rank: r.rank }, marker(g.routes, "riser", r.x, r.y, "riser-candidate"));
       grow(r.x, r.y);
     }
     for (const c of ov.circuits) drawCircuit(g.circuits, c);
@@ -769,6 +778,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     if (entry.kind === "route") return `Tuyến ${ownerName(entry.item)}`;
     if (entry.kind === "containment") return `${entry.item.kind} ${entry.item.containment_id}`;
     if (entry.kind === "riser") return `Trục đứng ${entry.item.riser_id}`;
+    if (entry.kind === "riser_candidate") return `Ứng viên trục #${entry.rank} · ${entry.item.riser_id}`;
     return entry.key;
   }
   function ownerName(route) {
@@ -1110,15 +1120,30 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
         ...header(`Ống / máng ${item.containment_id}`, draftBadge("routing")),
         table([["Loại", item.kind], ["Lắp đặt", item.install], ["Số tuyến", (item.route_ids || []).length]]),
       );
-    } else if (entry.kind === "riser") {
+    } else if (entry.kind === "riser" || entry.kind === "riser_candidate") {
+      const candidate = entry.kind === "riser_candidate";
+      const ops = riserLockOps(st.overlay.routes, st.overlay.panels, item.riser_id);
+      const action = candidate || !entry.locked
+        ? h("button", {
+            type: "button",
+            class: "primary ghost-btn",
+            disabled: ops.length ? null : "",
+            title: ops.length ? "Đặt trục này cho mọi cáp trục nối hai tầng và khóa lại" : "Chưa có cáp trục nào nối hai tủ khác tầng",
+            onclick: () => submitOps("routing", ops, "riser:" + item.riser_id),
+          }, candidate ? "Chọn trục này và khóa" : "Khóa trục này")
+        : null;
       put(
-        ...header(`Trục đứng ${item.riser_id}`, draftBadge("routing")),
+        ...header(candidate ? `Ứng viên trục #${entry.rank}` : `Trục đứng ${item.riser_id}`, draftBadge("routing")),
         table([
-          ["Kiểu", item.kind],
+          ["Trạng thái", candidate ? "Engine gợi ý, chưa chọn" : entry.locked ? "Kỹ sư đã chọn và khóa" : "Engine chọn tạm (điểm tốt nhất), chưa khóa"],
+          ["Mã trục", item.riser_id],
+          ["Kiểu", { shaft_space: "hộp kỹ thuật", wall_chase: "rãnh tường" }[item.kind] || item.kind],
           ["Điểm trục", fmtPoint(item.axis_point_m)],
           ["Qua tầng", (item.storey_ids || []).map((id) => st.storeyNames.get(id) || id).join(", ")],
-          ["Điểm số", item.score],
-        ]),
+          ["Điểm số (thấp = tốt)", item.score],
+          ["Số cáp trục sẽ đổi", candidate || !entry.locked ? ops.length : undefined],
+        ].filter(([, v]) => v !== undefined)),
+        action,
       );
     }
   }

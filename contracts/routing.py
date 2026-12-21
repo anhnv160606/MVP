@@ -88,7 +88,7 @@ class ContainmentRun(Contract):
 
 
 # section của routing_get_draft / routing_modify_draft (§12.4)
-ROUTING_DRAFT_SECTIONS = ("routes", "containments", "risers")
+ROUTING_DRAFT_SECTIONS = ("routes", "containments", "risers", "riser_candidates")
 
 
 class RoutingPayload(Contract):
@@ -97,6 +97,8 @@ class RoutingPayload(Contract):
     risers: list[RiserCandidate]  # trục đã chọn
     routes: list[Route]
     containments: list[ContainmentRun]
+    # M23: mọi ứng viên trục engine gợi ý (xếp hạng tốt → kém) để kỹ sư chọn và khóa trên mặt bằng
+    riser_candidates: list[RiserCandidate] = Field(default_factory=list)
 
 
 # --- §12.4 Tool routing ----------------------------------------------------------------------

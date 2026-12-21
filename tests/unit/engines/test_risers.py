@@ -12,7 +12,7 @@ from contracts.common import Dimensions, ErrorCode
 from contracts.panels import Feeder, Panel, PanelLocation
 from contracts.placement import Orientation
 from contracts.playbook import DesignParameter
-from contracts.project import Space, SpaceGeometry, Storey
+from contracts.project import ElementRef, Space, SpaceGeometry, Storey
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import RoutingModel, axis_parallel, build_routing_graph
 from engines.routing.risers import list_riser_candidates, riser_zone
@@ -94,13 +94,13 @@ MAIN = panel("panel-main", T1, 0.0, 2.0, role="main")
 T2A = panel("panel-t2a", T2, 0.0, 2.0)
 T2B = panel("panel-t2b", T2, 7.0, 2.0)
 SUB1 = panel("panel-sub1", T1, 7.0, 2.0)
-ISOLATED = panel("panel-r3", T1, 9.0, 2.0)
+ISOLATED = panel("panel-r3", T1, 12.0, 2.0)
 
 
 def model(storeys: tuple[str, ...] = (T1, T2), panels=None, **kw) -> RoutingModel:
     """Mỗi tầng: R1 (0..4 × 0..4), R2 (4.1..7 × 0..4) cách bởi tường trong WM; hộp kỹ thuật S
     (0..1 × 4.1..5) và cầu thang ST (1.1..4 × 4.1..6) phía trên R1 (tường trong WS, WT);
-    R3 (7.2..9 × 0..4) sau tường ngoài WE (không nối)."""
+    R3 (10.5..12 × 0..4) cách R2 3,5 m (> UNMODELED_GAP_M), tường riêng WE3 (không nối)."""
     rows = [
         Storey(storey_id=T1, name="T1", elevation_m=0.0, height_m=3.0),
         Storey(storey_id=T2, name="T2", elevation_m=3.0, height_m=3.0),
@@ -114,11 +114,12 @@ def model(storeys: tuple[str, ...] = (T1, T2), panels=None, **kw) -> RoutingMode
             "WS": wall(wid("WS", storey), (0, 4.05), (1, 4.05), False, z),
             "WT": wall(wid("WT", storey), (1.1, 4.05), (4, 4.05), False, z),
             "WE": wall(wid("WE", storey), (7.15, 0), (7.15, 4), True, z),
+            "WE3": wall(wid("WE3", storey), (10.45, 0), (10.45, 4), True, z),
         }
         spec = {
             "R1": (rect(0, 0, 4, 4, z), None, ["WM", "WS", "WT"]),
             "R2": (rect(4.1, 0, 7, 4, z), None, ["WM", "WE"]),
-            "R3": (rect(7.2, 0, 9, 4, z), None, ["WE"]),
+            "R3": (rect(10.5, 0, 12, 4, z), None, ["WE3"]),
             "S": (rect(0, 4.1, 1, 5, z), "hop_ky_thuat", ["WS"]),
             "ST": (rect(1.1, 4.1, 4, 6, z), "cau_thang", ["WT"]),
         }
@@ -336,3 +337,25 @@ def test_missing_allowance_parameter_blocks():
             all_params(DU_PHONG_CHIEU_DAI_PCT=None),
         )
     assert [m.entity_id for m in error.value.missing] == ["DU_PHONG_CHIEU_DAI_PCT"]
+
+
+def test_wall_candidate_axis_moves_out_of_beam_footprint():
+    """M23: dầm chạy dọc tường WM → điểm trục sát tường nằm dưới dầm; trục dời ra khỏi hình chiếu
+    dầm (cộng khoảng cách vật cản) để đoạn đứng giữa hai tầng không xuyên dầm."""
+    plain = next(c for c in candidates()[0] if c.host_id == wid("WM", T1))
+    beam = ElementRef(
+        element_id="BMwm" + "b" * 18,
+        ifc_class="IfcBeam",
+        name="Dầm",
+        storey_id=T1,
+        bbox=box((3.85, -0.1, 2.85), (4.25, 4.1, 3.0)),
+    )
+    found, _ = candidates(model(obstacles=[beam]))
+    moved = next(c for c in found if c.host_id == wid("WM", T1))
+    clearance = 0.05
+    x = moved.axis_point_m.x
+    assert 3.85 - clearance <= plain.axis_point_m.x <= 4.25 + clearance  # trước: dưới dầm
+    assert not 3.85 - clearance <= x <= 4.25 + clearance
+    graph = graph_with(moved, model(obstacles=[beam]))
+    nodes = graph.riser_nodes[moved.riser_id]
+    assert graph.graph.has_edge(nodes[T1], nodes[T2])  # đoạn đứng không bị dầm chặn

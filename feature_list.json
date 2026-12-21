@@ -731,6 +731,41 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Người dùng duyệt kế hoạch 2026-12-21: engine tự chọn trục, kỹ sư bấm Chạy, chỉ unit test, bỏ phần MCP. Chưa chạy integration, e2e; chưa thử trên Workbench với IFC thật."
+    },
+    {
+      "id": "M23",
+      "title": "Đi tuyến trên IFC thật: tường chung, vùng không có phòng, dưới dầm; kỹ sư chọn trục; cáp nét đứt 2D và cáp 3D",
+      "phase": "B",
+      "arch_refs": [
+        "docs/architecture.md §12.3",
+        "docs/architecture.md §12.4",
+        "docs/architecture.md §8.5"
+      ],
+      "depends_on": [
+        "M22"
+      ],
+      "description": "Sửa NO_ROUTE trên IFC Revit (mọi tường IsExternal=True, thiếu IfcSpace hành lang/cầu thang, mặt phẳng đi tuyến trong chiều cao dầm, thiết bị dưới cửa sổ/cạnh cột, tường kép, trục dưới dầm). Engine gợi ý mọi ứng viên trục, kỹ sư chọn và khóa trên mặt bằng. Tuyến vẽ nét đứt trên mặt bằng; trình xem 3D vẽ cáp của bản nháp routing, kèm cáp/CB của sizing khi có.",
+      "acceptance_criteria": [
+        "Tường có phòng hai phía tạo cạnh xuyên bất kể IsExternal; tường kép và biên mở nối được hai vùng",
+        "Vùng sàn không có IfcSpace (hành lang, cầu thang) thành lưới đi tuyến suy ra",
+        "Mặt phẳng đi tuyến hạ xuống dưới đáy dầm, không thấp hơn trần; thiết bị bị cửa sổ/cột chặn đi vòng âm tường",
+        "Draft lưu riser_candidates; trục chưa khóa báo RISER_UNCONFIRMED; kỹ sư chọn trục → riser_id khóa, chạy lại giữ nguyên",
+        "Mặt bằng vẽ tuyến nét đứt và ứng viên trục; 3D vẽ cáp, bấm cáp hiện tên cáp/CB khi đã có sizing"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_routing_graph.py",
+          "tests/unit/engines/test_risers.py",
+          "tests/unit/engines/test_route_circuits.py",
+          "tests/unit/workflow/test_routing_run.py",
+          "tests/unit/api/test_riser_cable_ui.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Người dùng duyệt 2026-12-22: tường chung là tường trong, kỹ sư chọn và khóa trục, tuyến nét đứt, cáp 3D sau sizing; tự làm hết trong lượt (không thể can thiệp). Chưa chạy integration/e2e. Chạy thử chỉ đọc trên ctr_tran_gia.ifc với thiết bị/tủ đã duyệt của project chính (thiết bị gắn trần hạ về trần để mô phỏng chạy lại devices): 19/19 mạch và feeder tầng 2 có tuyến, sizing chọn được 20 tuyến cáp; còn PLAYBOOK_MISSING_DATA (MCB-1P-32A thiếu đường cong, mang_cap thiếu trunking embedded_wall) và feeder từ nguồn chưa có điểm đấu nối. Edge headless trên Workbench chỉ đọc (app thật + chặn ghi, bản nháp tính trong bộ nhớ, ảnh ở out/m23/): mặt bằng TẦNG 1 12 tuyến / TẦNG 2 9 tuyến nét đứt (stroke-dasharray 7px 4px), trục đứng vàng 'chưa khóa' + nút 'Khóa trục này'; 3D có công tắc Cáp 20 tuyến, nhìn từ trên cắt ở TẦNG 1 thấy đủ cáp nhờ cableFlatten()."
     }
   ]
 }

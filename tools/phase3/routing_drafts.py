@@ -26,6 +26,7 @@ from contracts.common import (
     DraftOperation,
     EntityChange,
     EntityMeta,
+    ErrorCode,
     GetDraftOutput,
     Issue,
     ModifyDraftOutput,
@@ -53,6 +54,7 @@ from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
 from engines.routing.router import route_circuits, route_feeders
 from engines.routing.run import (
+    RISER_LOCK,
     assign_risers,
     crosses_storeys,
     locked_orders,
@@ -310,7 +312,7 @@ class RoutingDraftService:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[GetDraftOutput]:
-        """Page the current routing draft. section ∈ routes, containments, risers (default routes); summary gives counts per section, total route length and issues per severity. Items carry stable ids and meta.locked_fields (engineer locks)."""
+        """Page the current routing draft. section ∈ routes, containments, risers, riser_candidates (default routes; riser_candidates = every riser the engine suggested, best first); summary gives counts per section, total route length and issues per severity. Items carry stable ids and meta.locked_fields (engineer locks)."""
         name = section or "routes"
         if name not in ROUTING_DRAFT_SECTIONS:
             raise ValueError(f"section hợp lệ: {', '.join(ROUTING_DRAFT_SECTIONS)}")
@@ -323,7 +325,7 @@ class RoutingDraftService:
         )
         if entity_ids is not None:
             wanted = set(entity_ids)
-            key = ENTITY_SECTIONS[name][1]
+            key = ENTITY_SECTIONS.get(name, ("riser", "riser_id"))[1]
             rows = [r for r in rows if r.get(key) in wanted or r.get("owner_id") in wanted]
         validation = ValidationReport.model_validate(latest["validation"]) if latest else None
         severities: dict[str, int] = {}
@@ -403,13 +405,48 @@ class RoutingDraftService:
         runs += got_runs
         issues += got_issues
         runs = self._keep_locked_kinds(runs, previous)
+        issues += self._unconfirmed_risers(routes)
+        # lý do cụ thể từ đồ thị (thiết bị/tủ không nối được, phòng không trần, vùng suy ra…)
+        seen = {(i.code, i.entity_type, i.entity_id, i.message) for i in issues}
+        for issue in tools.graph(list(risers.values())).issues:
+            key = (issue.code, issue.entity_type, issue.entity_id, issue.message)
+            if key not in seen:
+                seen.add(key)
+                issues.append(issue)
         payload = RoutingPayload(
             routing_graph_revision=tools.graph(list(risers.values())).revision,
             risers=list(risers.values()),
             routes=routes,
             containments=runs,
+            riser_candidates=candidates,
         )
         return payload, issues
+
+    @staticmethod
+    def _unconfirmed_risers(routes: list[Route]) -> list[Issue]:
+        """Feeder qua trục mà kỹ sư chưa khóa ``riser_id`` → cảnh báo (engine chỉ gợi ý)."""
+        pending = sorted(
+            {
+                r.riser_id
+                for r in routes
+                if r.owner_type == "feeder"
+                and r.riser_id is not None
+                and RISER_LOCK not in r.meta.locked_fields
+            }
+        )
+        return [
+            Issue(
+                code=ErrorCode.RISER_UNCONFIRMED.value,
+                severity=Severity.WARNING,
+                message=(
+                    f"Trục đứng '{riser_id}' do engine gợi ý (điểm tốt nhất); kỹ sư chọn và khóa trục "
+                    'trên mặt bằng (bấm ứng viên trục → "Chọn trục này").'
+                ),
+                entity_type="riser",
+                entity_id=riser_id,
+            )
+            for riser_id in pending
+        ]
 
     @staticmethod
     def _keep_locked_kinds(
@@ -438,8 +475,8 @@ class RoutingDraftService:
             stored = previous
         else:
             request_id = "routing:run:" + canonical_hash({"base": base, "payload": stamped})[:40]
-            # NO_ROUTE từng feeder/mạch đã có ở kiểm tra; chỉ thêm cảnh báo về trục đứng.
-            extra = [i for i in issues if i.entity_type == "riser"]
+            # NO_ROUTE từng feeder/mạch đã có ở kiểm tra; thêm cảnh báo trục và lý do từ đồ thị.
+            extra = [i for i in issues if i.entity_type not in ("feeder", "circuit")]
             result = self._save(stamped, previous, latest, request_id, actor, extra)
             report, plan_id, version, saved = (
                 result.validation,
@@ -538,6 +575,7 @@ class RoutingDraftService:
             risers=list(risers.values()),
             routes=new_routes,
             containments=new_runs,
+            riser_candidates=previous.riser_candidates,
         )
         stamped = self.stamp(payload, previous, version, actor)
         request_id = (

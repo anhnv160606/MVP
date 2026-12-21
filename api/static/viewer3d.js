@@ -4,6 +4,8 @@ import { SYMBOL_LABELS } from "./ui.js";
 import {
   CACHE_NAME,
   badgeSize,
+  cableBoxes, cableFlatten,
+  cableText,
   cacheKey,
   clampHeight,
   formatHeight,
@@ -87,8 +89,11 @@ export function createViewer3d({ api, report, getScene }) {
     const markers = new THREE.Group();
     markers.matrixAutoUpdate = false; // ma trận lấy từ model, xem open()
     world.scene.three.add(markers);
+    const cables = new THREE.Group(); // M23: tuyến cáp của bản nháp routing/sizing
+    cables.matrixAutoUpdate = false;
+    world.scene.three.add(cables);
     return {
-      lib, THREE, components, world, fragments, clipper, styler, markers, plane: null, edges: null,
+      lib, THREE, components, world, fragments, clipper, styler, markers, cables, plane: null, edges: null,
       meshes: new Map(), materials: new Map(), badges: new Map(), // hình, màu, chấm dùng chung
       depthReset: depthReset(THREE),
     };
@@ -214,6 +219,8 @@ export function createViewer3d({ api, report, getScene }) {
       const zAxis = new e.THREE.Vector3().crossVectors(xAxis, yAxis);
       e.markers.matrix.makeBasis(xAxis, yAxis, zAxis).setPosition(x, y, z);
       e.markers.matrixWorldNeedsUpdate = true;
+      e.cables.matrix.copy(e.markers.matrix);
+      e.cables.matrixWorldNeedsUpdate = true;
       st.lift = y;
       st.range = heightRange(model.box, st.lift);
       createCut(e, model.box);
@@ -273,6 +280,7 @@ export function createViewer3d({ api, report, getScene }) {
       button.classList.toggle("on", Number(button.dataset.height) === height);
     }
     if (st.selected && st.selected.height > height) select(null);
+    if (st.topView && st.cableOverlay !== undefined) drawCables(e, st.cableOverlay);
     updateSection();
   }
   async function setHeight(value) {
@@ -443,7 +451,48 @@ export function createViewer3d({ api, report, getScene }) {
     floatMarkers(e);
     updateBadges(e);
     $("view3d-device-count").textContent = st.markers.length ? ` ${st.markers.length}` : "";
+    drawCables(e, mine ? scene.overlay : null);
     loadShapes(e);
+  }
+  /** Mỗi loại cáp một InstancedMesh: mỗi đoạn tuyến là một hộp mảnh theo trục của đoạn. */
+  function drawCables(e, overlay) {
+    const { THREE } = e;
+    st.cableOverlay = overlay;
+    for (const mesh of e.cables.children) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    e.cables.clear();
+    const scene = getScene();
+    const flatten = cableFlatten(scene && scene.storeys, st.height, st.range, st.topView);
+    const boxes = cableBoxes(overlay, flatten);
+    const names = new Map([
+      ...((overlay && overlay.circuits) || []).map((c) => [c.circuit_id, c.name]),
+      ...((overlay && overlay.feeders) || []).map((f) => [f.feeder_id, f.name]),
+    ]);
+    const matrix = new THREE.Matrix4();
+    const turn = new THREE.Quaternion();
+    for (const [owner, color] of [["feeder", "--route-f"], ["circuit", "--route-c"]]) {
+      const items = boxes.filter((b) => b.owner_type === owner);
+      if (!items.length) continue;
+      const material = new THREE.MeshLambertMaterial({ color: css(color) });
+      material.emissive.copy(material.color).multiplyScalar(0.35);
+      // Nhìn từ trên: cáp đã hạ xuống dưới mặt cắt, vẽ đè lên mặt tô như chấm thiết bị (floatMarkers).
+      material.depthTest = !st.topView;
+      material.transparent = st.topView;
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, items.length);
+      items.forEach((b, i) => {
+        matrix.compose(new THREE.Vector3(b.center.x, b.center.y, b.center.z), turn, new THREE.Vector3(...b.size));
+        mesh.setMatrixAt(i, matrix);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.renderOrder = st.topView ? 10 : 0;
+      mesh.userData.cables = items.map((b) => ({ cable: true, height: b.height, text: cableText(b, names.get(b.owner_id)) }));
+      e.cables.add(mesh);
+    }
+    const routes = new Set(boxes.map((b) => b.route_id)).size;
+    $("view3d-cable-count").textContent = routes ? ` ${routes}` : "";
   }
   /** Nhìn từ trên: thiết bị áp tường nằm dưới mặt tường bị cắt, nên vẽ đè lên để thấy như mặt bằng 2D. */
   function floatMarkers(e) {
@@ -466,6 +515,11 @@ export function createViewer3d({ api, report, getScene }) {
     if (!st.model || !st.engine) return; // lần mở tới sẽ đọc bản nháp mới nhất
     refresh(await st.engine);
   }
+  $("view3d-cables").addEventListener("change", async (event) => {
+    if (!st.engine) return;
+    (await st.engine).cables.visible = event.target.checked;
+    select(null);
+  });
   $("view3d-devices").addEventListener("change", async (event) => {
     if (!st.engine) return;
     (await st.engine).markers.visible = event.target.checked;
@@ -476,7 +530,8 @@ export function createViewer3d({ api, report, getScene }) {
     st.selected = marker;
     const box = $("view3d-info");
     box.hidden = !marker;
-    if (marker) box.textContent = `${marker.name} · ${SYMBOL_LABELS[marker.kind]} · ${formatHeight(marker.height)}`;
+    if (marker && marker.cable) box.textContent = marker.text;
+    else if (marker) box.textContent = `${marker.name} · ${SYMBOL_LABELS[marker.kind]} · ${formatHeight(marker.height)}`;
   }
   let pressed = null;
   stage.addEventListener("pointerdown", (event) => (pressed = { x: event.clientX, y: event.clientY }));
@@ -486,7 +541,7 @@ export function createViewer3d({ api, report, getScene }) {
     if (!start || !st.model || event.target.tagName !== "CANVAS") return;
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return; // đang xoay cảnh
     const e = await st.engine;
-    if (!e.markers.visible) return select(null);
+    if (!e.markers.visible && !e.cables.visible) return select(null);
     const rect = event.target.getBoundingClientRect();
     const mouse = new e.THREE.Vector2(
       ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -494,10 +549,15 @@ export function createViewer3d({ api, report, getScene }) {
     );
     const ray = new e.THREE.Raycaster();
     ray.setFromCamera(mouse, e.world.camera.three);
-    const hit = ray
-      .intersectObjects(e.markers.children, true)
-      .find((h) => h.object.visible && h.object.userData.marker && h.point.y <= st.height + st.lift);
-    select(hit ? hit.object.userData.marker : null);
+    const below = (h) => h.point.y <= st.height + st.lift;
+    const hit = e.markers.visible
+      ? ray.intersectObjects(e.markers.children, true).find((h) => h.object.visible && h.object.userData.marker && below(h))
+      : null;
+    if (hit) return select(hit.object.userData.marker);
+    const cable = e.cables.visible
+      ? ray.intersectObjects(e.cables.children, false).find((h) => h.instanceId !== undefined && below(h))
+      : null;
+    select(cable ? cable.object.userData.cables[cable.instanceId] : null);
   });
 
   // --- Góc nhìn --------------------------------------------------------------------------------
@@ -511,6 +571,7 @@ export function createViewer3d({ api, report, getScene }) {
     const reach = Math.max(size.x, size.y, size.z);
     const { camera } = e.world;
     floatMarkers(e);
+    if (st.cableOverlay !== undefined) drawCables(e, st.cableOverlay);
     e.plane.visible = !st.topView; // nhìn từ trên thì mũi tên và tấm cắt chỉ che mặt bằng
     await camera.projection.set(st.topView ? "Orthographic" : "Perspective");
     if (st.topView) {

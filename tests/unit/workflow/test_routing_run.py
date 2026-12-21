@@ -334,3 +334,37 @@ def test_runner_saves_a_draft_and_maps_playbook_gaps():
     with pytest.raises(TransitionError) as error:
         asyncio.run(runner.run(context))
     assert error.value.code == ErrorCode.PLAYBOOK_MISSING_DATA
+
+
+def test_candidates_are_saved_and_engine_riser_warns_until_engineer_locks():
+    """M23: engine gợi ý mọi ứng viên trục (lưu trong draft); trục engine tự chọn chỉ là tạm —
+    cảnh báo RISER_UNCONFIRMED tới khi kỹ sư chọn và khóa; chạy lại giữ trục đã khóa."""
+    svc = service()
+    svc.routing_run()
+    plan = latest(svc)
+    assert plan.riser_candidates[0].riser_id == "riser-other"
+    assert {c.riser_id for c in plan.riser_candidates} >= {"riser-other", "riser-best"}
+    assert (ErrorCode.RISER_UNCONFIRMED.value, "riser-other") in codes(svc)
+    feeder_route = next(r for r in plan.routes if r.owner_id == "f-t2")
+    svc.modify(
+        1,
+        [
+            {
+                "op": "set",
+                "entity_type": "route",
+                "entity_id": feeder_route.route_id,
+                "path": "riser_id",
+                "value": "riser-other",
+                "reason": "kỹ sư chọn và khóa trục",
+            }
+        ],
+        "engineer",
+    )
+    locked = latest(svc)
+    assert locked.riser_candidates == plan.riser_candidates
+    assert not any(code == ErrorCode.RISER_UNCONFIRMED.value for code, _ in codes(svc))
+    svc.routing_run()
+    again = latest(svc)
+    feeder = next(r for r in again.routes if r.owner_id == "f-t2")
+    assert feeder.riser_id == "riser-other" and "riser_id" in feeder.meta.locked_fields
+    assert not any(code == ErrorCode.RISER_UNCONFIRMED.value for code, _ in codes(svc))
