@@ -867,3 +867,13 @@ export function circuitInfoSections(circuit, data) {
     ]],
   ];
 }
+
+// Link sâu của review_url (M02): "?project=<uuid>&stage=<stage>" → mở đúng project và stage.
+// Giá trị lạ bị bỏ qua; link không mang token.
+export function deepLink(search) {
+  const params = new URLSearchParams(search || "");
+  const project = params.get("project");
+  if (!project || !/^[0-9a-fA-F-]{36}$/.test(project)) return null;
+  const stage = params.get("stage");
+  return { project, stage: STAGES.includes(stage) ? stage : null };
+}

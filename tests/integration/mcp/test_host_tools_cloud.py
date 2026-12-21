@@ -14,7 +14,7 @@ from config.settings import Settings
 from contracts.common import ErrorCode
 from database.questionnaire_store import QuestionnaireStore
 from tests.support.cloud_cleanup import delete_projects
-from tests.support.mcp_harness import M01_TOOLS, SAMPLE_IFC, in_process
+from tests.support.mcp_harness import HOST_TOOLS, SAMPLE_IFC, in_process
 from tests.support.stage_api import TESTCLIENT_HOSTS
 from workflow.runtime import PlacementBackend
 
@@ -60,7 +60,7 @@ def test_read_only_tools_on_test_project(world):
         return tools, listed, status, spaces, missing
 
     tools, listed, status, spaces, missing = in_process(settings, backend, scenario)
-    assert tools == M01_TOOLS
+    assert tools == HOST_TOOLS
     assert project_id in {p["project_id"] for p in listed.structured_content["data"]}
     assert status.is_error is False
     stages = status.structured_content["data"]["stages"]

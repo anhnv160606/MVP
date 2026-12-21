@@ -25,7 +25,7 @@ from mcp import Client
 from api.app import create_app
 from contracts.common import ErrorCode
 from mcp_server.server import build_adapter, create_http_app, create_server
-from tests.support.mcp_harness import FIXTURES, M01_TOOLS, create_project, make_backend
+from tests.support.mcp_harness import FIXTURES, HOST_TOOLS, M01_TOOLS, create_project, make_backend
 
 ROOT = Path(__file__).resolve().parents[3]
 UNKNOWN = "00000000-0000-4000-8000-0000000000ff"
@@ -107,8 +107,9 @@ def test_streamable_http_lists_tools_and_returns_tool_results(servers):
         return tools, status, missing
 
     tools, status, missing = with_client(servers["url"], scenario)
-    assert {tool.name for tool in tools} == M01_TOOLS
-    assert all(tool.annotations.read_only_hint for tool in tools)
+    assert {tool.name for tool in tools} == HOST_TOOLS
+    # Tool M01 chỉ đọc; tool phiên stage (M02) là tool ghi.
+    assert all(tool.annotations.read_only_hint == (tool.name in M01_TOOLS) for tool in tools)
     assert status.is_error is False
     assert status.structured_content["data"]["phase"] == "IFC_LOADED"
     assert missing.is_error is True
@@ -212,7 +213,7 @@ def test_stdio_bridge_stdout_carries_only_protocol_messages(servers):
         assert json.loads(line)["jsonrpc"] == "2.0", line
     assert "Cầu nối stdio" in stderr
     assert responses[1]["result"]["serverInfo"]["name"] == "electrical-design"
-    assert {t["name"] for t in responses[2]["result"]["tools"]} == M01_TOOLS
+    assert {t["name"] for t in responses[2]["result"]["tools"]} == HOST_TOOLS
     status = responses[3]["result"]
     assert status["isError"] is False
     assert status["structuredContent"]["data"]["phase"] == "IFC_LOADED"
@@ -239,7 +240,7 @@ def test_sdk_stdio_client_works_through_bridge(servers, mode):
             return tools, result
 
     tools, result = anyio.run(main)
-    assert {tool.name for tool in tools} == M01_TOOLS
+    assert {tool.name for tool in tools} == HOST_TOOLS
     assert result.structured_content["data"][0]["project_id"] == servers["project_id"]
 
 

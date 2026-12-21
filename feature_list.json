@@ -97,16 +97,20 @@
       ],
       "verification": {
         "unit": [
-          "tests/unit/workflow/test_stage_sessions.py"
+          "tests/unit/workflow/test_stage_sessions.py",
+          "tests/unit/workflow/test_stage_briefs.py",
+          "tests/unit/mcp_server/test_sessions.py"
         ],
         "integration": [
           "tests/integration/database/test_stage_sessions_cloud.py"
         ],
-        "e2e": []
+        "e2e": [
+          "tests/e2e/test_mcp_stage_session.py"
+        ]
       },
-      "status": "not_started",
-      "evidence": "",
-      "notes": "Thay hành vi 'RUNNING mất khi khởi động lại → INTERRUPTED' của RELIABILITY §6 cho stage do host điều khiển; cập nhật tài liệu đó cùng lúc."
+      "status": "in_progress",
+      "evidence": "Migration supabase/migrations/20261222000000_stage_sessions.sql thêm bảng stage_sessions (previous_status, baseline_draft_version; unique index một phiên mở mỗi (project_id, stage); service_role chỉ đọc) và RPC stage_session_open/stage_session_close đổi stage_states trong cùng transaction; StageSessionStore (database/stage_session_store.py) gọi hai RPC. Orchestrator.open_session()/submit_session()/cancel_session() trong workflow/orchestrator.py: mở phiên trước khi chạy engine (stage giữ running), submit so draft_version với baseline; Orchestrator.cancel() (nút Hủy Workbench, POST /projects/{id}/stages/{stage}/cancel) đóng phiên; recover() bỏ qua stage có phiên mở. Tool MCP stage_start/stage_submit/stage_cancel/pipeline_propose_change trong HostTools (workflow/host_tools.py), cổng phiên HostTools._session_for() theo toolset_for(stage, reconcile); brief dựng lại bằng StageBriefs (workflow/stage_briefs.py); Workbench và MCP dùng chung build_runtime() (workflow/assembly.py); review_url /?project=&stage= đọc bằng deepLink() (api/static/ui.js). Test đạt: tests/unit/workflow/test_stage_sessions.py::test_start_runs_engine_once_and_keeps_stage_running (gọi lại trả cùng phiên, engine chạy một lần), ::test_submit_without_new_draft_returns_no_draft_saved_and_previous_status, ::test_restart_between_start_and_submit_continues_the_session, tests/unit/mcp_server/test_sessions.py::test_stage_tools_without_session_are_coded_errors_with_next_step (INVALID_TRANSITION reason=no_open_session), ::test_reconcile_session_uses_reconcile_toolset, tests/integration/database/test_stage_sessions_cloud.py::test_unique_index_blocks_a_second_open_session, ::test_restart_mid_session_continues_and_submits, ::test_workbench_process_cancel_closes_the_host_session, ::test_engineer_edit_in_review_makes_host_write_conflict (Workbench sửa khi running → INVALID_TRANSITION; sau submit host ghi version cũ → VERSION_CONFLICT), tests/e2e/test_mcp_stage_session.py::test_host_runs_devices_session_and_engineer_approves_in_workbench (engine thật trên IFC mẫu, stage devices running → in_review → approved). stage_start trên IFC mẫu 15,5 s, gọi lại 0,02 s.",
+      "notes": "Bắt đầu 2026-12-22, nhánh feature/m02-stage-sessions (từ feature/m01-mcp-server). Người dùng cho làm M02 khi M01 còn in_progress (2026-12-21). Quyết định người dùng 2026-12-21: thêm cột previous_status + baseline_draft_version (brief dựng lại, không lưu); tiêu chí 5 giữ state machine (Workbench sửa khi running → INVALID_TRANSITION, xung đột thật ở in_review). Giữ hai process MCP/Workbench; không có thời hạn tự hủy phiên. Thay hành vi RELIABILITY §6.2 cho stage có phiên mở (đã cập nhật). Còn lại trước khi pass: M01 (depends_on) chưa pass; thử với Claude thật; *_modify_draft khi in_review đi cùng tool stage ở M03."
     },
     {
       "id": "M12",

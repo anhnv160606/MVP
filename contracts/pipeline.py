@@ -52,3 +52,35 @@ class ProposeChangeInput(Contract):
 class ProposeChangeOutput(Contract):
     proposal_id: str
     status: Literal["pending"]
+
+
+class StageSessionView(Contract):
+    """Phiên stage do host điều khiển (M02, docs/mcp-architecture.md §4)."""
+
+    session_id: str
+    stage: Stage
+    run_id: str
+    reconcile: bool
+    playbook_revision: str | None
+    opened_at: str
+    previous_status: str  # trạng thái stage trước khi mở phiên (submit không draft / cancel về đây)
+
+
+class StageStartOutput(Contract):
+    session: StageSessionView
+    resumed: (
+        bool  # True: phiên đã mở từ trước (mất chat, khởi động lại server), engine không chạy lại
+    )
+    engine_summary: str  # kết quả engine của lượt mở phiên; rỗng khi resumed
+    engineer_feedback: str  # phản hồi của kỹ sư và đề xuất đã chấp nhận, ghim khi mở phiên
+    brief: dict[str, JsonValue]  # dữ liệu tóm tắt của stage (workflow/briefs.py)
+    tools: list[str]  # tool dùng được trong phiên (toolset của stage)
+    next_step: str
+
+
+class StageCloseOutput(Contract):
+    stage: Stage
+    status: str  # trạng thái stage sau khi đóng phiên
+    saved: bool  # có draft mới hơn lúc mở phiên
+    review_url: str | None = None  # link Workbench, không chứa token
+    next_step: str

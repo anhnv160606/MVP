@@ -11,7 +11,14 @@ import uuid
 import pytest
 
 from contracts.common import ErrorCode
-from tests.support.mcp_harness import M01_TOOLS, create_project, in_process, make_backend
+from tests.support.mcp_harness import (
+    HOST_TOOLS,
+    M01_TOOLS,
+    M02_TOOLS,
+    create_project,
+    in_process,
+    make_backend,
+)
 from tools.registry import is_forbidden_agent_tool
 from workflow.host_tools import HostTools, host_registry
 
@@ -43,9 +50,9 @@ def list_tools(world):
     return in_process(settings, backend, scenario)
 
 
-def test_lists_exact_m01_toolset_with_explicit_project_id(world):
+def test_lists_exact_host_toolset_with_explicit_project_id(world):
     tools = {tool.name: tool for tool in list_tools(world)}
-    assert set(tools) == M01_TOOLS
+    assert set(tools) == HOST_TOOLS
     for name, tool in tools.items():
         schema = tool.input_schema
         assert schema["type"] == "object" and schema["additionalProperties"] is False
@@ -56,11 +63,16 @@ def test_lists_exact_m01_toolset_with_explicit_project_id(world):
             assert schema["properties"]["project_id"]["type"] == "string"
 
 
-def test_annotations_mark_every_m01_tool_read_only_and_closed_world(world):
+def test_annotations_mark_m01_tools_read_only_and_session_tools_as_writes(world):
     for tool in list_tools(world):
         assert tool.annotations is not None
-        assert tool.annotations.read_only_hint is True
         assert tool.annotations.open_world_hint is False
+        if tool.name in M01_TOOLS:
+            assert tool.annotations.read_only_hint is True
+        else:  # M02: tool ghi, không phá hủy (draft không bị xóa)
+            assert tool.name in M02_TOOLS
+            assert tool.annotations.read_only_hint is False
+            assert tool.annotations.destructive_hint is False
 
 
 def test_input_schema_is_the_registry_schema(world):

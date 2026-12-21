@@ -1,4 +1,4 @@
-"""Tool chỉ đọc cho host AI qua MCP (M01, docs/mcp-architecture.md §5).
+"""Tool cho host AI qua MCP (M01 chỉ đọc, M02 phiên stage; docs/mcp-architecture.md §4, §5).
 
 Khác ``ToolRegistry`` dựng theo lượt chạy (``workflow/runtime*.py``, tham số bind sẵn), registry ở
 đây **cố định** và mọi tool theo project nhận ``project_id`` tường minh: host có thể giữ danh sách
@@ -6,36 +6,68 @@ tool cũ, nên không ẩn/hiện tool theo stage. Server kiểm tra project t�
 không tồn tại trả ``ToolResult`` lỗi ``INVALID_TOOL_CALL`` (không phải stack trace).
 
 ``mcp_server/`` chỉ chuyển đổi registry này sang tool MCP (``mcp_server/adapter.py``).
+
+M02: ``stage_start``/``stage_submit``/``stage_cancel`` gọi phiên stage của ``Orchestrator`` (lưu ở
+Supabase, không ở RAM). Tool của stage chỉ chạy khi có phiên mở và tool thuộc ``toolset_for(stage,
+reconcile)``; ngoài phiên trả lỗi có mã kèm việc cần làm, danh sách tool không đổi.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 from uuid import UUID
 
 from config.settings import Settings
 from contracts.common import ErrorCode, Issue, Severity, Stage, ToolResult
-from contracts.pipeline import PipelineStatusOutput, ProjectSummary, WorkbenchLink
+from contracts.pipeline import (
+    PipelineStatusOutput,
+    ProjectSummary,
+    StageCloseOutput,
+    StageSessionView,
+    StageStartOutput,
+    WorkbenchLink,
+)
 from contracts.playbook import ObjectRule
 from contracts.project import BuildingSummary, Space
+from database.errors import StoreConflict
 from database.project_store import ProjectStore
 from database.questionnaire_store import QuestionnaireStore
+from database.stage_session_store import StageSession
 from database.supabase_client import get_supabase_client
 from tools.common.pipeline_tools import PipelineTools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.registry import ToolRegistry, is_forbidden_agent_tool
+from workflow.assembly import Runtime, build_runtime
+from workflow.pipeline import TransitionError, toolset_for
 from workflow.runtime import PlacementBackend
+from workflow.stage_briefs import StageBriefs
 
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+SessionStage = Literal["devices", "panels", "routing", "sizing"]
+
+# Việc cần làm theo ``reason`` của lỗi chuyển trạng thái (host đọc và làm theo).
+NEXT_STEP: dict[str, str] = {
+    "no_open_session": "Gọi stage_start(project_id, stage) để mở phiên trước.",
+    "tool_not_in_stage": "Tool này không thuộc stage đang mở; xem danh sách tools trong kết quả stage_start.",
+    "ambiguous_session": "Có nhiều phiên đang mở; nhờ kỹ sư hủy phiên thừa ở Workbench.",
+    "no_runner": "Stage này chưa chạy được qua phiên.",
+    "main_panel_missing": "Nhờ kỹ sư đặt tủ tổng trên mặt bằng ở Workbench rồi gọi lại stage_start.",
+    "upstream_not_approved": "Stage trước chưa được duyệt; đưa review_url cho kỹ sư và chờ duyệt.",
+    "invalid_status": "Gọi pipeline_get_status để xem trạng thái hiện tại.",
+    "stage_status_changed": "Trạng thái vừa bị đổi ở nơi khác; gọi pipeline_get_status rồi thử lại.",
+    "no_questionnaire": "Nhờ kỹ sư nộp bảng hỏi ở Workbench trước.",
+}
 
 # Tool chỉ đọc (annotation ``readOnlyHint=true``); tool khác được coi là tool ghi.
 READ_ONLY_TOOLS = frozenset(
@@ -80,20 +112,72 @@ def _rules_key(rules: list[ObjectRule]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def stage_error(stage: str, error: StoreConflict) -> ToolResult[Any]:
+    """Lỗi chuyển trạng thái/phiên → ``ToolResult`` có mã và việc cần làm (không phải stack trace)."""
+    details = {k: v for k, v in error.details.items() if isinstance(v, str | int | bool | None)}
+    hint = NEXT_STEP.get(str(details.get("reason")), "")
+    message = f"{error} {hint}".strip() if hint and hint not in str(error) else str(error)
+    return ToolResult[Any](
+        status="error",
+        issues=[
+            Issue(
+                code=error.code,
+                severity=Severity.ERROR,
+                message=message,
+                entity_type="stage",
+                entity_id=stage,
+                data=details,
+            )
+        ],
+    )
+
+
+class _LoopThread:
+    """Một event loop cố định cho ``Orchestrator`` (khóa asyncio theo project gắn với một loop);
+    tool được gọi từ thread của adapter MCP."""
+
+    def __init__(self) -> None:
+        self.loop = asyncio.new_event_loop()
+        self.thread = threading.Thread(
+            target=self.loop.run_forever, name="host-tools-loop", daemon=True
+        )
+        self.thread.start()
+
+    def run(self, coro: Coroutine[Any, Any, T]) -> T:
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
+
+
 class HostTools:
-    """Năm tool chỉ đọc của M01 trên một ``PlacementBackend``."""
+    """Tool chỉ đọc của M01 và phiên stage của M02 trên một ``PlacementBackend``."""
 
     MAX_MODELS = 3  # IfcInspection giữ model ifcopenshell trong RAM; cache tái tạo được
 
-    def __init__(self, backend: PlacementBackend, settings: Settings):
+    def __init__(
+        self,
+        backend: PlacementBackend,
+        settings: Settings,
+        *,
+        runtime: Runtime | None = None,
+        briefs: Callable[[str, StageSession], dict[str, Any]] | None = None,
+    ):
         if backend.projects is None or backend.revisions is None or backend.proposals is None:
             raise ValueError("HostTools cần backend có ProjectStore, RevisionStore, ProposalStore")
         self.backend, self.settings = backend, settings
         self.projects: ProjectStore = backend.projects
+        self.runtime = runtime or build_runtime(backend)
+        self.orchestrator = self.runtime.orchestrator
+        self.briefs = briefs or StageBriefs(backend, self.runtime).brief
+        self._loop: _LoopThread | None = None
         self._guard = threading.Lock()
         self._models: OrderedDict[tuple[str, ...], tuple[IfcInspection, threading.RLock]] = (
             OrderedDict()
         )
+
+    def _run(self, coro: Coroutine[Any, Any, T]) -> T:
+        with self._guard:
+            if self._loop is None:
+                self._loop = _LoopThread()
+        return self._loop.run(coro)
 
     # --- kiểm tra project ------------------------------------------------------------------
 
@@ -223,6 +307,170 @@ class HostTools:
 
         return self._with_project(project_id, read)
 
+    # --- phiên stage (M02) -----------------------------------------------------------------
+
+    def review_url(self, project_id: str, stage: str) -> str:
+        """Link Workbench mở đúng project và stage; không chứa token."""
+        return f"{self.settings.workbench_url.rstrip('/')}/?project={project_id}&stage={stage}"
+
+    def _stage_call(
+        self, project_id: str, stage: str, call: Callable[[], ToolResult[Any]]
+    ) -> ToolResult[Any]:
+        def guarded() -> ToolResult[Any]:
+            try:
+                return call()
+            except StoreConflict as error:
+                return stage_error(stage, error)
+
+        return self._with_project(project_id, guarded)
+
+    def stage_start(
+        self, project_id: str, stage: SessionStage, reconcile: bool = False
+    ) -> ToolResult[Any]:
+        """Open a stage session (devices, panels, routing or sizing): checks the transition, pins the playbook, runs the stage's engines (they save one draft) and returns a brief, the engineer's feedback and accepted change proposals, and the tools usable in this session. The stage stays 'running' until stage_submit or stage_cancel. If a session for this stage is already open (lost chat, server restart) it returns that session again without re-running engines. reconcile=true re-checks a 'stale' stage against changed upstream data. The first call on a large model can take minutes."""
+
+        def call() -> ToolResult[Any]:
+            target = Stage(stage)
+            result = self._run(
+                self.orchestrator.open_session(project_id, target, reconcile=reconcile)
+            )
+            session: StageSession = result["session"]
+            issues: list[Issue] = []
+            try:
+                brief = self.briefs(project_id, session)
+            except Exception as error:  # noqa: BLE001 — phiên đã mở; brief lỗi không được làm mất phiên
+                log.warning("stage brief failed", exc_info=True)
+                brief = {}
+                issues.append(
+                    Issue(
+                        code=ErrorCode.TOOL_FAILED,
+                        severity=Severity.WARNING,
+                        message=f"Không dựng được brief ({type(error).__name__}); phiên vẫn mở.",
+                        entity_type="stage",
+                        entity_id=stage,
+                    )
+                )
+            output = StageStartOutput(
+                session=StageSessionView(
+                    session_id=session.session_id,
+                    stage=session.stage,
+                    run_id=session.run_id,
+                    reconcile=session.reconcile,
+                    playbook_revision=session.playbook_revision,
+                    opened_at=session.opened_at,
+                    previous_status=session.previous_status,
+                ),
+                resumed=not result["created"],
+                engine_summary=result["text"],
+                engineer_feedback=session.feedback,
+                brief=json.loads(json.dumps(brief, default=str)),
+                tools=sorted(toolset_for(session.stage, reconcile=session.reconcile)),
+                next_step=(
+                    "Đọc brief, giải thích kết quả cho kỹ sư, sửa nhỏ theo lời kỹ sư bằng tool của "
+                    "stage, rồi gọi stage_submit. Không tự duyệt."
+                ),
+            )
+            return ToolResult[StageStartOutput](status="ok", data=output, issues=issues)
+
+        return self._stage_call(project_id, stage, call)
+
+    def stage_submit(self, project_id: str, stage: SessionStage) -> ToolResult[Any]:
+        """Close the open session of this stage and send its draft for review. If a new draft was saved during the session the stage becomes 'in_review' and review_url is returned: give it to the engineer, who reviews and approves in the Workbench (you cannot approve). Without a new draft the stage returns to its previous status with NO_DRAFT_SAVED."""
+
+        def call() -> ToolResult[Any]:
+            result = self._run(self.orchestrator.submit_session(project_id, Stage(stage)))
+            if not result["saved"]:
+                return ToolResult[StageCloseOutput](
+                    status="error",
+                    data=StageCloseOutput(
+                        stage=Stage(stage),
+                        status=result["status"],
+                        saved=False,
+                        next_step="Phiên đã đóng, không có draft mới. Gọi stage_start để làm lại.",
+                    ),
+                    issues=[
+                        Issue(
+                            code="NO_DRAFT_SAVED",
+                            severity=Severity.ERROR,
+                            message=f"Phiên {stage} không lưu draft mới; stage về {result['status']}.",
+                            entity_type="stage",
+                            entity_id=stage,
+                        )
+                    ],
+                )
+            return ToolResult[StageCloseOutput](
+                status="ok",
+                data=StageCloseOutput(
+                    stage=Stage(stage),
+                    status=result["status"],
+                    saved=True,
+                    review_url=self.review_url(project_id, stage),
+                    next_step=(
+                        "Tóm tắt kết quả và cảnh báo cho kỹ sư, đưa review_url, rồi dừng và chờ kỹ sư duyệt."
+                    ),
+                ),
+            )
+
+        return self._stage_call(project_id, stage, call)
+
+    def stage_cancel(self, project_id: str, stage: SessionStage) -> ToolResult[Any]:
+        """Cancel the open session of this stage: the stage returns to its status before stage_start; drafts already saved are kept (not deleted)."""
+
+        def call() -> ToolResult[Any]:
+            result = self._run(self.orchestrator.cancel_session(project_id, Stage(stage)))
+            return ToolResult[StageCloseOutput](
+                status="ok",
+                data=StageCloseOutput(
+                    stage=Stage(stage),
+                    status=result["status"],
+                    saved=result["saved"],
+                    next_step="Phiên đã hủy. Gọi stage_start khi kỹ sư muốn làm lại.",
+                ),
+            )
+
+        return self._stage_call(project_id, stage, call)
+
+    def _session_for(self, project_id: str, tool: str) -> StageSession:
+        """Phiên mở mà ``tool`` thuộc toolset (theo ``reconcile`` của phiên); lỗi có mã nếu không có."""
+        sessions = self.orchestrator.open_sessions(project_id)
+        if not sessions:
+            raise TransitionError(
+                f"{tool}: chưa có phiên stage nào đang mở", reason="no_open_session"
+            )
+        allowed = [s for s in sessions if tool in toolset_for(s.stage, reconcile=s.reconcile)]
+        if not allowed:
+            opened = ", ".join(str(s.stage) for s in sessions)
+            raise TransitionError(
+                f"{tool}: không dùng được trong phiên đang mở ({opened})",
+                reason="tool_not_in_stage",
+            )
+        if len(allowed) > 1:
+            raise TransitionError(f"{tool}: có nhiều phiên đang mở", reason="ambiguous_session")
+        return allowed[0]
+
+    def pipeline_propose_change(
+        self,
+        project_id: str,
+        target_stage: Literal["devices", "panels", "routing", "sizing"],
+        reason: str,
+        evidence: list[Issue],
+        suggested_actions: list[str],
+    ) -> ToolResult[Any]:
+        """Inside an open stage session: propose reopening an earlier (or the current) APPROVED stage when a problem cannot be solved in this stage, e.g. VOLTAGE_DROP_UNRESOLVABLE or no valid panel location. Creates a pending change proposal only; nothing changes until the engineer accepts it in the Workbench. evidence = the original issues (1-50), suggested_actions = concrete changes for the target stage (1-20), reason 10-1000 chars. Calling again with the same target and reason returns the existing pending proposal."""
+
+        def call() -> ToolResult[Any]:
+            session = self._session_for(project_id, "pipeline_propose_change")
+            tools = PipelineTools(
+                project_id,
+                session.stage,
+                projects=self.projects,
+                revisions=self.backend.revisions,  # type: ignore[arg-type]
+                proposals=self.backend.proposals,  # type: ignore[arg-type]
+            )
+            return tools.pipeline_propose_change(target_stage, reason, evidence, suggested_actions)
+
+        return self._stage_call(project_id, target_stage, call)
+
     def tools(self) -> tuple[Callable[..., Any], ...]:
         return (
             self.project_list,
@@ -230,6 +478,10 @@ class HostTools:
             self.pipeline_get_status,
             self.ifc_get_building_summary,
             self.ifc_get_spaces,
+            self.stage_start,
+            self.stage_submit,
+            self.stage_cancel,
+            self.pipeline_propose_change,
         )
 
 

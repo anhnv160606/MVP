@@ -31,6 +31,9 @@ M01_TOOLS = {
     "ifc_get_building_summary",
     "ifc_get_spaces",
 }
+# M02: phiên stage (tool ghi). Danh sách tool MCP cố định = M01 + M02.
+M02_TOOLS = {"stage_start", "stage_submit", "stage_cancel", "pipeline_propose_change"}
+HOST_TOOLS = M01_TOOLS | M02_TOOLS
 
 
 def make_backend(tmp_path: Path, **settings_kwargs: Any) -> tuple[Settings, Any, PlacementBackend]:

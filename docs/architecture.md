@@ -293,6 +293,7 @@ erDiagram
     projects ||--o{ project_files : has
     projects ||--|| project_state : has
     projects ||--o{ stage_states : has
+    projects ||--o{ stage_sessions : has
     projects ||--o{ questionnaire_revisions : has
     projects ||--o{ project_custom_devices : has
     projects ||--o{ design_contexts : pins
@@ -340,6 +341,15 @@ stage_states(
   stale_reason jsonb null,                 -- {changed_stage, changeset_id}
   updated_at timestamptz,
   primary key (project_id, stage))
+
+-- M02: phiên stage do host điều khiển (docs/mcp-architecture.md §4); ghi chỉ qua RPC
+stage_sessions(
+  id uuid pk, project_id uuid, stage text,  -- devices | panels | routing | sizing
+  run_id uuid, playbook_revision text null, reconcile boolean, feedback text,
+  previous_status text,                     -- trạng thái stage trước khi mở phiên
+  baseline_draft_version bigint null,       -- draft_version trước khi engine chạy
+  opened_at timestamptz, closed_at timestamptz null)
+  -- unique (project_id, stage) where closed_at is null: một phiên mở mỗi stage
 
 -- Đổi tên từ phase1_*; project_id đổi sang uuid + FK
 questionnaire_revisions(project_id uuid, revision bigint, snapshot jsonb, created_at, pk(project_id, revision))
@@ -409,6 +419,8 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 | `context_register(p_project_id, p_stage, p_context)` | Ghim context mới, bỏ `is_current` của context cũ. |
 | `artifact_set(p_project_id, p_artifact)` | Tạo (không có `id`) hoặc cập nhật trạng thái artifact. |
 | `questionnaire_save(p_project_id uuid, p_expected_revision, p_submission, p_context)` | Lưu questionnaire revision (thay `phase1_save_questionnaire`; hàm cũ còn là shim gọi sang, xóa ở F010). |
+| `stage_session_open(p_project_id, p_stage, p_run_id, p_playbook_revision, p_reconcile, p_feedback, p_expected_status)` | M02. Đã có phiên mở → trả phiên đó (`existing`). Ngược lại: status phải bằng `p_expected_status` (`VERSION_CONFLICT`), chèn phiên với `previous_status`, `baseline_draft_version` hiện tại, đổi stage sang `running`. |
+| `stage_session_close(p_session_id, p_action)` | M02. `submit`: `draft_version > baseline` → `in_review`, không → `previous_status`; `cancel` → `previous_status`. Ghi `closed_at`. Phiên đã đóng hoặc stage không `running` → `INVALID_TRANSITION`. |
 
 Chi tiết hiện thực (migration `20261201000000_runtime_schema.sql`, F001):
 

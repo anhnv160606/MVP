@@ -83,3 +83,34 @@ def test_pages_and_assets_are_revalidated_together(path):
     response = TestClient(create_preview_app()).get(path)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-cache"
+
+
+DEEP_LINK = """
+import { pathToFileURL } from "node:url";
+const ui = await import(pathToFileURL(process.argv[2]).href);
+const pid = "0b9f8c1e-1111-4222-8333-444455556666";
+console.log(JSON.stringify({
+  ok: ui.deepLink(`?project=${pid}&stage=devices`),
+  badStage: ui.deepLink(`?project=${pid}&stage=hack`),
+  badProject: ui.deepLink("?project=../../x&stage=devices"),
+  none: ui.deepLink(""),
+}));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_review_url_deep_link_opens_project_and_stage(tmp_path):
+    """M02: ``review_url`` = ``/?project=<uuid>&stage=<stage>``; giá trị lạ bị bỏ qua."""
+    runner = tmp_path / "runner.mjs"
+    runner.write_text(DEEP_LINK, encoding="utf-8")
+    out = json.loads(
+        subprocess.run(
+            [NODE, str(runner), str(UI)], capture_output=True, text=True, timeout=60, check=True
+        ).stdout
+    )
+    pid = "0b9f8c1e-1111-4222-8333-444455556666"
+    assert out["ok"] == {"project": pid, "stage": "devices"}
+    assert out["badStage"] == {"project": pid, "stage": None}
+    assert out["badProject"] is None and out["none"] is None
+    app = (UI.parent / "app.js").read_text(encoding="utf-8")
+    assert "deepLink(location.search)" in app and "selectProject(link.project)" in app

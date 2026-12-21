@@ -2,6 +2,70 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M02 — Phiên stage do host điều khiển → `in_progress` — 2026-12-22
+
+Nhánh `feature/m02-stage-sessions` (tạo từ `feature/m01-mcp-server`, commit M01 `d5cdbf3`). Chưa push. Người dùng cho làm M02 khi M01 còn `in_progress` (2026-12-21) và để máy tự chạy qua đêm.
+
+### Đã hoàn thành
+- Migration `supabase/migrations/20261222000000_stage_sessions.sql` (đã áp lên project test bằng `scripts/test-db.sh push`):
+  - Bảng `stage_sessions` với `previous_status`, `baseline_draft_version`, unique index một phiên mở mỗi `(project_id, stage)`, RLS, `service_role` chỉ đọc.
+  - RPC `stage_session_open` (đã có phiên → trả lại; lệch `expected_status` → `VERSION_CONFLICT`) và `stage_session_close` (`submit`/`cancel`).
+- `database/stage_session_store.py`: `StageSessionStore`; fake RPC tương ứng trong `tests/fakes/fake_supabase.py`.
+- `workflow/orchestrator.py`:
+  - `open_session()`: kiểm transition, runner, preflight, ghim playbook, mở phiên **trước** khi chạy engine rồi giữ `running`.
+  - `submit_session()`, `cancel_session()`.
+  - `cancel()` đóng phiên đang mở (nút Hủy của Workbench là "Hủy phiên").
+  - `recover()` bỏ qua stage có phiên mở.
+  - Luồng `run_stage`/`start_stage` của Workbench giữ nguyên.
+- `workflow/assembly.py::build_runtime()`: Workbench (`api/app.py`) và MCP dựng Orchestrator chung.
+- `workflow/stage_briefs.py::StageBriefs`: brief dựng lại từ draft hiện tại (devices, panels, sizing).
+- `workflow/host_tools.py`:
+  - Thêm `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change`, chạy Orchestrator trên một event loop riêng.
+  - Cổng phiên `_session_for()` theo `toolset_for(stage, reconcile)`. Lỗi có mã kèm việc cần làm (`NEXT_STEP`).
+- `contracts/pipeline.py`: `StageSessionView`, `StageStartOutput`, `StageCloseOutput`.
+- `mcp_server/server.py`: `build_adapter(..., tools=)`, chỉ dẫn server nói về vòng phiên.
+- Workbench: `deepLink()` trong `api/static/ui.js`, `app.js` mở đúng project/stage từ `review_url` (`/?project=&stage=`).
+- Skill `plugin/skills/electrical-design/SKILL.md`: vòng `stage_start` → `stage_submit`/`stage_cancel`, mất chat thì gọi lại `stage_start`, lỗi `INVALID_TRANSITION`/`NO_DRAFT_SAVED`.
+- Tài liệu: `docs/mcp-architecture.md` (§2, §4, §5), `docs/RELIABILITY.md` §6.2, `docs/architecture.md` §4.1, §4.3.
+
+### Quyết định
+- Người dùng (2026-12-21):
+  - Thêm cột `previous_status` và `baseline_draft_version`. Brief dựng lại, không lưu.
+  - Tiêu chí 5 giữ state machine. Khi `running`, Workbench sửa draft → `INVALID_TRANSITION`. Xung đột thật ở `in_review`: host ghi bằng version cũ → `VERSION_CONFLICT`. Test ở tầng workflow, vì tool sửa draft qua MCP thuộc M03.
+- Agent (trong phạm vi tài liệu, ghi lại để người dùng xem):
+  - `stage_cancel` trả stage về `previous_status` kể cả khi engine đã lưu draft (theo §4 "về trạng thái trước"). Draft vẫn còn nhưng stage không ở `in_review`.
+  - Engine lỗi trong `stage_start` đóng phiên như `_finish_run` (có draft mới → `in_review`).
+  - Giữ hai process. Không thêm thời hạn tự hủy phiên.
+  - `review_url` không có token.
+
+### Thay đổi quy tắc kiểm chứng (kèm lý do)
+- Test M01 khẳng định "đúng 5 tool" nay khẳng định M01 + M02 (`HOST_TOOLS` trong `tests/support/mcp_harness.py`), vì bộ tool MCP theo §5 mở rộng ở M02. 5 tool đọc vẫn phải `readOnlyHint=true`; tool phiên phải `readOnlyHint=false, destructiveHint=false`. `test_skills.py` kiểm thêm tham số của tool M02 (chặt hơn).
+- `tests/support/cloud_cleanup.py`: thêm `stage_sessions` vào `CHILD_TABLES` để dọn được project test (khóa ngoại tới `projects`).
+
+### Còn lại
+1. M01 (`depends_on`) chưa `pass`, nên M02 chưa `pass` được.
+2. Người dùng thử bằng Claude thật: `uv run electrical-mcp serve` (cần `.env` có Supabase), nối `http://127.0.0.1:8001/mcp`, gõ "mở stage devices của project X, tóm tắt rồi nộp duyệt", kiểm trên Workbench stage sang `in_review`.
+3. `*_modify_draft` khi `in_review` (không cần phiên) đi cùng tool của stage ở M03.
+4. Rủi ro: `stage_start` chạy engine đồng bộ trong lần gọi tool (15,5 s trên IFC mẫu; IFC lớn có thể vài phút) nên có thể quá thời gian chờ của host. Lock tuần tự của adapter làm lần gọi khác chờ theo. Nếu gặp khi thử thật, cần quyết cách chạy nền.
+5. `Orchestrator.recover()` vẫn chưa được gọi lúc khởi động server (có từ trước, ngoài phạm vi).
+6. 3 test cloud fail có từ trước (xem mục M01).
+
+### Kiểm chứng
+- Mức 1: `bash scripts/check.sh` đạt (ruff, format, mypy, feature_list, 1086 unit test). `bash scripts/check-architecture.sh`: 0 vi phạm.
+- Mức 2: `uv run pytest tests/integration --run-cloud` (project test, migration M02 đã áp): 99 passed, 1 skipped, 4 failed.
+  - 3 lỗi có từ trước (mục M01).
+  - `tests/integration/mcp/test_http_transport.py::test_streamable_http_lists_tools_and_returns_tool_results` lỗi do M02: assertion cũ "mọi tool chỉ đọc" mà mình bỏ sót khi đổi bộ tool. Đã sửa (tool M01 chỉ đọc, tool phiên là tool ghi) và chạy lại cả file: 7 passed. Không chạy lại cả lượt 1 giờ vì chỉ đổi assertion của test không chạm cloud.
+  - `tests/integration/database/test_stage_sessions_cloud.py`: 12 passed (RPC, unique index, quyền anon/service_role, khởi động lại, hủy từ tiến trình Workbench, xung đột khi kỹ sư sửa ở `in_review`).
+- Mức 3: `uv run pytest tests/e2e`: 2 passed, gồm `tests/e2e/test_mcp_stage_session.py` (engine thật trên IFC mẫu qua client MCP, kỹ sư duyệt qua Workbench).
+- `scripts/cleanup_test_cloud.py --check`: sạch.
+
+### Benchmark
+- `stage_start(devices)` trên `Ifc4_SampleHouse.ifc` (fake store): 15,5 s; gọi lại khi phiên mở 0,02 s; `stage_submit` 0,01 s.
+
+### File đã sửa
+- Mới: `supabase/migrations/20261222000000_stage_sessions.sql`, `database/stage_session_store.py`, `workflow/assembly.py`, `workflow/stage_briefs.py`, `tests/unit/workflow/{test_stage_sessions,test_stage_briefs}.py`, `tests/unit/mcp_server/test_sessions.py`, `tests/integration/database/test_stage_sessions_cloud.py`, `tests/e2e/test_mcp_stage_session.py`
+- Sửa: `workflow/orchestrator.py`, `workflow/host_tools.py`, `workflow/runtime.py` (`DevicesEditor.service_for`), `contracts/pipeline.py`, `api/app.py`, `api/static/{ui,app}.js`, `mcp_server/server.py`, `plugin/skills/electrical-design/SKILL.md`, `docs/{mcp-architecture,RELIABILITY,architecture}.md`, `feature_list.json`, `tests/fakes/fake_supabase.py`, `tests/support/{mcp_harness,cloud_cleanup}.py`, `tests/unit/mcp_server/{test_tools,test_skills}.py`, `tests/unit/workflow/test_host_tools.py`, `tests/unit/api/test_frontend_ui.py`, `tests/integration/mcp/{test_http_transport,test_host_tools_cloud}.py`
+
 ## M01 — Khung MCP server và tool chỉ đọc → `in_progress` — 2026-12-21
 
 Nhánh `feature/m01-mcp-server` (tạo từ `MCP_SERVER`). Chưa push.

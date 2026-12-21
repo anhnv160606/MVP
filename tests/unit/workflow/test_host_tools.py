@@ -36,7 +36,13 @@ def test_object_rules_read_does_not_pin_or_upload_a_snapshot(tmp_path):
     assert client.storage.buckets["playbook-snapshots"] == {}
 
 
-def test_registry_holds_exactly_the_read_only_m01_tools(tmp_path):
+def test_registry_holds_read_only_m01_tools_and_m02_session_tools(tmp_path):
     settings, _client, backend = make_backend(tmp_path)
     registry = host_registry(HostTools(backend, settings))
-    assert {schema["name"] for schema in registry.schemas()} == READ_ONLY_TOOLS
+    names = {schema["name"] for schema in registry.schemas()}
+    assert names == READ_ONLY_TOOLS | {
+        "stage_start",
+        "stage_submit",
+        "stage_cancel",
+        "pipeline_propose_change",
+    }

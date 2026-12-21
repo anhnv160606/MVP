@@ -6,6 +6,7 @@ import {
   STATUS_LABELS,
   approveState,
   changeStatusMap,
+  deepLink,
   contentFields,
   describeEvent,
   editableFields,
@@ -782,4 +783,12 @@ $("token").addEventListener("change", () => {
   loadProjects().catch(report);
 });
 
-loadProjects().catch(report);
+// review_url của MCP (M02): mở đúng project và stage.
+loadProjects()
+  .then(() => {
+    const link = deepLink(location.search);
+    if (!link) return;
+    if (link.stage) selectStage(link.stage);
+    return selectProject(link.project);
+  })
+  .catch(report);

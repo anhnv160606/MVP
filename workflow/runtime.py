@@ -306,6 +306,13 @@ class DevicesEditor:
             self._services.move_to_end(key)
         return found
 
+    def service_for(
+        self, project_id: str, revision: dict[str, Any]
+    ) -> tuple[PlacementService, Any]:
+        """(service, khóa) theo nguồn đã ghim của ``revision``, dùng chung cache với form/sửa
+        (brief của phiên stage, M02)."""
+        return self._service(project_id, revision)
+
     @staticmethod
     def _warm(service: PlacementService, lock: Any) -> None:
         """Đọc trước hình học cần cho bước kiểm tra; nhả khóa giữa các phòng để form không bị chặn."""

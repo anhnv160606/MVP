@@ -44,6 +44,7 @@ flowchart LR
 
 - **Một process, hai cổng.** Chung một `Orchestrator` nên khóa theo project có tác dụng. Tách cổng để tunnel chỉ mở `/mcp`; trang duyệt không bao giờ ra Internet.
   - *Hiện trạng M01 (quyết định người dùng 2026-12-21):* MCP chạy process riêng (`electrical-mcp serve`), Workbench vẫn chạy bằng `uvicorn` như trước. Lý do: theo AGENTS.md §3, `mcp_server/` và `api/` không import được nhau, nên chưa có chỗ nào được phép dựng cả hai cổng. Tool M01 chỉ đọc nên chưa cần khóa chung. Việc gộp một process (cần một module ghép mới) quyết ở M02.
+  - *M02:* vẫn hai process. Phiên stage an toàn giữa hai tiến trình nhờ Supabase (§4), nên chưa cần gộp. Nếu muốn gộp thì người dùng quyết ở feature sau (cần một module ghép mới, ngoài bảng tầng của AGENTS.md §3).
 - **Không gọi LLM ở server.** Không dùng MCP sampling, không cần khóa API LLM.
 
 ## 3. Giao diện giữa người dùng và hệ thống
@@ -98,9 +99,15 @@ State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNIN
 | `stage_submit(project_id, stage)` | Có draft mới → `IN_REVIEW` + `review_url`; không có → `NO_DRAFT_SAVED`, stage về trạng thái trước |
 | `stage_cancel(project_id, stage)` | Về trạng thái trước; draft đã lưu vẫn giữ |
 
-- Phiên lưu ở bảng mới `stage_sessions` (`project_id`, `stage`, `run_id`, `playbook_revision`, `reconcile`, `feedback`, `opened_at`, `closed_at`). Không giữ phiên trong RAM: mất chat hay khởi động lại server vẫn tiếp tục được.
-- `stage_start` khi đã có phiên mở trả **lại brief của phiên đó**, không tạo phiên mới.
-- Workbench có nút **Hủy phiên** cho phiên bị bỏ dở.
+- Phiên lưu ở bảng mới `stage_sessions` (`project_id`, `stage`, `run_id`, `playbook_revision`, `reconcile`, `feedback`, `previous_status`, `baseline_draft_version`, `opened_at`, `closed_at`). Không giữ phiên trong RAM: mất chat hay khởi động lại server vẫn tiếp tục được.
+  - `previous_status`, `baseline_draft_version` (quyết định người dùng 2026-12-21): trạng thái và `draft_version` của stage **trước khi engine chạy**, vì engine đã lưu một bản nháp ngay trong `stage_start`. `stage_submit` so `draft_version` với baseline để biết có draft mới; `stage_cancel` và submit không draft trả stage về `previous_status`.
+  - Mở và đóng phiên đổi `stage_states` trong cùng transaction: RPC `stage_session_open`, `stage_session_close` (migration `20261222000000_stage_sessions.sql`). Unique index một phiên mở cho mỗi `(project_id, stage)`. `service_role` chỉ đọc bảng.
+- `stage_start` khi đã có phiên mở trả **lại brief của phiên đó** (`resumed=true`), không tạo phiên mới và không chạy engine lại. Brief dựng lại từ draft hiện tại và nguồn đã ghim của phiên, không lưu trong bảng (`workflow/stage_briefs.py`).
+- Nút **Hủy** của Workbench (`POST /projects/{id}/stages/{stage}/cancel`) là nút **Hủy phiên**: đóng phiên đang mở, stage về trạng thái trước. Không có thời hạn tự hủy.
+- Engine lỗi trong `stage_start`: phiên đóng như lượt chạy lỗi (có draft mới → `IN_REVIEW`, không → trạng thái trước), `last_error` ghi mã lỗi.
+- MCP và Workbench có thể là hai tiến trình: khóa `asyncio` theo project chỉ có tác dụng trong một tiến trình. Chống ghi đè dựa vào Supabase: `expected_status` khi mở phiên, unique index phiên, `expected_version` khi lưu draft, `locked_fields`.
+- Khi stage `RUNNING` (phiên mở), Workbench không sửa draft được (`MODIFY_DRAFT` chỉ cho `IN_REVIEW`, trả `INVALID_TRANSITION`). Xung đột thật xảy ra ở `IN_REVIEW`: kỹ sư sửa hoặc khóa trường, lần ghi sau của host bằng version cũ nhận `VERSION_CONFLICT` hoặc `LOCK_CONFLICT` (quyết định người dùng 2026-12-21: giữ state machine).
+- `review_url` = `{WORKBENCH_URL}/?project=<project_id>&stage=<stage>`; Workbench đọc tham số này khi mở trang (`deepLink()` trong `api/static/ui.js`).
 
 | Stage | `stage_start` tự làm | Host làm | Hiện trạng code |
 |---|---|---|---|
@@ -128,6 +135,7 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
   - M01: `content` có một dòng tóm tắt (trạng thái, số mục, lỗi đầu tiên) và một khối JSON của `ToolResult`. Đặc tả MCP khuyên gửi kèm JSON cho client chỉ đọc `content`. `isError=true` khi `status="error"`.
 - **`project_id` không tồn tại** (hoặc sai dạng UUID): `ToolResult` lỗi `INVALID_TOOL_CALL`, `entity_type="project"`, `entity_id=<project_id>` (quyết định người dùng 2026-12-21: dùng mã sẵn có, không thêm mã mới vào §8.5). Project có dòng nhưng chưa có trạng thái (chưa tải xong IFC) cũng trả lỗi này kèm việc cần làm.
 - **`pipeline_propose_change` thuộc M02** (quyết định người dùng 2026-12-21): tool ghi, cần stage đang chạy của phiên stage.
+- **Cài đặt M02:** `HostTools` (`workflow/host_tools.py`) thêm `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change`, gọi `Orchestrator.open_session()`/`submit_session()`/`cancel_session()` trên một event loop riêng. Tool của stage đi qua `HostTools._session_for()`: tìm phiên mở của `project_id`, tool phải thuộc `toolset_for(stage, reconcile)`; không có phiên → `INVALID_TRANSITION` (`reason=no_open_session`), tool không thuộc phiên → `reason=tool_not_in_stage`, kèm việc cần làm trong `message`. Workbench và MCP dựng Orchestrator chung bằng `workflow/assembly.py::build_runtime()`. Tool sửa draft khi `IN_REVIEW` (`*_modify_draft`) đi cùng tool của stage ở M03.
 - **Cài đặt M01:** `workflow/host_tools.py` dựng một `ToolRegistry` cố định. `mcp_server/adapter.py` lấy nguyên schema của registry làm `inputSchema` qua low-level `mcp.server.Server`; `MCPServer` không dùng được vì nó sinh schema từ chữ ký hàm. Tool IFC đọc quy tắc đối tượng bằng `PlaybookRepository.object_rules()` (không ghim, không ghi Storage). Các lần gọi tool chạy tuần tự, vì client Supabase dùng chung không an toàn khi nhiều thread gọi cùng lúc; một lần đọc IFC lâu sẽ làm các lần gọi khác chờ.
 - **IFC không đi qua tool.** File tới 250 MB tải bằng Workbench.
 
