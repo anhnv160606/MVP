@@ -46,8 +46,11 @@ M06_TOOLS = {
 }
 # M04: bảng hỏi qua chat (không cần phiên stage). Không có tool nộp.
 M04_TOOLS = {"questionnaire_get_template", "questionnaire_save_draft"}
-HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS | M04_TOOLS | M06_TOOLS
+# M05: stage panels đọc + sửa nhỏ (engine M20 dựng phương án).
+M05_TOOLS = {"panel_get_draft", "panel_modify_draft"}
+HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS | M04_TOOLS | M05_TOOLS | M06_TOOLS
 READ_ONLY_TOOLS = M01_TOOLS | {
+    "panel_get_draft",
     "questionnaire_get_template",
     "placement_get_draft",
     "ifc_get_placement_context",

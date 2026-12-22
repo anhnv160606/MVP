@@ -21,6 +21,10 @@ M06 (quyết định người dùng 2026-12-22): ``routing`` = đọc + sửa nh
 là quyền kỹ sư, M23). ``sizing`` = đọc + giải thích (``sizing_get_draft``, ``sizing_explain_entity``);
 muốn đổi thì ``pipeline_propose_change`` hoặc kỹ sư sửa ở Workbench. Tool đọc không mở IFC.
 
+M05: ``panels`` = đọc + sửa nhỏ (``panel_get_draft``, ``panel_modify_draft``). Engine M20 dựng cả phương
+án trong ``stage_start``; host không chọn cây tủ, không đặt tủ (``NO_AGENT_PANEL_TREE``: chỉ đổi tên tủ,
+không đụng feeder, không khóa/mở khóa).
+
 M04: bảng hỏi qua chat (``questionnaire_get_template``, ``questionnaire_save_draft``) không cần phiên
 stage. Host chỉ thấy chỗ chưa điền sẵn từ IFC và chỉ lưu **nháp** (``questionnaire_drafts``); kỹ sư
 kiểm tra và nộp ở Workbench. Không có tool nộp.
@@ -92,6 +96,7 @@ from tools.phase0.questionnaire_drafts import (
 from tools.phase0.questionnaire_get_template import questionnaire_get_template
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
+from tools.phase2.panel_drafts import agent_panel_refusal, panel_draft_page
 from tools.phase3.routing_drafts import routing_draft_page
 from tools.phase3.sizing_drafts import sizing_draft_page
 from tools.registry import ToolRegistry, is_forbidden_agent_tool
@@ -133,10 +138,13 @@ READ_ONLY_TOOLS = frozenset(
         "sizing_get_draft",
         "sizing_explain_entity",
         "questionnaire_get_template",
+        "panel_get_draft",
     }
 )
 # Tool sửa draft chạy được cả khi stage ``in_review`` không có phiên (docs/mcp-architecture.md §4).
-MODIFY_IN_REVIEW = frozenset({"placement_modify_draft", "routing_modify_draft"})
+MODIFY_IN_REVIEW = frozenset(
+    {"placement_modify_draft", "panel_modify_draft", "routing_modify_draft"}
+)
 
 MAX_ISSUES = 20  # issue lỗi/cảnh báo trả về mỗi lần; còn lại chỉ đếm
 MAX_DRAFT_ANSWERS = 200  # câu trả lời mỗi lần questionnaire_save_draft
@@ -923,6 +931,83 @@ class HostTools:
             return False
         return True
 
+    # --- stage panels (M05) -----------------------------------------------------------------
+
+    def panel_get_draft(
+        self,
+        project_id: str,
+        section: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+        entity_ids: list[str] | None = None,
+    ) -> ToolResult[Any]:
+        """Inside an open panels session: page the panel plan the engine built. section ∈ circuits (default), panels, feeders, rcd_groups, phase_loads. summary gives counts per section, unassigned devices, issues per severity, the panel tree mode, the engine's rationale (why one panel or one per storey, with the thresholds) and engine_notes (what it could not do). Items are compact: circuit device_ids become device_count unless entity_ids is given (circuit_id, panel_id, feeder_id, rcd_group_id) to read full device_ids of a few items; engineer locks show as locked_fields. Use the returned version as expected_version for panel_modify_draft. Read-only."""
+
+        def call() -> ToolResult[Any]:
+            self._session_for(project_id, "panel_get_draft")
+            latest = self.backend.revisions.latest(project_id, Stage.PANELS)  # type: ignore[union-attr]
+            if latest is None:
+                raise ValueError(
+                    "Stage panels chưa có bản nháp; gọi stage_start(project_id, 'panels')."
+                )
+            return panel_draft_page(latest, section, offset, limit, entity_ids)
+
+        return self._stage_call(project_id, "panels", call)
+
+    def panel_modify_draft(
+        self, project_id: str, expected_version: int, operations: list[DraftOperation]
+    ) -> ToolResult[Any]:
+        """Small edits to the panel plan as a new version, each with a short reason given by the engineer: set on a circuit (name, phases, device_ids) or rcd_group; move_to a device into another circuit (path "circuit_id", value = target circuit_id) or a circuit into another panel (path "panel_id", value = target panel_id); add/remove a circuit or rcd_group. Panels: only set name. The panel tree, feeders, panel positions and the main panel belong to the engine and the engineer: anything else on a panel or feeder, and lock/unlock, is refused with NO_AGENT_PANEL_TREE (ask the engineer to change the panel tree mode and re-run in the Workbench). The backend recomputes currents, phases and RCD groups of affected panels. Fields in locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in an open panels session, or while panels is in_review (engineer feedback)."""
+
+        def call() -> ToolResult[Any]:
+            ops = [DraftOperation.model_validate(op) for op in operations]
+            for op in ops:
+                refusal = agent_panel_refusal(op)
+                if refusal is not None:
+                    raise ValueError(refusal)
+            in_session = self._in_session_or_review(project_id, Stage.PANELS, "panel_modify_draft")
+            revisions = self.backend.revisions
+            latest = revisions.latest(project_id, Stage.PANELS)  # type: ignore[union-attr]
+            if latest is None:
+                raise ValueError(
+                    "Stage panels chưa có bản nháp; gọi stage_start(project_id, 'panels')."
+                )
+            dumped = [op.model_dump(mode="json") for op in ops]
+            if in_session:
+                panels = self.runtime.panels
+                context = panels.pinned_context(project_id, latest["payload"]["context_id"])
+                state = panels.state_for_revision(project_id, latest)
+                service, *_ = panels.service(state, context)
+                result, notes = service.modify(expected_version, dumped, "agent")
+                output: dict[str, Any] = {**result.model_dump(mode="json"), "assumptions": notes}
+            else:
+                output = self._run(
+                    self.orchestrator.modify_draft(
+                        project_id,
+                        Stage.PANELS,
+                        str(latest["plan_id"]),
+                        expected_version,
+                        dumped,
+                        actor="agent",
+                    )
+                )
+            validation = ValidationReport.model_validate(output["validation"])
+            changes = output["diff"].get("changes", []) if isinstance(output["diff"], dict) else []
+            return ToolResult[Any](
+                status="ok",
+                data={
+                    "plan_id": output["plan_id"],
+                    "version": output["version"],
+                    "valid": validation.valid,
+                    "issue_counts": issue_counts(validation.issues),
+                    "issues": compact_issues(validation.issues),
+                    "changes": changes[:MAX_ISSUES],
+                },
+                assumptions=list(output.get("assumptions") or []),
+            )
+
+        return self._stage_call(project_id, "panels", call)
+
     def routing_get_draft(
         self,
         project_id: str,
@@ -1071,6 +1156,8 @@ class HostTools:
             self.placement_get_draft,
             self.placement_modify_draft,
             self.ifc_get_placement_context,
+            self.panel_get_draft,
+            self.panel_modify_draft,
             self.routing_get_draft,
             self.routing_modify_draft,
             self.sizing_get_draft,

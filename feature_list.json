@@ -329,9 +329,9 @@
           "tests/e2e/test_mcp_panels_flow.py"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": "Thu hẹp ngày 2026-12-18: phần dựng phương án chuyển sang engine (M20). Kiểm chứng còn thiếu của F043."
+      "notes": "Thu hẹp ngày 2026-12-18: phần dựng phương án chuyển sang engine (M20). Kiểm chứng còn thiếu của F043. 2026-12-22: tool MCP, skill, unit + e2e đạt (e2e chạy engine M20 thật trên nhà mẫu với playbook giả add_full_panel_playbook); chờ lượt integration đầy đủ cuối đợt (AGENTS §4.2) và M20 (phụ thuộc, còn in_progress) trước khi pass. Từ chối NO_AGENT_PANEL_TREE do Agent đề xuất, chờ người dùng xác nhận."
     },
     {
       "id": "M06",
