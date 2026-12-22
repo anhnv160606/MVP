@@ -616,11 +616,14 @@ Nội dung mục phiếu (`muc_khao_sat`) chép nguyên văn `Phieu_Khao_Sat_Thi
 | Bảng | Khóa | Cột | Giá trị | Lý do |
 |---|---|---|---|---|
 | `lop_phu_tai` | `TẢI-022`..`TẢI-029` | toàn dòng | máy rửa bát, máy lọc nước, bồn cầu thông minh, đèn sưởi, gương LED, cửa cuốn, cổng tự động, rèm tự động; 1 pha | thiết bị phiếu hỏi mà playbook cũ chưa có |
-| `lua_chon_khao_sat` | `P.dieu_hoa_cong_suat` | `cong_suat_w`, `dien_tich_toi_da_m2` | 9000 BTU 800 W ≤15 m²; 12000 1100 W ≤20 m²; 18000 1700 W ≤30 m²; 24000 2300 W ≤40 m² | công suất điện điển hình máy 1 chiều; ~600 BTU/m² |
-| `lua_chon_khao_sat` | `P.binh_nong_lanh` | `cong_suat_w` | gián tiếp 2500 W; trực tiếp 3500 W; heat pump 1500 W | thiết bị phổ biến |
-| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_*` | `cong_suat_w` | 0,5/0,75/1/1,5/2 HP → 370/550/750/1100/1500 W | quy đổi 1 HP ≈ 746 W |
-| `lua_chon_khao_sat` | `P.thiet_bi_khac` | `cong_suat_w` | xem migration (bếp từ 4000 W, lò nướng 2500 W, …) | giá trị trong khoảng `lop_phu_tai` |
 | `quy_tac_dien_san` | `ĐS-001`..`ĐS-151` | từ khóa, cách điền, mức độ | xem migration | tên phần tử/phòng IFC thường gặp (Revit, tiếng Việt/Anh) |
+
+Giá trị công suất trong `lua_chon_khao_sat` (từng lựa chọn liệt kê ở mục cuối file):
+
+- `P.dieu_hoa_cong_suat`: 9000 BTU 800 W ≤15 m²; 12000 1100 W ≤20 m²; 18000 1700 W ≤30 m²; 24000 2300 W ≤40 m² — công suất điện điển hình máy 1 chiều; ~600 BTU/m².
+- `P.binh_nong_lanh`: gián tiếp 2500 W; trực tiếp 3500 W; heat pump 1500 W — thiết bị phổ biến.
+- `KS.3_2.cong_suat_bom_*`: 0,5/0,75/1/1,5/2 HP → 370/550/750/1100/1500 W — quy đổi 1 HP ≈ 746 W.
+- `P.thiet_bi_khac`: xem migration (bếp từ 4000 W, lò nướng 2500 W, …) — giá trị trong khoảng `lop_phu_tai`.
 
 ## Chiếu sáng, điểm chờ, slot bố trí (F038–F040, migration `20261210000000`..`20261210000002`)
 
@@ -777,3 +780,322 @@ Mọi dòng `Cần xác minh`. Quyết định người dùng 2026-12-16: công 
 | `quy_tac_cong_tac_phong` | `CTP-PHU` | vai trò phu | cửa sang phòng phụ không phải cửa chính |
 | `quy_tac_cong_tac_phong` | `CTP-LOI-DI` | vai trò loi_di | cửa từ lối đi chung là cửa chính |
 | `quy_tac_cong_tac_phong` | `CTP-MAC-DINH` | vai trò o | mọi phòng còn lại |
+
+## Dòng giả định từng khóa (bổ sung 2026-12-22)
+
+Các mục trên ghi một số dòng theo khoảng (`ĐS-001`..`ĐS-151`, `TẢI-022`..`TẢI-029`) hoặc theo mẫu; test đối chiếu từng (bảng, khóa) nên liệt kê đủ ở đây. Sinh từ cột `ghi_chu_gia_dinh` trên Supabase project test (đã áp mọi migration đến `20261222000000`). Khóa `lua_chon_khao_sat` = `ma_cau_hoi/gia_tri`.
+
+| Bảng | Khóa | Ghi chú giả định |
+|---|---|---|
+| `cau_hoi_khao_sat` | `KS.1_1.cong_suat_dang_ky_kw` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.1_2.ban_ve_noi_that` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.1_4.nguon_du_phong` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.1_4.tai_uu_tien` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.2_2.loai_dieu_hoa` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.2_3.vi_tri_dan_nong` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.2_4.dieu_khien_quat_hut` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.2_4.kieu_quat_hut` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.3_1.thiet_bi_nuoc_nong` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.3_2.cong_suat_bom_day_cao` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.3_2.cong_suat_bom_tang_ap` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.3_2.loai_bom` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.3_3.loc_nuoc` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.4_1.cong_suat_bep_tu_kw` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.4_1.loai_bep` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.4_1.so_vung_nau` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.4_2.bo_tri_giat_say` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.4_2.vi_tri_giat_say` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.5_1.den_trang_tri` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.5_2.nguon_thang_may` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.6_1.so_bo_phat_wifi` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.6_1.vi_tri_modem` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.6_2.an_ninh` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.6_2.camera` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.6_3.smart_home` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.6_4.tiep_dia_chong_set` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.7_1.hang_cb` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.7_1.hang_cong_tac` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.7_1.hang_day` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `KS.7_2.muc_do_ho_so` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.binh_nong_lanh` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.dieu_hoa_cong_suat` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.dieu_hoa_so_luong` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.ghi_chu` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.loai_tran` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.so_cong_lan` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.so_tivi` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `P.thiet_bi_khac` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `TT.chu_dau_tu` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `TT.dia_diem` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `TT.dien_tich_san_m2` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `TT.don_vi_thiet_ke` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `TT.ngay_khao_sat` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `TT.so_tang` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `TT.ten_cong_trinh` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `supply.earthing_system` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `cau_hoi_khao_sat` | `supply.phases` | Giả định MVP: câu hỏi con tách từ phiếu khảo sát (Phieu_Khao_Sat_Thiet_Ke_Dien_Dan_Dung.xlsx) |
+| `lop_dau_cuoi` | `ĐIỂM-015` | Giả định MVP: quạt hút công suất nhỏ đi chung mạch chiếu sáng của phòng |
+| `lop_phu_tai` | `TẢI-022` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 1200–2400 W, he_so_nhu_cau 0.5, he_so_cong_suat 0.95, 1 pha (giá trị thử nghiệm) |
+| `lop_phu_tai` | `TẢI-023` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 20–150 W, he_so_nhu_cau 1, he_so_cong_suat 0.9, 1 pha (giá trị thử nghiệm) |
+| `lop_phu_tai` | `TẢI-024` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 300–1500 W, he_so_nhu_cau 0.5, he_so_cong_suat 0.95, 1 pha (giá trị thử nghiệm) |
+| `lop_phu_tai` | `TẢI-025` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 600–1500 W, he_so_nhu_cau 0.7, he_so_cong_suat 1, 1 pha (giá trị thử nghiệm) |
+| `lop_phu_tai` | `TẢI-026` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 10–100 W, he_so_nhu_cau 1, he_so_cong_suat 0.9, 1 pha (giá trị thử nghiệm) |
+| `lop_phu_tai` | `TẢI-027` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 200–800 W, he_so_nhu_cau 0.3, he_so_cong_suat 0.8, 1 pha (giá trị thử nghiệm) |
+| `lop_phu_tai` | `TẢI-028` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 150–600 W, he_so_nhu_cau 0.3, he_so_cong_suat 0.8, 1 pha (giá trị thử nghiệm) |
+| `lop_phu_tai` | `TẢI-029` | Giả định MVP: thiết bị phiếu khảo sát; khoảng 30–200 W, he_so_nhu_cau 0.3, he_so_cong_suat 0.8, 1 pha (giá trị thử nghiệm) |
+| `lua_chon_khao_sat` | `KS.1_2.ban_ve_noi_that/chua_chot` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_2.ban_ve_noi_that/chua_co` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_2.ban_ve_noi_that/da_chot` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.nguon_du_phong/dien_mat_troi` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.nguon_du_phong/khong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.nguon_du_phong/may_phat` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.nguon_du_phong/ups` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.tai_uu_tien/bom_nuoc` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.tai_uu_tien/chieu_sang` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.tai_uu_tien/cua_cuon_cong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.tai_uu_tien/mang_camera` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.tai_uu_tien/o_cam` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.tai_uu_tien/thang_may` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.1_4.tai_uu_tien/tu_lanh` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_2.loai_dieu_hoa/am_tran_ong_gio` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_2.loai_dieu_hoa/cassette` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_2.loai_dieu_hoa/multi` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_2.loai_dieu_hoa/treo_tuong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_3.vi_tri_dan_nong/ban_cong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_3.vi_tri_dan_nong/logia` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_3.vi_tri_dan_nong/san_thuong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_3.vi_tri_dan_nong/treo_mat_ngoai` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_4.dieu_khien_quat_hut/bat_tat_rieng` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_4.dieu_khien_quat_hut/chung_cong_tac_den` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_4.kieu_quat_hut/am_tran` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.2_4.kieu_quat_hut/gan_tuong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_1.thiet_bi_nuoc_nong/binh_gian_tiep` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_1.thiet_bi_nuoc_nong/heat_pump` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_1.thiet_bi_nuoc_nong/nlmt` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_1.thiet_bi_nuoc_nong/truc_tiep` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_day_cao/0.5` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_day_cao/0.75` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_day_cao/1` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_day_cao/1.5` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_day_cao/2` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_tang_ap/0.5` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_tang_ap/0.75` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_tang_ap/1` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_tang_ap/1.5` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.cong_suat_bom_tang_ap/2` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `KS.3_2.loai_bom/day_cao` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_2.loai_bom/khong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_2.loai_bom/tang_ap` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_3.loc_nuoc/khong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_3.loc_nuoc/loc_tong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_3.loc_nuoc/loc_uong_bep` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.3_3.loc_nuoc/loc_uong_tang` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_1.loai_bep/bep_gas` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_1.loai_bep/bep_tu` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_1.loai_bep/ca_hai` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_2.bo_tri_giat_say/dat_canh` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_2.bo_tri_giat_say/xep_chong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_2.vi_tri_giat_say/ban_cong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_2.vi_tri_giat_say/phong_giat` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.4_2.vi_tri_giat_say/san_thuong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_1.den_trang_tri/den_cau_thang_cam_ung` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_1.den_trang_tri/den_chum` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_1.den_trang_tri/den_hat_tu` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_1.den_trang_tri/den_roi_tranh` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_1.den_trang_tri/den_san_vuon_cong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_1.den_trang_tri/den_tha_ban_an` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_2.nguon_thang_may/1` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.5_2.nguon_thang_may/3` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.an_ninh/bao_chay` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.an_ninh/bao_trom` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.an_ninh/chuong_cua_co_hinh` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.an_ninh/khoa_van_tay` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.camera/cong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.camera/hanh_lang` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.camera/san` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_2.camera/san_thuong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_3.smart_home/chua_quyet_dinh` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_3.smart_home/co` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_3.smart_home/khong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_4.tiep_dia_chong_set/khong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_4.tiep_dia_chong_set/kim_thu_set` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.6_4.tiep_dia_chong_set/tiep_dia` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cb/khac` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cb/ls` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cb/panasonic` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cb/schneider` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cong_tac/khac` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cong_tac/panasonic` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cong_tac/schneider` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_cong_tac/sino` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_day/cadivi` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_1.hang_day/khac` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_2.muc_do_ho_so/day_du` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `KS.7_2.muc_do_ho_so/mat_bang` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh/gian_tiep_15` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh/gian_tiep_20` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh/gian_tiep_30` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh/heat_pump` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh/khong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh/nlmt` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.binh_nong_lanh/truc_tiep` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.dieu_hoa_cong_suat/12000` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.dieu_hoa_cong_suat/18000` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.dieu_hoa_cong_suat/24000` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.dieu_hoa_cong_suat/9000` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.loai_tran/be_tong` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.loai_tran/ngoai_troi` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.loai_tran/thach_cao_chong_am` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.loai_tran/thach_cao_giat_cap` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.loai_tran/thach_cao_phang` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/bep_tu` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/bom_day_cao` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/bom_tang_ap` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/bon_cau_thong_minh` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/cong_tu_dong` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/cua_cuon` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/den_suoi` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/guong_led` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/lo_nuong` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/lo_vi_song` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/may_giat` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/may_hut_mui` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/may_loc_nuoc` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/may_rua_bat` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/may_say` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/quat_hut` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/rem_tu_dong` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/sac_o_to_dien` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/sac_xe_may_dien` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/thang_may` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `P.thiet_bi_khac/tu_lanh` | Giả định MVP: lựa chọn theo phiếu khảo sát; công suất / diện tích gợi ý là giá trị thử nghiệm |
+| `lua_chon_khao_sat` | `supply.earthing_system/TN-C-S` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `supply.earthing_system/TN-S` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `supply.earthing_system/TT` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `supply.earthing_system/unknown` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `supply.phases/1` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `lua_chon_khao_sat` | `supply.phases/3` | Giả định MVP: lựa chọn theo phiếu khảo sát |
+| `nhan_dien_noi_that` | `NT-BAN-LAM-VIEC` | Giả định MVP: tên nội thất thông dụng |
+| `nhan_dien_noi_that` | `NT-BAN-THO` | Giả định MVP: tên nội thất thông dụng |
+| `nhan_dien_noi_that` | `NT-BEP-NAU` | Giả định MVP: không dùng từ "bếp" đơn lẻ (trùng "tủ bếp") |
+| `nhan_dien_noi_that` | `NT-BON-CAU` | Giả định MVP: tên thiết bị vệ sinh thông dụng |
+| `nhan_dien_noi_that` | `NT-BON-TAM` | Giả định MVP: vùng khu tắm theo QCVN 12 2.10.2 |
+| `nhan_dien_noi_that` | `NT-CHAU-RUA` | Giả định MVP: chậu rửa bếp |
+| `nhan_dien_noi_that` | `NT-GIUONG` | Giả định MVP: tên nội thất thông dụng |
+| `nhan_dien_noi_that` | `NT-KE-TIVI` | Giả định MVP: tên nội thất thông dụng |
+| `nhan_dien_noi_that` | `NT-LAVABO` | Giả định MVP: xét trước chậu rửa |
+| `nhan_dien_noi_that` | `NT-SEN-TAM` | Giả định MVP: coi là sen không khay (an toàn hơn khi IFC không cho biết khay) |
+| `nhan_dien_noi_that` | `NT-SOFA` | Giả định MVP: "bàn ghế" chỉ dùng cho quy tắc phòng khách |
+| `nhan_dien_noi_that` | `NT-TAB-DAU-GIUONG` | Giả định MVP: xét trước giường vì tên chứa "giường" |
+| `nhan_dien_noi_that` | `NT-TU-LANH` | Giả định MVP: tên nội thất thông dụng; tủ cao che kín tường |
+| `nhan_dien_noi_that` | `NT-TU-QUAN-AO` | Giả định MVP: tủ cao che kín tường, không có ổ riêng |
+| `quy_tac_cao_do_lap_dat` | `CDL-FAN` | Giả định MVP: quạt hút âm trần; khối 300×300×200 mm |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-FAN` | Giả định MVP: điểm chờ quạt hút trên trần cạnh quạt |
+| `quy_tac_dat_thiet_bi` | `DTB-DH-TUONG` | Giả định MVP: dàn lạnh treo tường 2,2 m, trống 1,5 m phía trước, hạn chế thổi vào giường/bàn thờ/bếp nấu |
+| `quy_tac_dat_thiet_bi` | `DTB-NL-CAO` | Giả định MVP: WC nhỏ hết chỗ ngoài vùng sen → đáy bình 2,25 m (người dùng chọn 2026-12-15) |
+| `quy_tac_dat_thiet_bi` | `DTB-NL-THAP` | Giả định MVP: treo 1,8 m ngoài vùng khu tắm, gần sen nhất, không ở trên cửa/bồn cầu |
+| `quy_tac_dat_thiet_bi` | `DTB-QH-TRAN` | Giả định MVP: quạt âm trần gần nguồn ẩm/mùi, xa cửa đi, cách đèn 0,4 m |
+| `quy_tac_dat_thiet_bi` | `DTB-QH-TUONG` | Giả định MVP: quạt gắn tường ngoài nhà, đáy trên vùng khu tắm |
+| `quy_tac_dien_san` | `ĐS-001` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-002` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-003` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-010` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-011` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-012` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-013` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-014` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-015` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-020` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-021` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-022` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-023` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-024` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-025` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-030` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-031` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-040` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-041` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-042` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-043` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-044` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-045` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-046` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-047` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-050` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-051` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-052` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-053` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-060` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-061` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-062` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-070` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-071` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-072` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-073` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-074` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-075` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-076` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-077` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-078` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-080` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-081` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-082` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-090` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-091` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-092` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-100` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-101` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-102` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-103` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-110` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-111` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-112` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-113` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-114` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-120` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-121` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-130` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-131` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-132` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-140` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-141` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-142` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-150` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_dien_san` | `ĐS-151` | Giả định MVP: quy tắc nhận diện theo tên phần tử / phòng IFC thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-018` | Giả định MVP: tên quạt hút thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-021` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-022` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-023` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-024` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-025` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-026` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-027` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-028` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_doi_tuong` | `NHẬN-029` | Giả định MVP: tu_khoa_nhan_dien — từ khóa tên phòng tiếng Việt/Anh thường gặp |
+| `quy_tac_o_cam` | `OC-BAN-LAM-VIEC` | Giả định MVP: thông lệ: ổ trên mặt bàn 0,7–1,0 m |
+| `quy_tac_o_cam` | `OC-BAN-THO` | Giả định MVP: bản vẽ ctr.ifc: hai ổ bàn thờ 1,4 m (đèn thờ) |
+| `quy_tac_o_cam` | `OC-DAU-GIUONG` | Giả định MVP: bản vẽ ctr.ifc: hai bên đầu giường 0,65 m; tâm cách mép giường 0,15 m |
+| `quy_tac_o_cam` | `OC-LAVABO` | Giả định MVP: bản vẽ ctr.ifc: ổ cạnh lavabo 1,2 m; cách chậu 0,6 m (thông lệ VN); chống nước 3 cực (QCVN 12 2.1.13.2) |
+| `quy_tac_o_cam` | `OC-MAT-BEP` | Giả định MVP: bản vẽ ctr.ifc: ổ mặt bếp 1,2 m; cách bếp nấu 0,5 m (thông lệ VN) |
+| `quy_tac_o_cam` | `OC-SOFA` | Giả định MVP: bản vẽ ctr.ifc: hai đầu sofa 0,4 m |
+| `quy_tac_o_cam_phong` | `OCP-BAN-CONG` | Giả định MVP: 1 ổ ngoài trời chịu nước (IP44 có mái che), cao 1,2 m (thông lệ 1,0–1,2 m) |
+| `quy_tac_o_cam_phong` | `OCP-BEP` | Giả định MVP: tối thiểu theo TCVN 9206 9.4; mục tiêu theo bản vẽ ctr.ifc |
+| `quy_tac_o_cam_phong` | `OCP-GARA` | Giả định MVP: gara 1–2 ổ chịu nước cao 1,2 m (tránh va chạm xe, như quy_tac_phong Gara) |
+| `quy_tac_o_cam_phong` | `OCP-GIAO-THONG` | Giả định MVP: bản vẽ ctr.ifc: 1 ổ 0,4 m cho máy hút bụi |
+| `quy_tac_o_cam_phong` | `OCP-KHACH` | Giả định MVP: tối thiểu theo TCVN 9206 9.3; mục tiêu 6 theo bản vẽ ctr.ifc |
+| `quy_tac_o_cam_phong` | `OCP-KHONG` | Giả định MVP: bể nước, mái, hộp kỹ thuật, cầu thang không đặt ổ chung |
+| `quy_tac_o_cam_phong` | `OCP-LAM-VIEC` | Giả định MVP: tối thiểu theo TCVN 9206 9.3 |
+| `quy_tac_o_cam_phong` | `OCP-MAC-DINH` | Giả định MVP: phòng không nhận diện được: 1–2 ổ chung |
+| `quy_tac_o_cam_phong` | `OCP-NGU` | Giả định MVP: tối thiểu theo TCVN 9206 9.3; mục tiêu 4 theo bản vẽ ctr.ifc |
+| `quy_tac_o_cam_phong` | `OCP-THO` | Giả định MVP: bản vẽ ctr.ifc: 2 ổ bàn thờ + 1 ổ góc |
+| `quy_tac_o_cam_phong` | `OCP-WC` | Giả định MVP: bản vẽ ctr.ifc: 1 ổ chống nước 1,2 m cạnh lavabo; ổ 3 cực theo QCVN 12 2.1.13.2 |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_CACH_BEP_NAU_M` | Giả định MVP: thông lệ thiết kế Việt Nam 0,5 m (người dùng chọn 2026-12-11) |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_CACH_CHAU_RUA_M` | Giả định MVP: thông lệ thiết kế Việt Nam 0,6 m (người dùng chọn 2026-12-11; hướng dẫn Anh dùng 0,3 m) |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_CACH_MEP_CUA_M` | Giả định MVP: 0,15 m (chừa nẹp khuôn cửa) |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_CACH_THIET_BI_M` | Giả định MVP: 0,3 m |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_CACH_TUONG_TOI_DA_M` | Giả định MVP: 1,2 m (người dùng chọn tham số riêng 2026-12-15; kệ TV ctr.ifc cách tường ~1,0 m) |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_DICH_TOI_DA_M` | Giả định MVP: 1,0 m |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_GAN_M` | Giả định MVP: 1,0 m |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_LUOI_M` | Giả định MVP: lưới 0,5 m đủ dày để chứa vị trí kỹ sư thường chọn |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_SAT_TUONG_M` | Giả định MVP: 0,4 m (nội thất kê sát hoặc gần tường) |
+| `tham_so_thiet_ke` | `BO_TRI_O_CAM_TOI_DA_MOI_TUONG` | Giả định MVP: 6 (giữ brief gọn) |

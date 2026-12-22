@@ -82,25 +82,18 @@ TOOLSETS: Mapping[Stage, frozenset[str]] = {
         "panel_get_draft",
         "panel_modify_draft",
     },
+    # M22 + M06 (quyết định người dùng 2026-12-22): engine chọn trục, đi tuyến cả phương án; host AI
+    # đọc, giải thích, sửa nhỏ (không đổi trục). Tool hàm thuần cũ vẫn đăng ký cho API/test.
     Stage.ROUTING: COMMON_TOOLS
     | {
-        "routing_list_riser_candidates",
-        "routing_route_feeders",
-        "routing_route_circuits",
-        "routing_validate",
-        "routing_save_draft",
         "routing_get_draft",
         "routing_modify_draft",
-        "playbook_get_parameters",
     },
+    # SizingRunner tính đủ; host AI chỉ đọc và giải thích, muốn đổi thì đề xuất (M06).
     Stage.SIZING: COMMON_TOOLS
     | {
         "sizing_get_draft",
         "sizing_explain_entity",
-        "sizing_modify_draft",
-        "sizing_rerun",
-        "playbook_query_catalog",
-        "playbook_get_parameters",
     },
     Stage.EXPORT: frozenset(),  # system
 }

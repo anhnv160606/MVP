@@ -106,7 +106,6 @@ def test_pages_wire_main_panel_and_tree_mode():
     assert "checkPlace(" in plan and "savePlace(" in plan and "if (!ptr.moved && st.place)" in plan
     assert "setStage:" in plan and "mainPanel:" in plan
     assert "runBody(state.stage" in app and "runGate(state.stage, plan.mainPanel())" in app
-    assert (
-        'state.stage === "panels"' in app.split("feedback-form")[1][:120]
-    )  # không còn feedback LLM
+    # không còn feedback LLM ở stage nào (M07 bỏ hẳn ô feedback, trước chỉ ẩn ở panels)
+    assert "feedback-form" not in app and "feedback-form" not in html
     assert "?section=rationale" in app and "mainPanelMoved(draft)" in app

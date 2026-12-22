@@ -48,6 +48,20 @@ CALC_TABLES: dict[str, str] = {
     "den_chieu_sang": "tinh_trang_kiem_chung",  # F038
     "he_so_su_dung_den": "tinh_trang_kiem_chung",  # F038
     "tieu_chuan_chieu_sang": "tinh_trang_kiem_chung",  # F038
+    # F036 phiếu khảo sát (20261208000000)
+    "muc_khao_sat": "tinh_trang_kiem_chung",
+    "cau_hoi_khao_sat": "tinh_trang_kiem_chung",
+    "lua_chon_khao_sat": "tinh_trang_kiem_chung",
+    "quy_tac_dien_san": "tinh_trang_kiem_chung",
+    # F045, F046, F051, M12–M15 (20261213000000..20261217000000)
+    "nhan_dien_noi_that": "tinh_trang_kiem_chung",
+    "quy_tac_o_cam": "tinh_trang_kiem_chung",
+    "quy_tac_o_cam_phong": "tinh_trang_kiem_chung",
+    "quy_tac_dat_thiet_bi": "tinh_trang_kiem_chung",
+    "thiet_bi_cap_dien": "tinh_trang_kiem_chung",
+    "den_theo_loai_tran": "tinh_trang_kiem_chung",
+    "loai_cong_tac": "tinh_trang_kiem_chung",
+    "quy_tac_cong_tac_phong": "tinh_trang_kiem_chung",
 }
 
 # Hậu tố đơn vị (§0.2). `_ma` = mA; cột khóa ngoại kiểu "..._ma" (mã) bị loại riêng.
@@ -88,6 +102,18 @@ ASSUMPTION_KEYS: dict[str, str] = {
     "ong_luon_day": "ma_ong",
     "mang_cap": "ma_mang",
     "phu_kien_tuyen": "ma_phu_kien",
+    # Khóa = khóa chính của bảng (muc_khao_sat không có dòng giả định).
+    "cau_hoi_khao_sat": "ma_cau_hoi",
+    "lua_chon_khao_sat": "ma_cau_hoi || '/' || gia_tri",
+    "quy_tac_dien_san": "ma_quy_tac",
+    "nhan_dien_noi_that": "ma_quy_tac",
+    "quy_tac_o_cam": "ma_quy_tac",
+    "quy_tac_o_cam_phong": "ma_quy_tac",
+    "quy_tac_dat_thiet_bi": "ma_quy_tac",
+    "thiet_bi_cap_dien": "ma_quy_tac",
+    "den_theo_loai_tran": "loai_tran",
+    "loai_cong_tac": "ma_loai",
+    "quy_tac_cong_tac_phong": "ma_quy_tac",
 }
 
 # Số dòng sinh từ dữ liệu cũ (migration 20261111000001): thiết bị 79 + mô đun 55 − 48 cặp gộp.
@@ -331,7 +357,9 @@ def test_assumed_values_are_flagged(db):
 
     documented = _doc_assumptions()
     # 73 (F006) + 10 cao độ theo thiết bị (F010) + 456 dữ liệu test pipeline (20261203000001)
-    assert len(in_db) == 539
+    # + 418 từ migration sau đó: phiếu khảo sát F036 (lua_chon 132, quy_tac_dien_san 66,
+    # cau_hoi 47, TẢI-022..029), F038–F051, M12–M15 (bảng ổ cắm, công tắc, đèn, thiết bị).
+    assert len(in_db) == 957
     assert in_db == documented, {
         "thiếu trong docs": sorted(in_db - documented),
         "thừa trong docs": sorted(documented - in_db),

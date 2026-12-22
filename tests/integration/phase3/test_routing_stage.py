@@ -19,7 +19,6 @@ from database.project_store import ProjectStore, create_file_record
 from database.revision_store import RevisionStore
 from tests.integration.phase3.test_route_circuits import scene  # noqa: F401
 from tests.integration.phase3.test_route_feeders import CTR, ctr, snapshot  # noqa: F401
-from tests.integration.phase3.test_route_feeders import scene as feeder_scene  # noqa: F401
 from tools.phase1.placement_drafts import LockConflict
 from tools.phase3.routing_drafts import RoutingDraftService
 from tools.phase3.routing_tools import RoutingTools

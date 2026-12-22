@@ -293,7 +293,9 @@ erDiagram
     projects ||--o{ project_files : has
     projects ||--|| project_state : has
     projects ||--o{ stage_states : has
+    projects ||--o{ stage_sessions : has
     projects ||--o{ questionnaire_revisions : has
+    projects ||--o| questionnaire_drafts : has
     projects ||--o{ project_custom_devices : has
     projects ||--o{ design_contexts : pins
     projects ||--o{ design_revisions : has
@@ -341,9 +343,27 @@ stage_states(
   updated_at timestamptz,
   primary key (project_id, stage))
 
+-- M02: phiên stage do host điều khiển (docs/mcp-architecture.md §4); ghi chỉ qua RPC
+stage_sessions(
+  id uuid pk, project_id uuid, stage text,  -- devices | panels | routing | sizing
+  run_id uuid, playbook_revision text null, reconcile boolean, feedback text,
+  previous_status text,                     -- trạng thái stage trước khi mở phiên
+  baseline_draft_version bigint null,       -- draft_version trước khi engine chạy
+  opened_at timestamptz, closed_at timestamptz null)
+  -- unique (project_id, stage) where closed_at is null: một phiên mở mỗi stage
+
 -- Đổi tên từ phase1_*; project_id đổi sang uuid + FK
 questionnaire_revisions(project_id uuid, revision bigint, snapshot jsonb, created_at, pk(project_id, revision))
 project_custom_devices(project_id uuid, request_id text, load_class_id text, payload jsonb, item jsonb, pk(project_id, request_id))
+
+-- M04: nháp bảng hỏi do host AI điền qua chat (docs/mcp-architecture.md §5); ghi chỉ qua RPC
+-- questionnaire_draft_save; kỹ sư nộp bằng questionnaire_save như cũ
+questionnaire_drafts(
+  project_id uuid pk, version bigint,       -- tăng mỗi lần lưu (expected_version, VERSION_CONFLICT)
+  base_revision bigint,                     -- revision đã nộp lúc lưu; khác revision hiện tại → nháp cũ
+  model_revision text,
+  answers jsonb,                            -- [{question_id, scope_id, value, source: "agent", updated_at}]
+  updated_at timestamptz)
 
 -- Gộp panel_design_contexts; dùng cho mọi stage
 design_contexts(
@@ -409,6 +429,8 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 | `context_register(p_project_id, p_stage, p_context)` | Ghim context mới, bỏ `is_current` của context cũ. |
 | `artifact_set(p_project_id, p_artifact)` | Tạo (không có `id`) hoặc cập nhật trạng thái artifact. |
 | `questionnaire_save(p_project_id uuid, p_expected_revision, p_submission, p_context)` | Lưu questionnaire revision (thay `phase1_save_questionnaire`; hàm cũ còn là shim gọi sang, xóa ở F010). |
+| `stage_session_open(p_project_id, p_stage, p_run_id, p_playbook_revision, p_reconcile, p_feedback, p_expected_status)` | M02. Đã có phiên mở → trả phiên đó (`existing`). Ngược lại: status phải bằng `p_expected_status` (`VERSION_CONFLICT`), chèn phiên với `previous_status`, `baseline_draft_version` hiện tại, đổi stage sang `running`. |
+| `stage_session_close(p_session_id, p_action)` | M02. `submit`: `draft_version > baseline` → `in_review`, không → `previous_status`; `cancel` → `previous_status`. Ghi `closed_at`. Phiên đã đóng hoặc stage không `running` → `INVALID_TRANSITION`. |
 
 Chi tiết hiện thực (migration `20261201000000_runtime_schema.sql`, F001):
 
@@ -1347,6 +1369,7 @@ class SupplyAnswer(Contract):
 - **Nộp** (`engines/questionnaire/survey.py`): `normalize_answer()` kiểm kiểu/lựa chọn/khoảng/phạm vi (sai → 422); câu đang ẩn theo `show_if` bị bỏ; `status.<mục>` ∈ 3 trạng thái, `note.<mục>` ≤ 500 ký tự. `survey_loads()`: câu số lượng có `lop_phu_tai_ma` → `LoadRequirement` (công suất theo lựa chọn của `cong_suat_tu_cau_hoi` cùng phòng); lựa chọn có `lop_phu_tai_ma` → yêu cầu 1 hoặc theo số đếm; `ghi_de_cho` ghi đè công suất (đơn vị kW/W hoặc `cong_suat_w`) / số pha của lựa chọn đích, đích chưa có ở phòng nào mà có công suất → `unallocated`; mục "Không áp dụng" bỏ yêu cầu của mục; mục chưa chốt → `MissingData(entity_type="survey_item")` (vẫn nộp được). `requirement_id = REQ-sha256("<phòng|building>|<lớp>#<câu>:<lựa chọn>")`. Context lưu thêm `survey` (answers, item_status, notes, summary) → `LoadContext.survey`.
 - Điện nhẹ, nối đất, chống sét, vật tư, hồ sơ: chỉ lưu câu trả lời (chưa có phase thiết kế). Câu `supply.phases` / `supply.earthing_system` giữ nguyên id và logic chọn `supply_profile_id`.
 - Frontend: `api/static/questionnaire.js` (`renderSurvey()`, logic thuần `createState/derivedStatus/progress/buildAnswers`): nhãn "Từ IFC" / "Gợi ý" (✓ để xác nhận), trạng thái mục tự suy (gợi ý chưa xác nhận không tính là đã chốt) hoặc chọn tay, khối "Tổng hợp tiến độ khảo sát", nộp lại mở bản đã nộp gần nhất (`GET /load-context` → `survey`).
+- **Nháp từ chat (M04, docs/mcp-architecture.md §5):** host AI lưu câu trả lời vào `questionnaire_drafts` (`questionnaire_save_draft`), không nộp. Workbench `GET /questionnaire/draft?model_revision=` trả nháp và `current` (nháp lưu sau lần nộp mới nhất, trên đúng IFC hiện tại); `createState(template, submitted, draft)` nạp theo thứ tự điền sẵn < bản đã nộp < nháp, nhãn "Từ AI"; kỹ sư sửa giá trị từ IFC hoặc từ AI → nhãn "Kỹ sư sửa". Nộp vẫn là `POST /submit` (đúng đường kiểm tra cũ); revision tăng nên nháp cũ tự hết hiệu lực, không cần xóa.
 
 ---
 
@@ -3499,14 +3522,14 @@ HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electric
 
 1. **Danh sách project / tạo project:** tên + chọn file IFC.
 2. **Thanh tiến trình pipeline:** 6 stage với trạng thái (màu: chưa bắt đầu, đang chạy, chờ duyệt, đã duyệt, stale, lỗi), version duyệt, nút **Chạy**, **Mở lại**, **Đối soát**, **Xuất**.
-3. **Nhật ký chạy:** luồng sự kiện WebSocket (tin nhắn Agent, tool đang gọi, lỗi), ô nhập feedback.
+3. **Nhật ký chạy:** luồng sự kiện WebSocket (tin nhắn hệ thống, tool đang gọi, lỗi). Từ M07 không còn ô feedback: kỹ sư sửa bằng lời trong chat. Dải **phiên đang mở** (phiên host, nút **Hủy phiên**) và dải link review nằm dưới thanh tiến trình; khối **Kết nối Claude / ChatGPT** (lệnh chạy MCP server và `claude mcp add`) ở cột trái.
 4. **Khu review** của stage đang chọn:
    - Bảng draft phân trang theo `section` (thiết bị / mạch / tuyến / sizing) với cột trạng thái thay đổi (`new`, `affected`, `removed`, `lock_conflict`) và biểu tượng khóa.
    - Danh sách issue theo mức độ.
    - Sửa thiết bị bằng form đầy đủ trên mặt bằng (§10.12); stage khác tạm dùng form tối giản: chọn thực thể → chọn trường cho phép → nhập giá trị + lý do → gửi `draft/operations`.
    - Nút **Hoàn tác** / **Làm lại** cho stage đang chọn (§8.3.2).
-   - Nút **Duyệt** (khóa khi `validation.valid=false`), **Yêu cầu sửa** (gửi feedback và chạy lại).
-   - Hộp **Đề xuất của Agent** (change proposals) với nút Chấp nhận/Từ chối.
+   - Nút **Duyệt** (khóa khi `validation.valid=false`). Nút **Yêu cầu sửa** đã bỏ ở M07 (phản hồi đi qua chat).
+   - Hộp **Đề xuất thay đổi từ chat** (change proposals, `pipeline_propose_change`) với nút Chấp nhận/Từ chối.
    - Tải xuống artifact (SVG, CSV, IFC).
 
 5. **Mặt bằng 2D theo tầng** (F034, quyết định người dùng 2026-12-07): tab tầng, bật/tắt lớp, zoom/kéo, chú giải ký hiệu.

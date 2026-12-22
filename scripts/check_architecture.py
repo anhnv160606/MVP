@@ -53,27 +53,29 @@ FORBIDDEN_INTERNAL: dict[str, set[str]] = {
 
 # Thư viện bên ngoài mà mỗi tầng KHÔNG được import.
 FORBIDDEN_EXTERNAL: dict[str, set[str]] = {
-    "contracts": {"supabase", "postgrest", "ifcopenshell", "fastapi", "mcp"},
+    "contracts": {"supabase", "postgrest", "ifcopenshell", "fastapi"},
     "engines": {
         "supabase",
         "postgrest",
         "fastapi",
-        "mcp",
         "requests",
         "httpx",
         "urllib",
         "socket",
     },
-    "ifc_engine": {"supabase", "postgrest", "fastapi", "mcp"},
-    "sld": {"supabase", "postgrest", "fastapi", "mcp", "ifcopenshell"},
-    "exports": {"supabase", "postgrest", "fastapi", "mcp"},
-    "tools": {"fastapi", "mcp"},
-    "workflow": {"fastapi", "mcp"},
-    "mcp_server": {"supabase", "postgrest", "ifcopenshell"},
+    "ifc_engine": {"supabase", "postgrest", "fastapi"},
+    "sld": {"supabase", "postgrest", "fastapi", "ifcopenshell"},
+    "exports": {"supabase", "postgrest", "fastapi"},
+    "tools": {"fastapi"},
+    "workflow": {"fastapi"},
+    "mcp_server": {"supabase", "postgrest", "ifcopenshell", "fastapi"},
 }
 
 # Thư viện cấm ở mọi nơi (trừ các package được miễn).
 GLOBAL_FORBIDDEN: dict[str, set[str]] = {
+    # SDK MCP chỉ dùng trong mcp_server/ (M01); test dùng client MCP trong tiến trình.
+    "mcp": {"mcp_server", "tests"},
+    "mcp_types": {"mcp_server", "tests"},
     "sqlite3": set(),  # Supabase là nguồn dữ liệu duy nhất
     "openpyxl": set(),  # Không đọc Excel ở đâu cả: playbook chỉ qua migration (U2, F007)
     # Vòng lặp LLM nằm ở host (Claude, ChatGPT), không nằm trong server.

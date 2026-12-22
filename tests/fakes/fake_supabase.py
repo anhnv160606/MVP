@@ -28,6 +28,8 @@ NO_DELETE = {
     "agent_turns",
     "questionnaire_revisions",
     "project_custom_devices",
+    "stage_sessions",
+    "questionnaire_drafts",
 }
 ID_TABLES = {
     "projects",
@@ -393,6 +395,84 @@ class FakeSupabase:
         rows = self._rows("design_revisions", project_id=project_id, stage=stage)
         return max(rows, key=lambda r: r["version"]) if rows else None
 
+    # --- M02: stage_sessions (migration 20261222000000_stage_sessions.sql) -------------------
+
+    def _open_session(self, project_id: str, stage: str) -> dict[str, Any] | None:
+        for row in self._rows("stage_sessions", project_id=project_id, stage=stage):
+            if row.get("closed_at") is None:
+                return row
+        return None
+
+    def _rpc_stage_session_open(
+        self,
+        p_project_id,
+        p_stage,
+        p_run_id,
+        p_playbook_revision,
+        p_reconcile,
+        p_feedback,
+        p_expected_status,
+    ):
+        session = self._open_session(p_project_id, p_stage)
+        state = self._stage(p_project_id, p_stage)
+        if session is not None:
+            return {
+                "status": "existing",
+                "session": copy.deepcopy(session),
+                "stage_state": copy.deepcopy(state),
+            }
+        if state is None:
+            return conflict("INVALID_TRANSITION", reason="no_stage_state")
+        if state["status"] != p_expected_status:
+            return conflict(
+                "VERSION_CONFLICT", reason="stage_status_changed", status=state["status"]
+            )
+        if state["status"] in {"running", "applying"}:
+            return conflict("INVALID_TRANSITION", reason="stage_busy", status=state["status"])
+        session = self.insert_row(
+            "stage_sessions",
+            {
+                "id": str(uuid.uuid4()),
+                "project_id": p_project_id,
+                "stage": p_stage,
+                "run_id": p_run_id,
+                "playbook_revision": p_playbook_revision,
+                "reconcile": bool(p_reconcile),
+                "feedback": p_feedback or "",
+                "previous_status": state["status"],
+                "baseline_draft_version": state.get("draft_version"),
+                "opened_at": now(),
+                "closed_at": None,
+            },
+        )
+        state["status"] = "running"
+        return {"status": "opened", "session": session, "stage_state": copy.deepcopy(state)}
+
+    def _rpc_stage_session_close(self, p_session_id, p_action):
+        if p_action not in {"submit", "cancel"}:
+            return conflict("INVALID_TOOL_CALL", reason="unknown_action")
+        rows = self._rows("stage_sessions", id=p_session_id)
+        if not rows or rows[0].get("closed_at") is not None:
+            return conflict("INVALID_TRANSITION", reason="no_open_session")
+        session = rows[0]
+        state = self._stage(session["project_id"], session["stage"])
+        if state is None or state["status"] != "running":
+            return conflict(
+                "INVALID_TRANSITION",
+                reason="stage_not_running",
+                status=None if state is None else state["status"],
+            )
+        saved = (state.get("draft_version") or 0) > (session.get("baseline_draft_version") or 0)
+        status = "in_review" if p_action == "submit" and saved else session["previous_status"]
+        state["status"] = status
+        session["closed_at"] = now()
+        return {
+            "status": status,
+            "saved": saved,
+            "session": copy.deepcopy(session),
+            "stage_state": copy.deepcopy(state),
+        }
+
     def _rpc_design_save_revision(self, p_project_id, p_stage, p_row, p_expected_version):
         if p_stage not in STAGE_ORDER:
             return conflict("INVALID_TOOL_CALL", reason="unknown_stage")
@@ -690,6 +770,41 @@ class FakeSupabase:
             },
         )
         return {"status": "created", "row": saved}
+
+    # --- M04: questionnaire_drafts (migration 20261223000000_questionnaire_drafts.sql) ----------
+
+    def _rpc_questionnaire_draft_save(
+        self, p_project_id, p_expected_version, p_base_revision, p_model_revision, p_answers
+    ):
+        if not isinstance(p_answers, list):
+            return conflict("INVALID_TOOL_CALL", reason="answers_not_array")
+        rows = self._rows("questionnaire_drafts", project_id=p_project_id)
+        if not rows:
+            if (p_expected_version or 0) != 0:
+                return conflict("VERSION_CONFLICT", current_version=0)
+            row = self.insert_row(
+                "questionnaire_drafts",
+                {
+                    "project_id": p_project_id,
+                    "version": 1,
+                    "base_revision": p_base_revision or 0,
+                    "model_revision": p_model_revision,
+                    "answers": p_answers,
+                    "updated_at": now(),
+                },
+            )
+            return {"status": "created", "draft": copy.deepcopy(row)}
+        row = rows[0]
+        if row["version"] != p_expected_version:
+            return conflict("VERSION_CONFLICT", current_version=row["version"])
+        row.update(
+            version=row["version"] + 1,
+            base_revision=p_base_revision or 0,
+            model_revision=p_model_revision,
+            answers=p_answers,
+            updated_at=now(),
+        )
+        return {"status": "updated", "draft": copy.deepcopy(row)}
 
     def _rpc_questionnaire_save(self, p_project_id, p_expected_revision, p_submission, p_context):
         rows = self._rows("questionnaire_revisions", project_id=p_project_id)

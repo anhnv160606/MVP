@@ -1,21 +1,19 @@
 ---
 name: design-routing
-description: Đi tuyến cáp feeder và mạch nhánh 3D, chọn trục đứng, gán ống và máng bằng MCP electrical-design. Dùng khi stage routing đang chạy, hoặc khi kỹ sư yêu cầu đổi trục, đổi thứ tự thiết bị trên tuyến, thêm điểm bắt buộc đi qua.
+description: Đọc, giải thích và sửa nhỏ tuyến cáp feeder và mạch nhánh 3D do engine của MCP electrical-design đi (trục đứng, ống, máng). Dùng khi stage routing đang chạy, hoặc khi kỹ sư hỏi vì sao tuyến đi như vậy, muốn đổi thứ tự thiết bị, thêm điểm bắt buộc đi qua, đổi ống/máng.
 ---
 
 # Đi tuyến (stage routing)
 
-Đọc quy tắc chung trong skill `electrical-design` trước. Thiết bị và phương án tủ đã được duyệt và ghim.
+Đọc quy tắc chung trong skill `electrical-design` trước. Thiết bị và phương án tủ đã được duyệt và ghim. `stage_start(project_id, stage="routing")` đã cho engine chọn trục, đi tuyến feeder và mạch nhánh, gán ống/máng và lưu một bản nháp. Bạn không dựng tuyến lại.
 
-1. Có feeder giữa các tầng: `routing_list_riser_candidates`, chọn một trục (điểm thấp nhất, hợp lý) và nêu lý do.
-2. `routing_route_feeders(riser_id)`; bỏ qua nếu không có feeder giữa các tủ.
-3. `routing_route_circuits()` cho mọi mạch chưa khóa.
-4. Ghép payload: `risers` = [trục đã chọn], `routes` = routes của feeder và mạch, `containments` = containments của cả hai tool.
-5. `routing_validate`. Xử lý issue `error`. `NO_ROUTE` thì nêu cho kỹ sư, không bịa tuyến.
-6. `routing_save_draft` với `request_id` mới, rồi `stage_submit`.
+1. `routing_get_draft(project_id)`: xem `summary` (số route, tổng chiều dài, issue theo mức) và `validation`.
+2. `NO_ROUTE`: feeder hoặc mạch không có đường. Nêu rõ cho kỹ sư cùng lý do trong issue; không bịa tuyến.
+3. Trục đứng: `routing_get_draft(project_id, section="riser_candidates")` liệt kê ứng viên engine gợi ý (tốt nhất trước). `RISER_UNCONFIRMED` nghĩa là trục engine chọn chỉ là gợi ý: **kỹ sư** chọn và khóa trục trên mặt bằng Workbench. Bạn không đổi `riser_id`; muốn gợi ý trục khác thì nói bằng lời.
+4. Sửa nhỏ khi kỹ sư yêu cầu: `routing_modify_draft(project_id, expected_version, operations)` với `set` trên route mạch nhánh `stops` (thứ tự thiết bị) hoặc `via_points` (điểm bắt buộc đi qua), hoặc `kind` của containment (`conduit`, `tray`, `trunking`). Mỗi thao tác có `reason`. Backend tính lại đường; không sửa tọa độ đoạn.
+   - `LOCK_CONFLICT`: trường kỹ sư đã khóa, không ghi đè. `VERSION_CONFLICT`: đọc lại `routing_get_draft` rồi thử lại.
+   - `NO_AGENT_RISER`: bạn vừa định đổi trục; dừng và nhờ kỹ sư.
+5. Cần đổi ở stage trước (dời tủ, tách mạch): `pipeline_propose_change`.
+6. `stage_submit(project_id, stage="routing")`, đưa `review_url`. Chạy lại mà tuyến không đổi thì engine không lưu bản mới: `NO_DRAFT_SAVED`, stage về trạng thái trước; đưa link `workbench_open(project_id)`.
 
-Không tự tính hay sửa tọa độ. Sửa tay chỉ qua `routing_modify_draft`: `riser_id`, `stops`, `via_points`, `kind` của containment.
-
-Ứng viên trục engine đã gợi ý nằm ở `routing_get_draft(section="riser_candidates")` (tốt nhất trước). Trục engine tự chọn chỉ là gợi ý (`RISER_UNCONFIRMED`): kỹ sư chọn và khóa trục trên mặt bằng Workbench; không tự khóa thay kỹ sư.
-
-Báo: trục đã chọn và lý do, số route, tổng chiều dài, cảnh báo còn lại. Nhắc kỹ sư rằng duyệt routing sẽ tự chạy tính sizing.
+Báo: trục đang dùng và trạng thái của nó (đã khóa hay chỉ là gợi ý), số route, tổng chiều dài, `NO_ROUTE` và cảnh báo còn lại. Nhắc kỹ sư rằng duyệt routing sẽ tự chạy tính sizing.

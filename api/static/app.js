@@ -6,6 +6,7 @@ import {
   STATUS_LABELS,
   approveState,
   changeStatusMap,
+  deepLink,
   contentFields,
   describeEvent,
   editableFields,
@@ -14,11 +15,13 @@ import {
   historyKey,
   historyState,
   isOverlayEvent,
+  linkNotice,
   mainPanelMoved,
   parseValue,
   rowView,
   runBody,
   runGate,
+  sessionNotices,
   staleNotice,
   statusClass,
   tokenProtocol,
@@ -50,6 +53,7 @@ const state = {
   items: [],
   socket: null,
   lastSeq: {},
+  link: null, // review_url đã mở trang (M07): {project, stage, version}
 };
 
 // --- HTTP ------------------------------------------------------------------------------------
@@ -166,6 +170,7 @@ $("create-form").addEventListener("submit", async (event) => {
 });
 
 async function selectProject(projectId) {
+  if (state.link && state.link.project !== projectId) state.link = null;
   state.projectId = projectId;
   state.lastSeq = {};
   $("event-log").replaceChildren();
@@ -195,9 +200,7 @@ async function refresh() {
 }
 
 function renderStageBar() {
-  // M12/M20/M22: engine đặt thiết bị, chia tủ, đi tuyến, không đọc feedback; kỹ sư sửa trên mặt bằng.
-  $("feedback-form").hidden =
-    state.stage === "devices" || state.stage === "panels" || state.stage === "routing";
+  // M07: kỹ sư sửa bằng lời trong chat, sửa chính xác trên mặt bằng (bỏ ô gửi lời của vòng lặp cũ).
   $("tree-mode-box").hidden = state.stage !== "panels";
   plan.setStage(state.stage);
   renderRunGate();
@@ -225,11 +228,36 @@ function renderStageBar() {
   }
   $("stale-banner").hidden = notices.length === 0;
   $("stale-banner").textContent = notices.join(" ");
+  renderSessions();
+  const link = state.link && linkNotice(state.link, stageInfo(state.link.stage));
+  $("link-banner").hidden = !link;
+  $("link-banner").textContent = link || "";
   const lastError = state.view.last_error;
   $("last-error").hidden = !lastError;
   $("last-error").textContent = lastError
     ? `Lỗi gần nhất: ${lastError.code} (${lastError.stage || ""})${lastError.message ? ` — ${lastError.message}` : ""}`
     : "";
+}
+
+// M07: phiên host đang mở + nút Hủy phiên (đi qua POST .../cancel → cancel_session của M02).
+function renderSessions() {
+  const box = $("session-banner");
+  box.replaceChildren();
+  const sessions = sessionNotices(state.view);
+  box.hidden = sessions.length === 0;
+  for (const session of sessions) {
+    const cancel = el("button", { type: "button", textContent: "Hủy phiên" });
+    cancel.addEventListener("click", async () => {
+      if (!confirm(`Hủy phiên ${STAGE_LABELS[session.stage]} đang mở trong chat?`)) return;
+      try {
+        await api(`/projects/${state.projectId}/stages/${session.stage}/cancel`, { method: "POST" });
+        await refresh();
+      } catch (error) {
+        report(error);
+      }
+    });
+    box.append(el("div", { className: "banner info session" }, el("span", { textContent: session.text }), cancel));
+  }
 }
 
 async function stageAction(action, body = {}) {
@@ -337,8 +365,17 @@ async function renderQuestionnaire() {
         console.warn("Không tải được bảng hỏi đã nộp", error);
       }
     }
+    // M04: nháp host AI điền qua chat (chỉ khi lưu sau lần nộp mới nhất, trên đúng IFC hiện tại).
+    let draft = null;
+    try {
+      const found = await api(`/projects/${state.projectId}/questionnaire/draft?model_revision=${encodeURIComponent(template.model_revision)}`);
+      if (found.current) draft = found.data;
+    } catch (error) {
+      console.warn("Không tải được nháp bảng hỏi", error);
+    }
     renderSurvey(form, template, {
       submitted,
+      draft,
       onSubmit: async (answers) => {
         try {
           await api(`/projects/${state.projectId}/questionnaire/submit`, {
@@ -672,7 +709,7 @@ $("edit-form").addEventListener("submit", async (event) => {
   }
 });
 
-// Đề xuất của Agent (change proposals)
+// Đề xuất thay đổi do host gửi từ chat (pipeline_propose_change); kỹ sư chấp nhận/từ chối ở đây.
 async function loadProposals() {
   const list = $("proposal-list");
   list.replaceChildren();
@@ -759,6 +796,13 @@ function connectEvents() {
   socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
     if (event.type === "pong") return;
+    if (event.type === "state_changed") {
+      // M07: MCP server (tiến trình khác) vừa lưu draft / mở, đóng phiên → tải lại, không cần F5.
+      log(event);
+      plan.scheduleReload();
+      refresh().catch(report);
+      return;
+    }
     const last = state.lastSeq[event.run_id];
     if (last !== undefined && event.seq <= last) return; // đã hiển thị
     state.lastSeq[event.run_id] = event.seq;
@@ -768,19 +812,19 @@ function connectEvents() {
   };
 }
 
-$("feedback-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const feedback = event.target.elements.feedback.value.trim();
-  if (!feedback) return;
-  stageAction("run", { message: `Sửa theo yêu cầu của kỹ sư (stage ${state.stage})`, feedback })
-    .then(() => (event.target.elements.feedback.value = ""))
-    .catch(report);
-});
-
 $("token").value = localStorage.getItem("api_token") || "";
 $("token").addEventListener("change", () => {
   localStorage.setItem("api_token", token());
   loadProjects().catch(report);
 });
 
-loadProjects().catch(report);
+// review_url của MCP (M02, M07): mở đúng project, stage; dải trên cho biết version của link.
+loadProjects()
+  .then(() => {
+    const link = deepLink(location.search);
+    if (!link) return;
+    state.link = link;
+    if (link.stage) selectStage(link.stage);
+    return selectProject(link.project);
+  })
+  .catch(report);

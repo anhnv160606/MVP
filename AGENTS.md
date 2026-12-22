@@ -53,9 +53,9 @@ Script `scripts/check-architecture.sh` kiểm tra tự động các quy tắc n�
 | `tools/` | `contracts/`, `engines/`, `ifc_engine/`, `database/`, `sld/`, `exports/` | `workflow/`, `mcp_server/`, `api/`, `fastapi`, `mcp` |
 | `database/` | `contracts/`, `supabase`, `config/` | `engines/`, `ifc_engine/`, `tools/`, `sld/`, `exports/`, `workflow/`, `mcp_server/`, `api/` |
 | `workflow/` | mọi tầng trừ `mcp_server/`, `api/` | `mcp_server/`, `api/`, `fastapi`, `mcp` |
-| `mcp_server/` | `workflow/`, `tools/`, `contracts/`, `config/`, SDK `mcp` | `engines/`, `ifc_engine/`, `sld/`, `exports/`, `database/`, `api/` |
+| `mcp_server/` | `workflow/`, `tools/`, `contracts/`, `config/`, SDK `mcp` | `engines/`, `ifc_engine/`, `sld/`, `exports/`, `database/`, `api/`, `fastapi`, `supabase`, `ifcopenshell` |
 | `api/` (Workbench) | `workflow/`, `contracts/`, `database/` (chỉ đọc) | `mcp_server/`; gọi `engines/` trực tiếp cho thao tác ghi |
-| mọi nơi | | `openai`, `groq`, `google`, `anthropic`, `sqlite3`, `openpyxl` |
+| mọi nơi | | `openai`, `groq`, `google`, `anthropic`, `sqlite3`, `openpyxl`; SDK `mcp`/`mcp_types` ngoài `mcp_server/` và `tests/` |
 
 Các bất biến khác:
 
@@ -107,6 +107,14 @@ Ràng buộc bắt buộc:
 - **KHÔNG ĐƯỢC** chạy `supabase link` (ghi đè liên kết của project chính).
 - Mỗi test tạo dữ liệu dưới project có tên tiền tố `pytest-<run_id>` và tự dọn trong fixture; `scripts/cleanup_test_cloud.py` dọn phần sót.
 - Mọi thao tác lên **project chính** vẫn theo mục 9.
+
+### 4.2 Nhịp chạy test và IFC dùng chung (quyết định người dùng 2026-12-22)
+
+- Trong lúc làm một feature: chạy unit và **các file integration liên quan** tới feature đó.
+- Toàn bộ `tests/integration --run-cloud` chạy **một lần ở cuối đợt**, trên code cuối cùng, trước khi đặt `pass` cho các feature trong đợt. Không feature nào được `pass` nếu chưa qua lượt đầy đủ đó.
+- IFC mẫu chỉ upload lên project test **một lần mỗi lượt chạy**, bằng fixture `scope="session"` trong `tests/integration/conftest.py` (`ctr_cloud_project`, `sample_cloud_project`), qua đúng đường upload thật (`POST /projects`). Không tách test upload file lớn ra sau một cờ riêng.
+- Test **chỉ đọc** dùng chung các project đó; test **ghi** tạo project riêng. Test đo "lần đọc đầu" dùng `workspace_dir` riêng (cache lạnh), không upload lại.
+- Dữ liệu dựng tốn kém mà chỉ đọc (reader `ctr.ifc`, cảnh thử đi tuyến) dùng chung theo package (`tests/integration/phase3/conftest.py`), không dựng lại cho từng test.
 
 ---
 

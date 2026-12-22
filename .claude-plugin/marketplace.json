@@ -1,0 +1,11 @@
+{
+  "name": "mvp-electrical",
+  "owner": { "name": "MVP electrical-design" },
+  "plugins": [
+    {
+      "name": "electrical-design",
+      "source": "./plugin",
+      "description": "MCP server electrical-design và skill thiết kế điện từ IFC (Claude Code)."
+    }
+  ]
+}
