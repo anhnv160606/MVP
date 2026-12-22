@@ -5,7 +5,7 @@
 
 | Mục | Giá trị |
 |---|---|
-| Trạng thái | **Đề xuất ngày 2026-12-16, chờ người dùng xác nhận** |
+| Trạng thái | Đề xuất ngày 2026-12-16; D1–D4 và ngưỡng điểm quyết định 1 người dùng xác nhận ngày 2026-12-22 |
 | Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), M22 (người dùng duyệt kế hoạch 2026-12-21), M23 (người dùng duyệt hướng sửa 2026-12-22), rồi M01 → M02 → M03 |
 | Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
@@ -53,5 +53,5 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 
 ## Cần người dùng
 
-- Trả lời D1–D4 và xác nhận ngưỡng của điểm quyết định 1 trong `docs/implementation-plan.md`.
+- ~~Trả lời D1–D4 và xác nhận ngưỡng của điểm quyết định 1~~: xong 2026-12-22 (giữ mặc định D1–D4, ngưỡng 5/6), ghi trong `docs/implementation-plan.md`.
 - Chạy thử bằng tài khoản Claude ở cuối M01 và M03.
