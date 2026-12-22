@@ -319,49 +319,7 @@ class RoutingDraftService:
         entity_ids: list[str] | None = None,
     ) -> ToolResult[GetDraftOutput]:
         """Page the current routing draft. section ∈ routes, containments, risers, riser_candidates (default routes; riser_candidates = every riser the engine suggested, best first); summary gives counts per section, total route length and issues per severity. Items carry stable ids and meta.locked_fields (engineer locks)."""
-        name = section or "routes"
-        if name not in ROUTING_DRAFT_SECTIONS:
-            raise ValueError(f"section hợp lệ: {', '.join(ROUTING_DRAFT_SECTIONS)}")
-        if offset < 0 or not 1 <= limit <= 200:
-            raise ValueError("offset ≥ 0; limit 1..200")
-        latest = self.latest()
-        payload = self.payload_of(latest)
-        rows: list[dict[str, Any]] = (
-            [e.model_dump(mode="json") for e in getattr(payload, name)] if payload else []
-        )
-        if entity_ids is not None:
-            wanted = set(entity_ids)
-            key = ENTITY_SECTIONS.get(name, ("riser", "riser_id"))[1]
-            rows = [r for r in rows if r.get(key) in wanted or r.get("owner_id") in wanted]
-        validation = ValidationReport.model_validate(latest["validation"]) if latest else None
-        severities: dict[str, int] = {}
-        for issue in validation.issues if validation else []:
-            severities[issue.severity] = severities.get(issue.severity, 0) + 1
-        summary: dict[str, JsonValue] = {
-            s: len(getattr(payload, s)) if payload else 0 for s in ROUTING_DRAFT_SECTIONS
-        }
-        summary["length_total_m"] = (
-            round(sum(r.length_total_m for r in payload.routes), 3) if payload else 0
-        )
-        summary["issues"] = dict(sorted(severities.items()))
-        page = rows[offset : offset + limit]
-        return ToolResult[GetDraftOutput](
-            status="ok",
-            data=GetDraftOutput(
-                plan_id=str(latest["plan_id"]) if latest else None,
-                version=int(latest["version"]) if latest else None,
-                review_status=latest["review_status"] if latest else None,
-                summary=summary,
-                items=page,
-                validation=validation,
-            ),
-            page=Page(
-                offset=offset,
-                limit=limit,
-                total=len(rows),
-                next_offset=offset + limit if offset + limit < len(rows) else None,
-            ),
-        )
+        return routing_draft_page(self.latest(), section, offset, limit, entity_ids)
 
     def routing_modify_draft(
         self, expected_version: int, operations: list[DraftOperation]
@@ -773,3 +731,56 @@ class RoutingDraftService:
         if failed:
             raise ValueError("Không tính lại được tuyến: " + "; ".join(i.message for i in failed))
         return [*keep_routes, *fresh_routes], [*keep_runs, *fresh_runs], risers, notes
+
+
+def routing_draft_page(
+    latest: Mapping[str, Any] | None,
+    section: str | None = None,
+    offset: int = 0,
+    limit: int = 50,
+    entity_ids: list[str] | None = None,
+) -> ToolResult[GetDraftOutput]:
+    """Trang của draft routing ``latest`` (dùng cho ``routing_get_draft`` và tool của host, M06):
+    chỉ đọc revision, không cần IFC."""
+    name = section or "routes"
+    if name not in ROUTING_DRAFT_SECTIONS:
+        raise ValueError(f"section hợp lệ: {', '.join(ROUTING_DRAFT_SECTIONS)}")
+    if offset < 0 or not 1 <= limit <= 200:
+        raise ValueError("offset ≥ 0; limit 1..200")
+    payload = RoutingDraftService.payload_of(latest)
+    rows: list[dict[str, Any]] = (
+        [e.model_dump(mode="json") for e in getattr(payload, name)] if payload else []
+    )
+    if entity_ids is not None:
+        wanted = set(entity_ids)
+        key = ENTITY_SECTIONS.get(name, ("riser", "riser_id"))[1]
+        rows = [r for r in rows if r.get(key) in wanted or r.get("owner_id") in wanted]
+    validation = ValidationReport.model_validate(latest["validation"]) if latest else None
+    severities: dict[str, int] = {}
+    for issue in validation.issues if validation else []:
+        severities[issue.severity] = severities.get(issue.severity, 0) + 1
+    summary: dict[str, JsonValue] = {
+        s: len(getattr(payload, s)) if payload else 0 for s in ROUTING_DRAFT_SECTIONS
+    }
+    summary["length_total_m"] = (
+        round(sum(r.length_total_m for r in payload.routes), 3) if payload else 0
+    )
+    summary["issues"] = dict(sorted(severities.items()))
+    page = rows[offset : offset + limit]
+    return ToolResult[GetDraftOutput](
+        status="ok",
+        data=GetDraftOutput(
+            plan_id=str(latest["plan_id"]) if latest else None,
+            version=int(latest["version"]) if latest else None,
+            review_status=latest["review_status"] if latest else None,
+            summary=summary,
+            items=page,
+            validation=validation,
+        ),
+        page=Page(
+            offset=offset,
+            limit=limit,
+            total=len(rows),
+            next_offset=offset + limit if offset + limit < len(rows) else None,
+        ),
+    )

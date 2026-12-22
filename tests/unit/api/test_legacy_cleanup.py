@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 from api.app import create_app
 from config.settings import Settings
 from tests.support.playbook_fixture import fake_playbook_client
+from tests.support.stage_api import TESTCLIENT_HOSTS
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -80,7 +81,9 @@ def test_legacy_routes_are_not_mounted(tmp_path):
     from workflow.runtime import PlacementBackend
 
     client = fake_playbook_client()
-    settings = Settings(_env_file=None, workspace_dir=str(tmp_path / "ws"))
+    settings = Settings(
+        _env_file=None, workspace_dir=str(tmp_path / "ws"), allowed_hosts=TESTCLIENT_HOSTS
+    )
     app = create_app(
         settings, backend=PlacementBackend(settings, client, QuestionnaireStore(client))
     )
@@ -100,3 +103,46 @@ def test_legacy_routes_are_not_mounted(tmp_path):
         with pytest.raises(WebSocketDisconnect):  # /agent/ws đã xóa (§17.2)
             with api.websocket_connect(f"{unknown}/agent/ws"):
                 pass
+
+
+def test_stage_without_engine_says_what_to_do_instead_of_500(tmp_path):
+    """M00: stage không có runner → 409 có hướng dẫn, không 500.
+
+    Từ M22 routing có runner (engine), nên test gỡ runner khỏi Orchestrator để giữ đường lỗi này.
+    """
+    from contracts.common import Stage
+    from tests.support.mcp_harness import create_project, make_backend
+
+    settings, _client, backend = make_backend(tmp_path)
+    pid = create_project(settings, backend, name="m00-routing")
+    for stage in (Stage.QUESTIONNAIRE, Stage.DEVICES, Stage.PANELS):
+        backend.revisions.set_stage_status(pid, stage, "approved", expected="not_started")
+    with TestClient(create_app(settings, backend=backend)) as api:
+        runners = api.app.state.orchestrator.runners
+        assert Stage.ROUTING in runners  # M22: Workbench chạy engine đi tuyến
+        del runners[Stage.ROUTING]
+        response = api.post(f"/projects/{pid}/stages/routing/run", json={"message": "Chạy"})
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "INVALID_TRANSITION"
+    assert error["details"]["reason"] == "no_runner"
+    assert "Đi tuyến" in error["message"] and "M22" in error["message"]
+
+
+# Prompt stage cũ (agent/prompts/ ở commit trước fdeb9e8) → skill cho host (M00).
+OLD_PROMPT_TO_SKILL = {
+    "common.py": "electrical-design",
+    "phase_devices.py": "design-devices",
+    "phase_panels.py": "design-panels",
+    "phase_routing.py": "design-routing",
+    "phase_sizing.py": "design-sizing",
+}
+
+
+@pytest.mark.parametrize(("prompt", "skill"), sorted(OLD_PROMPT_TO_SKILL.items()))
+def test_each_old_stage_prompt_has_a_skill(prompt, skill):
+    path = Path(__file__).resolve().parents[3] / "plugin" / "skills" / skill / "SKILL.md"
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\n") and f"\nname: {skill}\n" in text.split("---", 2)[1] + "\n"
+    # Gói agent/ (chứa prompts/{prompt}) đã bị xóa; host đọc skill thay cho prompt.
+    assert importlib.util.find_spec("agent") is None

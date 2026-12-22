@@ -12,6 +12,7 @@ Playbook chỉ ghi qua migration; repository chỉ đọc. Không có giá trị
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping
@@ -60,6 +61,8 @@ log = logging.getLogger(__name__)
 
 SNAPSHOT_BUCKET = "playbook-snapshots"
 PAGE_SIZE = 500
+# Số thread đọc bảng playbook cùng lúc khi client an toàn luồng (38 bảng, mỗi lần hỏi ~0,3 s).
+PARALLEL_READS = 16
 CUSTOM_PREFIX = "CUSTOM-"
 STATUS = "tinh_trang_kiem_chung"
 NOTE = "ghi_chu_gia_dinh"
@@ -843,10 +846,15 @@ def snapshot_revision(snapshot: PlaybookSnapshot) -> str:
 class PlaybookRepository:
     """Đọc playbook từ Supabase và quản lý snapshot đã ghim (§14.7)."""
 
-    def __init__(self, client: Any, *, cache_size: int = 16, max_workers: int = 1):
+    def __init__(self, client: Any, *, cache_size: int = 16, max_workers: int | None = None):
         self.client = client
         self.cache_size = cache_size
+        # Mặc định: đọc song song khi client an toàn luồng (``ThreadLocalClient``), ngược lại tuần tự.
+        if max_workers is None:
+            max_workers = PARALLEL_READS if getattr(client, "thread_safe", False) else 1
         self.max_workers = max_workers
+        self._pool: ThreadPoolExecutor | None = None
+        self._pool_lock = threading.Lock()
         self._cache: OrderedDict[str, PlaybookSnapshot] = OrderedDict()
 
     # --- đọc bảng -----------------------------------------------------------------
@@ -884,16 +892,36 @@ class PlaybookRepository:
             offset += PAGE_SIZE
 
     def read_tables(self) -> dict[str, list[dict[str, Any]]]:
-        """Đọc mọi bảng lớp tính toán. Mặc định tuần tự: client supabase (httpx HTTP/2) dùng chung
-        giữa nhiều thread gây ``LocalProtocolError``; chỉ đặt ``max_workers > 1`` với client an toàn luồng."""
+        """Đọc mọi bảng lớp tính toán (luôn đọc mới, không cache theo thời gian).
+
+        Client supabase (httpx HTTP/2) dùng chung giữa nhiều thread gây ``LocalProtocolError``, nên
+        chỉ đọc song song khi ``max_workers > 1`` (client an toàn luồng). Pool giữ lâu dài để mỗi
+        thread dùng lại client và kết nối của nó thay vì bắt tay TLS ở mỗi lần đọc.
+        """
         if self.max_workers <= 1:
             return {name: self._read_table(name, keys) for name, keys in SNAPSHOT_TABLES.items()}
-        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-            futures = {
-                name: pool.submit(self._read_table, name, keys)
-                for name, keys in SNAPSHOT_TABLES.items()
-            }
-            return {name: future.result() for name, future in futures.items()}
+        pool = self._executor()
+        futures = {
+            name: pool.submit(self._read_table, name, keys)
+            for name, keys in SNAPSHOT_TABLES.items()
+        }
+        return {name: future.result() for name, future in futures.items()}
+
+    def _executor(self) -> ThreadPoolExecutor:
+        with self._pool_lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=self.max_workers, thread_name_prefix="playbook-read"
+                )
+            return self._pool
+
+    def object_rules(self) -> list[ObjectRule]:
+        """Quy tắc nhận diện đối tượng IFC hiện hành (bảng ``quy_tac_doi_tuong``), chỉ đọc.
+
+        Dùng cho tool đọc IFC của MCP (M01): khác ``snapshot()``, không ghim và không ghi Storage.
+        """
+        table = "quy_tac_doi_tuong"
+        return [_object_rule(row) for row in self._read_table(table, SNAPSHOT_TABLES[table])]
 
     # --- snapshot -----------------------------------------------------------------
 

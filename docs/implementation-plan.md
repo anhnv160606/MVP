@@ -33,15 +33,17 @@ Chạy stage `devices` trên `ctr.ifc` và `Ifc4_SampleHouse.ifc` bằng Claude 
 
 Không đạt thì chỉnh skill và tool một vòng rồi đo lại. Vẫn không đạt thì dừng và xem lại hướng đi.
 
-Ngưỡng trên do Agent đề xuất, **chờ người dùng xác nhận**.
+Ngưỡng trên do Agent đề xuất; người dùng xác nhận ngày 2026-12-22 (chấp nhận 5/6 lượt đạt).
 
 ## Điểm quyết định 2 (sau M10)
 
 So với tiêu chí thành công trong `docs/PRODUCT.md` §7: hai nhà mẫu chạy hết luồng, kỹ sư sửa dưới 20 % số mạch, số liệu khớp tính tay dưới 2 %.
 
-## Cần người dùng quyết định
+## Quyết định của người dùng
 
-| # | Câu hỏi | Mặc định nếu không trả lời |
+Người dùng chấp nhận giá trị mặc định ngày 2026-12-22.
+
+| # | Câu hỏi | Quyết định |
 |---|---|---|
 | D1 | Host nào trước? | Claude; ChatGPT ở M08 |
 | D2 | Bảng hỏi do ai nộp? | AI điền nháp, kỹ sư nộp |

@@ -174,6 +174,90 @@ def _same_place(panel: Panel, storey_id: str, location: PanelLocation) -> bool:
     )
 
 
+def panel_draft_page(
+    latest: dict[str, Any] | None,
+    section: str | None = None,
+    offset: int = 0,
+    limit: int = 50,
+    entity_ids: list[str] | None = None,
+    compact: bool = True,
+) -> ToolResult[GetDraftOutput]:
+    """Trang của revision ``panels`` (``latest``; ``None`` = chưa có nháp). Không đọc IFC: dùng cho
+    ``panel_get_draft`` của service và của host qua MCP (M05)."""
+    name = section or "circuits"
+    if name not in PANEL_DRAFT_SECTIONS:
+        raise ValueError(f"section hợp lệ: {', '.join(PANEL_DRAFT_SECTIONS)}")
+    if offset < 0 or not 1 <= limit <= 200:
+        raise ValueError("offset ≥ 0; limit 1..200")
+    payload = PanelDraftService.payload_of(latest)  # schema cũ → coi như chưa có phương án
+    rows: list[dict[str, Any]] = (
+        [e.model_dump(mode="json") for e in getattr(payload, name)] if payload else []
+    )
+    if entity_ids is not None:
+        wanted = set(entity_ids)
+        key = ENTITY_SECTIONS[name][1] if name in ENTITY_SECTIONS else "panel_id"
+        rows = [r for r in rows if r.get(key) in wanted]
+    validation = ValidationReport.model_validate(latest["validation"]) if latest else None
+    severities: dict[str, int] = {}
+    for issue in validation.issues if validation else []:
+        severities[issue.severity] = severities.get(issue.severity, 0) + 1
+    summary: dict[str, JsonValue] = {
+        s: len(getattr(payload, s)) if payload else 0 for s in PANEL_DRAFT_SECTIONS
+    }
+    summary["unassigned_devices"] = len(payload.unassigned_device_ids) if payload else 0
+    summary["issues"] = dict(sorted(severities.items()))
+    if payload and payload.basis:
+        summary["panel_tree_mode"] = payload.basis.tree_mode
+        summary["rationale"] = list(payload.rationale)
+        summary["engine_notes"] = [n.message for n in payload.engine_notes]
+    page = rows[offset : offset + limit]
+    if compact:
+        page = [_compact_item(r, keep_devices=entity_ids is not None) for r in page]
+    return ToolResult[GetDraftOutput](
+        status="ok",
+        data=GetDraftOutput(
+            plan_id=str(latest["plan_id"]) if latest else None,
+            version=int(latest["version"]) if latest else None,
+            review_status=latest["review_status"] if latest else None,
+            summary=summary,
+            items=page,
+            validation=validation,
+        ),
+        page=Page(
+            offset=offset,
+            limit=limit,
+            total=len(rows),
+            next_offset=offset + limit if offset + limit < len(rows) else None,
+        ),
+    )
+
+
+NO_AGENT_PANEL_TREE = "NO_AGENT_PANEL_TREE"
+# Host chỉ được đổi tên tủ; cây tủ, vị trí tủ và feeder là việc của engine và kỹ sư (M05).
+AGENT_PANEL_PATHS = frozenset({"name"})
+
+
+def agent_panel_refusal(op: DraftOperation) -> str | None:
+    """Lời từ chối nếu host AI (``actor="agent"``) không được làm thao tác này, ngược lại ``None``.
+
+    Host không chọn cây tủ, không đặt tủ (docs/mcp-architecture.md §4): không thêm/xóa/chuyển tủ hay
+    feeder, không sửa feeder, chỉ đổi ``name`` của tủ; không khóa/mở khóa (quyền kỹ sư).
+    """
+    if op.op in ("lock", "unlock"):
+        return f"{NO_AGENT_PANEL_TREE}: khóa/mở khóa trường là quyền kỹ sư trên Workbench."
+    if op.entity_type == "feeder":
+        return (
+            f"{NO_AGENT_PANEL_TREE}: cây tủ (feeder) do engine dựng theo kiểu tủ kỹ sư chọn; "
+            "mời kỹ sư đổi kiểu tủ và chạy lại trên Workbench."
+        )
+    if op.entity_type == "panel" and not (op.op == "set" and op.path in AGENT_PANEL_PATHS):
+        return (
+            f"{NO_AGENT_PANEL_TREE}: host chỉ đổi tên tủ. Thêm, bỏ, dời tủ hay đổi vai trò tủ là "
+            "việc của kỹ sư trên Workbench (tủ tổng không bao giờ bị dời)."
+        )
+    return None
+
+
 class PanelDraftService:
     def __init__(
         self,
@@ -740,53 +824,7 @@ class PanelDraftService:
         compact: bool = True,
     ) -> ToolResult[GetDraftOutput]:
         """Page the current panel draft. section ∈ panels, feeders, circuits, rcd_groups, phase_loads (default circuits); summary gives counts per section, issues per severity, and the engine's rationale and notes. Items carry stable ids. compact=true (default) drops meta (engineer locks stay as locked_fields) and, unless entity_ids is given, replaces circuit device_ids by device_count; pass entity_ids to read full device_ids of a few circuits."""
-        name = section or "circuits"
-        if name not in PANEL_DRAFT_SECTIONS:
-            raise ValueError(f"section hợp lệ: {', '.join(PANEL_DRAFT_SECTIONS)}")
-        if offset < 0 or not 1 <= limit <= 200:
-            raise ValueError("offset ≥ 0; limit 1..200")
-        latest = self.latest()
-        payload = self.payload_of(latest)
-        rows: list[dict[str, Any]] = (
-            [e.model_dump(mode="json") for e in getattr(payload, name)] if payload else []
-        )
-        if entity_ids is not None:
-            wanted = set(entity_ids)
-            key = ENTITY_SECTIONS[name][1] if name in ENTITY_SECTIONS else "panel_id"
-            rows = [r for r in rows if r.get(key) in wanted]
-        validation = ValidationReport.model_validate(latest["validation"]) if latest else None
-        severities: dict[str, int] = {}
-        for issue in validation.issues if validation else []:
-            severities[issue.severity] = severities.get(issue.severity, 0) + 1
-        summary: dict[str, JsonValue] = {
-            s: len(getattr(payload, s)) if payload else 0 for s in PANEL_DRAFT_SECTIONS
-        }
-        summary["unassigned_devices"] = len(payload.unassigned_device_ids) if payload else 0
-        summary["issues"] = dict(sorted(severities.items()))
-        if payload and payload.basis:
-            summary["panel_tree_mode"] = payload.basis.tree_mode
-            summary["rationale"] = list(payload.rationale)
-            summary["engine_notes"] = [n.message for n in payload.engine_notes]
-        page = rows[offset : offset + limit]
-        if compact:
-            page = [_compact_item(r, keep_devices=entity_ids is not None) for r in page]
-        return ToolResult[GetDraftOutput](
-            status="ok",
-            data=GetDraftOutput(
-                plan_id=str(latest["plan_id"]) if latest else None,
-                version=int(latest["version"]) if latest else None,
-                review_status=latest["review_status"] if latest else None,
-                summary=summary,
-                items=page,
-                validation=validation,
-            ),
-            page=Page(
-                offset=offset,
-                limit=limit,
-                total=len(rows),
-                next_offset=offset + limit if offset + limit < len(rows) else None,
-            ),
-        )
+        return panel_draft_page(self.latest(), section, offset, limit, entity_ids, compact)
 
     def panel_modify_draft(
         self, expected_version: int, operations: list[DraftOperation]

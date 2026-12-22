@@ -13,6 +13,7 @@ from contracts.common import ErrorCode
 from database.errors import VersionConflict
 from database.questionnaire_store import QuestionnaireStore
 from tests.support.cloud_cleanup import delete_projects
+from tests.support.stage_api import TESTCLIENT_HOSTS
 
 pytestmark = pytest.mark.cloud
 
@@ -39,6 +40,7 @@ def api(cloud_config, cloud_client, cloud_run_id, tmp_path):
         supabase_url=cloud_config.url,
         supabase_key=cloud_config.key,
         workspace_dir=str(tmp_path / "workspace"),
+        allowed_hosts=TESTCLIENT_HOSTS,
     )
     created: list[str] = []
     with TestClient(create_app(settings)) as client:
@@ -58,7 +60,11 @@ def test_questionnaire_api_flow(api, cloud_client):
     client, project_id = api
     template = client.get(f"/projects/{project_id}/questionnaire/template").json()["data"]
     question_ids = {q["question_id"] for q in template["questions"]}
-    assert {"supply.phases", "supply.earthing_system", "load.TẢI-001"} <= question_ids
+    # F036 (migration 20261208000000_questionnaire_survey.sql): playbook có phiếu khảo sát nên mẫu ở
+    # dạng survey, câu hỏi tải là câu phiếu (KS.*) thay cho load.*; submit vẫn nhận load.* bên dưới.
+    assert template["mode"] == "survey"
+    assert {"supply.phases", "supply.earthing_system"} <= question_ids
+    assert any(qid.startswith("KS.") for qid in question_ids)
     assert len({g["group_id"] for g in template["room_groups"]}) == 4
     base = {"model_revision": template["model_revision"], "expected_revision": None}
 

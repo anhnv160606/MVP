@@ -74,7 +74,7 @@ Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 | Đọc Supabase (select, download) | 30 s | Tối đa 3 lần, backoff 1 s → 4 s |
 | Ghi Supabase (RPC, upload) | 60 s | **Chỉ** retry khi thao tác idempotent (có `request_id` hoặc object path tất định + SHA-256) |
 | Dựng đồ thị routing / sizing | Không timeout cứng; log cảnh báo nếu > 60 s | Không |
-| Tool MCP | Đo ở M01; host có giới hạn riêng | Host có thể gọi lại, nên mọi tool ghi phải idempotent theo `request_id` |
+| Tool MCP | Server không đặt timeout; host có giới hạn riêng. Đo M01 trên `ctr.ifc` 55,9 MB: `ifc_get_building_summary` lần đầu 9,3 s, các lần sau và `ifc_get_spaces` 0,1 s (model giữ trong cache LRU 3 model, `workflow/host_tools.py`) | Host có thể gọi lại, nên mọi tool ghi phải idempotent theo `request_id` |
 
 ## 5. Idempotency và toàn vẹn dữ liệu
 
@@ -90,6 +90,7 @@ Chỉ số tối thiểu (ghi vào log `INFO` cuối lượt chạy):
 
 1. Không có trạng thái chỉ nằm trong bộ nhớ process hoặc cache cục bộ. `data/` xóa đi không mất gì (tải lại từ Supabase).
 2. Khởi động lại backend giữa lúc `RUNNING`: stage trở về trạng thái hợp lệ (`IN_REVIEW` nếu có draft, ngược lại trạng thái trước đó) với `last_error = "INTERRUPTED"`.
+   Ngoại lệ (M02): stage có **phiên host đang mở** (`stage_sessions.closed_at is null`) giữ `RUNNING`, vì host còn làm tiếp: gọi lại `stage_start` trả lại phiên đó, không mất draft. `Orchestrator.recover()` bỏ qua stage này. Phiên bị bỏ dở do kỹ sư hủy bằng nút Hủy của Workbench (`POST /projects/{id}/stages/{stage}/cancel` đóng phiên, stage về trạng thái trước). Không có thời hạn tự hủy.
 3. Khởi động lại giữa lúc `APPLYING`: orchestrator phát hiện và cho phép chạy lại `approve` (idempotent).
 4. Test không để lại dữ liệu: dùng fake store hoặc Supabase project test riêng (`AGENTS.md` §4.1) và dọn bằng fixture; thư mục tạm dùng `tmp_path`.
    Vì `service_role` không có quyền `DELETE` trên bảng lịch sử, fixture dọn dữ liệu bằng kết nối Postgres của **project test** (`SUPABASE_TEST_DB_URL`, qua guard) trong `tests/support/cloud_cleanup.py`; không nới quyền để chữa test.

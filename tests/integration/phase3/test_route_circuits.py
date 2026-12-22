@@ -19,7 +19,6 @@ from engines.routing.graph import axis_parallel
 from engines.routing.router import DEVICE_END_ALLOWANCE, LENGTH_ALLOWANCE_PCT, PANEL_END_ALLOWANCE
 from tests.integration.phase3.test_graph_on_fixture import value
 from tests.integration.phase3.test_route_feeders import META, ctr, rooms, snapshot  # noqa: F401
-from tests.integration.phase3.test_route_feeders import scene as feeder_scene  # noqa: F401
 from tools.phase3.routing_graph import build_graph
 from tools.phase3.routing_tools import RoutingTools
 
@@ -76,7 +75,11 @@ def circuit(circuit_id: str, panel_id: str, device_ids: list[str], kind: str = "
 
 
 @pytest.fixture
-def scene(ctr, snapshot, feeder_scene):  # noqa: F811
+def scene(circuit_scene):  # noqa: ANN001, ANN201
+    return circuit_scene
+
+
+def circuit_scene_of(ctr, snapshot, feeder_scene):  # noqa: ANN001, ANN201, F811
     panels, _feeders, _riser = feeder_scene
     main = next(p for p in panels if p.panel_id == "panel-main")
     tank_panel = next(p for p in panels if p.panel_id == "panel-tank")

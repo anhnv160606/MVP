@@ -27,12 +27,13 @@ from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage, Validati
 from contracts.editing import DraftHistory
 from contracts.events import PipelineEvent
 from contracts.panels import PlaceMainPanelInput, PlaceMainPanelOutput
-from database.errors import VersionConflict
+from database.errors import StoreConflict, VersionConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
 from database.proposal_store import ProposalStore
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore, StageStateRecord
+from database.stage_session_store import StageSession, StageSessionStore
 from workflow.draft_history import draft_history, payload_diff
 from workflow.pipeline import (
     STAGE_ORDER,
@@ -110,6 +111,17 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+# M00: stage chưa có engine báo rõ việc phải làm (409 INVALID_TRANSITION, không phải 500).
+NO_RUNNER_MESSAGES: dict[Stage, str] = {
+    Stage.ROUTING: "Stage Đi tuyến chưa có engine trong cấu hình server này (engine đi tuyến: M22).",
+}
+
+
+def no_runner_error(stage: Stage) -> TransitionError:
+    message = NO_RUNNER_MESSAGES.get(stage, f"Chưa có runner cho stage {stage}")
+    return TransitionError(message, reason="no_runner")
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -124,6 +136,7 @@ class Orchestrator:
         exporter: Exporter | None = None,
         questionnaire_source: Callable[[str], int | None] | None = None,
         playbook_source: Callable[[str], str] | None = None,
+        sessions: StageSessionStore | None = None,
     ):
         self.projects, self.revisions = projects, revisions
         self.events, self.proposals = events, proposals
@@ -134,6 +147,8 @@ class Orchestrator:
         self.questionnaire_source = questionnaire_source
         # project_id → playbook_revision (PlaybookRepository.snapshot) khi stage bắt đầu.
         self.playbook_source = playbook_source
+        # Phiên stage do host điều khiển (M02, docs/mcp-architecture.md §4); None: không hỗ trợ.
+        self.sessions = sessions
         self.locks: dict[str, asyncio.Lock] = {}
         self.running: dict[str, asyncio.Task[RunOutcome]] = {}
         self._cancel_requested: set[str] = set()
@@ -195,7 +210,29 @@ class Orchestrator:
                 }
                 for stage in STAGE_ORDER
             ],
+            # M07: phiên host đang mở (Workbench hiện dải "phiên đang mở" + nút Hủy phiên).
+            "sessions": [
+                {"stage": str(s.stage), "run_id": s.run_id, "opened_at": s.opened_at}
+                for s in sorted(self.open_sessions(project_id), key=lambda s: str(s.stage))
+            ],
         }
+
+    def change_marker(self, project_id: str) -> list[Any]:
+        """Dấu thay đổi gọn của project cho WebSocket Workbench (M07): trạng thái, version mỗi stage
+        và phiên đang mở. Đổi khi tiến trình khác (MCP server) lưu draft, mở hoặc đóng phiên."""
+        stages = self._states(project_id)
+        return [
+            [
+                [
+                    str(stage),
+                    str(stages[stage].status),
+                    stages[stage].draft_version,
+                    stages[stage].approved_version,
+                ]
+                for stage in STAGE_ORDER
+            ],
+            sorted([str(s.stage), s.run_id] for s in self.open_sessions(project_id)),
+        ]
 
     async def _event(
         self,
@@ -294,7 +331,7 @@ class Orchestrator:
                 check_transition(action, stage, states)
                 runner = self.runners.get(stage)
                 if runner is None:
-                    raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+                    raise no_runner_error(stage)
                 if not reconcile:
                     await asyncio.to_thread(self._preflight, project_id, stage)
                 accepted = self._accepted_feedback(project_id, stage)
@@ -365,7 +402,7 @@ class Orchestrator:
         states = self._states(project_id)
         check_transition(Action.RECONCILE if reconcile else Action.RUN_STAGE, stage, states)
         if stage not in self.runners:
-            raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+            raise no_runner_error(stage)
         current = self.background.get(project_id)
         if current is not None and not current.done():
             raise TransitionError("Project đang có lượt chạy khác", reason="busy")
@@ -426,8 +463,16 @@ class Orchestrator:
         return status
 
     async def cancel(self, project_id: str, stage: Stage) -> dict[str, Any]:
-        """Huỷ lượt chạy: draft đã lưu vẫn giữ; stage về ``IN_REVIEW`` nếu có draft mới."""
+        """Huỷ lượt chạy: draft đã lưu vẫn giữ; stage về ``IN_REVIEW`` nếu có draft mới.
+
+        Stage có phiên do host mở (M02): đóng phiên, stage về trạng thái trước khi mở (nút Hủy của
+        Workbench là "Hủy phiên", docs/mcp-architecture.md §4)."""
         check_transition(Action.CANCEL, stage, self._states(project_id))
+        if self.sessions is not None:
+            session = await asyncio.to_thread(self.sessions.current, project_id, stage)
+            if session is not None:
+                view: dict[str, Any] = (await self.cancel_session(project_id, stage))["state"]
+                return view
         task = self.running.get(project_id)
         if task is not None and not task.done():
             self._cancel_requested.add(project_id)
@@ -438,12 +483,16 @@ class Orchestrator:
     def recover(self, project_id: str) -> list[Stage]:
         """Sau khi khởi động lại: stage kẹt ``RUNNING`` về trạng thái hợp lệ với
         ``last_error = INTERRUPTED`` (RELIABILITY §6.2). ``APPLYING`` giữ nguyên để gọi lại
-        ``approve`` (idempotent, §6.3)."""
+        ``approve`` (idempotent, §6.3). Stage có phiên host đang mở (M02) giữ ``RUNNING``: host
+        gọi lại ``stage_start`` để làm tiếp, hoặc kỹ sư bấm Hủy ở Workbench."""
         if project_id in self.running:
             return []
+        hosted: set[Stage] = set()
+        if self.sessions is not None:
+            hosted = {s.stage for s in self.sessions.open_sessions(project_id)}
         recovered: list[Stage] = []
         for stage, state in self._states(project_id).items():
-            if state.status != StageStatus.RUNNING:
+            if state.status != StageStatus.RUNNING or stage in hosted:
                 continue
             if state.has_pending_draft:
                 status = StageStatus.IN_REVIEW
@@ -460,6 +509,154 @@ class Orchestrator:
                 project_id, last_error={"code": "INTERRUPTED", "stage": str(recovered[0])}
             )
         return recovered
+
+    # --- phiên stage do host điều khiển (M02, docs/mcp-architecture.md §4) ---------------
+
+    def _require_sessions(self) -> StageSessionStore:
+        if self.sessions is None:
+            raise TransitionError("Server chưa bật phiên stage", reason="no_sessions")
+        return self.sessions
+
+    def open_sessions(self, project_id: str) -> list[StageSession]:
+        return [] if self.sessions is None else self.sessions.open_sessions(project_id)
+
+    async def open_session(
+        self, project_id: str, stage: Stage, *, reconcile: bool = False
+    ) -> dict[str, Any]:
+        """``stage_start``: kiểm transition → ghim playbook → mở phiên (stage ``RUNNING``, chụp trạng
+        thái và ``draft_version`` trước khi chạy) → chạy engine của stage. Stage giữ ``RUNNING`` cho
+        tới ``submit_session``/``cancel_session``.
+
+        Đã có phiên mở cho stage này: trả lại phiên đó (``created=False``), không chạy engine lại.
+        Engine lỗi: đóng phiên như ``_finish_run`` (có draft mới → ``IN_REVIEW``, không → trạng thái
+        trước), ghi ``last_error`` rồi ném lỗi."""
+        sessions = self._require_sessions()
+        run_id = str(uuid.uuid4())
+        seq = [0]
+        context = RunContext(project_id, stage, run_id, reconcile=reconcile)
+
+        async def forward(event: dict[str, Any]) -> None:
+            await self._event(context, seq, event)
+
+        context.on_event = forward
+        with log_context(project_id=project_id, run_id=run_id, stage=str(stage)):
+            async with self._lock(project_id):
+                existing = await asyncio.to_thread(sessions.current, project_id, stage)
+                if existing is not None:
+                    return {"session": existing, "created": False, "text": "", "data": {}}
+                states = self._states(project_id)
+                check_transition(Action.RECONCILE if reconcile else Action.RUN_STAGE, stage, states)
+                runner = self.runners.get(stage)
+                if runner is None:
+                    raise no_runner_error(stage)
+                if not reconcile:
+                    await asyncio.to_thread(self._preflight, project_id, stage)
+                accepted = self._accepted_feedback(project_id, stage)
+                context.feedback = proposal_feedback("", accepted)
+                if self.playbook_source is not None:
+                    context.playbook_revision = await asyncio.to_thread(
+                        self.playbook_source, project_id
+                    )
+                previous = states[stage]
+                opened = await asyncio.to_thread(
+                    lambda: sessions.open(
+                        project_id,
+                        stage,
+                        run_id=run_id,
+                        playbook_revision=context.playbook_revision,
+                        reconcile=reconcile,
+                        feedback=context.feedback,
+                        expected_status=previous.status,
+                    )
+                )
+                if not opened.created:  # tiến trình khác vừa mở phiên
+                    return {"session": opened.session, "created": False, "text": "", "data": {}}
+                self._sync_phase(project_id, last_error=None)
+                await forward({"type": "stage_status", "stage": str(stage), "status": "running"})
+                started = time.perf_counter()
+                try:
+                    outcome = await runner.run(context)
+                except BaseException as error:
+                    self._close_failed(opened.session, stage, error)
+                    await forward(
+                        {
+                            "type": "error",
+                            "code": _error_code(error),
+                            "message": _error_message(error),
+                        }
+                    )
+                    raise
+                self._consume_feedback(project_id, stage, previous, accepted, run_id)
+                log.info(
+                    "stage session opened",
+                    extra={"duration_ms": round((time.perf_counter() - started) * 1000)},
+                )
+        return {
+            "session": opened.session,
+            "created": True,
+            "text": outcome.text,
+            "data": outcome.data,
+        }
+
+    def _close_failed(self, session: StageSession, stage: Stage, error: BaseException) -> None:
+        last_error = {
+            "code": _error_code(error),
+            "stage": str(stage),
+            "message": _error_message(error),
+        }
+        if not isinstance(error, asyncio.CancelledError):
+            log.error(
+                "stage session run failed", exc_info=error, extra={"error_code": last_error["code"]}
+            )
+        try:
+            self._require_sessions().close(session.session_id, "submit")
+        except StoreConflict:  # Workbench đã hủy phiên trong lúc engine chạy
+            log.warning("stage session already closed", exc_info=True)
+        self._sync_phase(session.project_id, last_error=last_error)
+
+    async def _close_session(
+        self, project_id: str, stage: Stage, action: Literal["submit", "cancel"]
+    ) -> dict[str, Any]:
+        sessions = self._require_sessions()
+        async with self._lock(project_id):
+            session = await asyncio.to_thread(sessions.current, project_id, stage)
+            if session is None:
+                raise TransitionError(
+                    f"Không có phiên mở cho stage {stage}. Gọi stage_start trước",
+                    reason="no_open_session",
+                    stage=str(stage),
+                )
+            closed = await asyncio.to_thread(sessions.close, session.session_id, action)
+            last_error: dict[str, Any] | None = None
+            if action == "submit" and not closed.saved:
+                last_error = {"code": "NO_DRAFT_SAVED", "stage": str(stage)}
+            self._sync_phase(project_id, last_error=last_error)
+            # Sự kiện tiếp nối lượt engine cùng run_id (có thể do tiến trình khác ghi).
+            seq = [0]
+            if self.events is not None:
+                rows = await asyncio.to_thread(self.events.events, project_id, session.run_id)
+                seq = [max((int(row["seq"]) for row in rows), default=-1) + 1]
+            await self._event(
+                RunContext(project_id, stage, session.run_id),
+                seq,
+                {"type": "done", "stage": str(stage), "status": closed.status},
+            )
+            return {
+                "session": closed.session,
+                "status": closed.status,
+                "saved": closed.saved,
+                "state": self.state_view(project_id),
+            }
+
+    async def submit_session(self, project_id: str, stage: Stage) -> dict[str, Any]:
+        """``stage_submit``: có draft mới hơn lúc mở phiên → ``IN_REVIEW``; không có → trạng thái
+        trước và ``last_error = NO_DRAFT_SAVED``. Đóng phiên."""
+        return await self._close_session(project_id, stage, "submit")
+
+    async def cancel_session(self, project_id: str, stage: Stage) -> dict[str, Any]:
+        """``stage_cancel`` (và nút Hủy của Workbench): stage về trạng thái trước khi mở phiên, draft
+        đã lưu vẫn giữ. Đóng phiên."""
+        return await self._close_session(project_id, stage, "cancel")
 
     # --- draft / approve / reopen ---------------------------------------------
 

@@ -465,3 +465,31 @@ def test_no_excel_dependency():
     ]
     assert offenders == []
     assert not (ROOT / "scripts" / "import_playbook.py").exists()
+
+
+def test_thread_safe_client_reads_tables_in_parallel_same_snapshot():
+    """Client an toàn luồng (``ThreadLocalClient``) → đọc song song bằng pool giữ lâu dài,
+    kết quả giống hệt đọc tuần tự. Client thường giữ đọc tuần tự (HTTP/2 dùng chung không an toàn)."""
+    import threading
+
+    from database.playbook_store import PARALLEL_READS
+    from database.supabase_client import ThreadLocalClient
+
+    shared = fake_client()
+    threads: set[str] = set()
+
+    def factory():
+        threads.add(threading.current_thread().name)
+        return shared
+
+    parallel = PlaybookRepository(ThreadLocalClient(factory))
+    assert parallel.max_workers == PARALLEL_READS
+    assert PlaybookRepository(shared).max_workers == 1
+
+    first = parallel.read_tables()
+    assert first == PlaybookRepository(shared).read_tables()
+    assert list(first) == list(SNAPSHOT_TABLES)
+    assert threads and all(name.startswith("playbook-read") for name in threads)
+    pool = parallel._pool
+    assert parallel.read_tables() == first and parallel._pool is pool  # pool dùng lại
+    assert parallel.snapshot("p") == PlaybookRepository(shared).snapshot("p")

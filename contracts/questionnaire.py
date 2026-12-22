@@ -225,3 +225,78 @@ class LoadContext(Contract):
     unallocated: list[LoadRequirement]  # yêu cầu cấp công trình chưa gắn phòng
     # Phiếu khảo sát đã nộp: {"answers": [...], "item_status": {...}, "summary": {...}}
     survey: dict[str, JsonValue] | None = None
+
+
+# --- M04: bảng hỏi qua chat (docs/mcp-architecture.md §5) -----------------------------------
+
+DraftSource = Literal["agent"]  # nháp chỉ do host AI ghi; kỹ sư sửa và nộp ở Workbench
+
+
+class DraftAnswer(Contract):
+    """Một câu trả lời trong ``questionnaire_drafts.answers``."""
+
+    question_id: str
+    scope_id: str | None = None
+    value: JsonValue
+    source: DraftSource = "agent"
+    updated_at: str | None = None
+
+
+class QuestionnaireDraft(Contract):
+    project_id: str
+    version: int = Field(ge=1)
+    base_revision: int = Field(
+        ge=0
+    )  # revision đã nộp khi lưu nháp; khác revision hiện tại → nháp cũ
+    model_revision: str
+    answers: list[DraftAnswer]
+    updated_at: str | None = None
+
+
+class HostQuestion(Contract):
+    """Định nghĩa câu hỏi gọn cho host (một lần mỗi trang, các dòng ``entries`` tham chiếu)."""
+
+    question_id: str
+    scope: Literal["header", "building", "room_group", "room"]
+    text: str
+    answer_type: str
+    item_no: str | None = None
+    item_title: str | None = None
+    unit: str | None = None
+    min_value: int | None = None
+    max_value: int | None = None
+    choices: list[QuestionOption] = Field(default_factory=list)
+
+
+class HostQuestionEntry(Contract):
+    """Một chỗ cần hỏi kỹ sư: câu hỏi + phạm vi (phòng hoặc cấp công trình)."""
+
+    question_id: str
+    scope_id: str | None = None
+    room: str | None = None  # "<tầng> · <tên phòng>" khi scope_id là phòng
+    required: bool = False
+    suggested_value: JsonValue = None  # gợi ý suy ra từ IFC (``inferred``): hỏi kỹ sư xác nhận
+    suggestion_note: str | None = None
+    answered_value: JsonValue = None  # giá trị đã có trong nháp/bản đã nộp (khi include_answered)
+    answered_from: Literal["draft", "submitted"] | None = None
+
+
+class QuestionnaireHostView(Contract):
+    """Kết quả ``questionnaire_get_template`` cho host: chỉ chỗ chưa điền sẵn từ IFC, theo trang."""
+
+    model_revision: str
+    current_revision: int  # revision đã nộp mới nhất (0 nếu chưa nộp)
+    draft_version: int | None
+    counts: dict[str, int]
+    questions: list[HostQuestion]
+    entries: list[HostQuestionEntry]
+
+
+class QuestionnaireDraftSaveOutput(Contract):
+    draft_version: int
+    saved: int  # số câu ghi hoặc thay
+    removed: int  # số câu xóa khỏi nháp (value = null)
+    rejected: int  # số câu bị từ chối (chi tiết trong issues)
+    answers_in_draft: int
+    review_url: str
+    next_step: str

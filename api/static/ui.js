@@ -155,16 +155,10 @@ export function describeEvent(event) {
       return `← ${p.name}: ${(p.result && p.result.status) || "?"} (${(p.result && p.result.issues) || 0} issue)`;
     case "stage_status":
       return `Stage ${p.stage || ""} → ${STATUS_LABELS[p.status] || p.status}`;
-    case "error": {
-      const llm = p.llm ? ` [${p.llm.reason}${p.llm.status ? ` HTTP ${p.llm.status}` : ""}]` : "";
-      return `Lỗi: ${p.code || "?"}${llm}${p.message ? ` — ${p.message}` : ""}`;
-    }
-    case "phase":
-      if (p.phase === "llm_call") return `… gọi model (vòng ${p.round})`;
-      if (p.phase === "llm_wait") return `… vẫn đang chờ model trả lời (vòng ${p.round}, ${p.elapsed_s}s)`;
-      if (p.phase === "llm_done")
-        return `✓ model trả lời sau ${Math.round((p.duration_ms || 0) / 1000)}s (vòng ${p.round}, ${p.tool_calls || 0} tool call, ${p.prompt_tokens ?? "?"}+${p.completion_tokens ?? "?"} token)`;
-      return `phase: ${JSON.stringify(p)}`;
+    case "error":
+      return `Lỗi: ${p.code || "?"}${p.message ? ` — ${p.message}` : ""}`;
+    case "state_changed":
+      return "Có thay đổi từ chat hoặc tab khác: đã tải lại";
     case "done":
       return `Hoàn tất (${STATUS_LABELS[p.status] || p.status || ""})`;
     default:
@@ -426,11 +420,11 @@ export const OVERLAY_TOOLS = new Set([
   "routing_modify_draft",
 ]);
 
-/** Sự kiện WebSocket làm mặt bằng tải lại overlay (Agent vừa lưu draft, stage đổi trạng thái…). */
+/** Sự kiện WebSocket làm mặt bằng tải lại overlay (host/engine vừa lưu draft, stage đổi trạng thái…). */
 export function isOverlayEvent(event) {
   if (!event || event.replayed) return false;
   if (event.type === "tool_result") return OVERLAY_TOOLS.has((event.payload || {}).name);
-  return ["done", "stage_status"].includes(event.type);
+  return ["done", "stage_status", "state_changed"].includes(event.type);
 }
 
 const EPS = 1e-6;
@@ -932,4 +926,51 @@ export function circuitInfoSections(circuit, data) {
       ["Cáp", "— (chờ stage Tiết diện)"],
     ]],
   ];
+}
+
+// Link sâu của review_url (M02, M07): "?project=<uuid>&stage=<stage>&version=<n>" → mở đúng
+// project, stage và cho biết bản nháp của link. Giá trị lạ bị bỏ qua; link không mang token.
+export function deepLink(search) {
+  const params = new URLSearchParams(search || "");
+  const project = params.get("project");
+  if (!project || !/^[0-9a-fA-F-]{36}$/.test(project)) return null;
+  const stage = params.get("stage");
+  const raw = params.get("version");
+  const version = raw && /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : null;
+  return { project, stage: STAGES.includes(stage) ? stage : null, version };
+}
+
+/**
+ * Dải thông báo của link review (M07). `info` = dòng stage trong `GET /projects/{id}`.
+ * Bản nháp hiện tại khác version của link (có sửa sau khi nộp) thì nói rõ.
+ */
+export function linkNotice(link, info) {
+  if (!link || !link.stage || !link.version) return null;
+  const label = STAGE_LABELS[link.stage];
+  const current = info && info.draft_version;
+  if (!current || current === link.version) return `Mở từ chat: ${label} · bản nháp v${link.version}.`;
+  return `Link từ chat trỏ tới ${label} v${link.version}; bản nháp hiện tại là v${current} (đã sửa sau khi nộp).`;
+}
+
+/** Giờ:phút địa phương của thời điểm ISO (rỗng nếu không đọc được). */
+function clock(iso) {
+  const date = new Date(iso || "");
+  if (Number.isNaN(date.getTime())) return "";
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+/**
+ * Phiên host đang mở (M02, M07): mỗi phiên một dòng chữ + stage để nút "Hủy phiên" gọi
+ * `POST /projects/{id}/stages/{stage}/cancel` (đường hủy phiên của M02).
+ */
+export function sessionNotices(view) {
+  return ((view && view.sessions) || []).map((session) => {
+    const since = clock(session.opened_at);
+    return {
+      stage: session.stage,
+      text:
+        `Phiên ${STAGE_LABELS[session.stage] || session.stage} đang mở trong chat${since ? ` (từ ${since})` : ""}. ` +
+        "Chat đã bỏ dở thì bấm Hủy phiên: stage về trạng thái trước, bản nháp đã lưu vẫn giữ.",
+    };
+  });
 }

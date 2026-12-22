@@ -88,6 +88,19 @@ def test_every_supply_device_in_exactly_one_circuit_and_switch_follows_light():
     assert "quy_tac_phan_mach:Bơm nước" in output.applied_rules
 
 
+def test_switch_of_dedicated_load_joins_that_dedicated_circuit():
+    """M15: công tắc riêng của bình nóng lạnh (tải mạch riêng) đi cùng mạch với bình, không theo đèn."""
+    devices = default_devices()
+    heater_switch = device(5, T2, 2.5, 4.0, supply_=False)
+    devices[4] = heater_switch.model_copy(update={"controls_device_ids": ["dev-004"]})
+    _, output, missing, issues = _propose(_ctx(devices=devices))
+    assert missing == [] and issues == []
+    owners = [c for c in output.circuits if "dev-005" in c.device_ids]
+    assert len(owners) == 1
+    assert (owners[0].kind, owners[0].dedicated) == ("dedicated", True)
+    assert sorted(owners[0].device_ids) == ["dev-004", "dev-005"]
+
+
 def test_split_respects_max_p_w_and_keeps_rooms_together():
     rooms = ["A" * 22] * 3 + ["B" * 22] * 3 + ["C" * 22]
     devices = [

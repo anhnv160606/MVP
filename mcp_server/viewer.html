@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xem thiết kế điện</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #656d76; --line: #d0d7de; --room: #f6f8fa;
+    --room-line: #8c959f; --accent: #0969da; --err: #cf222e; --warn: #9a6700; --info: #57606a;
+    --panel: #8250df; --route: #0969da;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --room: #161b22;
+      --room-line: #6e7681; --accent: #4493f8; --err: #f85149; --warn: #d29922; --info: #8d96a0;
+      --panel: #ab7df8; --route: #4493f8;
+    }
+  }
+  html[data-theme="light"] { color-scheme: light; }
+  html[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary { border-color: var(--accent); color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  main { padding: 8px 12px 12px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  #plan { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); touch-action: none; }
+  #plan .room { fill: var(--room); stroke: var(--room-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  #plan .label { fill: var(--muted); text-anchor: middle; pointer-events: none; }
+  #plan .route { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; opacity: .85; }
+  #plan .panel { fill: var(--panel); }
+  #plan .locked { stroke: var(--warn); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0; color: var(--muted); font-size: 12px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  #sld { border: 1px solid var(--line); border-radius: 6px; padding: 6px; background: #fff; overflow: auto; max-height: 460px; }
+  #sld img { max-width: 100%; }
+  ul.issues { list-style: none; margin: 0; padding: 0; }
+  ul.issues li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .sev { font-weight: 600; margin-right: 6px; }
+  .sev.error { color: var(--err); } .sev.warning { color: var(--warn); } .sev.info { color: var(--info); }
+  .muted { color: var(--muted); }
+  .hidden { display: none; }
+  #tip { position: fixed; pointer-events: none; background: var(--fg); color: var(--bg); padding: 3px 7px; border-radius: 4px; font-size: 12px; display: none; max-width: 280px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Đang chờ dữ liệu…</h1>
+  <span class="pill" id="status"></span>
+  <span class="spacer"></span>
+  <button class="primary" id="open">Mở Workbench để sửa và duyệt</button>
+</header>
+<nav id="storeys"></nav>
+<main>
+  <div class="tabs">
+    <button id="tab-plan" class="on">Mặt bằng</button>
+    <button id="tab-sld">Sơ đồ SLD</button>
+    <button id="tab-issues">Lỗi / cảnh báo <span id="issue-count"></span></button>
+  </div>
+  <section id="pane-plan">
+    <svg id="plan" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="legend" id="legend"></div>
+    <div class="muted">Chỉ để xem. Kéo để di chuyển, cuộn để phóng to. Viền vàng: kỹ sư đã khóa.</div>
+  </section>
+  <section id="pane-sld" class="hidden"><div id="sld"></div></section>
+  <section id="pane-issues" class="hidden"><ul class="issues" id="issues"></ul></section>
+</main>
+<div id="tip"></div>
+<script>
+(() => {
+  "use strict";
+  const NS = "http://www.w3.org/2000/svg";
+  const COLORS = { light: "#d4a72c", switch: "#1a7f37", socket: "#0969da", outlet: "#0969da",
+    junction: "#8c959f", appliance: "#bc4c00", ac_indoor: "#bc4c00", ac_outdoor: "#bc4c00" };
+  const ROUTE_COLORS = ["#0969da", "#1a7f37", "#bc4c00", "#8250df", "#cf222e", "#1b7c83", "#9a6700", "#bf3989"];
+  let view = null, nextId = 1;
+  const pending = new Map();
+
+  // --- JSON-RPC qua postMessage (MCP Apps, io.modelcontextprotocol/ui) ---
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params) {
+    const id = nextId++;
+    send({ jsonrpc: "2.0", id, method, params });
+    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method, params: params || {} }); }
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && pending.has(msg.id) && !msg.method) {
+      const p = pending.get(msg.id); pending.delete(msg.id);
+      msg.error ? p.reject(msg.error) : p.resolve(msg.result);
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-result") showResult(msg.params);
+    else if (msg.method === "ui/notifications/host-context-changed") applyTheme(msg.params);
+  });
+
+  function applyTheme(ctx) {
+    const theme = ctx && (ctx.theme || (ctx.hostContext && ctx.hostContext.theme));
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  }
+
+  function showResult(result) {
+    const out = result && (result.structuredContent || result.structured_content);
+    if (!out) return;
+    if (out.status === "error" || !out.data) {
+      document.getElementById("title").textContent =
+        (out.issues && out.issues[0] && out.issues[0].message) || "Không đọc được bản nháp";
+      return;
+    }
+    view = out.data;
+    render();
+  }
+
+  // --- vẽ ---
+  function el(name, attrs, parent) {
+    const node = document.createElementNS(NS, name);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function colorOf(type) {
+    for (const [key, color] of Object.entries(COLORS)) if (type.includes(key)) return color;
+    return "#57606a";
+  }
+  function routeColor(id) {
+    let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return ROUTE_COLORS[h % ROUTE_COLORS.length];
+  }
+  const tip = document.getElementById("tip");
+  function hover(node, text) {
+    node.addEventListener("mousemove", (e) => {
+      tip.textContent = text; tip.style.display = "block";
+      tip.style.left = (e.clientX + 12) + "px"; tip.style.top = (e.clientY + 12) + "px";
+    });
+    node.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  }
+
+  function render() {
+    const stageNames = { devices: "Đặt thiết bị", panels: "Phân tủ", routing: "Đi tuyến", sizing: "Chọn cáp, CB" };
+    document.getElementById("title").textContent =
+      view.project_name + " · " + (stageNames[view.stage] || view.stage);
+    document.getElementById("status").textContent =
+      view.stage_status + (view.version ? " · v" + view.version : "");
+    document.getElementById("issue-count").textContent = view.issue_count ? "(" + view.issue_count + ")" : "";
+
+    const nav = document.getElementById("storeys"); nav.textContent = "";
+    for (const s of view.storeys) {
+      const b = document.createElement("button");
+      b.textContent = s.name; b.className = s.storey_id === view.storey_id ? "on" : "";
+      b.onclick = () => loadStorey(s.storey_id);
+      nav.appendChild(b);
+    }
+    drawPlan(); drawSld(); drawIssues();
+  }
+
+  let box = null;
+  function drawPlan() {
+    const svg = document.getElementById("plan"); svg.textContent = "";
+    const xs = [], ys = [];
+    for (const r of view.rooms) for (const [x, y] of r.outline_m) { xs.push(x); ys.push(y); }
+    for (const it of view.items) { xs.push(it.x_m); ys.push(it.y_m); }
+    if (!xs.length) { svg.setAttribute("viewBox", "0 0 300 40"); el("text", { x: 150, y: 24, class: "label", style: "font-size:13px" }, svg).textContent = "Tầng này chưa có dữ liệu"; return; }
+    const pad = 1, minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad, minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
+    box = { x: minX, y: -maxY, w: maxX - minX, h: maxY - minY };
+    setBox(svg);
+    const g = el("g", {}, svg);  // y lật: mặt bằng nhìn từ trên, trục Y hướng lên
+    const scale = Math.max(box.w, box.h) / 60;
+    for (const r of view.rooms) {
+      const pts = r.outline_m.map(([x, y]) => x + "," + (-y)).join(" ");
+      const poly = el("polygon", { points: pts, class: "room" }, g);
+      hover(poly, r.name);
+      const cx = r.outline_m.reduce((a, p) => a + p[0], 0) / r.outline_m.length;
+      const cy = r.outline_m.reduce((a, p) => a + p[1], 0) / r.outline_m.length;
+      const t = el("text", { x: cx, y: -cy, class: "label", style: "font-size:" + scale * 1.1 + "px" }, g);
+      t.textContent = r.name;
+    }
+    for (const rt of view.routes) {
+      const line = el("polyline", { points: rt.points_m.map(([x, y]) => x + "," + (-y)).join(" "), class: "route", stroke: routeColor(rt.owner_id) }, g);
+      hover(line, (rt.owner_type === "feeder" ? "Feeder " : "Mạch ") + rt.owner_id.slice(0, 8));
+    }
+    const types = new Map();
+    for (const it of view.items) {
+      let node;
+      if (it.kind === "panel") {
+        const s = scale * 1.3;
+        node = el("rect", { x: it.x_m - s / 2, y: -it.y_m - s / 2, width: s, height: s, class: "panel" + (it.locked ? " locked" : "") }, g);
+        types.set("tủ " + it.type, getComputedStyle(document.documentElement).getPropertyValue("--panel"));
+      } else {
+        const color = colorOf(it.type);
+        node = el("circle", { cx: it.x_m, cy: -it.y_m, r: scale * 0.5, fill: color, class: it.locked ? "locked" : "" }, g);
+        types.set(it.type, color);
+      }
+      hover(node, it.name + " · " + it.type + (it.circuit_id ? " · mạch " + it.circuit_id.slice(0, 8) : "") + (it.locked ? " · đã khóa" : ""));
+    }
+    const legend = document.getElementById("legend"); legend.textContent = "";
+    for (const [type, color] of types) {
+      const span = document.createElement("span");
+      const dot = document.createElement("i"); dot.style.background = color;
+      span.append(dot, type + " (" + view.items.filter((i) => i.type === type || "tủ " + i.type === type).length + ")");
+      legend.appendChild(span);
+    }
+    if (view.routes.length) {
+      const span = document.createElement("span"); span.textContent = view.routes.length + " đoạn tuyến (màu theo mạch)";
+      legend.appendChild(span);
+    }
+  }
+  function setBox(svg) { svg.setAttribute("viewBox", [box.x, box.y, box.w, box.h].join(" ")); }
+
+  // kéo + cuộn để xem; không có thao tác sửa
+  (() => {
+    const svg = document.getElementById("plan"); let drag = null;
+    svg.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, bx: box && box.x, by: box && box.y }; svg.setPointerCapture(e.pointerId); });
+    svg.addEventListener("pointermove", (e) => {
+      if (!drag || !box) return;
+      const k = box.w / svg.clientWidth;
+      box.x = drag.bx - (e.clientX - drag.x) * k; box.y = drag.by - (e.clientY - drag.y) * k; setBox(svg);
+    });
+    svg.addEventListener("pointerup", () => { drag = null; });
+    svg.addEventListener("wheel", (e) => {
+      if (!box) return; e.preventDefault();
+      const f = e.deltaY > 0 ? 1.15 : 1 / 1.15, r = svg.getBoundingClientRect();
+      const px = box.x + (e.clientX - r.left) / r.width * box.w, py = box.y + (e.clientY - r.top) / r.height * box.h;
+      box = { x: px - (px - box.x) * f, y: py - (py - box.y) * f, w: box.w * f, h: box.h * f }; setBox(svg);
+    }, { passive: false });
+  })();
+
+  function drawSld() {
+    const pane = document.getElementById("sld"); pane.textContent = "";
+    if (!view.sld_svg) {
+      pane.innerHTML = '<span class="muted">SLD có ở stage panels và sizing. Mở Workbench để xem đủ các trang.</span>';
+      return;
+    }
+    const img = document.createElement("img");  // <img> không chạy script trong SVG
+    img.alt = "Sơ đồ nguyên lý một sợi";
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(view.sld_svg);
+    pane.appendChild(img);
+  }
+
+  function drawIssues() {
+    const list = document.getElementById("issues"); list.textContent = "";
+    if (!view.issues.length) { const li = document.createElement("li"); li.className = "muted"; li.textContent = "Không có lỗi hay cảnh báo."; list.appendChild(li); return; }
+    for (const i of view.issues) {
+      const li = document.createElement("li");
+      const sev = document.createElement("span"); sev.className = "sev " + i.severity; sev.textContent = i.code;
+      li.append(sev, i.message);
+      list.appendChild(li);
+    }
+    if (view.issue_count > view.issues.length) {
+      const li = document.createElement("li"); li.className = "muted";
+      li.textContent = "… còn " + (view.issue_count - view.issues.length) + " mục, xem ở Workbench."; list.appendChild(li);
+    }
+  }
+
+  async function loadStorey(storeyId) {
+    if (!view) return;
+    try {
+      const result = await request("tools/call", { name: "design_view", arguments: { project_id: view.project_id, stage: view.stage, storey_id: storeyId } });
+      showResult(result);
+    } catch (err) {
+      document.getElementById("title").textContent = "Không tải được tầng: " + (err.message || err);
+    }
+  }
+
+  for (const name of ["plan", "sld", "issues"]) {
+    document.getElementById("tab-" + name).onclick = () => {
+      for (const other of ["plan", "sld", "issues"]) {
+        document.getElementById("pane-" + other).classList.toggle("hidden", other !== name);
+        document.getElementById("tab-" + other).classList.toggle("on", other === name);
+      }
+    };
+  }
+  document.getElementById("open").onclick = () => {
+    if (view) request("ui/open-link", { url: view.review_url }).catch(() => window.open(view.review_url, "_blank"));
+  };
+
+  request("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "electrical-design-viewer", version: "0.1.0" },
+    appCapabilities: {},
+  }).then((result) => { applyTheme(result && result.hostContext); notify("ui/notifications/initialized"); })
+    .catch(() => notify("ui/notifications/initialized"));
+})();
+</script>
+</body>
+</html>

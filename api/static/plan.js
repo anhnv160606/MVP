@@ -373,7 +373,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     return { projectId: st.projectId, storeys: (st.data && st.data.storeys) || [], overlay, rooms: st.rooms };
   }
 
-  /** Agent lưu draft liên tục khi chạy: gom các sự kiện gần nhau thành một lần tải lại. */
+  /** Host/engine lưu draft liên tục khi chạy: gom các sự kiện gần nhau thành một lần tải lại. */
   function scheduleReload() {
     clearTimeout(st.reloadTimer);
     st.reloadTimer = setTimeout(() => reloadOverlays().catch(report), 300);

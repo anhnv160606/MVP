@@ -7,15 +7,33 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
 
 Đọc quy tắc chung trong skill `electrical-design` trước.
 
-`stage_start` đã chạy 4 engine cho cả nhà và lưu một bản nháp: chiếu sáng, thiết bị điện (gồm dàn nóng), ổ cắm chung, công tắc. **Bạn không tự đặt thiết bị.**
+`stage_start(project_id, stage)` với stage `devices` đã chạy 4 engine cho cả nhà và lưu một bản nháp: chiếu sáng, thiết bị điện (gồm dàn nóng), ổ cắm chung, công tắc. **Bạn không tự đặt thiết bị.** Lần đầu trên nhà lớn có thể mất vài phút.
 
-1. Đọc kết quả bằng `placement_get_draft` (có trang).
-2. Báo kỹ sư: số thiết bị theo loại, cảnh báo, và từng mục engine không đặt được kèm lý do (`REQUIREMENT_UNPLACED`, `TERMINAL_POINT_MISSING`). Không đoán vị trí thay engine.
-3. Kỹ sư yêu cầu sửa nhỏ đèn hoặc công tắc: `placement_modify_draft`. Nói rõ là chạy lại engine sẽ ghi đè sửa đổi này; muốn giữ lâu dài thì kỹ sư sửa trên Workbench.
-4. Ổ cắm, đầu chờ, điều hòa, dàn nóng, bình nóng lạnh, quạt hút: chỉ kỹ sư sửa trên mặt bằng ở Workbench.
-5. Xong: `stage_submit`.
+## Các bước
 
-Khi giải thích:
+1. Đọc `brief` của `stage_start`: số thiết bị theo phòng, `unplaced_requirements`, `engine_notes`.
+2. `placement_get_draft(project_id)` cho tổng quan: `summary` (số thiết bị theo loại, `valid`, số lỗi/cảnh báo, các lỗi đầu tiên) và từng dòng thiết bị gọn có trang. Xem một phòng: `placement_get_draft(project_id, space_id)`; xem vài thiết bị: `placement_get_draft(project_id, entity_ids)`.
+3. Báo kỹ sư: số thiết bị theo loại, phòng nào thiếu đèn hoặc công tắc, cảnh báo, và từng mục engine không đặt được kèm lý do (`REQUIREMENT_UNPLACED`, `TERMINAL_POINT_MISSING`). Không đoán vị trí thay engine.
+4. Kỹ sư yêu cầu sửa nhỏ **đèn hoặc công tắc** (dời, đổi tên, đổi đèn mà công tắc điều khiển, bỏ một đèn): `placement_modify_draft(project_id, expected_version, operations)`.
+   - `expected_version` = `version` vừa đọc từ `placement_get_draft`. Mỗi thao tác cần `reason` ngắn.
+   - Cần vị trí hợp lệ trong phòng (tường, trần, cửa, nội thất): `ifc_get_placement_context(project_id, space_id)`. Lần đầu trên nhà lớn có thể chậm.
+   - Nói rõ: sửa của bạn không khóa, lần chạy engine sau sẽ ghi đè. Muốn giữ lâu dài thì kỹ sư sửa trên Workbench.
+5. Xong: `stage_submit(project_id, stage)`, đưa `review_url`, rồi dừng và chờ kỹ sư duyệt.
+
+## Không được
+
+- Ổ cắm, đầu chờ, điều hòa, dàn nóng, bình nóng lạnh, quạt hút và máy khác (`host_can_edit=false`) là của engine và kỹ sư: thêm, sửa, xóa đều bị từ chối, kể cả đổi loại một đèn thành các loại này. Hướng dẫn kỹ sư sửa trên mặt bằng ở Workbench.
+- Trường trong `locked_fields` là của kỹ sư: `LOCK_CONFLICT` thì bỏ thao tác đó, không thử cách khác.
+- `VERSION_CONFLICT`: bản nháp vừa đổi (thường do kỹ sư). Đọc lại bằng `placement_get_draft` rồi mới sửa tiếp.
+
+## Kỹ sư phản hồi sau khi nộp
+
+Stage `in_review`, kỹ sư sửa trên Workbench rồi nhờ bạn làm tiếp:
+- Chỉ sửa nhỏ: `placement_modify_draft` vẫn chạy khi `in_review` (lấy `draft_version` từ `pipeline_get_status`). Không cần nộp lại.
+- Cần chạy lại engine (đổi bảng hỏi, thêm phòng): `stage_start(project_id, stage)` rồi làm lại từ bước 1. Chỗ kỹ sư đã sửa trên Workbench được giữ nguyên; sửa của bạn trước đó bị ghi đè.
+
+## Khi giải thích
+
 - `linked_device_ids` nối dàn nóng với dàn lạnh. Công suất bảng hỏi là của cả bộ, đã chia cho hai máy.
-- `properties.switch`: loại công tắc và các nút. Bình nóng lạnh luôn có mặt công tắc riêng.
+- `controls_device_ids` của công tắc là các đèn/máy nó điều khiển. Bình nóng lạnh luôn có mặt công tắc riêng.
 - Kết quả phụ thuộc bảng hỏi (loại trần, vị trí dàn nóng, điều khiển quạt hút). Thiếu câu trả lời thì nhắc kỹ sư điền rồi chạy lại.

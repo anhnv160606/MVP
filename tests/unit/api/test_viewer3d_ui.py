@@ -226,10 +226,11 @@ def test_architecture_ifc_requires_token():
     from config.settings import Settings
     from database.questionnaire_store import QuestionnaireStore
     from tests.support.playbook_fixture import fake_playbook_client
+    from tests.support.stage_api import TESTCLIENT_HOSTS
     from workflow.runtime import PlacementBackend
 
     client = fake_playbook_client()
-    settings = Settings(_env_file=None, api_token="secret")
+    settings = Settings(_env_file=None, api_token="secret", allowed_hosts=TESTCLIENT_HOSTS)
     app = create_app(
         settings, backend=PlacementBackend(settings, client, QuestionnaireStore(client))
     )

@@ -15,6 +15,7 @@ from contracts.project import IfcUploadInput
 from database.playbook_store import PlaybookRepository
 from database.storage_codec import GZIP_MAGIC
 from tests.support.cloud_cleanup import delete_projects
+from tests.support.stage_api import TESTCLIENT_HOSTS
 from tests.support.storage_read import stored_ifc
 from tests.unit.phase0.test_ifc_inspect_contracts import write_ifc2x3, write_without
 from tools.phase0.ifc_upload import ifc_upload_architecture
@@ -31,6 +32,7 @@ def api(cloud_config, cloud_client, tmp_path):
         supabase_url=cloud_config.url,
         supabase_key=cloud_config.key,
         workspace_dir=str(tmp_path / "workspace"),
+        allowed_hosts=TESTCLIENT_HOSTS,
     )
     created: list[str] = []
     with TestClient(create_app(settings)) as client:
@@ -103,16 +105,20 @@ LARGE_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "ctr.ifc"
 FREE_PLAN_OBJECT_LIMIT_BYTES = 50 * 1000 * 1000
 
 
-def test_upload_large_ifc_is_stored_gzip_under_object_limit(api, cloud_client, cloud_run_id):
-    """IFC 55.9 MB > giới hạn object 50 MB của gói Free: Storage lưu gzip, API trả nội dung gốc."""
+def test_upload_large_ifc_is_stored_gzip_under_object_limit(api, cloud_client, ctr_cloud_project):
+    """IFC 55.9 MB > giới hạn object 50 MB của gói Free: Storage lưu gzip, API trả nội dung gốc.
+
+    Upload ``ctr.ifc`` một lần mỗi lượt qua ``POST /projects`` (fixture session
+    ``ctr_cloud_project``, quyết định người dùng 2026-12-22); test kiểm kết quả của lần upload đó.
+    ``GET /ifc`` chạy trên app khác với workspace trống nên phải tải lại từ Storage.
+    """
     raw = LARGE_FIXTURE.read_bytes()
     assert len(raw) > FREE_PLAN_OBJECT_LIMIT_BYTES  # tiền đề: file thật sự vượt giới hạn
     digest = hashlib.sha256(raw).hexdigest()
-    client, created = api
-    response = post(client, f"pytest-{cloud_run_id}-large", LARGE_FIXTURE)
+    client, _created = api
+    response = ctr_cloud_project
     assert response.status_code == 201, response.text
-    project_id = response.json()["project_id"]
-    created.append(project_id)
+    project_id = response.project_id
 
     row = (
         cloud_client.table("project_files")

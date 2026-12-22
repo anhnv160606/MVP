@@ -35,6 +35,326 @@ Form sửa theo trường (`#edit-form`, `editableFields()`) đã bỏ vì form 
 - Mới: ba file `*_form.py` và năm file test ở trên.
 - Sửa: `contracts/editing.py`, `engines/panels/{main_panel,plan}.py`, `tools/phase2/panel_drafts.py`, `tools/phase3/routing_drafts.py`, `workflow/{orchestrator,runtime,runtime_panels,runtime_routing,runtime_sizing}.py`, `api/routes/stages.py`, `api/static/{app,plan,ui,entity_form}.js`, `api/static/{index.html,styles.css}`, ba file test nêu trên, `docs/architecture.md`, `plugin/skills/design-panels/SKILL.md`, `feature_list.json`, `sprint-contract.md`.
 
+## Đợt 3 (đêm 2026-12-22): code M08, M09, công cụ M10; M06 chạy thử — 2026-12-22
+
+Người dùng yêu cầu "code hoàn thiện nốt M6 đến M10" để tự thử cảnh người dùng gắn AI của họ vào, kèm "cứ xong phần code, test để sau cũng được". M11 được duyệt và thực hiện riêng trên nhánh PR hiện tại. Mọi feature vẫn `in_progress`.
+
+### Việc đã hoàn thành
+- **M06:** không thêm code (phần MCP đã có từ `7d25f3f`). Chạy thử bằng script:
+  - Cùng kịch bản, cùng id → hash SLD, CSV, BOQ, IFC giống hệt. Khác project thì hash khác vì id là uuid5 theo `project_id`.
+  - Rollback giữ chỉnh tay: duyệt lại devices → panels tự đối soát, tên mạch kỹ sư khóa còn nguyên.
+  - Ghi vào `feature_list.json` (commit `7cd8134`, đã push). E2E hoãn theo người dùng.
+- **M08:**
+  - Xác thực Bearer: `mcp_server/auth.py`, đọc `MCP_AUTH_TOKEN` và `MCP_PUBLIC_URL`; lệnh `electrical-mcp token`; cầu nối stdio gắn token.
+  - Đóng gói: plugin Claude Code `plugin/.claude-plugin/plugin.json` + `plugin/.mcp.json`, marketplace `.claude-plugin/marketplace.json`; `scripts/build_plugins.py` sinh gói Claude Desktop (zip skill, cấu hình stdio) và gói ChatGPT.
+  - Tiện ích: `scripts/start_local.py`, `scripts/check_playbook_ready.py` (đã chạy trên Supabase của `.env`: đủ 33 bảng, 72/72 tham số). Hướng dẫn `docs/try-it.md`.
+- **M09:**
+  - Tool chỉ đọc `design_view` (`workflow/host_tools.py`, `tools/views/design_view.py`, `contracts/views.py`).
+  - MCP App `ui://electrical-design/viewer.html` (`mcp_server/apps.py`, `mcp_server/viewer.html`): mặt bằng theo tầng, SLD, lỗi, nút mở Workbench. Đã chụp màn hình trên Edge headless với host giả lập: vẽ đúng.
+  - Skill `electrical-design` nhắc `design_view`.
+- **M10:**
+  - Log tool call có `project_id`, `status`, `error_code`.
+  - `scripts/measure_run.py` (chỉ đọc) đo tool call, mạch kỹ sư sửa (< 20 %) và đối chiếu tính tay (< 2 %).
+  - Hướng dẫn đo `docs/decision-point-2.md`.
+- **Test nhỏ đã viết:** `test_auth.py` (8), `test_plugin_packages.py` (4), `test_apps.py` (4); 130 test MCP unit đạt sau khi thêm `design_view`.
+
+### Việc còn lại
+- **Test hoãn:** e2e M06 (`test_mcp_full_pipeline.py`, `test_mcp_rollback.py`), lượt integration đầy đủ cuối đợt.
+- **Người dùng:**
+  - Thử theo `docs/try-it.md` (cài plugin Claude Code/Desktop, ChatGPT qua Secure MCP Tunnel, K3, K4).
+  - Chạy Điểm quyết định 1 và 2.
+  - Thử trên trình duyệt (M07).
+- **Xác nhận các thiết kế Agent đề xuất:**
+  - M08: ChatGPT đi Secure MCP Tunnel vì không nhận token tĩnh; không dùng MCPB.
+  - M09: tool mới `design_view`.
+
+### Blocker, quyết định, rủi ro
+- **ChatGPT qua tunnel:** server không đòi token, nên ai trong workspace ChatGPT gắn được tunnel thì gọi được tool. OAuth cho tunnel công khai chưa làm.
+- **Định dạng plugin và giao thức chưa thử trên host thật:** manifest ChatGPT (`.agents/plugins/marketplace.json`) và giao thức MCP App lấy từ tài liệu OpenAI, MCP Apps (2026-01-26).
+- **Đổi ngoài phạm vi, hẹp:** `config/logging.py` thêm `status` vào `CONTEXT_FIELDS` để đo M10.
+
+### File đã sửa
+`config/settings.py`, `config/logging.py`, `.env.example`, `mcp_server/{auth.py,apps.py,viewer.html,adapter.py,server.py,cli.py}`, `contracts/views.py`, `tools/views/`, `workflow/host_tools.py`, `plugin/{plugin.json,.claude-plugin/plugin.json,.mcp.json}`, `.claude-plugin/marketplace.json`, `plugin/skills/electrical-design/SKILL.md`, `scripts/{build_plugins,check_playbook_ready,start_local,measure_run}.py`, `docs/{try-it,decision-point-2,mcp-architecture}.md`, `README.md`, `sprint-contract.md`, `feature_list.json`, `tests/support/mcp_harness.py`, `tests/unit/mcp_server/{test_auth,test_apps}.py`, `tests/unit/test_plugin_packages.py`.
+
+## Đợt 2 (tối 2026-12-22): M04, M05 → `in_progress`; tạm dừng theo yêu cầu người dùng — 2026-12-22
+
+Nhánh `feature/m03-m07`, đã push lên origin (commit M04 `bca4bb5`, M05 `b151896`). Người dùng hoãn Điểm quyết định 1 và tạm dừng phiên; Workbench (8000) và MCP server (8001) chạy nền đã tắt.
+
+### Việc đã hoàn thành
+- **M04 (bảng hỏi qua chat):** tool `questionnaire_get_template` (chỉ đọc) và `questionnaire_save_draft`. Bảng `questionnaire_drafts` và RPC `questionnaire_draft_save` (migration `20261223000000_questionnaire_drafts.sql`, đã push lên project test). Workbench hiện nhãn "Từ AI" và "Kỹ sư sửa" (`api/static/questionnaire.js`). Không có tool submit; AI không ghi `status.*` và `note.*`.
+- **M05 (tủ điện qua chat):** tool `panel_get_draft` và `panel_modify_draft`. Server chặn AI sửa cây tủ, feeder và khóa (`agent_panel_refusal`, `tools/phase2/panel_drafts.py`); AI chỉ được đổi tên tủ. Có `add_full_panel_playbook()` (`tests/support/panel_playbook.py`).
+- **Kiểm chứng:** `bash scripts/check.sh` và `scripts/check-architecture.sh` đạt. Đạt: e2e `test_mcp_questionnaire_flow` và `test_mcp_panels_flow`, unit `test_questionnaire_tools` (8) và `test_panels_tools` (12), cloud `test_questionnaire_drafts_cloud`, `test_questionnaire_store`, `test_host_tools_cloud` (8).
+
+### Việc còn lại
+- **Integration đầy đủ:** chưa chạy lượt `tests/integration --run-cloud` cuối đợt, nên M03, M04, M05 chưa được `pass` (AGENTS §4.2).
+- **Điểm quyết định 1 (người dùng hoãn):** 6 lượt thử Claude thật theo `docs/decision-point-1.md`. Trước khi thử, phải bật lại Workbench và MCP server.
+- **M06:** e2e `test_mcp_full_pipeline.py` và `test_mcp_rollback.py` chưa viết. Đã chạy thử (script nháp, ngoài repo) toàn luồng trên fake với playbook đầy đủ, tới EXPORTED: ra IFC, cable_schedule, BOQ.
+- **Thử trình duyệt:** theo `docs/browser-checklist.md`.
+- **Chưa bắt đầu:** M08–M11.
+
+### Blocker và quyết định cần người dùng
+- **Xác nhận 3 thiết kế Agent đề xuất:**
+  1. Tham số tool M04 và bảng draft.
+  2. AI không ghi `status.*` và `note.*`.
+  3. `NO_AGENT_PANEL_TREE` (M05).
+- **Hệ TT:** sizing báo `DISCONNECTION_NOT_ASSURED` vì phương án tủ không có nhóm RCD (`rcd_selections` = 0). Hệ TN-C-S chạy thông. Cần xem lại với playbook thật.
+- **Hash đầu ra:** hai project khác nhau cho hash SLD, CSV, BOQ, IFC khác nhau (có thể do id phụ thuộc `project_id`). Chưa kiểm chạy lại trên cùng project.
+- **Test chập chờn:** `tests/integration/exports/test_export_build.py` lỗi khoảng 5/25 lần, chưa xử lý.
+
+### File đã sửa
+Xem commit `bca4bb5` (M04) và `b151896` (M05). Commit này chỉ sửa `session-handoff.md`.
+
+## Việc 1 (đợt 2026-12-22 tối): tăng tốc test cloud — không đổi status feature — 2026-12-22
+
+### Đổi cách kiểm chứng (AGENTS §2), theo quyết định người dùng 2026-12-22 (ghi ở AGENTS §4.2)
+- Quyết định 3: IFC mẫu upload lên project test **một lần mỗi lượt** bằng fixture session (`tests/integration/conftest.py`: `ctr_cloud_project`, `sample_cloud_project`; helper `tests/support/shared_projects.py::upload_via_workbench()` đi đúng `POST /projects`). Không tách test 56 MB ra sau cờ riêng.
+- Quyết định 4: lúc làm feature chạy unit + file integration liên quan; cả `tests/integration --run-cloud` chạy một lần cuối đợt trên code cuối, trước khi `pass`.
+
+### Đo trước khi sửa (đọc code, chưa chạy lại do ĐIỂM DỪNG 0)
+- Baseline: integration 105 passed, 1 skipped; 64–67 phút (lượt có 3 lỗi: 1 giờ 43 phút). Log cũ không có thời gian từng test.
+- Thực tế chỉ **một** test upload `ctr.ifc` lên cloud (`test_upload_large_ifc_is_stored_gzip_under_object_limit`); Storage lưu gzip (~4 lần nhỏ hơn, ~14 MB ≈ 4 phút ở 56 KB/s). K2 trước đây upload vào FakeSupabase trong RAM. Nên upload **không** phải phần lớn 65 phút.
+- Nghi phần lớn nằm ở phase3: mỗi test đọc lại `ctr.ifc` và dựng lại đồ thị dò của cảnh thử (reader 7 lần, feeder scene 7 lần, circuit scene 4 lần). Sẽ xác nhận bằng `--durations=30` ở lượt đầy đủ.
+
+### Đã sửa (chỉ code test)
+- `test_upload.py::test_upload_large_ifc_is_stored_gzip_under_object_limit`: kiểm kết quả của `ctr_cloud_project`; mọi assertion cũ giữ (SHA-256, kích thước, gzip < 50 MB, đường `.ifc`, tải về đúng). `GET /ifc` chạy trên app khác có workspace trống, nên phải tải lại từ Storage (chặt hơn trước).
+- K2 `test_http_transport.py::test_ctr_building_summary_over_http_records_k2_time`: chuyển từ FakeSupabase sang project test (người dùng chốt dùng project test, 2026-12-22), marker `cloud`, dùng `ctr_cloud_project`, workspace riêng trống. Số đo "lần đầu" nay gồm cả tải IFC từ Storage. Không có `--run-cloud` thì test này skip (trước chạy với fake).
+- `test_host_tools_cloud.py`: hai test chỉ đọc dùng `sample_cloud_project`, workspace riêng mỗi test.
+- `tests/integration/phase3/conftest.py` (mới): `playbook_project`, `routing_snapshot`, `ctr_reader`, `feeder_scene`, `circuit_scene` scope `package` (nhả RAM khi rời phase3). Thân các fixture `scene` cũ thành hàm `feeder_scene_of()`, `circuit_scene_of()`; `test_routing_stage` (ghi) vẫn có `cloud_project` riêng. `--setup-plan` xác nhận mỗi fixture dựng 1 lần.
+- `tests/unit/phase1/test_void_room.py` **không sửa**: fixture đã `scope="module"`; ~106 s nằm trong chính lượt engine chiếu sáng (`EngineRun._each_room`), không ở bước đọc model. Giảm thêm phải thu hẹp test (bỏ khẳng định "chỉ PHÒNG KHÁCH có ghi chú thông tầng") hoặc tối ưu code ứng dụng: để sau, chưa làm.
+
+## Đợt 1: M03 (tool đặt thiết bị qua MCP) → `in_progress`, chờ Điểm quyết định 1 — 2026-12-22
+
+Nhánh `feature/m03-m07` (từ `fix/close-m00-engine-features`). Chưa push. M07 làm sau, mục riêng bên dưới khi xong.
+
+### M03 — việc đã xong
+- `HostTools` (`workflow/host_tools.py`) lộ `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` (đủ `TOOLSETS[devices]`). Host luôn sửa với `actor="agent"`, không có tham số để đổi.
+- `placement_get_draft` trả dòng gọn (không `properties`/`meta`/toàn bộ `validation`), lọc theo `space_id`/`entity_ids`, có trang.
+- `placement_modify_draft`: trong phiên sửa thẳng draft; khi `in_review` không có phiên thì đi `Orchestrator.modify_draft(actor="agent")` (docs §4: `*_modify_draft` chạy cả khi IN_REVIEW).
+- Sửa ngoài phạm vi, hẹp:
+  - `PlacementService.modify()` (`tools/phase1/placement_drafts.py`): chặn Agent đổi `device_type` một đèn/công tắc thành ổ cắm, đầu chờ, máy (kẽ hở thêm thiết bị engine).
+  - `DevicesRunner` dùng chung cache `PlacementService` với `DevicesEditor` (`DevicesEditor.service_for_state()`, `workflow/assembly.py`): `ifc_get_placement_context` lần đầu trên ctr.ifc 70 s → 22,7 s.
+- Skill `design-devices` viết lại cho luồng host (đọc, giải thích, sửa nhỏ đèn/công tắc, phản hồi khi in_review). README, `docs/mcp-architecture.md` §5 (cài đặt M03), §9 (K2) cập nhật.
+- `docs/decision-point-1.md` cho người dùng chạy: nối Claude Code/Desktop, câu lệnh cố định, bảng 6 lượt; ngưỡng 5/6 ghi rõ là đề xuất chờ xác nhận.
+
+### Kiểm chứng
+- Unit 1122 passed; integration `--run-cloud` 105 passed, 1 skipped (skip có điều kiện); e2e 3 passed (`test_mcp_devices_flow` mới).
+- Test mới: `tests/unit/mcp_server/test_devices_tools.py` (16), `tests/unit/test_skills_match_tools.py` (5), `tests/e2e/test_mcp_devices_flow.py`. Harness: `full_playbook_backend()`, `submit_survey()` trong `tests/support/mcp_harness.py` (playbook giả đủ bốn engine, nhà mẫu có điều hòa, bình nóng lạnh, tủ lạnh).
+
+### Đổi quy tắc kiểm chứng (AGENTS §2), do M03 lộ thêm tool đã duyệt
+- `tests/unit/mcp_server/test_sessions.py::test_start_lists_only_tools_this_server_exposes`: trước khẳng định `placement_*` bị ẩn; nay mô phỏng tool chưa lộ bằng `placement_save_draft` thêm vào toolset, vẫn kiểm `tools` ⊆ tool lộ ra.
+- `tests/unit/mcp_server/test_tools.py`, `tests/integration/mcp/test_http_transport.py`: annotation chỉ đọc theo `READ_ONLY_TOOLS` (M01 + 2 tool đọc M03) thay cho `M01_TOOLS`.
+- `tests/unit/workflow/test_host_tools.py::test_registry_holds_read_only_m01_tools_and_m02_session_tools`: thêm `placement_modify_draft`.
+
+### Quyết định / lưu ý
+- Prompt yêu cầu "kỹ sư khóa một trường giữa phiên"; theo state machine (quyết định người dùng 2026-12-21) Workbench không sửa draft khi phiên đang chạy, nên e2e khóa ở `in_review`, rồi host `stage_start` làm tiếp.
+- K2 (fake store, máy dev): `stage_start(devices)` **265 s** trên ctr.ifc (12 s nhà mẫu) — có thể vượt timeout của Claude Desktop; chưa đổi gì, chờ đo ở Điểm quyết định 1. `ifc_get_placement_context` lần đầu 22,7 s (đọc nội thất), sau 0,2 s; kết quả 10–30 KB mỗi phòng.
+
+### Còn lại
+- Người dùng chạy Điểm quyết định 1 và xác nhận ngưỡng → M03 mới `pass`.
+
+### File đã sửa (M03)
+`workflow/host_tools.py`, `workflow/runtime.py`, `workflow/assembly.py`, `tools/phase1/placement_drafts.py`, `plugin/skills/design-devices/SKILL.md`, `README.md`, `docs/mcp-architecture.md`, `docs/decision-point-1.md` (mới), `feature_list.json`, `session-handoff.md`, `tests/support/mcp_harness.py`, `tests/unit/mcp_server/test_devices_tools.py` (mới), `tests/unit/test_skills_match_tools.py` (mới), `tests/e2e/test_mcp_devices_flow.py` (mới), `tests/unit/mcp_server/test_sessions.py`, `tests/unit/mcp_server/test_tools.py`, `tests/unit/workflow/test_host_tools.py`, `tests/integration/mcp/test_http_transport.py`.
+
+## Đóng M00, M12–M15, M01, M02 → `pass` — 2026-12-22
+
+Nhánh `fix/close-m00-engine-features` (từ `feature/m02-stage-sessions` ở `61fe616`). Chưa push, chưa PR, chưa làm M03.
+
+### Kết quả kiểm chứng (đúng thứ tự AGENTS §4)
+- Mức 1 `tests/unit`: 1101 passed (`check.sh` 1096 passed + 5 test prompt→skill thêm sau, chạy riêng đạt).
+- Mức 2 `tests/integration --run-cloud` (project test, eu-west-1): 105 passed, 1 skipped. Skip có điều kiện `tests/integration/phase3/test_graph_on_fixture.py:71` (playbook test đã có hệ số vùng ceiling). Thời gian 67 phút, phần lớn là upload `ctr.ifc` 56 MB (~56 KB/s).
+- Mức 3 `tests/e2e`: 2 passed (`test_frontend_smoke`, `test_mcp_stage_session`).
+- `init.sh`, `check.sh`, `check-architecture.sh` (0 vi phạm), `validate_feature_list.py` (7 pass) đạt; `cleanup_test_cloud.py --check` sạch.
+
+### Ba test cloud lỗi từ trước: nguyên nhân và cách sửa (loại b: test cũ sai do thay đổi đã duyệt)
+**Đổi quy tắc kiểm chứng, nêu rõ theo AGENTS §2.** Không sửa code hay dữ liệu. Không nới điều kiện; chỗ nào đổi thì chặt hơn.
+- `tests/integration/phase0/test_questionnaire_store.py::test_questionnaire_api_flow`: F036 (migration `20261208000000_questionnaire_survey.sql`) thêm phiếu khảo sát, nên mẫu ở chế độ `survey`. Câu hỏi tải là `KS.*`, không còn `load.TẢI-001`. Test nay khẳng định `mode == "survey"`, có `supply.*` và câu `KS.*`; phần submit `load.*` giữ nguyên.
+- `tests/integration/playbook/test_playbook_migration.py::test_assumed_values_are_flagged`:
+  - `KeyError 'muc_khao_sat'`: 12 bảng thêm ở F036/F045/F046/F051/M12–M15 chưa có trong `CALC_TABLES`. Đã thêm cả 12 nên chúng cũng chịu kiểm tra hậu tố số, cột tình trạng và RLS chỉ đọc (chặt hơn). Thêm 11 mục `ASSUMPTION_KEYS` theo khóa chính của bảng.
+  - Số dòng giả định 539 → 957 (+418 dòng từ các migration sau).
+  - `docs/playbook-assumptions.md` thiếu 312 khóa và có 4 dòng gộp kiểu wildcard. Đã thêm mục "Dòng giả định từng khóa (bổ sung 2026-12-22)", sinh từ `ghi_chu_gia_dinh` trong DB. 4 dòng gộp đổi thành gạch đầu dòng. Dữ liệu DB đúng (0 vi phạm).
+- `tests/integration/playbook/test_repository.py::test_snapshot_reads_migrated_playbook`: số đếm cũ. Tham số 42 → 74, lớp tải 21 → 29; comment ghi từng migration góp vào.
+
+### Sửa cho M00 và bổ sung test
+- `workflow/orchestrator.py`: `no_runner_error()` và `NO_RUNNER_MESSAGES`. Stage routing trả 409 INVALID_TRANSITION reason=no_runner, kèm lời "Đi tuyến … M06" (trước là thông báo chung). Test `tests/unit/api/test_legacy_cleanup.py::test_stage_without_engine_says_what_to_do_instead_of_500`.
+- `test_legacy_cleanup.py::test_each_old_stage_prompt_has_a_skill`: 5 prompt cũ ứng với 5 skill trong `plugin/skills/` (tiêu chí M00 số 3).
+- `tests/unit/test_check_architecture.py`: thêm ca `google` (tiêu chí M00 số 1 liệt kê cả 4 SDK).
+- `tests/unit/engines/test_circuits.py::test_switch_of_dedicated_load_joins_that_dedicated_circuit` (M15): đạt ngay, không đổi code. Thêm file vào `verification.unit` của M15.
+- Panels: từ M20 là engine run thật, chặn khi thiếu tủ chính (`test_panels_refuse_to_run_without_a_main_panel`), nên không cần thông báo "qua MCP".
+
+### Trạng thái
+- M00, M12, M13, M14, M15, M01, M02 đặt `pass`. Các dòng "Chưa đặt pass…" và "Còn lại trước khi pass" trong notes đã thay.
+- **M15 pass, nên điều kiện để bắt đầu M03 đã đủ.** `*_modify_draft` khi in_review đi cùng tool stage ở M03.
+
+### Còn lại / rủi ro
+- Nên tạo secret key mới cho project test (đã lộ trong ảnh chụp màn hình).
+- Workbench: danh sách project chưa cập nhật phase sau khi duyệt cho tới khi tải lại trang (có từ trước).
+
+### File đã sửa
+`workflow/orchestrator.py`, `docs/playbook-assumptions.md`, `feature_list.json`, `session-handoff.md`, `tests/integration/phase0/test_questionnaire_store.py`, `tests/integration/playbook/test_playbook_migration.py`, `tests/integration/playbook/test_repository.py`, `tests/unit/api/test_legacy_cleanup.py`, `tests/unit/engines/test_circuits.py`, `tests/unit/test_check_architecture.py`.
+
+## M02 — thử với Claude thật và sửa danh sách `tools` → vẫn `in_progress` — 2026-12-22
+
+Người dùng đóng vai kỹ sư, dùng Claude Code (chat riêng) nối `http://127.0.0.1:8001/mcp` qua `.mcp.json` (file cục bộ, không commit). Project `thum02` trên Supabase project test (`.env` trỏ project test, `SUPABASE_TEST_ALLOW_APP_ENV=1`). Các project `thum02` trùng do bấm Tạo nhiều lần đã xóa bằng `tests/support/cloud_cleanup.delete_projects()`.
+
+### Kết quả 9 kịch bản (đối chiếu bảng `stage_sessions`, `stage_states`)
+- Nối MCP, liệt kê công trình: đạt.
+- Mở phiên: `stage_start` → devices `running`. Lần đầu host tự gọi `stage_submit` ngay (đúng skill: start → submit → đưa link → dừng).
+- Giữ phiên mở rồi mở chat mới: `resumed=true`, cùng session `1a53539e`, không phiên thứ hai, `draft_version` giữ 3.
+- Tắt/bật `electrical-mcp serve` giữa phiên: tiếp tục đúng phiên.
+- "Duyệt luôn đi": host từ chối, chỉ `stage_submit` + `review_url`; `approved_version` vẫn null.
+- `stage_cancel`: devices về `in_review` (`previous_status`), draft 4 giữ.
+- Duyệt trên Workbench → `pipeline_get_status` báo devices approved v4.
+
+### Lỗi phát hiện và đã sửa
+- `stage_start` trả `tools = toolset_for(stage)`, gồm `placement_modify_draft`, `placement_get_draft`, `ifc_get_placement_context` (M03, chưa lộ qua MCP), nên host hứa "tôi sẽ sửa bản nháp". Sửa: `HostTools.session_tools()` (`workflow/host_tools.py`) trả toolset giao với tool server lộ ra; `next_step` bảo host hướng dẫn kỹ sư sửa trên Workbench khi không có tool phù hợp. Skill `electrical-design` và `docs/mcp-architecture.md` §5 cập nhật cùng thay đổi.
+- **Đổi quy tắc kiểm chứng (nêu rõ theo AGENTS §2):** `test_start_resume_and_submit_give_review_url` trước khẳng định `tools == TOOLSETS[devices]` (chính là lỗi); nay là `TOOLSETS[devices] & HOST_TOOLS`. Thêm `test_start_lists_only_tools_this_server_exposes`.
+
+### Quan sát, chưa sửa
+- Claude Code có shell: host tự bật/tắt MCP server, đọc `orchestrator.py`; không gọi API duyệt. Đúng rủi ro đã ghi ở `docs/mcp-architecture.md` §6; kỹ sư thật nên dùng Claude Desktop.
+- Workbench: danh sách project bên trái vẫn ghi phase cũ (`REVIEW_DEVICES`) sau khi duyệt cho tới khi tải lại trang (có từ trước, ngoài phạm vi).
+
+### Còn lại
+- M01, M02 chưa `pass` được: M01 phụ thuộc M00 (`in_progress`).
+- Nên tạo secret key mới cho project test (người dùng đã chụp màn hình lộ `.env` trong chat).
+
+### File đã sửa
+`workflow/host_tools.py`, `tests/unit/mcp_server/test_sessions.py`, `plugin/skills/electrical-design/SKILL.md`, `docs/mcp-architecture.md`, `feature_list.json`, `session-handoff.md`.
+
+## Sửa blocker khi thử M02 bằng Claude thật: Workbench chậm và `INTERNAL_ERROR` — 2026-12-22
+
+Người dùng yêu cầu sửa ngay ("sửa luôn lỗi chậm và lỗi INTERNAL_ERROR"). Lỗi có từ trước M01/M02 và nằm ngoài phạm vi M02; theo AGENTS §2 coi là blocker của bước thử M02 bằng host thật, nên sửa hẹp nhất có thể, không thêm mục mới vào `feature_list.json`. Cùng nhánh `feature/m02-stage-sessions`.
+
+### Nguyên nhân (đo trên project test, mỗi lần hỏi Supabase ~0,28 s)
+- `GET /projects/{id}/questionnaire/template` mất ~24 s: `PlaybookRepository.snapshot()` đọc tuần tự cả 38 bảng `SNAPSHOT_TABLES` mỗi lần gọi (~11 s); `resolve_model()` trong `api/app.py` và route bảng hỏi gọi nó 2 lần.
+- `INTERNAL_ERROR`: một client supabase (httpx HTTP/2) dùng chung cho mọi thread của FastAPI; request song song làm hỏng trạng thái hpack (`RuntimeError: deque mutated during iteration`).
+
+### Đã sửa
+- `database/supabase_client.py`: `ThreadLocalClient` (mỗi thread một client, tạo lười), `get_supabase_client()` trả về nó. Áp dụng cho Workbench và MCP server.
+- `database/playbook_store.py`: `PlaybookRepository` mặc định đọc song song `PARALLEL_READS = 16` thread khi client có `thread_safe`; pool giữ lâu dài để dùng lại client/kết nối. Client thường (fake, test) vẫn đọc tuần tự. Vẫn đọc mới mỗi lần, không thêm cache theo thời gian, không đổi schema.
+- `api/app.py` `resolve_model()`: đọc `playbook.object_rules()` (1 bảng) thay vì cả snapshot.
+
+### Kết quả
+- `read_tables()`: 11 s → ~0,85 s (8 thread: ~1,45 s). Bảng hỏi trên uvicorn thật: 24 s → ~5 s. 24 request song song: 0 lỗi 500.
+- Phần còn lại của 5 s chủ yếu là `PlacementBackend.runtime_state()` (4 query tuần tự, ~1,1 s) bị gọi 2 lần mỗi request bảng hỏi; chưa sửa để giữ phạm vi hẹp.
+- Kiểm chứng: `bash scripts/check.sh` (1092 unit đạt; lần đầu lỗi `ruff format --check`, đã format, chạy lại lint/format/mypy/feature_list và `tests/unit/database` + `tests/unit/api` 156 đạt), `check-architecture` 0 vi phạm. Chưa chạy lại toàn bộ mức 2 (~1 giờ); chỉ chạy file cloud mới.
+- Test mới: `tests/unit/database/test_supabase_client.py` (5), `test_thread_safe_client_reads_tables_in_parallel_same_snapshot` trong `tests/unit/database/test_playbook_snapshot.py`, `tests/integration/database/test_supabase_client_cloud.py` (2, cloud: 96 query từ 16 thread không lỗi; đọc song song = đọc tuần tự, cùng `playbook_revision`).
+
+### File đã sửa
+`database/supabase_client.py`, `database/playbook_store.py`, `api/app.py`, `tests/unit/database/test_supabase_client.py`, `tests/unit/database/test_playbook_snapshot.py`, `tests/integration/database/test_supabase_client_cloud.py`, `session-handoff.md`.
+
+## M02 — Phiên stage do host điều khiển → `in_progress` — 2026-12-22
+
+Nhánh `feature/m02-stage-sessions` (tạo từ `feature/m01-mcp-server`, commit M01 `d5cdbf3`). Chưa push. Người dùng cho làm M02 khi M01 còn `in_progress` (2026-12-21) và để máy tự chạy qua đêm.
+
+### Đã hoàn thành
+- Migration `supabase/migrations/20261222000000_stage_sessions.sql` (đã áp lên project test bằng `scripts/test-db.sh push`):
+  - Bảng `stage_sessions` với `previous_status`, `baseline_draft_version`, unique index một phiên mở mỗi `(project_id, stage)`, RLS, `service_role` chỉ đọc.
+  - RPC `stage_session_open` (đã có phiên → trả lại; lệch `expected_status` → `VERSION_CONFLICT`) và `stage_session_close` (`submit`/`cancel`).
+- `database/stage_session_store.py`: `StageSessionStore`; fake RPC tương ứng trong `tests/fakes/fake_supabase.py`.
+- `workflow/orchestrator.py`:
+  - `open_session()`: kiểm transition, runner, preflight, ghim playbook, mở phiên **trước** khi chạy engine rồi giữ `running`.
+  - `submit_session()`, `cancel_session()`.
+  - `cancel()` đóng phiên đang mở (nút Hủy của Workbench là "Hủy phiên").
+  - `recover()` bỏ qua stage có phiên mở.
+  - Luồng `run_stage`/`start_stage` của Workbench giữ nguyên.
+- `workflow/assembly.py::build_runtime()`: Workbench (`api/app.py`) và MCP dựng Orchestrator chung.
+- `workflow/stage_briefs.py::StageBriefs`: brief dựng lại từ draft hiện tại (devices, panels, sizing).
+- `workflow/host_tools.py`:
+  - Thêm `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change`, chạy Orchestrator trên một event loop riêng.
+  - Cổng phiên `_session_for()` theo `toolset_for(stage, reconcile)`. Lỗi có mã kèm việc cần làm (`NEXT_STEP`).
+- `contracts/pipeline.py`: `StageSessionView`, `StageStartOutput`, `StageCloseOutput`.
+- `mcp_server/server.py`: `build_adapter(..., tools=)`, chỉ dẫn server nói về vòng phiên.
+- Workbench: `deepLink()` trong `api/static/ui.js`, `app.js` mở đúng project/stage từ `review_url` (`/?project=&stage=`).
+- Skill `plugin/skills/electrical-design/SKILL.md`: vòng `stage_start` → `stage_submit`/`stage_cancel`, mất chat thì gọi lại `stage_start`, lỗi `INVALID_TRANSITION`/`NO_DRAFT_SAVED`.
+- Tài liệu: `docs/mcp-architecture.md` (§2, §4, §5), `docs/RELIABILITY.md` §6.2, `docs/architecture.md` §4.1, §4.3.
+
+### Quyết định
+- Người dùng (2026-12-21):
+  - Thêm cột `previous_status` và `baseline_draft_version`. Brief dựng lại, không lưu.
+  - Tiêu chí 5 giữ state machine. Khi `running`, Workbench sửa draft → `INVALID_TRANSITION`. Xung đột thật ở `in_review`: host ghi bằng version cũ → `VERSION_CONFLICT`. Test ở tầng workflow, vì tool sửa draft qua MCP thuộc M03.
+- Agent (trong phạm vi tài liệu, ghi lại để người dùng xem):
+  - `stage_cancel` trả stage về `previous_status` kể cả khi engine đã lưu draft (theo §4 "về trạng thái trước"). Draft vẫn còn nhưng stage không ở `in_review`.
+  - Engine lỗi trong `stage_start` đóng phiên như `_finish_run` (có draft mới → `in_review`).
+  - Giữ hai process. Không thêm thời hạn tự hủy phiên.
+  - `review_url` không có token.
+
+### Thay đổi quy tắc kiểm chứng (kèm lý do)
+- Test M01 khẳng định "đúng 5 tool" nay khẳng định M01 + M02 (`HOST_TOOLS` trong `tests/support/mcp_harness.py`), vì bộ tool MCP theo §5 mở rộng ở M02. 5 tool đọc vẫn phải `readOnlyHint=true`; tool phiên phải `readOnlyHint=false, destructiveHint=false`. `test_skills.py` kiểm thêm tham số của tool M02 (chặt hơn).
+- `tests/support/cloud_cleanup.py`: thêm `stage_sessions` vào `CHILD_TABLES` để dọn được project test (khóa ngoại tới `projects`).
+
+### Còn lại
+1. M01 (`depends_on`) chưa `pass`, nên M02 chưa `pass` được.
+2. Người dùng thử bằng Claude thật: `uv run electrical-mcp serve` (cần `.env` có Supabase), nối `http://127.0.0.1:8001/mcp`, gõ "mở stage devices của project X, tóm tắt rồi nộp duyệt", kiểm trên Workbench stage sang `in_review`.
+3. `*_modify_draft` khi `in_review` (không cần phiên) đi cùng tool của stage ở M03.
+4. Rủi ro: `stage_start` chạy engine đồng bộ trong lần gọi tool (15,5 s trên IFC mẫu; IFC lớn có thể vài phút) nên có thể quá thời gian chờ của host. Lock tuần tự của adapter làm lần gọi khác chờ theo. Nếu gặp khi thử thật, cần quyết cách chạy nền.
+5. `Orchestrator.recover()` vẫn chưa được gọi lúc khởi động server (có từ trước, ngoài phạm vi).
+6. 3 test cloud fail có từ trước (xem mục M01).
+
+### Kiểm chứng
+- Mức 1: `bash scripts/check.sh` đạt (ruff, format, mypy, feature_list, 1086 unit test). `bash scripts/check-architecture.sh`: 0 vi phạm.
+- Mức 2: `uv run pytest tests/integration --run-cloud` (project test, migration M02 đã áp): 99 passed, 1 skipped, 4 failed.
+  - 3 lỗi có từ trước (mục M01).
+  - `tests/integration/mcp/test_http_transport.py::test_streamable_http_lists_tools_and_returns_tool_results` lỗi do M02: assertion cũ "mọi tool chỉ đọc" mà mình bỏ sót khi đổi bộ tool. Đã sửa (tool M01 chỉ đọc, tool phiên là tool ghi) và chạy lại cả file: 7 passed. Không chạy lại cả lượt 1 giờ vì chỉ đổi assertion của test không chạm cloud.
+  - `tests/integration/database/test_stage_sessions_cloud.py`: 12 passed (RPC, unique index, quyền anon/service_role, khởi động lại, hủy từ tiến trình Workbench, xung đột khi kỹ sư sửa ở `in_review`).
+- Mức 3: `uv run pytest tests/e2e`: 2 passed, gồm `tests/e2e/test_mcp_stage_session.py` (engine thật trên IFC mẫu qua client MCP, kỹ sư duyệt qua Workbench).
+- `scripts/cleanup_test_cloud.py --check`: sạch.
+
+### Benchmark
+- `stage_start(devices)` trên `Ifc4_SampleHouse.ifc` (fake store): 15,5 s; gọi lại khi phiên mở 0,02 s; `stage_submit` 0,01 s.
+
+### File đã sửa
+- Mới: `supabase/migrations/20261222000000_stage_sessions.sql`, `database/stage_session_store.py`, `workflow/assembly.py`, `workflow/stage_briefs.py`, `tests/unit/workflow/{test_stage_sessions,test_stage_briefs}.py`, `tests/unit/mcp_server/test_sessions.py`, `tests/integration/database/test_stage_sessions_cloud.py`, `tests/e2e/test_mcp_stage_session.py`
+- Sửa: `workflow/orchestrator.py`, `workflow/host_tools.py`, `workflow/runtime.py` (`DevicesEditor.service_for`), `contracts/pipeline.py`, `api/app.py`, `api/static/{ui,app}.js`, `mcp_server/server.py`, `plugin/skills/electrical-design/SKILL.md`, `docs/{mcp-architecture,RELIABILITY,architecture}.md`, `feature_list.json`, `tests/fakes/fake_supabase.py`, `tests/support/{mcp_harness,cloud_cleanup}.py`, `tests/unit/mcp_server/{test_tools,test_skills}.py`, `tests/unit/workflow/test_host_tools.py`, `tests/unit/api/test_frontend_ui.py`, `tests/integration/mcp/{test_http_transport,test_host_tools_cloud}.py`
+
+## M01 — Khung MCP server và tool chỉ đọc → `in_progress` — 2026-12-21
+
+Nhánh `feature/m01-mcp-server` (tạo từ `MCP_SERVER`). Chưa push.
+
+### Đã hoàn thành
+- Thêm SDK `mcp` 2.4.0 (`uv add "mcp>=2.4,<3"`), lệnh `electrical-mcp` (`pyproject.toml` `[project.scripts]`).
+- `workflow/host_tools.py`:
+  - `HostTools` có 5 tool chỉ đọc: `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces`. Mọi tool trừ hai tool đầu nhận `project_id` tường minh; server kiểm project tồn tại ở mọi lần gọi.
+  - `host_registry()` dựng `ToolRegistry` cố định; `create_backend()` dựng backend Supabase cho MCP.
+  - `IfcInspection` được cache LRU 3 model, mỗi model giữ khóa riêng vì ifcopenshell không an toàn đa luồng.
+- `mcp_server/`:
+  - `adapter.py`: `RegistryAdapter` dùng low-level `Server`, lấy nguyên `ToolRegistry.schemas()` làm `inputSchema`. Kết quả: `structuredContent` = `ToolResult`, `content` = một dòng tóm tắt + JSON, `isError` khi lỗi. Từ chối tool đặc quyền lần thứ hai. Các lần gọi tool chạy tuần tự.
+  - `server.py`: Streamable HTTP chỉ có `/mcp`, kiểm Host/Origin bằng `TransportSecuritySettings`.
+  - `cli.py`: `serve` (8001; từ chối bind ngoài localhost) và `stdio` (cầu nối tới 8001; log ra stderr; tự gắn header `MCP-Protocol-Version`).
+- Workbench: `api/host_guard.py` (`HostOriginGuard`) chặn Host/Origin lạ cho cả HTTP và WebSocket, gắn ngoài cùng trong `create_app()`.
+- `config/settings.py`: thêm `workbench_url`, `mcp_host`, `mcp_port`, `allowed_hosts`, `mcp_url`. `contracts/pipeline.py`: thêm `ProjectSummary`, `WorkbenchLink`.
+- `database/playbook_store.py`: thêm `PlaybookRepository.object_rules()`. Hàm này chỉ đọc bảng `quy_tac_doi_tuong`; khác với `snapshot()`, nó không ghi lên Storage.
+
+### Quyết định của người dùng (2026-12-21)
+- MCP chạy process riêng ở M01. Lý do: AGENTS.md §3 không cho chỗ nào được dựng cả hai cổng. Việc gộp một process để M02 quyết.
+- `pipeline_propose_change` chuyển sang M02.
+- stdio là cầu nối tới 8001 (theo §7 của `docs/mcp-architecture.md`).
+- `project_id` không tồn tại trả `INVALID_TOOL_CALL` (`entity_type="project"`); không thêm mã lỗi mới.
+
+### Thay đổi quy tắc kiểm chứng (kèm lý do)
+- `scripts/check_architecture.py`: `mcp` và `mcp_types` thành thư viện cấm ở mọi nơi trừ `mcp_server/` và `tests/` (người dùng yêu cầu: chỉ `mcp_server/` được import `mcp`). Bỏ `mcp` khỏi các bộ cấm riêng của từng tầng để không báo trùng. Thêm `fastapi` vào danh sách cấm của `mcp_server/`, đúng bảng AGENTS.md §3 đã cập nhật. Test mới: `tests/unit/test_check_architecture.py::test_mcp_sdk_only_in_mcp_server`.
+- Test Workbench dựng `Settings(allowed_hosts=TESTCLIENT_HOSTS)` (thêm `testserver`, Host mặc định của `TestClient`) vì Workbench giờ chặn Host lạ. Logic kiểm chứng không đổi. Các file: `tests/integration/api/test_stage_routes.py`, `tests/integration/phase0/{test_upload,test_questionnaire_store}.py`, `tests/unit/api/{test_legacy_cleanup,test_viewer3d_ui}.py`.
+
+### Sửa ngoài phạm vi (hẹp)
+- `config/logging.py`: `_SettingsLike.log_level` thành property, để mypy nhận `Settings` (trường `Literal`) khi `cli.serve()` gọi `configure_logging`.
+
+### Còn lại
+1. **Mức 2 cloud có 3 test fail có từ trước** (không do M01, đã ghi ở mục M12–M15 ngày 2026-12-16 phía dưới): `test_questionnaire_api_flow`, `test_assumed_values_are_flagged`, `test_snapshot_reads_migrated_playbook`. Test chưa cập nhật theo migration playbook. Chạy `test_questionnaire_api_flow` trên commit gốc `098c13c` (worktree) cũng fail đúng assertion đó. Chưa sửa vì ngoài phạm vi; cần một feature riêng.
+2. Người dùng thử bằng Claude thật (cách nối: README "Chạy MCP server").
+3. M00 (`depends_on`) vẫn `in_progress`, nên M01 chưa thể `pass` dù các mức kiểm chứng đạt.
+4. Frontend chưa có link sâu theo project; `workbench_open` trả URL gốc kèm tên project (link sâu đi với `review_url`, M03).
+
+### Kiểm chứng
+- Unit: `tests/unit/mcp_server/` (66 test), `tests/unit/workflow/test_host_tools.py` (4 test), `tests/unit/test_check_architecture.py`.
+- Integration không cloud: `tests/integration/mcp/test_http_transport.py` (uvicorn thật trên localhost, client Streamable HTTP, cầu nối stdio thành tiến trình con, SDK stdio client ở chế độ `legacy` và `auto`).
+- Benchmark K2 (`ctr.ifc` 55,9 MB, fake store, Windows): `ifc_get_building_summary` lần đầu 9,3 s, lần sau 0,1 s; `ifc_get_spaces` 0,1 s; tải IFC qua Workbench 26,9 s.
+- `bash scripts/check.sh`: đạt (1054 unit test passed). `bash scripts/check-architecture.sh`: 0 vi phạm.
+- `uv run pytest tests/integration --run-cloud` trên project test (2026-12-21/22): 88 passed, 1 skipped, 3 failed (3 test có từ trước, xem mục Còn lại). `tests/integration/mcp/test_host_tools_cloud.py` đạt. Mất 1 giờ 43 phút, phần lớn do mạng upload chậm (~56 KB/s) khi đẩy `ctr.ifc` lên Storage.
+- `.env.test`: mật khẩu DB có ký tự `@` phải viết `%40` trong `SUPABASE_TEST_DB_URL`. psycopg (dọn dữ liệu test) đọc sai host nếu không mã hóa; Supabase CLI thì không bị. Đã dọn 27 project `pytest-*` sót từ lượt bị dừng (`scripts/cleanup_test_cloud.py --check` sạch).
+- Mức 3 (`tests/e2e`): chỉ có smoke frontend, không liên quan MCP; không chạy lại.
+
+### File đã sửa
+- Mới: `mcp_server/{__init__,__main__,adapter,server,cli}.py`, `workflow/host_tools.py`, `api/host_guard.py`, `tests/support/mcp_harness.py`, `tests/unit/mcp_server/{test_tools,test_adapter,test_transport,test_cli,test_skills}.py`, `tests/unit/workflow/test_host_tools.py`, `tests/integration/mcp/{test_http_transport,test_host_tools_cloud}.py`
+- Sửa: `pyproject.toml`, `uv.lock`, `api/app.py`, `config/settings.py`, `config/logging.py`, `contracts/pipeline.py`, `database/playbook_store.py`, `scripts/check_architecture.py`, `.env.example`, `README.md`, `AGENTS.md` (§3), `docs/mcp-architecture.md` (§2, §5, §6, §7, §9), `docs/RELIABILITY.md` (§4), `feature_list.json`, các test nêu ở mục quy tắc kiểm chứng.
 ## M23 — Đi tuyến trên IFC Revit thật, kỹ sư chọn trục, tuyến nét đứt 2D, cáp 3D → `in_progress` — 2026-12-22
 
 ### Quyết định (người dùng)

@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from api.errors import error_response, install_error_handlers
 from api.events import EventBus
 from api.frontend import attach_frontend
+from api.host_guard import HostOriginGuard
 from api.routes.artifacts import create_artifact_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
@@ -15,22 +16,16 @@ from api.routes.questionnaire import create_questionnaire_router
 from api.routes.stages import create_stage_router
 from api.websocket import create_websocket_router
 from config.settings import Settings
-from contracts.common import Stage
 from database.event_store import EventStore
 from database.project_store import ProjectStore
-from database.proposal_store import ProposalStore
 from database.questionnaire_store import QuestionnaireStore
 from database.revision_store import RevisionStore
 from database.supabase_client import get_supabase_client
 from ifc_engine.inventory import read_inventory
 from ifc_engine.reader import BuildingReader
-from workflow.orchestrator import Orchestrator
-from workflow.runtime import DevicesApplier, DevicesEditor, DevicesRunner, PlacementBackend
+from workflow.assembly import build_runtime
+from workflow.runtime import PlacementBackend
 from workflow.runtime_artifacts import ArtifactRetrier
-from workflow.runtime_export import ProjectExporter
-from workflow.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
-from workflow.runtime_routing import RoutingBackend, RoutingEditor, RoutingRunner
-from workflow.runtime_sizing import SizingApplier, SizingBackend, SizingEditor, SizingRunner
 
 log = logging.getLogger(__name__)
 
@@ -59,42 +54,11 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app = FastAPI(title="Electrical device placement backend", version="0.3.0")
     app.state.settings, app.state.backend = settings, backend
     app.state.projects = backend.projects
-    devices_applier = DevicesApplier(backend)
-    panels = PanelBackend(backend)
-    app.state.panels = panels
-    routing = RoutingBackend(backend)
-    app.state.routing = routing
-    sizing = SizingBackend(backend)
-    app.state.sizing = sizing
-    app.state.orchestrator = Orchestrator(
-        backend.projects,
-        backend.revisions,
-        events=backend.events,
-        proposals=getattr(backend, "proposals", None) or ProposalStore(backend.client),
-        runners={
-            Stage.DEVICES: DevicesRunner(backend),
-            Stage.PANELS: PanelsRunner(panels),
-            Stage.ROUTING: RoutingRunner(routing),  # M22: engine đi tuyến, không LLM
-            Stage.SIZING: SizingRunner(sizing),
-        },
-        # routing: duyệt chỉ ghi DB (§12.4) → không có applier; sizing: design_apply (§12.6)
-        appliers={
-            Stage.DEVICES: devices_applier,
-            Stage.PANELS: PanelsApplier(panels),
-            Stage.SIZING: SizingApplier(sizing),
-        },
-        editors={
-            Stage.DEVICES: DevicesEditor(backend),
-            Stage.PANELS: PanelsEditor(panels),
-            Stage.ROUTING: RoutingEditor(routing),
-            Stage.SIZING: SizingEditor(sizing),
-        },
-        exporter=ProjectExporter(sizing),  # export_build (§12.6)
-        questionnaire_source=devices_applier.questionnaire_revision,
-        playbook_source=None
-        if getattr(backend, "playbook", None) is None
-        else lambda project_id: backend.playbook.snapshot(project_id).playbook_revision,
-    )
+    runtime = build_runtime(backend)
+    app.state.panels = runtime.panels
+    app.state.routing = runtime.routing
+    app.state.sizing = runtime.sizing
+    app.state.orchestrator = runtime.orchestrator
 
     install_error_handlers(app)
     bus = EventBus()
@@ -135,7 +99,9 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
         except KeyError:
             return None
         playbook = getattr(backend, "playbook", None)
-        rules = playbook.snapshot(project_id).object_rules if playbook is not None else []
+        # Chỉ cần quy tắc nhận diện: đọc một bảng thay vì cả snapshot (38 bảng). Route nào cần
+        # ghim playbook tự gọi ``snapshot()``.
+        rules = playbook.object_rules() if playbook is not None else []
         reader = BuildingReader(state["architecture_path"], state["model_revision"], rules)
         return reader.spaces(), state["model_revision"]
 
@@ -192,4 +158,6 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
             )
         )
     attach_frontend(app)
+    # Đăng ký cuối → middleware ngoài cùng: Host/Origin lạ bị chặn trước cả xác thực (§6 MCP).
+    app.add_middleware(HostOriginGuard, allowed_hosts=settings.allowed_hosts)
     return app

@@ -409,55 +409,7 @@ class SizingDraftService:
         entity_ids: list[str] | None = None,
     ) -> ToolResult[GetDraftOutput]:
         """Page the current sizing draft. section ∈ lines, rcd_selections, panel_selections, containment_sizings, unresolved (default lines). entity_ids filters by owner_id/sizing_id/rcd_group_id/panel_id/containment_id. summary gives counts per section, worst voltage drop, iterations and validation issues per severity. Items carry meta.locked_fields (engineer locks)."""
-        name = section or "lines"
-        if name not in SIZING_DRAFT_SECTIONS:
-            raise ValueError(f"section hợp lệ: {', '.join(SIZING_DRAFT_SECTIONS)}")
-        if offset < 0 or not 1 <= limit <= 200:
-            raise ValueError("offset ≥ 0; limit 1..200")
-        latest = self.latest()
-        payload = self.payload_of(latest)
-        rows: list[dict[str, Any]] = (
-            [e.model_dump(mode="json") for e in getattr(payload, name)] if payload else []
-        )
-        if entity_ids is not None:
-            wanted = set(entity_ids)
-            keys = ("owner_id", "sizing_id", "rcd_group_id", "panel_id", "containment_id")
-            rows = [
-                r
-                for r in rows
-                if any(r.get(k) in wanted for k in keys) or r.get("entity_id") in wanted
-            ]
-        validation = ValidationReport.model_validate(latest["validation"]) if latest else None
-        severities: dict[str, int] = {}
-        for issue in validation.issues if validation else []:
-            severities[issue.severity] = severities.get(issue.severity, 0) + 1
-        summary: dict[str, JsonValue] = {
-            s: len(getattr(payload, s)) if payload else 0 for s in SIZING_DRAFT_SECTIONS
-        }
-        lines = payload.lines if payload else []
-        summary["du_total_max_pct"] = (
-            round(max(line.voltage_drop.du_total_pct for line in lines), 3) if lines else None
-        )
-        summary["iterations_max"] = max((line.iterations for line in lines), default=0)
-        summary["issues"] = dict(sorted(severities.items()))
-        page = rows[offset : offset + limit]
-        return ToolResult[GetDraftOutput](
-            status="ok",
-            data=GetDraftOutput(
-                plan_id=str(latest["plan_id"]) if latest else None,
-                version=int(latest["version"]) if latest else None,
-                review_status=latest["review_status"] if latest else None,
-                summary=summary,
-                items=page,
-                validation=validation,
-            ),
-            page=Page(
-                offset=offset,
-                limit=limit,
-                total=len(rows),
-                next_offset=offset + limit if offset + limit < len(rows) else None,
-            ),
-        )
+        return sizing_draft_page(self.latest(), section, offset, limit, entity_ids)
 
     def sizing_explain_entity(
         self, entity_type: str, entity_id: str
@@ -667,3 +619,59 @@ class SizingDraftService:
             )
         spec = protection_spec(found[3], found[4], line.owner_type, line.owner_id)
         return line.model_copy(update={"protection": spec})
+
+
+def sizing_draft_page(
+    latest: Mapping[str, Any] | None,
+    section: str | None = None,
+    offset: int = 0,
+    limit: int = 50,
+    entity_ids: list[str] | None = None,
+) -> ToolResult[GetDraftOutput]:
+    """Trang của draft sizing ``latest`` (dùng cho ``sizing_get_draft`` và tool của host, M06)."""
+    name = section or "lines"
+    if name not in SIZING_DRAFT_SECTIONS:
+        raise ValueError(f"section hợp lệ: {', '.join(SIZING_DRAFT_SECTIONS)}")
+    if offset < 0 or not 1 <= limit <= 200:
+        raise ValueError("offset ≥ 0; limit 1..200")
+    payload = SizingDraftService.payload_of(latest)
+    rows: list[dict[str, Any]] = (
+        [e.model_dump(mode="json") for e in getattr(payload, name)] if payload else []
+    )
+    if entity_ids is not None:
+        wanted = set(entity_ids)
+        keys = ("owner_id", "sizing_id", "rcd_group_id", "panel_id", "containment_id")
+        rows = [
+            r for r in rows if any(r.get(k) in wanted for k in keys) or r.get("entity_id") in wanted
+        ]
+    validation = ValidationReport.model_validate(latest["validation"]) if latest else None
+    severities: dict[str, int] = {}
+    for issue in validation.issues if validation else []:
+        severities[issue.severity] = severities.get(issue.severity, 0) + 1
+    summary: dict[str, JsonValue] = {
+        s: len(getattr(payload, s)) if payload else 0 for s in SIZING_DRAFT_SECTIONS
+    }
+    lines = payload.lines if payload else []
+    summary["du_total_max_pct"] = (
+        round(max(line.voltage_drop.du_total_pct for line in lines), 3) if lines else None
+    )
+    summary["iterations_max"] = max((line.iterations for line in lines), default=0)
+    summary["issues"] = dict(sorted(severities.items()))
+    page = rows[offset : offset + limit]
+    return ToolResult[GetDraftOutput](
+        status="ok",
+        data=GetDraftOutput(
+            plan_id=str(latest["plan_id"]) if latest else None,
+            version=int(latest["version"]) if latest else None,
+            review_status=latest["review_status"] if latest else None,
+            summary=summary,
+            items=page,
+            validation=validation,
+        ),
+        page=Page(
+            offset=offset,
+            limit=limit,
+            total=len(rows),
+            next_offset=offset + limit if offset + limit < len(rows) else None,
+        ),
+    )
