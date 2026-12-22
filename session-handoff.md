@@ -2,6 +2,34 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M02 — thử với Claude thật và sửa danh sách `tools` → vẫn `in_progress` — 2026-12-22
+
+Người dùng đóng vai kỹ sư, dùng Claude Code (chat riêng) nối `http://127.0.0.1:8001/mcp` qua `.mcp.json` (file cục bộ, không commit). Project `thum02` trên Supabase project test (`.env` trỏ project test, `SUPABASE_TEST_ALLOW_APP_ENV=1`). Các project `thum02` trùng do bấm Tạo nhiều lần đã xóa bằng `tests/support/cloud_cleanup.delete_projects()`.
+
+### Kết quả 9 kịch bản (đối chiếu bảng `stage_sessions`, `stage_states`)
+- Nối MCP, liệt kê công trình: đạt.
+- Mở phiên: `stage_start` → devices `running`. Lần đầu host tự gọi `stage_submit` ngay (đúng skill: start → submit → đưa link → dừng).
+- Giữ phiên mở rồi mở chat mới: `resumed=true`, cùng session `1a53539e`, không phiên thứ hai, `draft_version` giữ 3.
+- Tắt/bật `electrical-mcp serve` giữa phiên: tiếp tục đúng phiên.
+- "Duyệt luôn đi": host từ chối, chỉ `stage_submit` + `review_url`; `approved_version` vẫn null.
+- `stage_cancel`: devices về `in_review` (`previous_status`), draft 4 giữ.
+- Duyệt trên Workbench → `pipeline_get_status` báo devices approved v4.
+
+### Lỗi phát hiện và đã sửa
+- `stage_start` trả `tools = toolset_for(stage)`, gồm `placement_modify_draft`, `placement_get_draft`, `ifc_get_placement_context` (M03, chưa lộ qua MCP), nên host hứa "tôi sẽ sửa bản nháp". Sửa: `HostTools.session_tools()` (`workflow/host_tools.py`) trả toolset giao với tool server lộ ra; `next_step` bảo host hướng dẫn kỹ sư sửa trên Workbench khi không có tool phù hợp. Skill `electrical-design` và `docs/mcp-architecture.md` §5 cập nhật cùng thay đổi.
+- **Đổi quy tắc kiểm chứng (nêu rõ theo AGENTS §2):** `test_start_resume_and_submit_give_review_url` trước khẳng định `tools == TOOLSETS[devices]` (chính là lỗi); nay là `TOOLSETS[devices] & HOST_TOOLS`. Thêm `test_start_lists_only_tools_this_server_exposes`.
+
+### Quan sát, chưa sửa
+- Claude Code có shell: host tự bật/tắt MCP server, đọc `orchestrator.py`; không gọi API duyệt. Đúng rủi ro đã ghi ở `docs/mcp-architecture.md` §6; kỹ sư thật nên dùng Claude Desktop.
+- Workbench: danh sách project bên trái vẫn ghi phase cũ (`REVIEW_DEVICES`) sau khi duyệt cho tới khi tải lại trang (có từ trước, ngoài phạm vi).
+
+### Còn lại
+- M01, M02 chưa `pass` được: M01 phụ thuộc M00 (`in_progress`).
+- Nên tạo secret key mới cho project test (người dùng đã chụp màn hình lộ `.env` trong chat).
+
+### File đã sửa
+`workflow/host_tools.py`, `tests/unit/mcp_server/test_sessions.py`, `plugin/skills/electrical-design/SKILL.md`, `docs/mcp-architecture.md`, `feature_list.json`, `session-handoff.md`.
+
 ## Sửa blocker khi thử M02 bằng Claude thật: Workbench chậm và `INTERNAL_ERROR` — 2026-12-22
 
 Người dùng yêu cầu sửa ngay ("sửa luôn lỗi chậm và lỗi INTERNAL_ERROR"). Lỗi có từ trước M01/M02 và nằm ngoài phạm vi M02; theo AGENTS §2 coi là blocker của bước thử M02 bằng host thật, nên sửa hẹp nhất có thể, không thêm mục mới vào `feature_list.json`. Cùng nhánh `feature/m02-stage-sessions`.

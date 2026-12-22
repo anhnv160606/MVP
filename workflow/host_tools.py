@@ -364,10 +364,11 @@ class HostTools:
                 engine_summary=result["text"],
                 engineer_feedback=session.feedback,
                 brief=json.loads(json.dumps(brief, default=str)),
-                tools=sorted(toolset_for(session.stage, reconcile=session.reconcile)),
+                tools=self.session_tools(session.stage, reconcile=session.reconcile),
                 next_step=(
-                    "Đọc brief, giải thích kết quả cho kỹ sư, sửa nhỏ theo lời kỹ sư bằng tool của "
-                    "stage, rồi gọi stage_submit. Không tự duyệt."
+                    "Đọc brief, giải thích kết quả cho kỹ sư. Chỉ dùng tool có trong `tools`; "
+                    "kỹ sư muốn sửa mà không có tool phù hợp thì hướng dẫn họ sửa trên Workbench. "
+                    "Rồi gọi stage_submit. Không tự duyệt."
                 ),
             )
             return ToolResult[StageStartOutput](status="ok", data=output, issues=issues)
@@ -470,6 +471,15 @@ class HostTools:
             return tools.pipeline_propose_change(target_stage, reason, evidence, suggested_actions)
 
         return self._stage_call(project_id, target_stage, call)
+
+    def session_tools(self, stage: str, *, reconcile: bool = False) -> list[str]:
+        """Tool của phiên mà server này thật sự lộ ra: ``toolset_for`` giao với ``tools()``.
+
+        Toolset của stage có cả tool chưa lộ qua MCP (ví dụ ``placement_modify_draft`` ở M03);
+        báo chúng cho host làm host hứa sửa được trong khi gọi sẽ lỗi.
+        """
+        exposed = {tool.__name__ for tool in self.tools()}
+        return sorted(toolset_for(Stage(stage), reconcile=reconcile) & exposed)
 
     def tools(self) -> tuple[Callable[..., Any], ...]:
         return (

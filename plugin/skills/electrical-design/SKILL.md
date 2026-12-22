@@ -37,7 +37,7 @@ Skill theo stage: `devices` → `design-devices`; `panels` → `design-panels`; 
 
 `stage_start` → tool của stage → `stage_submit` → đưa `review_url` → **dừng và chờ kỹ sư**.
 
-- `stage_start(project_id, stage)` chạy engine của stage, lưu một bản nháp và trả `brief`, `engineer_feedback` (phản hồi và đề xuất kỹ sư đã chấp nhận) và `tools` dùng được trong phiên. Stage giữ `running` tới khi nộp hoặc hủy. Lần đầu trên model lớn có thể mất vài phút.
+- `stage_start(project_id, stage)` chạy engine của stage, lưu một bản nháp và trả `brief`, `engineer_feedback` (phản hồi và đề xuất kỹ sư đã chấp nhận) và `tools` gọi được trong phiên. Chỉ hứa những việc làm được bằng tool trong `tools`; kỹ sư muốn sửa mà không có tool phù hợp thì hướng dẫn họ sửa trên Workbench rồi nộp. Stage giữ `running` tới khi nộp hoặc hủy. Lần đầu trên model lớn có thể mất vài phút.
 - `stage_submit(project_id, stage)`: có bản nháp mới thì stage sang `in_review` và có `review_url`. `NO_DRAFT_SAVED` nghĩa là phiên đã đóng mà không có bản nháp mới; stage về trạng thái cũ.
 - `stage_cancel(project_id, stage)` khi kỹ sư muốn bỏ phiên: stage về trạng thái trước, bản nháp đã lưu vẫn còn. Kỹ sư cũng hủy được ở Workbench (nút Hủy).
 - Tool của stage gọi ngoài phiên, hoặc không thuộc `tools` của phiên, trả `INVALID_TRANSITION` kèm việc cần làm (thường là gọi `stage_start` trước). Làm theo, không thử tool khác để lách.

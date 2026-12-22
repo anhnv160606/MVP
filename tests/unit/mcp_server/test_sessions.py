@@ -11,7 +11,7 @@ import pytest
 
 from contracts.common import Stage
 from mcp_server.server import build_adapter, create_server
-from tests.support.mcp_harness import create_project, make_backend, run_client
+from tests.support.mcp_harness import HOST_TOOLS, create_project, make_backend, run_client
 from tests.unit.workflow.test_pipeline_transitions import FakeRunner
 from workflow import pipeline
 from workflow.host_tools import HostTools
@@ -69,7 +69,8 @@ def test_start_resume_and_submit_give_review_url(world):
     data = start["data"]
     assert data["session"]["stage"] == "devices" and not data["resumed"]
     assert data["engine_summary"] == "done devices" and data["brief"]["rooms"] == 3
-    assert set(data["tools"]) == pipeline.TOOLSETS[Stage.DEVICES]
+    # Chỉ tool của toolset mà server lộ ra (M02 chưa lộ placement_*; xem test bên dưới).
+    assert set(data["tools"]) == pipeline.TOOLSETS[Stage.DEVICES] & HOST_TOOLS
     assert again["data"]["resumed"]
     assert again["data"]["session"]["session_id"] == data["session"]["session_id"]
     assert submit["data"]["status"] == "in_review" and submit["data"]["saved"]
@@ -77,6 +78,20 @@ def test_start_resume_and_submit_give_review_url(world):
     assert url == f"http://127.0.0.1:8000/?project={world.pid}&stage=devices"
     assert "token" not in url.lower()
     assert status(world) == "in_review"
+
+
+def test_start_lists_only_tools_this_server_exposes(world):
+    """Thử Claude thật (2026-12-22): ``tools`` có ``placement_modify_draft`` (M03, chưa lộ qua
+    MCP) nên host hứa "tôi sẽ sửa bản nháp". ``tools`` chỉ được gồm tool gọi được."""
+    ((start, is_error),) = call(
+        world, ("stage_start", {"project_id": world.pid, "stage": "devices"})
+    )
+    tools = set(start["data"]["tools"])
+    assert not is_error and tools <= HOST_TOOLS
+    assert tools == {"pipeline_get_status", "pipeline_propose_change"}
+    hidden = pipeline.TOOLSETS[Stage.DEVICES] - HOST_TOOLS
+    assert "placement_modify_draft" in hidden and not tools & hidden
+    assert "Workbench" in start["data"]["next_step"]
 
 
 def test_submit_without_new_draft_is_no_draft_saved_and_previous_status(world):
