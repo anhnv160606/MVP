@@ -2,6 +2,34 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Đợt 2 (tối 2026-12-22): M04, M05 → `in_progress`; tạm dừng theo yêu cầu người dùng — 2026-12-22
+
+Nhánh `feature/m03-m07`, đã push lên origin (commit M04 `bca4bb5`, M05 `b151896`). Người dùng hoãn Điểm quyết định 1 và tạm dừng phiên; Workbench (8000) và MCP server (8001) chạy nền đã tắt.
+
+### Việc đã hoàn thành
+- **M04 (bảng hỏi qua chat):** tool `questionnaire_get_template` (chỉ đọc) và `questionnaire_save_draft`. Bảng `questionnaire_drafts` và RPC `questionnaire_draft_save` (migration `20261223000000_questionnaire_drafts.sql`, đã push lên project test). Workbench hiện nhãn "Từ AI" và "Kỹ sư sửa" (`api/static/questionnaire.js`). Không có tool submit; AI không ghi `status.*` và `note.*`.
+- **M05 (tủ điện qua chat):** tool `panel_get_draft` và `panel_modify_draft`. Server chặn AI sửa cây tủ, feeder và khóa (`agent_panel_refusal`, `tools/phase2/panel_drafts.py`); AI chỉ được đổi tên tủ. Có `add_full_panel_playbook()` (`tests/support/panel_playbook.py`).
+- **Kiểm chứng:** `bash scripts/check.sh` và `scripts/check-architecture.sh` đạt. Đạt: e2e `test_mcp_questionnaire_flow` và `test_mcp_panels_flow`, unit `test_questionnaire_tools` (8) và `test_panels_tools` (12), cloud `test_questionnaire_drafts_cloud`, `test_questionnaire_store`, `test_host_tools_cloud` (8).
+
+### Việc còn lại
+- **Integration đầy đủ:** chưa chạy lượt `tests/integration --run-cloud` cuối đợt, nên M03, M04, M05 chưa được `pass` (AGENTS §4.2).
+- **Điểm quyết định 1 (người dùng hoãn):** 6 lượt thử Claude thật theo `docs/decision-point-1.md`. Trước khi thử, phải bật lại Workbench và MCP server.
+- **M06:** e2e `test_mcp_full_pipeline.py` và `test_mcp_rollback.py` chưa viết. Đã chạy thử (script nháp, ngoài repo) toàn luồng trên fake với playbook đầy đủ, tới EXPORTED: ra IFC, cable_schedule, BOQ.
+- **Thử trình duyệt:** theo `docs/browser-checklist.md`.
+- **Chưa bắt đầu:** M08–M11.
+
+### Blocker và quyết định cần người dùng
+- **Xác nhận 3 thiết kế Agent đề xuất:**
+  1. Tham số tool M04 và bảng draft.
+  2. AI không ghi `status.*` và `note.*`.
+  3. `NO_AGENT_PANEL_TREE` (M05).
+- **Hệ TT:** sizing báo `DISCONNECTION_NOT_ASSURED` vì phương án tủ không có nhóm RCD (`rcd_selections` = 0). Hệ TN-C-S chạy thông. Cần xem lại với playbook thật.
+- **Hash đầu ra:** hai project khác nhau cho hash SLD, CSV, BOQ, IFC khác nhau (có thể do id phụ thuộc `project_id`). Chưa kiểm chạy lại trên cùng project.
+- **Test chập chờn:** `tests/integration/exports/test_export_build.py` lỗi khoảng 5/25 lần, chưa xử lý.
+
+### File đã sửa
+Xem commit `bca4bb5` (M04) và `b151896` (M05). Commit này chỉ sửa `session-handoff.md`.
+
 ## Việc 1 (đợt 2026-12-22 tối): tăng tốc test cloud — không đổi status feature — 2026-12-22
 
 ### Đổi cách kiểm chứng (AGENTS §2), theo quyết định người dùng 2026-12-22 (ghi ở AGENTS §4.2)
