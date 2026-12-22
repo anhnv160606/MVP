@@ -62,7 +62,7 @@ console.log(JSON.stringify({
   stale_class: ui.statusClass("stale"),
   rows: rows(draft),
   conflict_rows: rows(conflicted),
-  fields: ui.editableFields("devices", input.items[0]),
+  fields: ui.contentFields("devices", input.items[0]).map(([key]) => key),
   event: ui.describeEvent({ type: "tool_result", payload: { name: "t", result: { status: "ok", issues: 0 } } }),
 }));
 """
@@ -116,7 +116,7 @@ def test_frontend_smoke(tmp_path):
             'id="draft-table"',
             'id="issue-list"',
             'id="sld-canvas"',  # tab Sơ đồ SLD (M21)
-            'id="edit-form"',
+            'id="draft-add"',
             'id="btn-approve"',
             'id="proposal-list"',
             'id="artifact-list"',

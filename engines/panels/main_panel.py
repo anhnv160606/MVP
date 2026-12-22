@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from contracts.common import MissingData
+from contracts.common import Dimensions, MissingData
 from contracts.panels import MainPanelCheck, PanelDesignContext
 from engines.circuits.common import PlaybookBlocked, missing_parameter, num_parameter
 from engines.location.panel_location import (
@@ -38,23 +38,31 @@ def check_main_panel(
     y_m: float,
     mounting: str,
     geometry: StoreyGeometry,
+    *,
+    role: str = "main",
+    panel_id: str | None = None,
+    size: Dimensions | None = None,
 ) -> MainPanelCheck:
+    """Mặc định là tủ tổng (M20). Tủ tầng kỹ sư đặt bằng form (M11) truyền ``role``, ``panel_id`` và cỡ
+    ``size`` đang có; ``size=None`` → cỡ dự kiến của playbook."""
     bottom = num_parameter(context.parameters, BOTTOM_HEIGHT)
-    envelope = envelope_for(context.panel_envelopes, "main", context.supply.phases, mounting)
+    envelope = envelope_for(context.panel_envelopes, role, context.supply.phases, mounting)
+    size = size or (envelope.dimensions_m if envelope else None)
     missing = []
     if bottom is None:
         missing.append(missing_parameter(BOTTOM_HEIGHT, "Thiếu cao độ đáy tủ"))
-    if envelope is None:
+    if size is None:
         missing.append(
             MissingData(
                 entity_type="panel_envelope",
-                entity_id=f"main/{context.supply.phases}P",
+                entity_id=f"{role}/{context.supply.phases}P",
                 field="dimensions_m",
                 source="playbook",
-                reason="Playbook chưa có kích thước tủ dự kiến cho tủ tổng",
+                reason="Playbook chưa có kích thước tủ dự kiến cho "
+                + ("tủ tổng" if role == "main" else "tủ tầng"),
             )
         )
-    if missing or envelope is None or bottom is None:
+    if missing or size is None or bottom is None:
         raise PlaybookBlocked(missing)
 
     options = []
@@ -78,12 +86,11 @@ def check_main_panel(
         raise NoWallHere("Không có tường nào gần điểm vừa bấm; hãy bấm sát mặt tường trong phòng")
     _, _, space_id, _, s, face = min(options, key=lambda o: o[:4])
     floor = geometry.geometries[space_id].floor_z_m
-    size = envelope.dimensions_m
     location = location_on_face(space_id, face, s, floor + bottom, size, mounting)
     problem = location_problem(
         context,
-        topology_id(context.source_refs.project_id, "panel", "main"),
-        "main",
+        panel_id or topology_id(context.source_refs.project_id, "panel", "main"),
+        role,
         storey_id,
         size,
         location,

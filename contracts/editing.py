@@ -8,13 +8,17 @@ from pydantic import Field, JsonValue
 
 from contracts.common import Contract
 
-FieldKind = Literal["text", "textarea", "number", "select", "multiselect", "bool"]
+# ``order``: xếp lại đúng các lựa chọn đang có; ``points``: danh sách {x, y, z|null, storey_id?} (mét).
+FieldKind = Literal[
+    "text", "textarea", "number", "select", "multiselect", "bool", "order", "points"
+]
 
 
 class EditOption(Contract):
     value: JsonValue
     label: str
     fill: dict[str, JsonValue] = Field(default_factory=dict)  # trường khác điền theo khi chọn
+    space_id: str | None = None  # phòng của thiết bị; frontend ghép tên phòng vào nhãn
 
 
 class EditField(Contract):

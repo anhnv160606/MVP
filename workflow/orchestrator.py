@@ -92,7 +92,7 @@ class DraftEditor(Protocol):
         actor: str,
     ) -> dict[str, Any]: ...
 
-    # Tùy chọn: ``form(project_id, entity_id, values)`` (§8.3.1) và ``restored(project_id, plan_id,
+    # Tùy chọn: ``form(project_id, entity_id, values, entity_type)`` (§8.3.1) và ``restored(project_id, plan_id,
     # version)`` — sinh lại artifact phụ sau Undo/Redo (§8.3.2).
 
 
@@ -710,13 +710,18 @@ class Orchestrator:
             return result
 
     def edit_form(
-        self, project_id: str, stage: Stage, entity_id: str | None, values: dict[str, Any]
+        self,
+        project_id: str,
+        stage: Stage,
+        entity_id: str | None,
+        values: dict[str, Any],
+        entity_type: str | None = None,
     ) -> dict[str, Any]:
         """Form thêm/sửa phần tử của draft (§8.3.1); stage chưa có form → ``TransitionError``."""
         form = getattr(self.editors.get(stage), "form", None)
         if form is None:
             raise TransitionError(f"Stage {stage} chưa có form sửa", reason="no_form")
-        return form(project_id, entity_id, values)
+        return form(project_id, entity_id, values, entity_type)
 
     def device_shapes(self, project_id: str) -> dict[str, Any]:
         """Hình 3D của thiết bị trong draft (§6.5); không có editor hỗ trợ → rỗng."""
