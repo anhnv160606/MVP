@@ -1,58 +1,147 @@
-# Lỗi và vướng mắc khi chạy thử như kỹ sư
+# Báo cáo chạy thử: lỗi và ảnh hưởng
 
-Ghi lại trong lượt chạy thử bằng Claude Desktop + Workbench, để sửa gộp một lần.
-Mỗi mục: hiện tượng, nguyên nhân (nếu đã rõ), trạng thái.
+Cập nhật 2026-12-23. Theo dõi lỗi tìm được khi kỹ sư dùng thử hệ thống thiết kế điện qua AI (Claude) và Workbench.
 
-Lượt 1, ngày 2026-12-22. Project "nha mau thu 1" (`7846f75f-a47d-49dc-ba9a-d4aba7d855a4`),
-chạy trên Supabase của `.env` (project test).
+## 1. Tóm tắt
 
-## Đã sửa
+**Đã chạy thử hai lượt, cả hai đều đi hết luồng** bảng hỏi → thiết bị → tủ điện → đi tuyến → chọn cáp/CB → xuất hồ sơ.
 
-| # | Hiện tượng | Nguyên nhân | Sửa |
+| Lượt | Cách dùng | Công trình | Ghi chú |
 |---|---|---|---|
-| 1 | Nộp lại bảng hỏi lần 2 báo `VALIDATION_FAILED: Thiếu câu trả lời nguồn cấp (supply.phases)`. Chọn lại 1 pha thì nộp được, nhưng mất hệ nối đất (bản 2 và 3 có `earthing_system=null`, `supply_profile_id=null`). | `api/static/app.js` mở lại form từ `load-context.survey`, mà hai câu `supply.*` nằm ở `context.supply`. | `submittedFromContext()` trong `api/static/questionnaire.js`, test `test_reopen_after_submit_keeps_supply_answers` (commit f571d63). |
-| 2 | `build_plugins.py --install-claude-desktop` ghi config vào chỗ Claude Desktop không đọc. | Bản Microsoft Store đọc `%LOCALAPPDATA%\Claude-Data\<package>\claude_desktop_config.json`. | `claude_desktop_config_path()` tìm đường đó trước (commit f571d63). |
+| 1 | Claude Desktop (chat) + Workbench | Nhà mẫu 1 tầng, 76 m², 1 pha TN-C-S | Xong luồng sau khoảng 55 phút, 66 lần gọi tool, 3 lần lỗi tool. Kỹ sư sửa tay 1/6 mạch (16,7 %, dưới ngưỡng 20 %). |
+| 2 | Claude Code + Workbench | IFC lớn, nhà nối đất TT | Người dùng chạy và gửi lại danh sách lỗi. |
 
-## Chưa sửa
+**Số lỗi:** 7 nặng, 17 vừa, 9 nhẹ, 2 đã sửa, 4 vướng mắc cài đặt. Lỗi lượt 2 nào trùng với lượt 1 thì đã gộp vào một mục, ghi "(Lượt 1, 2)" hoặc nêu cả hai tình huống.
 
-| # | Hiện tượng | Nguyên nhân / ghi chú | Hướng sửa |
+**Ba vấn đề cần ưu tiên:**
+
+1. **AI báo "đã sửa" nhưng hệ thống không lưu thay đổi** (N1). Kỹ sư tin lời AI và duyệt một bản khác với ý mình. Lỗi này làm mất niềm tin vào toàn bộ phần "AI sửa nhỏ".
+2. **Chỉnh tay của kỹ sư bị mất mà không báo** (N2). Đây là cam kết cốt lõi của sản phẩm ("chỉnh tay được giữ khi chạy lại").
+3. **Kết quả thiếu nhưng vẫn báo "0 lỗi"** (N3, N4). Nhà nối đất TT thiếu RCD; tải khai báo như điều hòa, tủ lạnh rơi mất. Kỹ sư dễ duyệt nhầm.
+
+Cách đọc: **Nặng** là sai kết quả hoặc mất dữ liệu mà kỹ sư khó tự phát hiện, hoặc kỹ sư không tự làm được việc chính. **Vừa** là có cách vòng, nhưng tốn công hoặc dễ nhầm. **Nhẹ** là khó chịu, chưa gây sai.
+
+## 2. Lỗi nặng
+
+### N1. AI sửa bản nháp, server báo "ok" nhưng không lưu thay đổi
+- **Lỗi:** Kỹ sư nhờ AI tách hai mạch ổ cắm ra hai RCD riêng. Tool trả "ok" 3 lần và tạo 3 version mới, nhưng các version này không có thay đổi nào. Lượt 2 gặp lại khi **đổi tên công tắc** và khi **thêm mạch đèn vào nhóm RCD**.
+- **Ở đâu:** Phần sửa bản nháp tủ điện phía server. Sau mỗi lần sửa, server tự gom lại nhóm RCD theo playbook và ghi đè đúng chỗ AI vừa sửa. Chỉ giữ được thay đổi nếu kỹ sư đã khóa trường đó. Code: `_regroup_rcd()` trong `tools/phase2/panel_drafts.py`. Phần đổi tên công tắc chưa xác định chỗ.
+- **Ảnh hưởng:** AI nói với kỹ sư "đã thêm RCD" trong khi chưa có. Kỹ sư duyệt một bản khác điều mình yêu cầu, và chỉ phát hiện nếu tự soi lại từng nhóm RCD.
+- **Hướng sửa:** Thay đổi vừa làm phải được giữ khi server tính lại. Nếu không áp dụng được thì trả lỗi rõ ràng, không trả "ok". Thêm test: AI tách RCD thì bản nháp mới có thêm một nhóm.
+
+### N2. Chỉnh tay đã duyệt bị mất khi chạy lại bước đi tuyến, không báo
+- **Lỗi:** Kỹ sư đã chỉnh và duyệt thứ tự đi dây "công tắc trước bình nóng lạnh". Sau đó tủ điện thay đổi, bước đi tuyến chạy lại và bỏ mất thứ tự đó mà không cảnh báo. (Lượt 2.)
+- **Ở đâu:** Đối soát lại bước đi tuyến khi bước trước (tủ điện) thay đổi. Chưa xác định chỗ trong code.
+- **Ảnh hưởng:** Vi phạm cam kết "chỉnh tay được giữ khi chạy lại". Bản vẽ thi công có thể sai thứ tự đấu nối mà kỹ sư không biết.
+- **Hướng sửa:** Giữ phần chỉnh tay còn áp dụng được. Phần nào không còn áp dụng được (mạch đã đổi) thì liệt kê ra cho kỹ sư xem lại, không bỏ âm thầm.
+
+### N3. Nhà nối đất TT thiếu RCD cho mạch đèn, kẹt ở bước chọn cáp
+- **Lỗi:** Bước chia mạch không xét hệ nối đất, nên mạch đèn không có RCD. Nhà TT phải có RCD để cắt sự cố, nên đến bước chọn cáp/CB thì không đạt điều kiện cắt sự cố. Kỹ sư phải tự thêm RCD mới qua được. (Lượt 2.)
+- **Ở đâu:** Engine chia mạch và gom RCD (`engines/circuits/rcd_groups.py`), cùng quy tắc RCD trong playbook (`quy_tac_bao_ve_dong_ro`).
+- **Ảnh hưởng:** Nhà TT, loại phổ biến ở nhà phố, không đi hết luồng nếu kỹ sư không biết tự sửa. Nếu kỹ sư bỏ qua cảnh báo thì có rủi ro an toàn điện.
+- **Hướng sửa:** Khi nối đất là TT, mọi mạch phải nằm trong một nhóm RCD. Lấy quy tắc từ playbook, có test riêng cho nhà TT.
+
+### N4. Tải khai báo trong bảng hỏi rơi mất, các bước sau vẫn báo "0 lỗi"
+- **Lỗi:** Bảng hỏi khai 1 điều hòa và 1 tủ lạnh, nhưng bước thiết bị không đặt hai tải này:
+  - **Điều hòa:** engine cho là trần thấp, không đủ chiều cao lắp.
+  - **Tủ lạnh:** file kiến trúc không vẽ tủ lạnh.
+
+  Hệ thống chỉ ghi một cảnh báo, lẫn giữa 11 cảnh báo khác. Kỹ sư duyệt, rồi bước tủ điện báo "0 lỗi" mà vẫn thiếu mạch điều hòa. (Lượt 1.)
+- **Ở đâu:** Engine đặt thiết bị (`engines/devices/appliance_plan.py`) và màn hình duyệt của Workbench.
+- **Ảnh hưởng:** Thiếu mạch cho tải lớn, nên tính tải tổng, chọn CB tổng và cáp nguồn đều sai. Phải mở lại bước thiết bị và thêm tay.
+- **Hướng sửa:**
+  - Hiện riêng dòng "Tải khai báo chưa đặt được (N)" ở đầu màn hình duyệt, và bắt kỹ sư xác nhận trước khi duyệt.
+  - Trần thấp thì vẫn đặt điều hòa ở chỗ cao nhất có thể, kèm cảnh báo.
+  - Tải không có vị trí trong IFC thì đặt ở vị trí mặc định trong phòng đã khai.
+
+### N5. Workbench không sửa được CB và cáp ở bước chọn cáp/CB
+- **Lỗi:** Muốn đổi CB điều hòa từ 6 A lên 10 A nhưng form sửa không có trường phù hợp. Ô chọn mạch chỉ hiện mã UUID, không hiện tên mạch, và phải gõ tay mã catalog. Lượt 1 phải sửa bằng cách gọi API trực tiếp.
+- **Ở đâu:** Form "Sửa draft" của Workbench (`api/static/app.js`). Form này dùng chung cho mọi bước nên không biết các trường lồng nhau `protection.catalog_id` và `cable.catalog_id` của bước chọn cáp.
+- **Ảnh hưởng:** Kỹ sư không tự sửa được kết quả chọn thiết bị, một việc thường xuyên. Phía AI thì không có công cụ sửa bước này, nên không có đường nào cho kỹ sư.
+- **Hướng sửa:** Form riêng cho bước chọn cáp: chọn mạch theo tên, chọn CB hoặc cáp từ danh sách catalog đã lọc theo mạch.
+
+### N6. Điểm chờ tự sinh nằm ngoài tường khi kỹ sư thêm thiết bị bằng tay
+- **Lỗi:** Kỹ sư thêm điều hòa trên tường ngoài, hệ thống tự sinh điểm chờ cấp điện ở phía bên kia tường, tức ngoài nhà. (Lượt 1.)
+- **Ở đâu:** Sinh điểm chờ cho thiết bị (`engines/terminals/points.py`). Nghi là hướng tường bị lấy ngược.
+- **Ảnh hưởng:** Bản nháp có lỗi, không duyệt được. Kỹ sư phải tự tìm và sửa tọa độ điểm chờ.
+- **Hướng sửa:** Kiểm hướng khi sinh điểm chờ. Thêm test cho thiết bị gắn tường ngoài.
+
+### N7. Thêm thiết bị bằng tay bị chặn vì playbook thiếu dữ liệu
+- **Lỗi:** Chọn loại "Ổ cắm tủ lạnh" thì báo thiếu quy tắc cao độ điểm chờ, và không duyệt được. Form vẫn cho chọn loại này mà không báo trước. (Lượt 1.)
+- **Ở đâu:** Dữ liệu playbook, loại `ĐIỂM-018`.
+- **Ảnh hưởng:** Không thêm được tủ lạnh có mạch riêng. Kỹ sư phải bỏ thiết bị và cắm chung ổ thường.
+- **Hướng sửa:**
+  - Bổ sung dữ liệu vào playbook, và rà các loại khác xem còn thiếu không.
+  - Form ẩn hoặc cảnh báo những loại còn thiếu quy tắc.
+
+## 3. Lỗi vừa
+
+| Mã | Lỗi | Ở đâu | Ảnh hưởng | Hướng sửa |
+|---|---|---|---|---|
+| V1 | Với file IFC lớn, bước bắt đầu một giai đoạn mất khoảng 6 phút, còn Claude Code ngắt ở phút thứ 5. Gọi lại thì nhận đúng phiên cũ, nên không hỏng dữ liệu. (Lượt 2) | Tool `stage_start`, xử lý IFC lớn | Kỹ sư thấy lỗi hết giờ, phải bảo AI gọi lại | Trả về ngay rồi chạy nền, AI hỏi tiến độ. Hoặc tăng tốc phần đọc IFC. |
+| V2 | Không có cáp nguồn từ công tơ vào tủ tổng: file IFC không có điểm đấu nối, hệ thống chỉ cảnh báo. (Lượt 1, 2) | Đi tuyến, chọn cáp | Thiếu cáp nguồn trong hồ sơ và khối lượng; sụt áp toàn tuyến chưa tính đoạn này | Hỏi chiều dài và cách đi cáp nguồn trong bảng hỏi, hoặc cho kỹ sư nhập. |
+| V3 | Đọc bản nháp đi tuyến trả khoảng 70 KB cho 5 tuyến. (Lượt 2) | Tool `routing_get_draft` | Làm đầy khung chat của AI; nhà nhiều tuyến dễ vượt giới hạn | Trả bản tóm tắt mặc định, chi tiết khi hỏi từng tuyến. |
+| V4 | Nộp bảng hỏi khi thiếu hệ nối đất vẫn được duyệt, không có cảnh báo. Đến bước tủ điện mới lộ ra. (Lượt 1) | Nộp bảng hỏi (`tools/phase0/questionnaire_submit.py`), Workbench | Thiếu dữ liệu nguồn cấp ở các bước sau | Cảnh báo rõ khi chưa xác định được nguồn cấp. Cần quyết định: chặn nộp hay chỉ cảnh báo. |
+| V5 | Thêm điều hòa bằng tay không sinh dàn nóng, dù bảng hỏi ghi dàn nóng đặt ở sân thượng. (Lượt 1) | Bước thiết bị | Thiếu đoạn cáp lên dàn nóng | Gợi ý hoặc tự thêm dàn nóng theo câu trả lời bảng hỏi. |
+| V6 | AI hỏi lại câu đã có trong bảng hỏi (vị trí dàn nóng), rồi gợi ý nộp lại bảng hỏi. Nộp lại lúc đó sẽ làm mất hiệu lực bản nháp thiết bị. (Lượt 1) | Thông tin hệ thống đưa cho AI ở bước thiết bị, và hướng dẫn (skill) cho AI | Kỹ sư làm lại việc thừa, có thể phải làm lại cả bước thiết bị | Đưa câu trả lời đã nộp vào thông tin cho AI. Skill dặn không gợi ý nộp lại khi bước sau đã có nháp. |
+| V7 | CB điều hòa chọn 6 A cho dòng 5,63 A, tức 94 % định mức. AI phải tự đề nghị nâng lên. (Lượt 1) | Engine chọn CB, playbook | CB dễ nhảy khi máy nén khởi động | Thêm tham số dự phòng cho tải động cơ trong playbook. |
+| V8 | AI không có công cụ tra catalog, phải đoán mã CB (`MCB-1P-10A`) theo cách đặt tên. (Lượt 1) | Bộ tool cho AI | Lần này đoán đúng, nhưng có thể đoán sai | Thêm tool chỉ đọc để tra catalog. |
+| V9 | Lưu bản nháp không đổi gì vẫn tạo version mới (4 version rỗng liên tiếp). (Lượt 1) | Lưu bản nháp | Lịch sử rối; che giấu lỗi N1 | Không tạo version khi không có thay đổi, báo "không có thay đổi". |
+| V10 | Đọc bản nháp tủ điện báo `INVALID_TRANSITION` giữa các lần sửa của AI. (Lượt 1) | Phiên làm việc của từng bước | AI phải mở lại phiên, tốn lượt gọi | Kiểm log quanh lúc xảy ra. |
+| V11 | Khung xem mặt bằng trong Claude Desktop không cập nhật: khung bên vẫn hiện hình bước cũ. (Lượt 1) | Khung xem trong chat (`mcp_server/viewer.html`) | Kỹ sư xem nhầm hình cũ | Vẽ lại khi có kết quả mới; có nút chọn bước ngay trong khung. |
+| V12 | Nộp bảng hỏi thành công mà không có thông báo, không hiện số bản. (Lượt 1) | Workbench | Kỹ sư không biết đã nộp được chưa | Báo "Đã nộp bảng hỏi bản N", kèm số pha, nối đất, nguồn cấp. |
+| V13 | Khi AI chỉ mở bước chọn cáp để đọc rồi đóng lại, hệ thống ghi lỗi `NO_DRAFT_SAVED`. Claude hiện "1 failed", và Workbench giữ mãi ô đỏ "Lỗi gần nhất". (Lượt 1) | Tool `stage_submit`, Workbench | Kỹ sư tưởng có lỗi | Đóng phiên chỉ đọc thì không coi là lỗi; ô đỏ tự ẩn khi bước đã ổn. |
+| V14 | Muốn thêm thiết bị sau khi đã duyệt: nút "Thêm thiết bị" xám mà không giải thích, còn nút "Mở lại" nằm khuất dưới cột trái. (Lượt 1) | Workbench | Kỹ sư không biết cách sửa | Nhắc "Đã duyệt, bấm Mở lại để sửa" và đặt nút Mở lại ngay đó. |
+| V15 | Thiết bị tự đặt chưa hợp lý: công tắc bình nóng lạnh cách bình khoảng 4,5 m; một công tắc có tọa độ có thể nằm ngoài tường (chưa kiểm). (Lượt 1) | Engine đặt thiết bị | Kỹ sư phải sửa tay | Rà quy tắc đặt công tắc cho tải riêng. |
+| V16 | Đường dẫn bảng hỏi mở nhầm tab Mặt bằng. Với file lớn, form bảng hỏi chờ hơn 80 giây chưa hiện. (Lượt 2) | Workbench | Kỹ sư tưởng hỏng | Mở đúng tab; hiện trạng thái đang tải; tăng tốc đọc mẫu bảng hỏi. |
+| V17 | Lời giải thích của bước chọn cáp ghi "204 A so với 60 A → KHÔNG đạt", trong khi lý do thật là thiếu RCD. (Lượt 2) | `sizing_explain_entity` | AI và kỹ sư hiểu sai nguyên nhân, sửa sai chỗ | Khi không đạt điều kiện cắt sự cố, nêu rõ là thiếu RCD và cách sửa. |
+
+## 4. Lỗi nhẹ
+
+| Mã | Lỗi | Ở đâu | Ảnh hưởng |
 |---|---|---|---|
-| 3 | Nộp bảng hỏi khi thiếu hệ nối đất vẫn được duyệt, và Workbench **không báo gì**. Kỹ sư không biết nguồn cấp chưa xác định; đến bước tủ mới lộ ra. | `_supply()` trong `tools/phase0/questionnaire_submit.py` chỉ đưa vào `unknowns`. Workbench không hiện `unknowns` của nguồn cấp sau khi nộp. | Hiện cảnh báo rõ (banner hoặc Nhật ký) khi `supply_profile_id` là null. Có thể đánh dấu mục 1.1 là chưa xong. Cần quyết định: chặn nộp hay chỉ cảnh báo. |
-| 4 | Lỗi nộp (`VALIDATION_FAILED …`) chỉ hiện ở Nhật ký cuối trang, không chỉ ra câu nào thiếu. | UX | Cuộn tới hoặc tô đỏ câu thiếu (mục 1.1). |
-| 5 | Nghi vấn, chưa kiểm: AI lưu `supply.phases` dạng số `1`, còn form so sánh với chuỗi `"1"`, nên nút "1 pha" có thể không hiện là đã chọn dù nháp AI có giá trị. | `value === c.value` trong `questionnaire.js`. Server vẫn nhận vì dùng `str()`. | Chuẩn hóa giá trị câu `choice` về chuỗi khi nạp nháp. Hoặc `questionnaire_save_draft` ép kiểu theo `options`. |
-| 6 | Tên công trình điền sẵn từ IFC là `Project Number` (placeholder của file kiến trúc). | Lấy thẳng tên `IfcProject`. | Bỏ qua tên placeholder thường gặp, hoặc để kỹ sư xác nhận (nhãn "Gợi ý" thay vì "Từ IFC"). |
-| 12 | Nộp bảng hỏi thành công mà **không có phản hồi gì**: không thông báo, không hiện số bản. Kỹ sư không biết đã nộp được chưa, đang ở bản mấy. | `onSubmit` trong `api/static/app.js` chỉ gọi `refresh()`; Workbench không hiển thị `current_revision`. | Ghi vào Nhật ký "Đã nộp bảng hỏi bản N" kèm số pha, hệ nối đất, nguồn cấp. Hiện "Bản N · giờ nộp" ở đầu form. |
-| 13 | Sau bước thiết bị, Claude hỏi lại "dàn nóng đặt mặt ngoài hay sân thượng" dù bảng hỏi bản 4 đã ghi `san_thuong`, rồi đề nghị lưu nháp bảng hỏi và nộp lại. Nộp lại bảng hỏi lúc này sẽ làm bản nháp thiết bị bị lỗi thời. | Có thể brief của stage devices không chứa câu trả lời khảo sát, hoặc skill không dặn đọc bản đã nộp trước khi hỏi. | Kiểm tra brief và skill: không hỏi lại câu đã nộp, không gợi ý nộp lại bảng hỏi khi stage sau đã có nháp. |
-| 14 | Ổ cắm trong sảnh mang tên "Ổ cắm phòng khách". | Engine đặt thiết bị gán tên theo phòng sai, hoặc ổ được gom theo phòng lân cận. Chưa kiểm. | Kiểm `device_place` / quy tắc đặt tên. |
-| 15 | Công tắc 12 đèn phòng khách ở tọa độ x=1,57; y=−0,77. Toạ độ y âm, có thể nằm ngoài tường. | Chưa kiểm, có thể là vị trí cửa đi. | Kiểm vị trí công tắc so với đường bao phòng. |
-| 16 | Bình nóng lạnh phòng ngủ ở góc (6,12; 4,01), công tắc ở tường đối diện (1,67; 3,42), cách khoảng 4,5 m. | Chất lượng đặt thiết bị. | Đặt công tắc bình nóng lạnh gần bình hoặc gần cửa WC. |
-| 17 | **Đã xác nhận:** điều hòa và tủ lạnh khai trong bảng hỏi nhưng không thành thiết bị, nên bước tủ điện không có mạch cho hai tải này. Engine ghi trong `unplaced` của nháp thiết bị: điều hòa (`REQ-b4ca…`) bị loại vì "trần thấp, không đủ chiều cao lắp" (`wall_spots()` trong `engines/devices/appliance_plan.py`: trần phòng ngủ 2,5 m < cao độ lắp 2,2 m + nửa chiều cao máy + khoảng hở; đèn ở z=2,2 nên dễ nhầm trần 2,2). Tủ lạnh (`REQ-b5f4…`) bị loại vì "chưa có vị trí thiết bị trong IFC kiến trúc". | Đúng quy tắc hiện có, nhưng chỉ báo bằng cảnh báo `REQUIREMENT_UNPLACED` lẫn giữa các cảnh báo `PLAYBOOK_UNVERIFIED`. | (a) Kiểm lại khoảng hở và chiều cao dàn lạnh trong playbook có quá chặt với trần 2,5 m không. (b) Nhà trần thấp thì vẫn đặt điều hòa ở vị trí cao nhất có thể, kèm cảnh báo, thay vì bỏ hẳn. (c) Tủ lạnh không có vị trí trong IFC: đặt ổ chờ mặc định trong bếp hoặc phòng khai báo, kèm cảnh báo. |
-| 18 | Kỹ sư duyệt thiết bị mà không thấy 2 tải bị thiếu. Workbench cho duyệt bình thường, tab Lỗi/cảnh báo (11) không làm nổi `REQUIREMENT_UNPLACED`. Đến bước tủ điện tool báo "0 lỗi", dễ hiểu là đã đủ. | UX duyệt | Hiện riêng "Tải khai báo chưa đặt được (2)" ở đầu panel duyệt; cân nhắc bắt kỹ sư xác nhận trước khi duyệt. Brief bước tủ nên nhắc tải chưa có thiết bị. |
-| 19 | Kỹ sư muốn thêm thiết bị sau khi đã duyệt thì không biết làm thế nào: nút "Thêm thiết bị" bị xám mà không giải thích, còn nút "Mở lại" nằm khuất dưới danh sách Tiến trình (phải cuộn cột trái). | UX | Khi stage đã duyệt, hiện lời nhắc "Đã duyệt, bấm Mở lại để sửa" cạnh nút Thêm thiết bị, kèm nút Mở lại ngay đó. |
-| 20 | Kỹ sư thêm tay điều hòa trên tường ngoài W4 (x=6,12) thì tool tự sinh "Điểm chờ – dieu hoa" ở x=6,265, **ngoài phòng** (`PLACEMENT_INVALID … nằm ngoài phòng`). | Điểm chờ tự sinh bị đẩy ra phía sau thiết bị, xuyên qua tường. Có thể do góc quay 270° mà form điền sẵn quay ngược hướng. | Kiểm hướng pháp tuyến khi sinh điểm chờ cho thiết bị thêm tay (`engines/terminals/points.py`). |
-| 21 | Thêm tủ lạnh với lớp đầu cuối `ĐIỂM-018` (Ổ cắm tủ lạnh) báo `PLAYBOOK_MISSING_DATA: thiếu quy tắc cao độ điểm chờ (junction_box) cho ĐIỂM-018` và `TERMINAL_POINT_MISSING`. | Playbook thiếu dữ liệu. Form vẫn cho chọn lớp này mà không báo trước. | Bổ sung quy tắc cao độ cho ĐIỂM-018 (và rà các lớp khác) trong playbook. Form nên ẩn hoặc cảnh báo lớp thiếu quy tắc. |
-| 22 | Thêm điều hòa bằng tay không sinh dàn nóng, dù bảng hỏi ghi dàn nóng ở sân thượng. Tool không báo gì. | Dàn nóng (`ĐIỂM-027`) chỉ được sinh khi engine tự đặt điều hòa. | Khi thêm tay dàn lạnh có liên kết yêu cầu điều hòa, gợi ý hoặc tự thêm dàn nóng theo câu `KS.2_3`. |
-| 23 | Khi sửa trên Workbench, mỗi lần Lưu tạo một version mới (v3, v4, v5). Engine tạo v1, kỹ sư duyệt v2, nên kỹ sư thấy số version nhảy mà không hiểu vì sao. | Đúng thiết kế (không ghi đè lịch sử). | Hiện "v5 · bạn sửa 1 thiết bị lúc …" và lịch sử version ngắn trong panel duyệt. |
-| 24 | **Lỗi nặng:** kỹ sư nhờ Claude "tách C3 và C4 thành hai nhóm RCD riêng". `panel_modify_draft` trả `ok` 3 lần, tạo v4, v6, v7, nhưng **không có thay đổi nào**: C3 và C4 vẫn chung RCD1. AI tưởng đã sửa xong. | `_regroup_rcd()` trong `tools/phase2/panel_drafts.py` (dòng ~406) bỏ mọi nhóm RCD của tủ bị ảnh hưởng, trừ nhóm có `locked_fields` (chỉ kỹ sư khóa), rồi gom lại theo playbook. Sửa RCD của agent bị engine ghi đè mà không báo. | Giữ nhóm RCD và `rcd_group_id` mà thao tác vừa đặt (coi như được ghim cho lần gom lại), hoặc trả lỗi rõ ràng thay vì `ok`. Thêm test: agent tách RCD thì bản nháp mới có 3 nhóm. |
-| 25 | Lưu bản nháp không đổi gì vẫn tạo version mới (panels v4–v7, diff rỗng; một bản `system` lúc 17:07:06). | Không có kiểm tra "không thay đổi". | Không tạo version khi diff rỗng; trả `NO_CHANGE` cho agent. |
-| 26 | Nhật ký Workbench bị ngập dòng "Có thay đổi từ chat hoặc tab khác: đã tải lại" (20+ dòng). | Mỗi sự kiện WebSocket ghi một dòng. | Gộp lại thành một dòng có đếm, và ghi rõ đổi gì (stage, version, ai tạo). |
-| 27 | `panel_get_draft` trả `INVALID_TRANSITION` lúc 17:06:52, giữa các lần sửa của agent. | Chưa rõ, có thể phiên stage đóng hoặc mở lại khi Workbench tự chạy lại (bản `system` v5). | Kiểm log quanh 17:06:52 – 17:07:06. |
-| 28 | Sau bước đi tuyến, Claude không mở được khung mặt bằng sang khung bên cạnh. Khung bên vẫn là hình của bước tủ điện cũ, chỉ khung trong luồng chat là mới. | Khung MCP App hiện ở hai nơi nhưng không đồng bộ, hoặc host không cho thay khung đã mở. Chưa kiểm. | Kiểm `viewer.html`: nhận `ui/notifications/tool-result` mới thì vẽ lại; nút chọn stage ngay trong khung. |
-| 29 | Đi tuyến báo `NO_ROUTE` cho tuyến cấp nguồn vào tủ tổng: IFC không có điểm đấu nối hay công tơ, nên không có chiều dài từ công tơ đến tủ. Bước kiểm sụt áp toàn tuyến sẽ thiếu đoạn này. | Giới hạn đã biết. | Hỏi chiều dài từ công tơ đến tủ trong bảng hỏi (mục nguồn cấp), hoặc cho kỹ sư nhập trên Workbench. |
-| 30 | Claude Desktop hiện "1 failed": `stage_submit` cho bước sizing trả `NO_DRAFT_SAVED`. Sizing đã tự chạy khi duyệt đi tuyến (bản `system` v1), Claude chỉ mở phiên để đọc rồi submit. | Đúng mô tả tool, nhưng hiện thành lỗi với kỹ sư. Đọc sizing bắt buộc phải mở phiên. | Phiên chỉ đọc mà không có nháp mới thì đóng êm (trả `ok` và "không có thay đổi"), hoặc skill dặn dùng `stage_cancel` thay vì `stage_submit`. Workbench còn giữ ô đỏ "Lỗi gần nhất: NO_DRAFT_SAVED (sizing)" mãi (`last_error` của project), kể cả khi bản nháp đã sửa xong; kỹ sư tưởng có lỗi. Không ghi `last_error` cho trường hợp này, hoặc xóa nó khi stage có bản nháp mới hay được duyệt. |
-| 31 | CB điều hòa chọn MCB 6 A cho Ib 5,63 A (94% định mức). Claude phải tự đề nghị nâng lên 10 A. | Quy tắc chọn In ≥ Ib, chưa có hệ số dự phòng cho tải động cơ hay máy nén. | Thêm tham số playbook (tỷ lệ Ib/In tối đa, hoặc hệ số cho tải điều hòa) và áp dụng khi chọn CB. |
-| 32 | Đổi CB trên Workbench phải gõ tay `catalog_id` vào ô "Giá trị" (`protection.catalog_id`), không có danh sách để chọn. Kỹ sư không biết mã. Agent không có tool sửa sizing (chỉ có `pipeline_propose_change`). | UX | Ô chọn catalog lọc sẵn theo loại thiết bị, số cực và đường cong của mạch. |
-| 33 | Claude không có tool tra catalog nên phải **đoán** mã CB (`MCB-1P-10A`) theo cách đặt tên. Lần này đoán đúng, nhưng là rủi ro. | Thiếu tool đọc catalog (`thiet_bi_dong_cat`, cáp, vỏ tủ…). | Thêm tool chỉ đọc `catalog_search(category, filters)` hoặc trả các lựa chọn hợp lệ trong `sizing_explain_entity`. |
-| 34 | **Workbench không đổi được CB và cáp ở bước tiết diện:** ô "trường" của Sửa draft chỉ liệt kê trường cấp ngoài cùng (`protection`, `cable`…), không có `protection.catalog_id` hay `cable.catalog_id`, là hai path duy nhất backend cho sửa. Lần thử này phải gửi qua API (`POST /stages/sizing/draft/operations`). | Form sửa chung không biết path lồng nhau của từng stage. | Form sửa riêng cho sizing: chọn mạch theo tên, chọn CB hoặc cáp từ catalog (gộp với #32). |
-| 35 | Ô chọn thực thể trong Sửa draft chỉ hiện UUID (`9fc893f9-…`), không hiện tên mạch (C6 – Điều hòa). Kỹ sư không biết dòng nào là mạch nào. | UX | Hiện `tên · id ngắn`. |
-| 36 | `GET …/stages/sizing/draft?section=lines&entity_ids=…` bỏ qua bộ lọc `entity_ids` và trả mọi line. | Chưa kiểm. Có thể endpoint Workbench không truyền tham số này. | Kiểm endpoint. |
-| 7 | "Tổng hợp tiến độ khảo sát: Chưa rõ 17" dễ hiểu nhầm là lỗi, chặn bước sau. | Đó là trạng thái từng mục của phiếu, không chặn. | Ghi chú ngắn cạnh dòng tổng hợp. |
+| L1 | Hai nhóm RCD trùng tên "RCD1". (Lượt 2) | Đặt tên nhóm RCD | Khó phân biệt trên sơ đồ và khi trao đổi với AI. |
+| L2 | Lỗi khi nộp bảng hỏi chỉ hiện ở Nhật ký cuối trang, không chỉ ra câu nào thiếu. | Workbench | Kỹ sư phải tự tìm câu thiếu. |
+| L3 | Nghi vấn, chưa kiểm: AI lưu số pha dạng số, form so với chuỗi, nên nút "1 pha" có thể không hiện là đã chọn. | Form bảng hỏi | Kỹ sư thấy như chưa chọn. |
+| L4 | Tên công trình tự điền là "Project Number", vốn là chữ mẫu trong file kiến trúc. | Đọc IFC | Tên sai trên hồ sơ nếu không sửa. |
+| L5 | Dòng "Chưa rõ: 17" ở bảng hỏi dễ hiểu nhầm là lỗi. | Workbench | Kỹ sư lo không cần thiết. |
+| L6 | Ổ cắm trong sảnh mang tên "Ổ cắm phòng khách". | Đặt tên thiết bị | Nhầm khi đọc phân mạch. |
+| L7 | Mỗi lần lưu tạo một version mới (v1 → v7), kỹ sư không hiểu vì sao số version nhảy. | Workbench | Khó theo dõi. |
+| L8 | Nhật ký Workbench bị ngập dòng "Có thay đổi từ chat hoặc tab khác" (hơn 20 dòng). | Workbench | Che mất thông báo quan trọng. |
+| L9 | API đọc bản nháp bỏ qua bộ lọc `entity_ids`. | Workbench API | Trả thừa dữ liệu. |
 
-## Vướng mắc cài đặt (sửa tài liệu `docs/try-it.md`)
+## 5. Đã sửa
 
-| # | Hiện tượng | Ghi chú |
+| Mã | Lỗi | Sửa |
 |---|---|---|
-| 8 | Đóng rồi mở lại Claude Desktop vẫn không thấy server MCP. | App vẫn chạy dưới khay hệ thống, phải chọn **Quit** từ khay để nạp lại config. |
-| 9 | Settings của bản Claude Desktop này không có menu Developer, cũng không có mục Skills trong Capabilities, nên không làm theo hướng dẫn được. | Ghi đúng đường thực tế: config ở `Claude-Data`, kiểm tra bằng log `mcp-server-electrical-design.log`. |
-| 10 | Người dùng mở nhầm chế độ Code (`</>`) thay vì Chat. | Ghi rõ dùng chế độ Chat. |
-| 11 | Kỹ sư không dùng VS Code thì cài và kết nối khó. Hiện phải có repo, `uv`, chạy server bằng tay. | Vấn đề sản phẩm. Xem đề xuất server chạy online + OAuth + gói skill cho tổ chức. Đổi bất biến trong AGENTS nên người dùng quyết định. |
+| F1 | Mở lại bảng hỏi đã nộp thì mất số pha và hệ nối đất, nên lần nộp sau bị lỗi hoặc âm thầm bỏ hệ nối đất. | Form nạp lại hai câu này từ bản đã nộp, có test (commit f571d63). |
+| F2 | Cài vào Claude Desktop bản Microsoft Store thì ghi cấu hình sai chỗ. | Script cài tìm đúng thư mục (commit f571d63). |
+
+## 6. Vướng mắc cài đặt và sản phẩm
+
+| Mã | Vướng mắc | Ghi chú |
+|---|---|---|
+| S1 | Đóng rồi mở lại Claude Desktop vẫn không thấy server. | App vẫn chạy dưới khay hệ thống, phải chọn Quit hẳn. Cần ghi vào hướng dẫn. |
+| S2 | Hướng dẫn nói vào menu Developer và mục Skills, nhưng bản Claude Desktop đang dùng không có hai mục này. | Sửa hướng dẫn theo bản thực tế. |
+| S3 | Người dùng mở nhầm chế độ Code thay vì Chat. | Ghi rõ trong hướng dẫn. |
+| S4 | Kỹ sư không dùng VS Code thì cài và kết nối khó: phải có mã nguồn, cài `uv`, chạy server bằng tay. | **Vấn đề sản phẩm, cần leader quyết.** Hướng đề xuất: server chạy online, đăng nhập OAuth, gói skill phát cho cả tổ chức. Thay đổi này đụng các nguyên tắc kiến trúc hiện tại. |
+
+## 7. Đề xuất thứ tự sửa
+
+1. **Đợt 1, tính đúng và không mất dữ liệu:** N1, N2, N3, V9, V17. Mỗi lỗi kèm test tái hiện đúng tình huống đã gặp.
+2. **Đợt 2, kỹ sư tự làm được:** N4, N5, N6, N7, V4, V14, V12, V13.
+3. **Đợt 3, file lớn và trải nghiệm AI:** V1, V3, V6, V8, V11, V16.
+4. **Đợt 4:** các lỗi vừa và nhẹ còn lại, cùng hướng dẫn cài đặt (S1–S3).
+5. **Cần quyết định:** cách phân phối cho kỹ sư (S4); chặn hay chỉ cảnh báo khi thiếu dữ liệu nguồn cấp (V4).
+
+Sau đợt 1 và 2, chạy lại hai lượt thử trên cùng hai file IFC để so sánh.
+
+## 8. Số đo lượt 1 (để đối chiếu)
+
+| Chỉ số | Kết quả | Ngưỡng |
+|---|---|---|
+| Đi hết luồng | Có | Có |
+| Mạch kỹ sư phải sửa | 1/6 (16,7 %) | < 20 % |
+| Lỗi tool / tổng lượt gọi | 3/66 | Không đặt ngưỡng |
+| Thời gian tool chạy / cả phiên | 257 giây / khoảng 55 phút | Không đặt ngưỡng |
+| Lệch so với tính tay | Chưa có. Kỹ sư cần điền file `data/measurements/…-handcalc.csv` | < 2 % |
