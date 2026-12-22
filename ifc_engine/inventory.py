@@ -41,6 +41,21 @@ SKIPPED_CLASSES = (
 Z_TOLERANCE_M = 0.5
 
 
+# L4: giá trị mặc định Revit ghi vào IfcProject khi kiến trúc sư không điền thông tin dự án
+PLACEHOLDER_PROJECT_NAMES = frozenset(
+    {"project number", "project name", "project address", "project status", "unnamed", "default"}
+)
+
+
+def project_name_of(project: Any) -> str | None:
+    """Tên công trình từ ``IfcProject`` (Name rồi LongName), bỏ giá trị mặc định của Revit."""
+    for value in (getattr(project, "Name", None), getattr(project, "LongName", None)):
+        text = _text(value)
+        if text and text.strip().casefold() not in PLACEHOLDER_PROJECT_NAMES:
+            return text
+    return None
+
+
 def _text(value: Any) -> str | None:
     return str(value) if value not in (None, "") else None
 
@@ -126,9 +141,7 @@ def read_inventory(reader: BuildingReader, spaces: list[Space]) -> ModelInventor
     """Phần tử (trừ ``SKIPPED_CLASSES``) kèm tầng và phòng chứa, sắp theo GlobalId."""
     elements = [element for _item, element in _elements(reader, _Locator(reader, spaces))]
     projects = reader.model.by_type("IfcProject")
-    project_name = None
-    if projects:
-        project_name = _text(projects[0].Name) or _text(projects[0].LongName)
+    project_name = project_name_of(projects[0]) if projects else None
     return ModelInventory(
         model_revision=reader.model_revision,
         project_name=project_name,

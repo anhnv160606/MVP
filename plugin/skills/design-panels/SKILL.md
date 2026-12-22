@@ -52,9 +52,9 @@ Quy tắc engine dùng, để trả lời câu hỏi "vì sao":
   từ chối với `NO_AGENT_PANEL_TREE`: đó là việc của engine và kỹ sư. Đổi kiểu tủ, thêm hoặc bỏ tủ tầng: mời
   kỹ sư chọn kiểu tủ khác và chạy lại trên Workbench.
 - Trường đã khóa (`locked_fields`) thì giữ nguyên.
-- `panel_get_draft` chỉ chạy trong phiên. Khi stage đang `in_review` mà kỹ sư nhờ sửa nhỏ, `panel_modify_draft`
-  vẫn chạy (lấy `version` từ `review_url` hoặc `pipeline_get_status`); muốn đọc lại cả phương án thì
-  `stage_start(project_id, stage)` với `stage` = `panels`.
+- Khi stage đang `in_review` mà kỹ sư nhờ sửa nhỏ, `panel_get_draft` và `panel_modify_draft` vẫn chạy
+  không cần mở phiên (lấy `version` từ `panel_get_draft` hoặc `pipeline_get_status`). Không gọi
+  `stage_start` chỉ để đọc lại.
 
 ## Đối soát (brief có `reconcile = true`)
 Engine đã đưa thiết bị mới vào mạch còn chỗ hoặc mở mạch mới. Chỉ xử lý thiết bị còn trong

@@ -551,3 +551,17 @@ def test_load_class_without_phases_is_reported_not_guessed(env):
     result = submit(broken, [*SUPPLY, a("P.dieu_hoa_so_luong", 1, LIVING)])
     assert [i.code for i in result.issues] == [ErrorCode.PLAYBOOK_MISSING_DATA]
     assert stored_context(env)["requirements"] == []
+
+
+def test_revit_placeholder_project_name_is_ignored():
+    """L4: Revit ghi "Project Number"/"Project Name" khi kiến trúc sư không điền → không dùng làm tên."""
+    from types import SimpleNamespace
+
+    from ifc_engine.inventory import project_name_of
+
+    revit = SimpleNamespace(Name="Project Number", LongName="Project Name")
+    assert project_name_of(revit) is None
+    assert project_name_of(SimpleNamespace(Name="Project Number", LongName="Nhà anh Hùng")) == (
+        "Nhà anh Hùng"
+    )
+    assert project_name_of(SimpleNamespace(Name="YM-HU", LongName=None)) == "YM-HU"

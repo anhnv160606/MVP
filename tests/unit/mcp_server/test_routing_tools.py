@@ -213,9 +213,9 @@ def test_modify_in_review_goes_through_the_orchestrator_as_agent(world):
     assert not err, edit
     assert edit["data"]["version"] == 2 and world.editor.actors == ["agent"]
     assert world.backend.revisions.stage_state(world.pid, Stage.ROUTING).status == "in_review"
-    # Ngoài phiên, tool đọc vẫn cần phiên (chỉ *_modify_draft chạy khi in_review).
+    # V10: ngoài phiên mà stage in_review, tool đọc draft cũng chạy (AI đọc lại sau khi sửa).
     ((got, err),) = call(world, ("routing_get_draft", args(world)))
-    assert err and code(got) == ErrorCode.INVALID_TRANSITION
+    assert not err and got["data"]["version"] == 2
 
 
 # --- sizing: đọc + giải thích -----------------------------------------------------------------

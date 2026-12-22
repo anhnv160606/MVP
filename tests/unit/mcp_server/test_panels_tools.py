@@ -210,7 +210,7 @@ def test_in_review_engineer_lock_wins_and_feedback_reaches_the_next_brief(world)
     submitted, error = one(world, "stage_submit", stage="panels")
     assert not error and submitted["data"]["status"] == "in_review"
     circuits, _ = one(world, "panel_get_draft", section="circuits", limit=2)
-    assert circuits["issues"][0]["data"]["reason"] == "no_open_session"  # đọc chỉ trong phiên
+    assert not _ and circuits["data"]["items"]  # V10: đọc draft chạy được khi in_review
     latest = world.backend.revisions.latest(world.pid, Stage.PANELS)
     circuit = latest["payload"]["circuits"][1]["circuit_id"]
     other = latest["payload"]["circuits"][2]["circuit_id"]

@@ -331,27 +331,18 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     }
   }
 
+  // Lag Workbench: một request cho mỗi giai đoạn (đầu bản nháp + mọi danh sách cần vẽ).
   async function fetchStage(stage, sections) {
     let draft = null;
     try {
-      draft = await api(`/projects/${st.projectId}/stages/${stage}/draft`);
+      draft = await api(`/projects/${st.projectId}/stages/${stage}/draft?sections=${sections.join(",")}`);
     } catch (error) {
       if (error.status !== 404) throw error;
     }
+    const lists = (draft && draft.items_by_section) || {};
+    if (draft) delete draft.items_by_section;
     const out = { draft, changes: draft ? changeStatusMap(draft) : new Map() };
-    await Promise.all(
-      sections.map(async (section) => {
-        const total = (draft && draft.sections[section]) || 0;
-        const items = [];
-        for (let offset = 0; offset < total; offset += 1000) {
-          const page = await api(
-            `/projects/${st.projectId}/stages/${stage}/draft?section=${section}&offset=${offset}&limit=1000`,
-          );
-          items.push(...page.items);
-        }
-        out[section] = items;
-      }),
-    );
+    for (const section of sections) out[section] = lists[section] || [];
     return out;
   }
 

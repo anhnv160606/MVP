@@ -364,16 +364,19 @@ export function renderSurvey(root, template, { submitted = null, draft = null, o
     const value = getValue(state, question.question_id, scopeId);
     const type = question.answer_type;
     if (type === "choice") {
+      // L3: AI có thể lưu số (1) trong khi lựa chọn là chuỗi ("1") → so theo chuỗi
+      const picked = value === null || value === undefined ? value : String(value);
+      const is = (c) => picked === String(c.value);
       const short = !compact && question.choices.length <= 4 && question.choices.every((c) => c.label.length <= 34);
       if (short) {
         const name = "q-" + keyOf(question.question_id, scopeId);
-        return h("div", { class: "seg" }, question.choices.map((c) => h("label", { class: "seg-opt" + (value === c.value ? " on" : "") },
-          h("input", { type: "radio", name, value: c.value, checked: value === c.value, onchange: () => commit(question, scopeId, c.value) }),
+        return h("div", { class: "seg" }, question.choices.map((c) => h("label", { class: "seg-opt" + (is(c) ? " on" : "") },
+          h("input", { type: "radio", name, value: c.value, checked: is(c), onchange: () => commit(question, scopeId, c.value) }),
           c.label)), value !== undefined && value !== null ? h("button", { type: "button", class: "clear", title: "Bỏ chọn", textContent: "×", onclick: () => commit(question, scopeId, null) }) : null);
       }
       return h("select", { dataset: { fk: keyOf(question.question_id, scopeId) }, onchange: (e) => commit(question, scopeId, e.target.value || null) },
         h("option", { value: "", textContent: "—" }),
-        question.choices.map((c) => h("option", { value: c.value, textContent: c.label, selected: value === c.value })));
+        question.choices.map((c) => h("option", { value: c.value, textContent: c.label, selected: is(c) })));
     }
     if (type === "multi_choice") {
       const current = Array.isArray(value) ? value : [];
@@ -517,8 +520,11 @@ export function renderSurvey(root, template, { submitted = null, draft = null, o
       progressBox.replaceChildren(
         h("span", { textContent: "Tổng: " + p.total }),
         h("span", { class: "st-done", textContent: STATUS_DONE + ": " + p.done }),
-        h("span", { class: "st-unknown", textContent: STATUS_UNKNOWN + ": " + p.unknown }),
-        h("span", { class: "st-na", textContent: STATUS_NA + ": " + p.not_applicable }));
+        h("span", { class: "st-unknown", textContent: STATUS_UNKNOWN + ": " + p.unknown,
+          title: "Mục chưa xác nhận. Không phải lỗi: vẫn nộp được. Nên xác nhận các mục ảnh hưởng thiết kế (số pha, hệ nối đất, tải lớn)." }),
+        h("span", { class: "st-na", textContent: STATUS_NA + ": " + p.not_applicable }),
+        // L5: "Chưa rõ: 17" dễ đọc thành 17 lỗi → nói rõ ngay dưới dòng tiến độ
+        ...(p.unknown ? [h("span", { class: "muted", textContent: "(mục chưa xác nhận không chặn việc nộp)" })] : []));
     });
     const header = template.header_question_ids.map((id) => field(questions.get(id)));
     const submit = h("button", { type: "submit", class: "primary", textContent: "Nộp bảng hỏi" });

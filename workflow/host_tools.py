@@ -33,6 +33,7 @@ kiểm tra và nộp ở Workbench. Không có tool nộp.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import hashlib
 import json
 import logging
@@ -155,7 +156,12 @@ READ_ONLY_TOOLS = frozenset(
 MODIFY_IN_REVIEW = frozenset(
     {"placement_modify_draft", "panel_modify_draft", "routing_modify_draft"}
 )
+# V10: tool đọc draft cũng chạy khi stage ``in_review`` không có phiên (để sửa theo góp ý kỹ sư).
+READ_IN_REVIEW = frozenset(
+    {"placement_get_draft", "panel_get_draft", "routing_get_draft", "sizing_get_draft"}
+)
 
+START_WAIT_S = 240.0  # V1: dưới giới hạn chờ tool 5 phút của Claude Code
 MAX_ISSUES = 20  # issue lỗi/cảnh báo trả về mỗi lần; còn lại chỉ đếm
 MAX_DRAFT_ANSWERS = 200  # câu trả lời mỗi lần questionnaire_save_draft
 
@@ -302,18 +308,24 @@ class HostTools:
         self.orchestrator = self.runtime.orchestrator
         self.briefs = briefs or StageBriefs(backend, self.runtime).brief
         self._loop: _LoopThread | None = None
-        self._guard = threading.Lock()
+        self._guard = threading.RLock()  # stage_start giữ khóa khi gọi _submit
         self._models: OrderedDict[tuple[str, ...], tuple[IfcInspection, threading.RLock]] = (
             OrderedDict()
         )
         # (project_id, model_revision) → kiểm kê IFC để điền sẵn phiếu (cache tái tạo được)
         self._inventories: OrderedDict[tuple[str, str], ModelInventory] = OrderedDict()
+        # V1: lượt stage_start đang chạy engine (file IFC lớn) → gọi lại thì chờ tiếp đúng lượt đó
+        self._starting: dict[tuple[str, str, bool], concurrent.futures.Future[Any]] = {}
+        self.start_wait_s = START_WAIT_S
 
     def _run(self, coro: Coroutine[Any, Any, T]) -> T:
+        return self._submit(coro).result()
+
+    def _submit(self, coro: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T]:
         with self._guard:
             if self._loop is None:
                 self._loop = _LoopThread()
-        return self._loop.run(coro)
+        return asyncio.run_coroutine_threadsafe(coro, self._loop.loop)
 
     # --- kiểm tra project ------------------------------------------------------------------
 
@@ -530,13 +542,38 @@ class HostTools:
     def stage_start(
         self, project_id: str, stage: SessionStage, reconcile: bool = False
     ) -> ToolResult[Any]:
-        """Open a stage session (devices, panels, routing or sizing): checks the transition, pins the playbook, runs the stage's engines (they save one draft) and returns a brief, the engineer's feedback and accepted change proposals, and the tools usable in this session. The stage stays 'running' until stage_submit or stage_cancel. If a session for this stage is already open (lost chat, server restart) it returns that session again without re-running engines. reconcile=true re-checks a 'stale' stage against changed upstream data. The first call on a large model can take minutes."""
+        """Open a stage session (devices, panels, routing or sizing): checks the transition, pins the playbook, runs the stage's engines (they save one draft) and returns a brief, the engineer's feedback and accepted change proposals, and the tools usable in this session. The stage stays 'running' until stage_submit or stage_cancel. If a session for this stage is already open (lost chat, server restart) it returns that session again without re-running engines. reconcile=true re-checks a 'stale' stage against changed upstream data. On a large model the engine can take minutes: if it is not done within about 4 minutes the result is data.status='running' (no session yet); tell the engineer to wait and call stage_start again with the same arguments, which keeps waiting for the same run instead of starting a new one."""
 
         def call() -> ToolResult[Any]:
             target = Stage(stage)
-            result = self._run(
-                self.orchestrator.open_session(project_id, target, reconcile=reconcile)
-            )
+            key = (project_id, str(stage), reconcile)
+            with self._guard:
+                pending = self._starting.get(key)
+                if pending is None:
+                    pending = self._submit(
+                        self.orchestrator.open_session(project_id, target, reconcile=reconcile)
+                    )
+                    self._starting[key] = pending
+            try:
+                result = pending.result(timeout=self.start_wait_s)
+            except concurrent.futures.TimeoutError:
+                # V1: engine vẫn chạy (file IFC lớn); trả trước khi host AI hết giờ chờ tool
+                return ToolResult[Any](
+                    status="ok",
+                    data={
+                        "stage": str(stage),
+                        "status": "running",
+                        "next_step": (
+                            "Engine vẫn đang chạy (file IFC lớn). Báo kỹ sư chờ, khoảng một phút "
+                            "sau gọi lại stage_start với đúng tham số: lần gọi đó chờ tiếp lượt này, "
+                            "không chạy lại engine."
+                        ),
+                    },
+                )
+            finally:
+                with self._guard:
+                    if pending.done() and self._starting.get(key) is pending:
+                        del self._starting[key]
             session: StageSession = result["session"]
             issues: list[Issue] = []
             try:
@@ -877,10 +914,10 @@ class HostTools:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[Any]:
-        """Inside an open devices session: page the current device draft in compact rows (device_id, device_type, name, space_id, position_m, mounting_height_m, controls/linked ids, locked_fields, host_can_edit) plus counts by type, issue counts and the first errors/warnings. Filter by space_id (IfcSpace GlobalId from the brief) or entity_ids (device_id). limit 1-200. Use the returned version as expected_version for placement_modify_draft. Read-only."""
+        """Inside an open devices session, or while devices is in_review: page the current device draft in compact rows (device_id, device_type, name, space_id, position_m, mounting_height_m, controls/linked ids, locked_fields, host_can_edit) plus counts by type, issue counts and the first errors/warnings. Filter by space_id (IfcSpace GlobalId from the brief) or entity_ids (device_id). limit 1-200. Use the returned version as expected_version for placement_modify_draft. Read-only."""
 
         def call() -> ToolResult[Any]:
-            self._session_for(project_id, "placement_get_draft")
+            self._in_session_or_review(project_id, Stage.DEVICES, "placement_get_draft")
             if offset < 0 or not 1 <= limit <= 200:
                 raise ValueError("offset ≥ 0; limit 1..200")
             revision, service, lock = self._devices_service(project_id)
@@ -1021,10 +1058,10 @@ class HostTools:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[Any]:
-        """Inside an open panels session: page the panel plan the engine built. section ∈ circuits (default), panels, feeders, rcd_groups, phase_loads. summary gives counts per section, unassigned devices, issues per severity, the panel tree mode, the engine's rationale (why one panel or one per storey, with the thresholds) and engine_notes (what it could not do). Items are compact: circuit device_ids become device_count unless entity_ids is given (circuit_id, panel_id, feeder_id, rcd_group_id) to read full device_ids of a few items; engineer locks show as locked_fields. Use the returned version as expected_version for panel_modify_draft. Read-only."""
+        """Inside an open panels session, or while panels is in_review: page the panel plan the engine built. section ∈ circuits (default), panels, feeders, rcd_groups, phase_loads. summary gives counts per section, unassigned devices, issues per severity, the panel tree mode, the engine's rationale (why one panel or one per storey, with the thresholds) and engine_notes (what it could not do). Items are compact: circuit device_ids become device_count unless entity_ids is given (circuit_id, panel_id, feeder_id, rcd_group_id) to read full device_ids of a few items; engineer locks show as locked_fields. Use the returned version as expected_version for panel_modify_draft. Read-only."""
 
         def call() -> ToolResult[Any]:
-            self._session_for(project_id, "panel_get_draft")
+            self._in_session_or_review(project_id, Stage.PANELS, "panel_get_draft")
             latest = self.backend.revisions.latest(project_id, Stage.PANELS)  # type: ignore[union-attr]
             if latest is None:
                 raise ValueError(
@@ -1096,10 +1133,10 @@ class HostTools:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[Any]:
-        """Inside an open routing session: page the routing draft the engine saved. section ∈ routes (default), containments, risers, riser_candidates (every vertical riser the engine suggested, best first). Without entity_ids items are compact (routes: no segment coordinates, only segment_count, storey_ids, containment_ids; containments: path_points count); entity_ids filters by route_id/owner_id (circuit or feeder id), containment_id or riser_id and returns full geometry. summary gives counts per section, total route length and issues per severity; validation lists NO_ROUTE (feeder/circuit without a path: never invent one) and RISER_UNCONFIRMED (the engine's riser is only a suggestion: the engineer picks and locks the riser in the Workbench). Items carry meta.locked_fields (engineer locks). Use the returned version as expected_version for routing_modify_draft. Read-only."""
+        """Inside an open routing session, or while routing is in_review: page the routing draft the engine saved. section ∈ routes (default), containments, risers, riser_candidates (every vertical riser the engine suggested, best first). Without entity_ids items are compact (routes: no segment coordinates, only segment_count, storey_ids, containment_ids; containments: path_points count); entity_ids filters by route_id/owner_id (circuit or feeder id), containment_id or riser_id and returns full geometry. summary gives counts per section, total route length and issues per severity; validation lists NO_ROUTE (feeder/circuit without a path: never invent one) and RISER_UNCONFIRMED (the engine's riser is only a suggestion: the engineer picks and locks the riser in the Workbench). Items carry meta.locked_fields (engineer locks). Use the returned version as expected_version for routing_modify_draft. Read-only."""
 
         def call() -> ToolResult[Any]:
-            self._session_for(project_id, "routing_get_draft")
+            self._in_session_or_review(project_id, Stage.ROUTING, "routing_get_draft")
             latest = self.backend.revisions.latest(project_id, Stage.ROUTING)  # type: ignore[union-attr]
             if latest is None:
                 raise ValueError(
@@ -1178,10 +1215,10 @@ class HostTools:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[Any]:
-        """Inside an open sizing session: page the sizing draft the engine computed. section ∈ lines (default), rcd_selections, panel_selections, containment_sizings, unresolved. entity_ids filters by owner_id/sizing_id/rcd_group_id/panel_id/containment_id. summary gives counts per section, the worst voltage drop, iterations and issues per severity. Do not recompute by hand; use sizing_explain_entity to explain a result. Read-only."""
+        """Inside an open sizing session, or while sizing is in_review: page the sizing draft the engine computed. section ∈ lines (default), rcd_selections, panel_selections, containment_sizings, unresolved. entity_ids filters by owner_id/sizing_id/rcd_group_id/panel_id/containment_id. summary gives counts per section, the worst voltage drop, iterations and issues per severity. Do not recompute by hand; use sizing_explain_entity to explain a result. Read-only."""
 
         def call() -> ToolResult[Any]:
-            self._session_for(project_id, "sizing_get_draft")
+            self._in_session_or_review(project_id, Stage.SIZING, "sizing_get_draft")
             latest = self.backend.revisions.latest(project_id, Stage.SIZING)  # type: ignore[union-attr]
             if latest is None:
                 raise ValueError(

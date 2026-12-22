@@ -54,6 +54,21 @@ class EntityFormRequest(BaseModel):
     values: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+ID_FIELDS = (
+    "device_id",
+    "proposed_id",
+    "panel_id",
+    "circuit_id",
+    "feeder_id",
+    "rcd_group_id",
+    "route_id",
+    "owner_id",
+    "containment_id",
+    "sizing_id",
+    "riser_id",
+)
+
+
 def _draft_view(row: dict, stage_status: str) -> dict:
     payload = row.get("payload") or {}
     return {
@@ -114,8 +129,13 @@ def create_stage_router() -> APIRouter:
         section: str | None = None,
         offset: int = Query(0, ge=0),
         limit: int = Query(100, ge=1, le=1000),
+        sections: str | None = None,
+        entity_ids: str | None = None,
     ):
-        """Draft mới nhất; ``section`` = khóa danh sách trong payload (phân trang)."""
+        """Draft mới nhất; ``section`` = khóa danh sách trong payload (phân trang). ``sections`` =
+        nhiều khóa, cách nhau dấu phẩy: trả đủ các danh sách đó trong ``items_by_section`` bằng một
+        lần đọc revision (mặt bằng tải lại sau mỗi lần sửa; trước đây mỗi danh sách một request,
+        mỗi request ba lần hỏi Supabase)."""
         backend = request.app.state.backend
         request.app.state.projects.get_state(project_id)
         row = backend.revisions.latest(project_id, stage)
@@ -124,6 +144,15 @@ def create_stage_router() -> APIRouter:
         status = backend.revisions.stage_state(project_id, stage).status
         view = _draft_view(row, status)
         payload = row.get("payload") or {}
+        if sections is not None:
+            # section không có trong draft (bản cũ) → danh sách rỗng, không lỗi
+            names = [s for s in (x.strip() for x in sections.split(",")) if s in view["sections"]]
+            view["payload"] = {k: v for k, v in payload.items() if not isinstance(v, list)}
+            view["history"] = (
+                orchestrator(request).draft_history(project_id, stage).model_dump(mode="json")
+            )
+            view["items_by_section"] = {s: payload[s] for s in names}
+            return view
         if section is None:
             view["payload"] = {k: v for k, v in payload.items() if not isinstance(v, list)}
             view["history"] = (
@@ -133,6 +162,9 @@ def create_stage_router() -> APIRouter:
         if section not in view["sections"]:
             raise HTTPException(400, f"Không có section {section!r} trong draft {stage}")
         items = payload[section]
+        if entity_ids:  # L9: lọc theo id (cách nhau dấu phẩy) trên mọi trường id của dòng
+            wanted = {x.strip() for x in entity_ids.split(",") if x.strip()}
+            items = [i for i in items if wanted & {str(i.get(k)) for k in ID_FIELDS if k in i}]
         return {
             **view,
             "section": section,

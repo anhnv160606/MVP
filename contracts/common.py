@@ -76,6 +76,9 @@ class ErrorCode(StrEnum):
     PLAYBOOK_MISSING_DATA = "PLAYBOOK_MISSING_DATA"
     PLAYBOOK_UNVERIFIED = "PLAYBOOK_UNVERIFIED"
     PLACEMENT_INVALID = "PLACEMENT_INVALID"
+    OUTDOOR_UNIT_MISSING = (
+        "OUTDOOR_UNIT_MISSING"  # điều hòa kỹ sư thêm chưa có dàn nóng; chạy lại engine (V5)
+    )
     PLACEMENT_ASSUMED = (
         "PLACEMENT_ASSUMED"  # engine đặt tạm/hạ cao độ để không bỏ tải khai báo (N4)
     )

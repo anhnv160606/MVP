@@ -276,7 +276,7 @@ def test_placement_context_reads_one_room(world):
 
 
 def test_in_review_only_modify_works_without_a_session(tmp_path):
-    """§4: ngoài phiên, tool đọc của stage bị từ chối; ``placement_modify_draft`` chạy được khi
+    """§4: ngoài phiên, tool ngữ cảnh IFC bị từ chối; đọc và sửa draft chạy được khi
     ``in_review`` (kỹ sư phản hồi) qua đường sửa draft của Orchestrator, stage giữ ``in_review``."""
     world = open_world(tmp_path)
     try:
@@ -285,12 +285,13 @@ def test_in_review_only_modify_works_without_a_session(tmp_path):
         ((submit, is_error),) = call(world, ("stage_submit", args))
         assert not is_error and submit["data"]["status"] == "in_review"
 
-        for name, extra in (
-            ("placement_get_draft", {}),
-            ("ifc_get_placement_context", {"space_id": HALL}),
-        ):
-            ((content, is_error),) = call(world, (name, {"project_id": world.pid, **extra}))
-            assert is_error and content["issues"][0]["data"]["reason"] == "no_open_session"
+        ((content, is_error),) = call(
+            world, ("ifc_get_placement_context", {"project_id": world.pid, "space_id": HALL})
+        )
+        assert is_error and content["issues"][0]["data"]["reason"] == "no_open_session"
+        # V10: đọc draft chạy được khi in_review (AI đọc lại giữa các lần sửa theo góp ý).
+        ((content, is_error),) = call(world, ("placement_get_draft", {"project_id": world.pid}))
+        assert not is_error and content["data"]["version"]
 
         version = world.backend.revisions.stage_state(world.pid, Stage.DEVICES).draft_version
         stale, is_error = modify(

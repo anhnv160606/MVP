@@ -117,6 +117,44 @@ Cách đọc: **Nặng** là sai kết quả hoặc mất dữ liệu mà kỹ s
 | F1 | Mở lại bảng hỏi đã nộp thì mất số pha và hệ nối đất, nên lần nộp sau bị lỗi hoặc âm thầm bỏ hệ nối đất. | Form nạp lại hai câu này từ bản đã nộp, có test (commit f571d63). |
 | F2 | Cài vào Claude Desktop bản Microsoft Store thì ghi cấu hình sai chỗ. | Script cài tìm đúng thư mục (commit f571d63). |
 
+### Sửa ngày 2026-12-23 (nhánh `feature/m03-m07`, cần chạy thử lại để xác nhận)
+
+| Mã | Đã sửa | Cách kiểm ở lượt thử sau |
+|---|---|---|
+| N1 | Sửa RCD của mạch và đổi tên thiết bị được giữ lại trong bản nháp | Nhờ AI đổi tên công tắc, chuyển mạch sang RCD khác, đọc lại |
+| N2 | Chạy lại đi tuyến giữ thứ tự thiết bị, điểm via kỹ sư đã sửa; báo `LOCK_CONFLICT` khi không giữ được | Sửa thứ tự rồi chạy lại routing |
+| N3 | Hệ TT: mọi mạch cuối qua RCD 30 mA (quy tắc playbook `RCD-HE-TT`) | Nhà TT qua được bước chọn cáp |
+| N4 | Trần thấp: engine hạ máy và cảnh báo `PLACEMENT_ASSUMED`; máy `chi_ifc` không có trong IFC được đặt tạm; Workbench hỏi xác nhận trước khi duyệt | Xem ô "Cần chú ý" ở bước thiết bị |
+| N5 | Form sửa CB/cáp ở bước chọn cáp (M11) | Workbench, bước sizing |
+| N6 | Điểm chờ của thiết bị trên tường ngoài nằm phía trong phòng | Thêm điều hòa trên tường ngoài |
+| N7 | Bổ sung cao độ điểm chờ cho 10 loại; form ghi rõ loại còn thiếu | Thêm "Ổ cắm tủ lạnh" |
+| V1 | `stage_start` quá 4 phút trả `status=running`; gọi lại thì nối vào đúng lượt đang chạy | IFC lớn |
+| V3 | `routing_get_draft` mặc định không trả tọa độ đoạn | Đọc nháp đi tuyến |
+| V4, V12 | Nộp bảng hỏi hiện "Đã nộp bản N" kèm số pha, nối đất, nguồn; thiếu thì cảnh báo | Nộp bảng hỏi |
+| V5 | Điều hòa kỹ sư thêm tay chưa có dàn nóng → cảnh báo `OUTDOOR_UNIT_MISSING`; chạy lại bước thiết bị thì engine đặt dàn nóng | Thêm điều hòa bằng tay |
+| V6 | Brief bước thiết bị kèm câu trả lời bảng hỏi; skill dặn không hỏi lại, không gợi ý nộp lại | Hỏi về dàn nóng |
+| V7 | Mạch điều hòa, bơm, giặt sấy: CB tối thiểu 16 A (playbook `in_toi_thieu_a`) | CB điều hòa ≥ 16 A |
+| V8 | Tool chỉ đọc `sizing_query_catalog` | Nhờ AI tra CB |
+| V9, L7 | Sửa không đổi gì thì không tạo version mới | Lịch sử version |
+| V10 | `*_get_draft` đọc được khi bước đang `in_review` (sửa theo góp ý không cần mở phiên) | AI sửa rồi đọc lại |
+| V11 | Khung xem trong chat có nút chọn bước và nút làm mới | Claude Desktop |
+| V13 | Phiên chỉ đọc đóng lại trả `ok` kèm thông tin `NO_DRAFT_SAVED`, không còn ô đỏ | Mở bước sizing chỉ để đọc |
+| V14 | Nút thêm thiết bị xám có lời nhắc và nút "Mở lại để sửa" ngay cạnh | Sau khi duyệt |
+| V16 | Link bảng hỏi mở đúng tab, hiện "đang tải" | Link `stage=questionnaire` |
+| V17 | Giải thích bước 9 nói rõ thiếu RCD ở hệ TT | `sizing_explain_entity` |
+| L1 | Tên nhóm RCD không trùng | Panels |
+| L2 | Lỗi nộp bảng hỏi hiện ngay trên form | Nộp thiếu câu |
+| L3 | Nút số pha hiện đúng dù AI lưu dạng số | Bảng hỏi |
+| L4 | Bỏ tên mẫu "Project Number", lấy LongName | Tạo project |
+| L5 | Ghi chú "mục chưa xác nhận không chặn việc nộp" | Bảng hỏi |
+| L6 | Lớp ổ cắm chung đổi tên "Ổ cắm chung" (trước là "Ổ cắm phòng khách") | Tên ổ ở hành lang |
+| L8 | Nhật ký gộp dòng trùng "(×n)", giữ 200 dòng | Workbench |
+| L9 | API đọc nháp lọc theo `entity_ids` | API |
+| S1–S3 | `docs/try-it.md` mục 3.1: thoát hẳn từ khay, mục Skills đổi chỗ (bỏ qua được), dùng Chat | Cài lại theo hướng dẫn |
+| Lag | Dùng chung bộ đọc IFC giữa các request; một request cho mọi mục nháp của một bước; mặt bằng đã dựng giữ trong RAM | So thời gian mở tab với lượt 2 |
+
+Chưa sửa, cần quyết định: **V2** (cáp nguồn từ công tơ: hỏi chiều dài trong bảng hỏi hay để kỹ sư nhập, và biểu diễn tuyến không có hình học), **V4** (chặn hay chỉ cảnh báo: hiện chỉ cảnh báo), **S4**. **V15:** công tắc bình nóng lạnh đặt ngoài cửa WC là đúng quy tắc `outside_door` (thông lệ không đặt công tắc trong phòng tắm); tọa độ công tắc nghi ngoài tường chưa tái hiện được.
+
 ## 6. Vướng mắc cài đặt và sản phẩm
 
 | Mã | Vướng mắc | Ghi chú |

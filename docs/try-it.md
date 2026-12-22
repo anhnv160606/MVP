@@ -25,8 +25,15 @@ Lệnh này bật Workbench `http://127.0.0.1:8000` và MCP `http://127.0.0.1:80
 | Host | Cách nối | Skill |
 |---|---|---|
 | **Claude Code** | `claude plugin marketplace add <đường dẫn repo>` rồi `claude plugin install electrical-design@mvp-electrical`. Plugin `plugin/` đã khai server HTTP `http://127.0.0.1:8001/mcp` (`plugin/.mcp.json`). | Có sẵn trong plugin |
-| **Claude Desktop** | `uv run python scripts/build_plugins.py --install-claude-desktop`. Script ghi `electrical-design` vào `claude_desktop_config.json` (có sao lưu): cầu nối `electrical-mcp stdio` chạy bằng `uv` của máy này. Sau đó khởi động lại Claude Desktop. | Tải từng file `dist/plugins/claude-desktop/skills/*.zip` lên ở Settings → Capabilities → Skills |
+| **Claude Desktop** | `uv run python scripts/build_plugins.py --install-claude-desktop`. Script ghi `electrical-design` vào `claude_desktop_config.json` (có sao lưu): cầu nối `electrical-mcp stdio` chạy bằng `uv` của máy này. Sau đó **thoát hẳn** rồi mở lại Claude Desktop (xem 3.1). | Không bắt buộc (3.1). Tải từng file `dist/plugins/claude-desktop/skills/*.zip` lên nơi bản Claude Desktop của bạn để skill |
 | **ChatGPT** (desktop, cần gói cho phép MCP tùy chỉnh, K4) | Dùng Secure MCP Tunnel của OpenAI. Lấy `tunnel_id` trong Platform. Cài `tunnel-client` theo [trang Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels), `init` một profile với `--tunnel-id <id> --mcp-server-url http://127.0.0.1:8001/mcp`, kiểm bằng `tunnel-client doctor --profile <tên> --explain`, rồi `tunnel-client run --profile <tên>`. Chưa thử trên tài khoản thật. Trong ChatGPT: Plugins → + → Add custom MCP server → Connection: Tunnel. Server vẫn chỉ nghe ở localhost. | Marketplace cục bộ `dist/plugins/chatgpt/` (`.agents/plugins/marketplace.json`) |
+
+### 3.1 Claude Desktop: những chỗ hay vướng (lượt chạy thử 2026-12-23)
+
+- **Đóng cửa sổ chưa phải là thoát.** Claude Desktop vẫn chạy dưới khay hệ thống (góc phải thanh tác vụ Windows). Bấm chuột phải vào biểu tượng Claude ở khay → **Quit**, rồi mở lại. Không làm vậy thì app không đọc lại `claude_desktop_config.json` và không thấy server `electrical-design`.
+- **Kiểm tra đã nối:** trong ô chat, bấm nút công cụ (biểu tượng thanh trượt hoặc dấu +) và tìm `electrical-design` trong danh sách connector/tool. Không thấy thì xem log `data/logs/mcp.out` và chắc rằng `start_local.py` đang chạy.
+- **Mục Skills đổi chỗ theo phiên bản.** Có bản để ở Settings → Capabilities, có bản chuyển sang mục Plugins hoặc Customize ở thanh bên trái, có bản không có. Không thấy thì **bỏ qua**: thiếu skill, server vẫn gửi hướng dẫn cơ bản (thứ tự stage, không tự duyệt, đưa link Workbench), AI chỉ kém khéo hơn khi hỏi bảng hỏi.
+- **Dùng chế độ Chat, không dùng Code.** Ở trên cùng cửa sổ có thể có các tab Chat / Cowork / Code. Thiết kế điện chạy trong **Chat**. Chế độ Code dành cho lập trình, cấu hình tool riêng; kỹ sư không cần mở.
 
 Khi muốn mở `/mcp` qua tunnel HTTPS công khai (ví dụ cloudflared):
 

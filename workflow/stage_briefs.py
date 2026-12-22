@@ -49,7 +49,11 @@ class StageBriefs:
         service, lock = editor.service_for(project_id, revision)
         with lock:
             return device_brief(
-                view, service.payload_of(revision), room_index(service), session.feedback
+                view,
+                service.payload_of(revision),
+                room_index(service),
+                session.feedback,
+                service.answers,
             )
 
     def _panels(

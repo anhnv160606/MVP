@@ -598,12 +598,47 @@ class PlacementService:
             )
             for note in payload.engine_notes
         ]
+        issues += self._indoor_without_outdoor(payload.devices)
         return ValidationReport(
             valid=not has_errors(issues),
             validated_payload_hash=canonical_hash(payload),
             issues=issues,
             checked_rules=CHECKED_RULES,
         )
+
+    def _indoor_without_outdoor(self, devices: Sequence[PlacedDevice]) -> list[Issue]:
+        """V5: dàn lạnh kỹ sư thêm mà chưa liên kết dàn nóng nào. Engine chỉ đặt dàn nóng khi chạy
+        lại bước thiết bị, nên nhắc kỹ sư (dàn lạnh của engine thiếu dàn nóng đã có ghi chú engine)."""
+        if not self.outdoor_classes:
+            return []
+        indoor_classes = self.classes_of("dieu_hoa")
+        linked_back = {
+            i
+            for d in devices
+            if d.terminal_class_id in self.outdoor_classes
+            for i in d.linked_device_ids
+        }
+        return [
+            Issue(
+                code=ErrorCode.OUTDOOR_UNIT_MISSING,
+                severity=Severity.WARNING,
+                message=(
+                    f"{d.name or d.device_id}: điều hòa chưa có dàn nóng. Chạy lại bước thiết bị để "
+                    "engine đặt dàn nóng theo bảng hỏi (thiết bị kỹ sư thêm được giữ), hoặc liên kết "
+                    "dàn nóng có sẵn trong form."
+                ),
+                entity_type="device",
+                entity_id=d.device_id,
+                data={"check": "outdoor_unit", "space_id": d.space_id},
+            )
+            for d in devices
+            if d.device_type == "appliance"
+            and d.terminal_class_id in indoor_classes
+            and not serves_of(d)
+            and self.engineer_owned(d)
+            and not d.linked_device_ids
+            and d.device_id not in linked_back
+        ]
 
     # --- dựng thiết bị ------------------------------------------------------------------
 

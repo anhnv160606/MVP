@@ -3,6 +3,7 @@
 Chỉ trả **dữ liệu**: cách làm việc nằm trong ``plugin/skills/``. Chi tiết hình học lấy qua tool.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from contracts.panels import PanelDesignContext
@@ -25,8 +26,15 @@ def room_index(service: Any) -> list[list[Any]]:
     ]
 
 
+MAX_BRIEF_ANSWERS = 300
+
+
 def device_brief(
-    state: dict, payload: PlacementPayload, rooms: list[list[Any]], feedback: str = ""
+    state: dict,
+    payload: PlacementPayload,
+    rooms: list[list[Any]],
+    feedback: str = "",
+    answers: Mapping[tuple[str, str | None], Any] | None = None,
 ) -> dict[str, Any]:
     """Stage ``devices`` (M12): kết quả lượt chạy bốn engine theo phòng, việc engine không làm được và
     ghi chú cho kỹ sư. Chi tiết từng thiết bị lấy qua ``placement_get_draft``."""
@@ -40,6 +48,15 @@ def device_brief(
         "rooms": [[*row, counts.get(row[0], {})] for row in rooms],
         "unplaced_requirements": payload.unplaced,
         "engine_notes": [n.message for n in payload.engine_notes],
+        # V6: câu trả lời bảng hỏi đã nộp (câu, phòng hoặc null = cả nhà, giá trị) để host AI không
+        # hỏi lại kỹ sư, và không gợi ý nộp lại bảng hỏi (làm mất hiệu lực bản nháp các bước sau)
+        "questionnaire_answers_columns": ["question_id", "space_id", "value"],
+        "questionnaire_answers": [
+            [question, scope, value]
+            for (question, scope), value in sorted(
+                (answers or {}).items(), key=lambda kv: (kv[0][0], kv[0][1] or "")
+            )
+        ][:MAX_BRIEF_ANSWERS],
         "current_plan": state.get("plan"),
         "engineer_feedback": feedback,
     }

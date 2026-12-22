@@ -430,7 +430,9 @@ class PanelDraftService:
         except (PlaybookBlocked, ValueError) as error:
             return payload, [f"Không gom lại nhóm RCD cho tủ bị ảnh hưởng: {error}"]
         new_ids = {g.rcd_group_id for g in kept}
-        fresh = [g for g in output.rcd_groups if g.rcd_group_id not in new_ids]
+        fresh = _unique_rcd_names(
+            kept, [g for g in output.rcd_groups if g.rcd_group_id not in new_ids]
+        )
         group_of = {c.circuit_id: c.rcd_group_id for c in output.circuits}
         circuits = [
             c.model_copy(update={"rcd_group_id": group_of[c.circuit_id]})
@@ -1208,6 +1210,24 @@ class PanelDraftService:
             self.panel_get_draft,
             self.panel_modify_draft,
         ]
+
+
+def _unique_rcd_names(kept: list[RcdGroup], fresh: list[RcdGroup]) -> list[RcdGroup]:
+    """L1: gom lại chỉ cho tủ bị ảnh hưởng đánh số từ RCD1, trùng tên nhóm được giữ cùng tủ → đánh
+    số tiếp, không để hai nhóm "RCD1" trong một tủ."""
+    taken = {(g.panel_id, g.name.split(" – ")[0]) for g in kept}
+    out = []
+    for group in fresh:
+        head, sep, rest = group.name.partition(" – ")
+        if head.startswith("RCD") and (group.panel_id, head) in taken:
+            n = 1
+            while (group.panel_id, f"RCD{n}") in taken:
+                n += 1
+            head = f"RCD{n}"
+            group = group.model_copy(update={"name": head + sep + rest})
+        taken.add((group.panel_id, head))
+        out.append(group)
+    return out
 
 
 def _rcd_group_defaults(

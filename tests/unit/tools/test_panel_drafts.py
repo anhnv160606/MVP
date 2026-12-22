@@ -370,3 +370,22 @@ def test_modify_without_change_is_refused_and_saves_nothing(service):
     with pytest.raises(ValueError, match="không làm thay đổi"):
         service.panel_modify_draft(1, [_rename("c-Q-01", name)])
     assert len(service.revisions.rows) == 1
+
+
+def test_regrouped_rcd_names_do_not_clash_with_kept_groups(service):
+    """L1: nhóm gom lại cho tủ bị ảnh hưởng không trùng tên "RCDn" với nhóm được giữ cùng tủ."""
+    from tools.phase2.panel_drafts import _unique_rcd_names
+
+    service.panel_save_draft(payload(service.context), request_id="r1")
+    service.modify(1, [_rename("c-Q-01", "Ổ cắm khách")], "engineer")
+    plan = current(service)
+    group = plan.rcd_groups[0]
+    kept = [group.model_copy(update={"name": "RCD1 – ổ cắm"})]
+    fresh = [
+        group.model_copy(update={"rcd_group_id": "g-new", "name": "RCD1 – chiếu sáng"}),
+        group.model_copy(update={"rcd_group_id": "g-new2", "name": "RCD2 – bếp"}),
+    ]
+    names = [g.name for g in _unique_rcd_names(kept, fresh)]
+    assert names == ["RCD2 – chiếu sáng", "RCD3 – bếp"]
+    other = group.model_copy(update={"panel_id": "khac", "rcd_group_id": "g3", "name": "RCD1 – x"})
+    assert _unique_rcd_names(kept, [other])[0].name == "RCD1 – x"  # tủ khác: không đổi

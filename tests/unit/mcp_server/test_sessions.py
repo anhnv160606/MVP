@@ -232,3 +232,29 @@ def test_unknown_project_is_still_a_project_error(world):
     )
     assert is_error and code(content) == "INVALID_TOOL_CALL"
     assert content["issues"][0]["entity_type"] == "project"
+
+
+def test_slow_engine_returns_running_and_the_next_call_joins_the_same_run(world):
+    """V1: file IFC lớn làm engine chạy quá giới hạn chờ tool của host → trả status=running trước khi
+    host hết giờ; gọi lại stage_start chờ tiếp đúng lượt đó, không chạy engine lần hai."""
+    import asyncio
+    import time
+
+    runner = world.tools.orchestrator.runners[Stage.DEVICES]
+    original = runner.run
+
+    async def slow(context):  # noqa: ANN001, ANN202
+        await asyncio.sleep(0.6)
+        return await original(context)
+
+    runner.run = slow
+    world.tools.start_wait_s = 0.1
+    args = {"project_id": world.pid, "stage": "devices"}
+    ((first, e1),) = call(world, ("stage_start", args))
+    assert not e1 and first["data"]["status"] == "running"
+    assert "gọi lại stage_start" in first["data"]["next_step"]
+    time.sleep(0.8)
+    world.tools.start_wait_s = 5
+    ((second, e2),) = call(world, ("stage_start", args))
+    assert not e2 and second["data"]["session"]["stage"] == "devices"
+    assert len(runner.calls) == 1  # không chạy lại engine

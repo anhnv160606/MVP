@@ -2,6 +2,44 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Sửa lỗi chạy thử (docs/trial-issues.md) và giảm lag Workbench — 2026-12-23
+
+Yêu cầu người dùng: sửa toàn bộ lỗi trong báo cáo chạy thử, chỉ push lên nhánh `feature/m03-m07` (không push `main`); cải thiện độ trễ Workbench với IFC nặng. Bảng trạng thái từng mã: `docs/trial-issues.md` mục 5 "Sửa ngày 2026-12-23". Commit 77f8c15 (đợt 1–3) và commit sau đó (đợt 4).
+
+### Đã hoàn thành
+- Đợt 1–3 (77f8c15): N1, N2, N3, N4, N6, N7, V3, V4/V12, V8 (`sizing_query_catalog`), V9, V11, V13, V14, V16, V17; dùng chung bộ đọc IFC (`workflow/ifc_readers.py`).
+- Đợt 4:
+  - **V1:** `HostTools.stage_start` (`workflow/host_tools.py`) chờ tối đa `START_WAIT_S` = 240 s rồi trả `status="ok"`, `data.status="running"`; lượt gọi sau cùng `(project, stage, reconcile)` nối vào đúng future đang chạy. `_guard` đổi sang `RLock`. Test `test_slow_engine_returns_running_and_the_next_call_joins_the_same_run`.
+  - **V10:** `placement/panel/routing/sizing_get_draft` chạy được khi stage `in_review` không có phiên (`_in_session_or_review`). Đã sửa `docs/mcp-architecture.md` §4 (bảng lệnh, mục M03/M05/M06) và skill design-panels, design-devices.
+  - **V5:** `PlacementService._indoor_without_outdoor()` (`tools/phase1/placement_drafts.py`) cảnh báo `OUTDOOR_UNIT_MISSING` (mã mới, `contracts/common.py`, bảng lỗi `docs/architecture.md`). Test `test_engineer_added_ac_warns_until_rerun_places_its_outdoor_unit`: chạy lại engine đặt `DN:<phòng>:K1` liên kết hai chiều với dàn lạnh kỹ sư thêm.
+  - **V7:** migration `20261224000003_motor_circuit_min_cb.sql`: `in_toi_thieu_a` = 16 cho `Điều hòa`, `Máy bơm`, `Giặt sấy` (chỉ ô đang trống).
+  - **L6:** migration `20261224000002_generic_outlet_name.sql`: ĐIỂM-003 và TẢI-002 đổi tên "Ổ cắm chung" (lớp này dùng cho mọi phòng trừ bếp, phòng ngủ).
+  - **V6:** `device_brief(..., answers)` (`workflow/briefs.py`) thêm `questionnaire_answers` (tối đa `MAX_BRIEF_ANSWERS` = 300).
+  - **L1** `_unique_rcd_names` (`tools/phase2/panel_drafts.py`); **L4** `project_name_of` (`ifc_engine/inventory.py`); **L9** lọc `entity_ids` ở `GET …/draft`; **L2, L3, L5, L8** ở `api/static/`.
+  - **Lag:** `GET /projects/{id}/stages/{stage}/draft?sections=a,b` trả mọi mục trong một lần (`items_by_section`), `plan.js` dùng nó; `api/frontend.py` giữ 2 mặt bằng đã parse trong RAM.
+  - **S1–S3:** `docs/try-it.md` mục 3.1.
+- Migration 20261224000000..03 đã áp lên project test (`bash scripts/test-db.sh push`).
+
+### Đổi test có sẵn (kèm lý do)
+- `test_routing_tools.py::test_modify_in_review_goes_through_the_orchestrator_as_agent`, `test_devices_tools.py::test_in_review_only_modify_works_without_a_session`, `test_panels_tools.py::test_in_review_engineer_lock_wins_…`: trước đây khẳng định `*_get_draft` bị từ chối khi `in_review`; nay khẳng định đọc được (V10). `ifc_get_placement_context` vẫn bị từ chối ngoài phiên.
+- `tests/integration/playbook/test_playbook_migration.py::test_assumed_values_are_flagged`: số dòng giả định 957 → 968 (11 dòng mới của N3, N7, đã ghi vào `docs/playbook-assumptions.md`).
+- `tests/support/playbook_fixture.py`: tên TẢI-002 theo migration L6.
+- Các test đổi ở 77f8c15 (N4, V13, e2e `/draft/operations`): lý do ghi trong message commit đó.
+
+### Quyết định còn chờ người dùng
+- **V2** (cáp nguồn công tơ → tủ tổng): cần chọn hỏi chiều dài/cách đi trong bảng hỏi hay để kỹ sư nhập, và cách biểu diễn tuyến không có hình học trong routing/sizing. Chưa làm vì là thiết kế mới.
+- **V4:** đang chỉ cảnh báo khi thiếu dữ liệu nguồn cấp; có chặn nộp hay không.
+- **S4:** phân phối cho kỹ sư không dùng VS Code.
+- **V15:** giữ quy tắc công tắc ngoài cửa WC; chưa tái hiện được công tắc nằm ngoài tường.
+
+### Kiểm chứng
+- `bash scripts/check.sh`: đạt (ruff, format, mypy, feature_list, 1253 unit passed). `bash scripts/check-architecture.sh`: 0 vi phạm.
+- `tests/integration/playbook --run-cloud`: 13 passed. Toàn bộ `tests/integration --run-cloud` và `tests/e2e` **chưa chạy** lượt đầy đủ (AGENTS 4.2): phải chạy trước khi đặt `pass` cho feature nào.
+- `mypy contracts engines sld exports mcp_server` chạy tay báo lỗi ở file M11 không sửa trong đợt này (theo import sang `tools/`, `database/`); `check.sh` (mypy cấu hình của nó) đạt.
+
+### File đã sửa (đợt 4)
+`workflow/host_tools.py`, `workflow/briefs.py`, `workflow/stage_briefs.py`, `tools/phase1/placement_drafts.py`, `tools/phase2/panel_drafts.py`, `ifc_engine/inventory.py`, `contracts/common.py`, `api/routes/stages.py`, `api/frontend.py`, `api/static/{app,plan,questionnaire}.js`, `supabase/migrations/20261224000002_generic_outlet_name.sql`, `supabase/migrations/20261224000003_motor_circuit_min_cb.sql`, `docs/{mcp-architecture,architecture,playbook-assumptions,try-it,trial-issues}.md`, `plugin/skills/{electrical-design,design-devices,design-panels}/SKILL.md`, test: `tests/unit/{mcp_server/test_sessions,mcp_server/test_routing_tools,mcp_server/test_devices_tools,mcp_server/test_panels_tools,phase1/test_one_run,phase0/test_survey,tools/test_panel_drafts,workflow/test_briefs,api/test_draft_sections}.py`, `tests/support/playbook_fixture.py`, `tests/integration/playbook/test_playbook_migration.py`.
+
 ## M11 — Form sửa cho tủ, mạch, tuyến, tiết diện → `in_progress` — 2026-12-22
 
 ### Quyết định (người dùng)

@@ -44,20 +44,30 @@ def floor_plan_cache(architecture_path: str, model_revision: str) -> tuple[Path,
     )
 
 
+_plan_memory: dict[Path, tuple[dict, dict]] = {}  # bản đã đọc của file cache (tối đa 2 model)
+
+
 def load_floor_plan(architecture_path: str, model_revision: str) -> tuple[dict, dict]:
-    """Trích mặt bằng một lần cho mỗi model_revision; các lần sau đọc cache."""
+    """Trích mặt bằng một lần cho mỗi model_revision; các lần sau đọc cache. Bản đã đọc giữ trong
+    RAM: mỗi lần bấm phần tử (properties) trước đây đọc và parse lại cả hai file JSON lớn."""
     plan_file, props_file = floor_plan_cache(architecture_path, model_revision)
     with _plan_lock:
+        if plan_file in _plan_memory and plan_file.exists() and props_file.exists():
+            return _plan_memory[plan_file]
         if not (plan_file.exists() and props_file.exists()):
             plan, props = extract_floor_plan(architecture_path)
             for target, data in ((plan_file, plan), (props_file, props)):
                 tmp = target.with_suffix(".tmp")
                 tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(target)
-        return (
+        loaded = (
             json.loads(plan_file.read_text(encoding="utf-8")),
             json.loads(props_file.read_text(encoding="utf-8")),
         )
+        _plan_memory[plan_file] = loaded
+        while len(_plan_memory) > 2:
+            _plan_memory.pop(next(iter(_plan_memory)))
+        return loaded
 
 
 def attach_frontend(app: FastAPI, *, preview_only: bool = False):

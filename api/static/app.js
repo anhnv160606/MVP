@@ -403,6 +403,13 @@ async function renderQuestionnaire() {
           banner.hidden = false;
           await refresh();
         } catch (error) {
+          // L2: lỗi nộp hiện ngay trên đầu trang (trước đây chỉ ở Nhật ký cuối trang)
+          const banner = $("submit-banner");
+          banner.className = "banner error";
+          banner.style.whiteSpace = "pre-line";
+          banner.textContent = `Chưa nộp được bảng hỏi: ${error.message}`;
+          banner.hidden = false;
+          banner.scrollIntoView({ block: "nearest" });
           report(error);
         }
       },
@@ -787,9 +794,21 @@ async function loadArtifacts() {
 // --- 3. Nhật ký (WebSocket) ------------------------------------------------------------------
 
 function log(event) {
-  const li = el("li", { textContent: describeEvent(event) });
+  const text = describeEvent(event);
+  const box = $("event-log");
+  // L8: dòng lặp lại liên tiếp (vd. "Có thay đổi từ chat…") gộp thành một dòng có đếm
+  const last = box.lastElementChild;
+  if (last && last.dataset.text === text) {
+    const count = Number(last.dataset.count || 1) + 1;
+    last.dataset.count = String(count);
+    last.textContent = `${text} (×${count})`;
+    return;
+  }
+  const li = el("li", { textContent: text });
+  li.dataset.text = text;
   if (event.type === "error") li.classList.add("ev-error");
-  $("event-log").append(li);
+  box.append(li);
+  while (box.children.length > 200) box.firstElementChild.remove();
   li.scrollIntoView({ block: "nearest" });
 }
 

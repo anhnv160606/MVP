@@ -52,7 +52,7 @@ def playbook_tables() -> dict[str, list[dict]]:
         }
         for key, name, group, low, high, pf, phases in (
             ("TẢI-001", "Chiếu sáng chung", "Chiếu sáng", 8, 14, 0.9, 1),
-            ("TẢI-002", "Ổ cắm phòng khách", "Ổ cắm chung", 100, 300, 0.9, 1),
+            ("TẢI-002", "Ổ cắm chung", "Ổ cắm chung", 100, 300, 0.9, 1),
             ("TẢI-006", "Điều hòa phòng", "Điều hòa không khí", 700, 2500, 0.85, 1),
             ("TẢI-021", "Hệ thống điện mặt trời", "Nguồn phát tại chỗ", None, None, None, None),
         )

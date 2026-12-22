@@ -383,3 +383,24 @@ def test_ifc_outdoor_unit_is_linked_by_global_id(ac_tools):
     assert tp.linked_device_ids == [indoor.device_id] and tp.p_w == 950.0
     assert tp.device_id == device_id_for(service.project_id, f"tp-{'N' * 22}")
     assert errors(ac_tools) == []
+
+
+def test_engineer_added_ac_warns_until_rerun_places_its_outdoor_unit(reader):  # noqa: F811
+    """V5: điều hòa kỹ sư thêm bằng tay chưa có dàn nóng → cảnh báo nhắc chạy lại; chạy lại engine
+    đặt dàn nóng cho nó theo bảng hỏi (bản kỹ sư được giữ)."""
+    tools = build(reader, [], FACADE)
+    tools.seed_devices("r1")
+    spot = tools.outlet_candidates(BEDROOM).kept[0]
+    value = {"device_type": "appliance", "terminal_class_id": "ĐIỂM-006", "space_id": BEDROOM}
+    engineer(tools, {"op": "add", "value": {**value, "x_m": spot.x_m, "y_m": spot.y_m}})
+    indoor = devices(tools)[f"{BEDROOM}:K1"]
+    issues = tools.service.latest()["validation"]["issues"]
+    (warning,) = [i for i in issues if i["code"] == "OUTDOOR_UNIT_MISSING"]
+    assert warning["severity"] == "warning" and warning["entity_id"] == indoor.device_id
+    tools.seed_devices("r2")
+    placed = devices(tools)
+    outdoor = placed[f"DN:{BEDROOM}:K1"]
+    assert outdoor.linked_device_ids == [indoor.device_id]
+    assert placed[f"{BEDROOM}:K1"].linked_device_ids == [outdoor.device_id]
+    issues = tools.service.latest()["validation"]["issues"]
+    assert not [i for i in issues if i["code"] == "OUTDOOR_UNIT_MISSING"]

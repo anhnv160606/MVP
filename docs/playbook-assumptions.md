@@ -158,10 +158,10 @@ Toàn bộ danh sách: 539 dòng.
 | `tham_so_thiet_ke` | `HE_SO_DONG_THOI_TU_TONG` | `gia_tri_so` | 0,7 | giá trị thử nghiệm (nhiều tủ tầng); kỹ sư nhập số thật |
 | `quy_tac_phan_mach` | `Bếp điện` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 4; —; C | bếp từ một mạch riêng, dây ≥ 4 mm² |
 | `quy_tac_phan_mach` | `Chiếu sáng` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | lighting; không; 12; 1500; 1; 1,5; —; C | mạch đèn ≤ 12 điểm/1,5 kW, dây 1,5 mm² |
-| `quy_tac_phan_mach` | `Điều hòa` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | mỗi máy lạnh một mạch, dây ≥ 2,5 mm² |
+| `quy_tac_phan_mach` | `Điều hòa` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; 16; C | mỗi máy lạnh một mạch, dây ≥ 2,5 mm²; CB ≥ 16 A (V7) |
 | `quy_tac_phan_mach` | `Điều khiển` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | lighting; không; 12; 1500; 1; 1,5; —; C | công tắc đi chung mạch đèn |
-| `quy_tac_phan_mach` | `Giặt sấy` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | máy giặt/sấy mỗi máy một mạch |
-| `quy_tac_phan_mach` | `Máy bơm` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | động cơ bơm một mạch riêng, đường cong C |
+| `quy_tac_phan_mach` | `Giặt sấy` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; 16; C | máy giặt/sấy mỗi máy một mạch; CB ≥ 16 A (V7) |
+| `quy_tac_phan_mach` | `Máy bơm` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; 16; C | động cơ bơm một mạch riêng, đường cong C; CB ≥ 16 A (V7) |
 | `quy_tac_phan_mach` | `Nguồn phụ trợ` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | socket; không; 6; 1000; 1; 1,5; —; C | nguồn mạng/camera ≤ 6 điểm, công suất nhỏ |
 | `quy_tac_phan_mach` | `Nước nóng` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | dedicated; có; —; —; 1; 2,5; —; C | mỗi bình nóng lạnh một mạch, dây ≥ 2,5 mm² |
 | `quy_tac_phan_mach` | `Ổ cắm bếp` | `loai_mach`, `mach_rieng`, `so_diem_toi_da`, `cong_suat_toi_da_w`, `he_so_nhu_cau`, `tiet_dien_pha_toi_thieu_mm2`, `in_toi_thieu_a`, `duong_cong_mac_dinh` | socket; không; 6; 3500; 0,6; 2,5; 16; C | ổ cắm bếp ≤ 6 ổ, CB ≥ 16 A, dây 2,5 mm² |
@@ -1099,3 +1099,23 @@ Các mục trên ghi một số dòng theo khoảng (`ĐS-001`..`ĐS-151`, `TẢ
 | `tham_so_thiet_ke` | `BO_TRI_O_CAM_LUOI_M` | Giả định MVP: lưới 0,5 m đủ dày để chứa vị trí kỹ sư thường chọn |
 | `tham_so_thiet_ke` | `BO_TRI_O_CAM_SAT_TUONG_M` | Giả định MVP: 0,4 m (nội thất kê sát hoặc gần tường) |
 | `tham_so_thiet_ke` | `BO_TRI_O_CAM_TOI_DA_MOI_TUONG` | Giả định MVP: 6 (giữ brief gọn) |
+
+## Sửa sau chạy thử (2026-12-23)
+
+Migration `20261224000000_rcd_rule_earthing.sql` (N3), `20261224000001_terminal_point_heights.sql` (N7),
+`20261224000003_motor_circuit_min_cb.sql` (V7). V7 chỉ điền `in_toi_thieu_a` = 16 cho `Điều hòa`,
+`Máy bơm`, `Giặt sấy` của mục dữ liệu test pipeline ở trên (không thêm dòng).
+
+| Bảng | Khóa | Giá trị giả định | Lý do |
+|---|---|---|---|
+| `quy_tac_bao_ve_dong_ro` | `RCD-HE-TT` | hệ TT: mọi mạch cuối RCD 30 mA loại A, `shared_rccb`, ưu tiên 15 | bảo vệ chạm gián tiếp ở hệ TT (IEC 60364-4-41 mục 411.5); kỹ sư xác nhận IΔn |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-BEP` | junction_box ĐIỂM-005 tường 1,2 m | điểm chờ ổ cắm bếp trên mặt bếp, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-LIFT` | junction_box ĐIỂM-014 tường 0,4 m | điểm chờ thang máy, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-OVEN` | junction_box ĐIỂM-016 tường 0,4 m | điểm chờ lò nướng, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-HOOD` | junction_box ĐIỂM-017 tường 1,7 m | điểm chờ máy hút mùi, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-FRIDGE` | junction_box ĐIỂM-018 tường 0,4 m | điểm chờ tủ lạnh, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-DISH` | junction_box ĐIỂM-019 tường 0,4 m | điểm chờ máy rửa bát, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-FILTER` | junction_box ĐIỂM-020 tường 0,4 m | điểm chờ máy lọc nước, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-TOILET` | junction_box ĐIỂM-021 tường 0,4 m | điểm chờ bồn cầu thông minh, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-MIRROR` | junction_box ĐIỂM-023 tường 1,5 m | điểm chờ gương LED, cao như ổ/đầu chờ của thiết bị đó |
+| `quy_tac_cao_do_lap_dat` | `CDL-TP-GATE` | junction_box ĐIỂM-025 tường 0,4 m | điểm chờ cổng tự động, cao như ổ/đầu chờ của thiết bị đó |
