@@ -8,8 +8,6 @@ import {
   changeStatusMap,
   contentFields,
   describeEvent,
-  editableFields,
-  entityOf,
   groupIssues,
   historyKey,
   historyState,
@@ -19,6 +17,7 @@ import {
   rowView,
   runBody,
   runGate,
+  sectionActions,
   staleNotice,
   statusClass,
   tokenProtocol,
@@ -522,12 +521,43 @@ async function renderRemoved() {
   }
 }
 
-/** Nút Sửa/Xóa trên từng dòng: mở form trên mặt bằng (giai đoạn Thiết bị). */
-function rowActions(row) {
-  if (row.entity_type !== "device" || (stageInfo(state.stage) || {}).status !== "in_review") return "";
+const PLAN_NOT_LOADED = "Mặt bằng chưa tải xong, thử lại sau giây lát";
+
+/** Mở form tủ/mạch/tuyến/tiết diện ở cột phải; tủ và tuyến cần bấm vị trí nên chuyển sang tab Mặt bằng. */
+function openEntity(type, id, action) {
+  if (["panel", "route"].includes(type) && action !== "remove" && state.stage !== "sizing") showView("plan-view");
+  if (!plan.openEntity(state.stage, type, id, action)) report(new Error(PLAN_NOT_LOADED));
+}
+
+/** Nút Thêm tủ, Thêm mạch trên bảng Review (M11). */
+function renderAdd() {
+  const box = $("draft-add");
+  box.replaceChildren();
+  if (!state.draft || state.stage !== "panels" || (stageInfo(state.stage) || {}).status !== "in_review") return;
+  for (const [type, text] of [["panel", "Thêm tủ"], ["circuit", "Thêm mạch"]]) {
+    const button = el("button", { type: "button", textContent: text });
+    button.addEventListener("click", () => openEntity(type, null, "add"));
+    box.append(button);
+  }
+}
+
+/** Nút Sửa/Xóa trên từng dòng của mọi giai đoạn. */
+function rowActions(row, item) {
+  if ((stageInfo(state.stage) || {}).status !== "in_review") return "";
+  if (row.entity_type !== "device") {
+    const can = sectionActions(state.stage, state.section, item);
+    const buttons = [];
+    for (const [action, text] of [["edit", "Sửa"], ["remove", "Xóa"]]) {
+      if (!can[action]) continue;
+      const button = el("button", { type: "button", className: action === "remove" ? "danger" : "", textContent: text });
+      button.addEventListener("click", () => openEntity(row.entity_type, row.entity_id, action));
+      buttons.push(button);
+    }
+    return buttons.length ? el("div", { className: "row-actions" }, ...buttons) : "";
+  }
   const open = (action) => () => {
     showView("plan-view");
-    if (!plan.openDevice(row.entity_id, action)) report(new Error("Mặt bằng chưa tải xong, thử lại sau giây lát"));
+    if (!plan.openDevice(row.entity_id, action)) report(new Error(PLAN_NOT_LOADED));
   };
   const edit = el("button", { type: "button", textContent: "Sửa" });
   edit.addEventListener("click", open("edit"));
@@ -555,7 +585,8 @@ async function loadSection() {
   const body = $("draft-table").querySelector("tbody");
   body.replaceChildren();
   state.items = [];
-  if (!state.draft || !state.section) return renderEditForm();
+  renderAdd();
+  if (!state.draft || !state.section) return;
   const page = await api(
     `/projects/${state.projectId}/stages/${state.stage}/draft?section=${encodeURIComponent(state.section)}&offset=${state.offset}&limit=${PAGE}`,
   );
@@ -566,7 +597,7 @@ async function loadSection() {
     const tr = el(
       "tr",
       { className: row.status ? `row-${row.status}` : "" },
-      el("td", {}, item.name ? el("strong", { textContent: item.name }) : "", el("code", { textContent: row.entity_id }), rowActions(row)),
+      el("td", {}, item.name ? el("strong", { textContent: item.name }) : "", el("code", { textContent: row.entity_id }), rowActions(row, item)),
       el("td", {}, row.status ? el("span", { className: `change change-${row.status}`, textContent: row.status }) : ""),
       el("td", { title: row.lockedFields.join(", "), textContent: row.locked ? "🔒" : "" }),
       el("td", {}, contentCell(state.section, item)),
@@ -577,7 +608,6 @@ async function loadSection() {
   $("page-info").textContent = `${page.total ? state.offset + 1 : 0}–${Math.min(state.offset + PAGE, page.total)} / ${page.total}`;
   $("page-prev").disabled = state.offset === 0;
   $("page-next").disabled = state.offset + PAGE >= page.total;
-  renderEditForm();
 }
 
 $("page-prev").addEventListener("click", () => {
@@ -615,57 +645,6 @@ $("btn-approve").addEventListener("click", async () => {
       method: "POST",
       json: { plan_id: draft.plan_id, version: draft.version },
     });
-    await refresh();
-  } catch (error) {
-    report(error);
-  }
-});
-
-function renderEditForm() {
-  const form = $("edit-form");
-  // Thiết bị có form đầy đủ trên mặt bằng; giai đoạn khác tạm dùng form theo trường này.
-  form.hidden = $("edit-form-h").hidden = state.stage === "devices";
-  const entity = form.elements.entity;
-  const path = form.elements.path;
-  entity.replaceChildren();
-  state.items.forEach((item, index) => {
-    entity.append(el("option", { value: String(index), textContent: entityOf(state.section, item).entity_id }));
-  });
-  const fillFields = () => {
-    path.replaceChildren();
-    const item = state.items[Number(entity.value)];
-    if (!item) return;
-    for (const field of editableFields(state.section, item)) path.append(el("option", { value: field, textContent: field }));
-  };
-  entity.onchange = fillFields;
-  fillFields();
-}
-
-$("edit-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.target;
-  const item = state.items[Number(form.elements.entity.value)];
-  if (!item || !state.draft) return;
-  const { entity_type, entity_id } = entityOf(state.section, item);
-  try {
-    await api(`/projects/${state.projectId}/stages/${state.stage}/draft/operations`, {
-      method: "POST",
-      json: {
-        expected_version: state.draft.version,
-        operations: [
-          {
-            op: "set",
-            entity_type,
-            entity_id,
-            path: form.elements.path.value,
-            value: parseValue(form.elements.value.value),
-            reason: form.elements.reason.value,
-          },
-        ],
-      },
-    });
-    form.elements.value.value = "";
-    form.elements.reason.value = "";
     await refresh();
   } catch (error) {
     report(error);

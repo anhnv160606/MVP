@@ -28,6 +28,7 @@ from tools.phase1.placement_apply import _file_id
 from tools.phase2.panel_sld import PanelSldRenderer
 from tools.phase3.design_apply import design_apply
 from tools.phase3.sizing_drafts import SizingDraftService
+from tools.phase3.sizing_form import SizingForms
 from tools.registry import ToolRegistry
 from workflow.pipeline import TransitionError
 from workflow.runtime import PlacementBackend
@@ -165,8 +166,27 @@ class SizingEditor:
         state = backend.base.state_for_revision(project_id, revision)
         rows = backend.pinned_rows(project_id, revision["source_refs"])
         service = backend.build(state, rows)
+        if actor == "engineer":  # M11: form chọn catalog → thao tác chuẩn
+            operations = SizingForms(service).operations(list(operations))
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
+
+    def form(
+        self,
+        project_id: str,
+        entity_id: str | None,
+        values: dict[str, Any],
+        entity_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Form chọn cáp, CB, vỏ tủ, ống/máng trên draft mới nhất (§8.3.1, chỉ đọc)."""
+        backend = self.backend
+        revision = backend.base.revisions.latest(project_id, Stage.SIZING)
+        if revision is None:
+            raise KeyError("sizing: chưa có draft")
+        state = backend.base.state_for_revision(project_id, revision)
+        rows = backend.pinned_rows(project_id, revision["source_refs"])
+        form = SizingForms(backend.build(state, rows)).form(entity_type, entity_id, values)
+        return form.model_dump(mode="json")
 
     def restored(self, project_id: str, plan_id: str, version: int) -> None:
         """Undo/Redo (§8.3.2): SLD gắn theo version nên phải render lại cho version mới."""

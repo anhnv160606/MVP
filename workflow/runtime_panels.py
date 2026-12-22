@@ -47,6 +47,7 @@ from tools.phase2.load_summary import PanelTopologyTools
 from tools.phase2.panel_apply import panel_apply
 from tools.phase2.panel_context import build_panel_design_context
 from tools.phase2.panel_drafts import PanelDraftService
+from tools.phase2.panel_form import PanelForms
 from tools.phase2.panel_location import PanelLocationTools, spaces_near, storey_geometry
 from tools.phase2.panel_sld import PanelSldRenderer
 from tools.registry import ToolRegistry
@@ -441,9 +442,37 @@ class PanelsEditor:
             raise ValueError("Không tìm thấy draft panels cần sửa")
         context = backend.pinned_context(project_id, revision["payload"]["context_id"])
         state = backend.state_for_revision(project_id, revision)
-        service, *_ = backend.service(state, context)
+        service, _reader, devices, _snapshot = backend.service(state, context)
+        if actor == "engineer":  # M11: form thêm/sửa tủ, mạch → thao tác chuẩn
+            with backend._ifc_lock:
+                try:
+                    operations = PanelForms(service, devices).operations(list(operations))
+                except PlaybookBlocked as error:
+                    raise _blocked(error) from error
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
+
+    def form(
+        self,
+        project_id: str,
+        entity_id: str | None,
+        values: dict[str, Any],
+        entity_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Form thêm/sửa tủ, mạch, nhóm RCD trên draft mới nhất (§8.3.1, chỉ đọc)."""
+        backend = self.backend
+        revision = backend.base.revisions.latest(project_id, Stage.PANELS)
+        if revision is None:
+            raise KeyError("panels: chưa có draft")
+        context = backend.pinned_context(project_id, revision["payload"]["context_id"])
+        state = backend.state_for_revision(project_id, revision)
+        service, _reader, devices, _snapshot = backend.service(state, context)
+        with backend._ifc_lock:
+            try:
+                result = PanelForms(service, devices).form(entity_type, entity_id, values)
+            except PlaybookBlocked as error:
+                raise _blocked(error) from error
+        return result.model_dump(mode="json")
 
     def place_main_panel(
         self, project_id: str, request: PlaceMainPanelInput

@@ -498,13 +498,19 @@
         "Hoàn tác/Làm lại chạy với mọi thao tác trên"
       ],
       "verification": {
-        "unit": [],
+        "unit": [
+          "tests/unit/tools/test_panel_form.py",
+          "tests/unit/tools/test_sizing_form.py",
+          "tests/unit/workflow/test_routing_form.py",
+          "tests/unit/workflow/test_entity_form_routes.py",
+          "tests/unit/api/test_entity_forms_ui.py"
+        ],
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": "UI: xác nhận phương án với người dùng trước khi code."
+      "notes": "Người dùng duyệt phương án 2026-12-22, cho làm trước M07 (chỉ dùng dịch vụ bản nháp đã có). Đã code và chạy unit test; chưa chạy integration/e2e. Xóa tủ: mạch chuyển về tủ cấp nguồn; xóa mạch: thiết bị thành chưa gán."
     },
     {
       "id": "M16",

@@ -830,6 +830,8 @@ class PanelDraftService:
             previous.model_dump(mode="json")
             | {section: list(items.values()) for section, items in data.items()}
         )
+        payload = self._rename_feeders(previous, payload)
+        baseline = self._unchanged(previous, payload) if actor == "engineer" else previous
         affected = self._affected(previous, payload)
         notes: list[str] = []
         if affected:
@@ -848,7 +850,8 @@ class PanelDraftService:
                 }
             )[:40]
         )
-        saved = self._save(stamped, previous, latest, request_id, actor)
+        report = self.validation(stamped, baseline)
+        saved = self._save(stamped, previous, latest, request_id, actor, validation=report)
         output = ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,
@@ -856,6 +859,43 @@ class PanelDraftService:
             diff=saved.diff,
         )
         return output, notes
+
+    @staticmethod
+    def _unchanged(previous: PanelPlanPayload, current: PanelPlanPayload) -> PanelPlanPayload:
+        """Bản trước bỏ các thực thể kỹ sư vừa tự đổi hoặc xóa: kỹ sư được đổi trường chính mình đã khóa
+        (M11); khóa của thực thể khác vẫn được kiểm sau khi engine tính lại."""
+        update: dict[str, Any] = {}
+        for section, (_, id_field) in ENTITY_SECTIONS.items():
+            now = {getattr(e, id_field): _comparable(e) for e in getattr(current, section)}
+            update[section] = [
+                e
+                for e in getattr(previous, section)
+                if now.get(getattr(e, id_field)) == _comparable(e)
+            ]
+        return previous.model_copy(update=update)
+
+    @staticmethod
+    def _rename_feeders(previous: PanelPlanPayload, current: PanelPlanPayload) -> PanelPlanPayload:
+        """Tên feeder tự đặt ("TĐT → TĐ-T2") theo tên tủ mới; tên kỹ sư tự nhập giữ nguyên."""
+
+        def auto(feeder: Feeder, names: Mapping[str, str]) -> str:
+            up = feeder.upstream_panel_id
+            source = "Nguồn" if up is None else names.get(up, "")
+            return f"{source} → {names.get(feeder.downstream_panel_id, '')}"
+
+        old_names = {p.panel_id: p.name for p in previous.panels}
+        new_names = {p.panel_id: p.name for p in current.panels}
+        automatic = {f.feeder_id for f in previous.feeders if f.name == auto(f, old_names)}
+        return current.model_copy(
+            update={
+                "feeders": [
+                    f.model_copy(update={"name": auto(f, new_names)})
+                    if f.feeder_id in automatic and "name" not in f.meta.locked_fields
+                    else f
+                    for f in current.feeders
+                ]
+            }
+        )
 
     @staticmethod
     def _affected(previous: PanelPlanPayload, current: PanelPlanPayload) -> set[str]:
@@ -936,6 +976,8 @@ class PanelDraftService:
                     f"{op.entity_type} {target.get('name')} có trường đã khóa; Agent không được xóa",
                     {"entity_id": op.entity_id},
                 )
+            if op.entity_type == "panel":
+                self._detach_panel(target, data, actor, op)
             del items[str(op.entity_id)]
             if op.entity_type == "circuit":
                 self._drop_from_groups(data["rcd_groups"], str(op.entity_id))
@@ -955,16 +997,7 @@ class PanelDraftService:
             return
         if op.op == "move_to" and op.entity_type == "circuit" and op.path == "panel_id":
             self._check_lock(actor, locked, "panel_id", op)
-            old_panel = target["panel_id"]
-            target["panel_id"] = op.value
-            if "number" not in locked:
-                target["number"] = 1 + max(
-                    (c["number"] for c in data["circuits"].values() if c["panel_id"] == op.value),
-                    default=0,
-                )
-            if old_panel != op.value and target["rcd_group_id"] is not None:
-                self._drop_from_groups(data["rcd_groups"], str(op.entity_id))
-                target["rcd_group_id"] = None
+            self._move_circuit(target, str(op.value), data)
             self._lock_if_engineer(target, actor, "panel_id")
             return
         if op.op != "set":
@@ -982,6 +1015,58 @@ class PanelDraftService:
         node[parts[-1]] = op.value
         _MODELS[op.entity_type].model_validate(target)
         self._lock_if_engineer(target, actor, path)
+
+    def _move_circuit(
+        self, circuit: dict[str, Any], panel_id: str, data: dict[str, dict[str, dict[str, Any]]]
+    ) -> None:
+        old_panel = circuit["panel_id"]
+        used = [
+            c["number"]
+            for c in data["circuits"].values()
+            if c["panel_id"] == panel_id and c["circuit_id"] != circuit["circuit_id"]
+        ]
+        circuit["panel_id"] = panel_id
+        if "number" not in circuit["meta"].get("locked_fields", []) or circuit["number"] in used:
+            circuit["number"] = 1 + max(used, default=0)
+        if old_panel != panel_id and circuit["rcd_group_id"] is not None:
+            self._drop_from_groups(data["rcd_groups"], str(circuit["circuit_id"]))
+            circuit["rcd_group_id"] = None
+
+    def _detach_panel(
+        self,
+        panel: dict[str, Any],
+        data: dict[str, dict[str, dict[str, Any]]],
+        actor: Actor,
+        op: DraftOperation,
+    ) -> None:
+        """Trước khi xóa tủ (M11): mạch và tủ con chuyển về tủ cấp nguồn; feeder của tủ bị xóa theo."""
+        panel_id = str(panel["panel_id"])
+        if panel["role"] == "main":
+            raise ValueError("Không xóa được tủ tổng; dùng Dời tủ tổng để đổi vị trí")
+        feeders = data["feeders"]
+        own = [k for k, f in feeders.items() if f["downstream_panel_id"] == panel_id]
+        parent = next(
+            (feeders[k]["upstream_panel_id"] for k in own if feeders[k]["upstream_panel_id"]), None
+        ) or next((k for k, p in data["panels"].items() if p["role"] == "main"), None)
+        if parent is None:
+            raise ValueError("Không có tủ cấp nguồn để nhận mạch của tủ bị xóa")
+        circuits = [c for c in data["circuits"].values() if c["panel_id"] == panel_id]
+        for circuit in sorted(circuits, key=lambda c: (c["number"], c["circuit_id"])):
+            self._check_lock(actor, circuit["meta"].get("locked_fields", []), "panel_id", op)
+            self._move_circuit(circuit, str(parent), data)
+        for key in own:
+            self._check_lock(
+                actor, feeders[key]["meta"].get("locked_fields", []), "downstream_panel_id", op
+            )
+            del feeders[key]
+        for feeder in feeders.values():
+            if feeder["upstream_panel_id"] == panel_id:
+                locks = feeder["meta"].get("locked_fields", [])
+                self._check_lock(actor, locks, "upstream_panel_id", op)
+                feeder["upstream_panel_id"] = parent
+        groups = data["rcd_groups"]
+        for key in [k for k, g in groups.items() if g["panel_id"] == panel_id]:
+            del groups[key]
 
     @staticmethod
     def _check_lock(actor: Actor, locked: Sequence[str], path: str, op: DraftOperation) -> None:

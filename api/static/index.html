@@ -82,6 +82,8 @@
                     title="Bấm nút này rồi bấm vị trí trong phòng để thêm ổ cắm, đèn, công tắc…">Thêm thiết bị</button>
             <button id="plan-main-panel" type="button" hidden
                     title="Bấm nút này rồi bấm sát mặt tường để đặt hoặc dời tủ tổng">Đặt tủ tổng</button>
+            <button id="plan-add-panel" type="button" hidden
+                    title="Mở form rồi bấm sát mặt tường để đặt tủ tầng">Thêm tủ</button>
             <button id="plan-fit" type="button">Vừa khung</button>
           </div>
           <div id="plan-layers" class="chips"></div>
@@ -160,6 +162,7 @@
             <h2 id="review-h">Review <span id="review-stage" class="muted"></span></h2>
             <div id="draft-meta" class="muted"></div>
             <nav id="section-tabs" class="tabs"></nav>
+            <div id="draft-add" class="actions" role="group" aria-label="Thêm tủ, mạch"></div>
             <div class="table-wrap">
               <table id="draft-table">
                 <thead>
@@ -179,15 +182,6 @@
               <h3>Kỹ sư đã xóa</h3>
               <ul id="removed-list" class="list"></ul>
             </div>
-
-            <h3 id="edit-form-h">Sửa draft</h3>
-            <form id="edit-form" class="edit-form">
-              <select name="entity" required></select>
-              <select name="path" required></select>
-              <input name="value" placeholder='Giá trị (JSON hoặc chữ)' required />
-              <input name="reason" placeholder="Lý do" required />
-              <button type="submit">Gửi sửa</button>
-            </form>
 
             <div class="actions">
               <button id="btn-approve" class="primary" disabled>Duyệt</button>

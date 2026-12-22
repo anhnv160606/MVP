@@ -6,7 +6,7 @@
 | Mục | Giá trị |
 |---|---|
 | Trạng thái | **Đề xuất ngày 2026-12-16, chờ người dùng xác nhận** |
-| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), M22 (người dùng duyệt kế hoạch 2026-12-21), M23 (người dùng duyệt hướng sửa 2026-12-22), rồi M01 → M02 → M03 |
+| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), M22 (người dùng duyệt kế hoạch 2026-12-21), M23 (người dùng duyệt hướng sửa 2026-12-22), M11 (người dùng duyệt kế hoạch 2026-12-22), rồi M01 → M02 → M03 |
 | Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
 ## Mục tiêu
@@ -31,6 +31,7 @@ Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết 
 | M21 | Workbench: tab Sơ đồ SLD bấm được từng phần tử, lớp Phân mạch trên mặt bằng (chỉ xem) |
 | M22 | Đi tuyến chạy bằng engine: kỹ sư bấm Chạy, engine chọn trục, đi tuyến, lưu một bản nháp (không LLM) |
 | M23 | Đi tuyến trên IFC Revit thật (tường chung, vùng không có IfcSpace, dưới dầm, đi vòng cửa sổ/cột, tường kép); engine gợi ý trục, kỹ sư chọn và khóa; tuyến nét đứt trên mặt bằng; cáp trong 3D |
+| M11 | Form sửa đầy đủ cho tủ, mạch, tuyến, tiết diện ở Workbench; chỗ sửa được khóa, hoàn tác được |
 | M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 
 Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_list.json`.
@@ -48,7 +49,7 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 - M21: sửa từ SLD, chọn CB/cáp, tuyến cáp thật.
 - M22: phần MCP (thu hẹp `TOOLSETS[routing]`, viết lại skill `design-routing`), chọn trục bằng tay trên mặt bằng trước khi chạy, tự chạy routing sau khi duyệt panels.
 - M23: điện nhẹ, nối đất, chống sét (người dùng: làm sau); tuyến feeder từ điểm đấu nối nguồn (chưa có vị trí điểm đấu nối); bổ sung dữ liệu playbook trên project chính.
-- Đổi giao diện Workbench, ngoài M16, M17, M18, M20, M21 và tham số link cần cho `review_url`.
+- Đổi giao diện Workbench, ngoài M11, M16, M17, M18, M20, M21 và tham số link cần cho `review_url`.
 - Áp migration lên Supabase project chính.
 
 ## Cần người dùng

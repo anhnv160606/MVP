@@ -100,7 +100,8 @@ def test_form_errors(app):  # noqa: F811
     project_id = create_project(api)
     base = f"/projects/{project_id}/stages"
     assert api.post(f"{base}/devices/draft/form", json={}).status_code == 404
-    assert api.post(f"{base}/routing/draft/form", json={}).status_code == 409
+    # M11: routing đã có form; chưa có draft thì 404 như devices
+    assert api.post(f"{base}/routing/draft/form", json={}).status_code == 404
     submit_questionnaire(api, project_id)
     run_stage(api, project_id)
     missing = api.post(

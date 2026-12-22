@@ -877,10 +877,22 @@ class ModifyDraftOutput(Contract):
 
 Quyết định người dùng 2026-12-15: kỹ sư sửa, thêm, xóa được **mọi phần tử hệ thống thiết kế**, qua ô nhập đúng nghĩa (nhãn, đơn vị, lựa chọn), không phải gõ JSON.
 
-- `POST /projects/{id}/stages/{stage}/draft/form` `{entity_id|null, values}` → `EntityForm` (`contracts/editing.py`): `fields` (`key`, `label`, `kind`, `unit`, `group`, `options` kèm `fill`, `required`, `minimum`/`maximum`, `help`, `refresh`) và `values` điền sẵn. Chỉ đọc. `values` gửi lên là giá trị đang nhập; trường `refresh=true` đổi thì frontend gọi lại. Stage chưa có form → `409 INVALID_TRANSITION` (`reason="no_form"`).
+- `POST /projects/{id}/stages/{stage}/draft/form` `{entity_type?, entity_id|null, values}` (`entity_type` bắt buộc ở stage có nhiều loại phần tử) → `EntityForm` (`contracts/editing.py`): `fields` (`key`, `label`, `kind`, `unit`, `group`, `options` kèm `fill`, `required`, `minimum`/`maximum`, `help`, `refresh`) và `values` điền sẵn. Chỉ đọc. `values` gửi lên là giá trị đang nhập; trường `refresh=true` đổi thì frontend gọi lại. Stage chưa có form → `409 INVALID_TRANSITION` (`reason="no_form"`).
 - Lưu vẫn qua `draft/operations`, dạng gọn: sửa = `op="set", path="form", value={chỉ trường đã đổi}`; thêm = `op="add", value={device_type, space_id, x_m, y_m, …}`; xóa = `op="remove"`. Backend đổi thành thao tác chuẩn, nên khóa trường, validation, version như cũ.
 - Frontend **không** tự biết trường nào sửa được và không tính hình học.
-- Đã có: `devices` (§10.12). `panels`, `routing`, `sizing` dùng thao tác theo trường cho tới F048–F050.
+- Có ở cả bốn stage: `devices` (§10.12) và ba stage dưới đây (M11). Form theo trường (gõ JSON) đã bỏ. Chỉ `actor="engineer"` được dùng thao tác dạng gọn; host AI gửi thao tác chuẩn.
+
+| Stage | Phần tử | Form | Thêm / xóa |
+|---|---|---|---|
+| `panels` (`tools/phase2/panel_form.py`) | `panel` | Tên, tầng được cấp, tủ cấp nguồn (loại chính nó và tủ con), số pha, tầng đặt, cách lắp, X/Y trên mặt tường. Tủ tổng chỉ tên và tầng được cấp; vị trí đổi bằng "Dời tủ tổng" | Thêm tủ tầng kèm feeder. Xóa: mạch và tủ con chuyển về tủ cấp nguồn; tủ tổng không xóa được |
+| | `circuit` | Tủ, nhóm mạch, tên, số, pha, mạch riêng, thiết bị (chỉ thiết bị hợp nhóm; chọn thiết bị của mạch khác = chuyển mạch) | Thêm; pha để trống thì engine cân. Xóa: thiết bị thành chưa gán (`DEVICE_UNASSIGNED`, chặn duyệt) cho tới khi gán lại hoặc chạy lại |
+| | `rcd_group` | Tên, cách bảo vệ, IΔn, loại | Không |
+| `routing` (`tools/phase3/routing_form.py`) | `route` | Feeder khác tầng: chọn trục trong `riser_candidates`. Mạch nhánh: thứ tự thiết bị, điểm đi qua (`z` trống = cao độ đoạn ngang gần nhất của tuyến, ưu tiên tầng đang xem) | Không: tuyến sinh ra từ mạch |
+| | `containment` | Loại ống/máng | Không |
+| `sizing` (`tools/phase3/sizing_form.py`) | `line` | Cáp (`cable_options`) và CB (`protection_candidates`) hợp với tuyến | Không |
+| | `panel`, `containment` | Vỏ tủ; cỡ ống/máng, theo loại catalog | Không |
+
+- Kỹ sư sửa lại hoặc xóa được trường **chính mình** đã khóa mà không bị `LOCK_CONFLICT`. Khóa vẫn chặn host AI, và lần chạy lại vẫn giữ nguyên.
 
 #### 8.3.2 Undo/Redo (F047, mọi stage)
 
@@ -3435,7 +3447,7 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | POST | `/projects/{id}/stages/{stage}/cancel` | Huỷ lượt chạy |
 | GET | `/projects/{id}/stages/{stage}/draft?section&offset&limit` | Đọc draft |
 | POST | `/projects/{id}/stages/{stage}/draft/operations` `ModifyDraftInput` | Sửa |
-| POST | `/projects/{id}/stages/{stage}/draft/form` `{entity_id?, values}` | Form thêm/sửa phần tử (§8.3.1, chỉ đọc) |
+| POST | `/projects/{id}/stages/{stage}/draft/form` `{entity_type?, entity_id?, values}` | Form thêm/sửa phần tử (§8.3.1, chỉ đọc) |
 | POST | `/projects/{id}/stages/{stage}/draft/undo` \| `/draft/redo` `{expected_version}` | Hoàn tác / làm lại (§8.3.2) |
 | POST | `/projects/{id}/stages/{stage}/approve` `{plan_id, version}` | Duyệt |
 | POST | `/projects/{id}/stages/{stage}/reopen` `{from_version?, reason}` | Rollback |

@@ -1,6 +1,6 @@
 """Logic thuần ``api/static/ui.js`` khi stage chưa có bản nháp (section null, không có item).
 
-Hồi quy: ``renderEditForm()`` gọi ``editableFields(null, undefined)`` → ``entityOf`` chạy
+Hồi quy: form sửa cũ (bỏ ở M11) gọi ``editableFields(null, undefined)`` → ``entityOf`` chạy
 ``section.replace`` trên ``null`` và frontend báo "Cannot read properties of null (reading 'replace')".
 """
 
@@ -20,7 +20,7 @@ RUNNER = """
 import { pathToFileURL } from "node:url";
 const ui = await import(pathToFileURL(process.argv[2]).href);
 console.log(JSON.stringify({
-  fields: ui.editableFields(null, undefined),
+  fields: ui.sectionActions(null, null, undefined),
   entity: ui.entityOf(null, undefined),
   known: ui.entityOf("devices", { device_id: "d1" }),
   unknown: ui.entityOf("widgets", { widget_id: "w1" }),
@@ -47,7 +47,7 @@ def test_ui_helpers_tolerate_missing_draft(tmp_path):
         check=True,
     )
     out = json.loads(result.stdout)
-    assert out["fields"] == []
+    assert out["fields"] == {"edit": False, "remove": False}
     assert out["entity"] == {"entity_type": "", "entity_id": ""}
     assert out["known"] == {"entity_type": "device", "entity_id": "d1"}
     assert out["unknown"] == {"entity_type": "widget", "entity_id": "w1"}

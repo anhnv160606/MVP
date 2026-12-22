@@ -85,6 +85,10 @@ def _comparable(entity: BaseModel) -> dict[str, Any]:
     return entity.model_dump(mode="json", exclude={"meta"})
 
 
+def _json_state(entity: Mapping[str, Any]) -> str:
+    return canonical_hash({k: v for k, v in entity.items() if k != "meta"})
+
+
 def _origin(actor: Actor) -> Literal["agent", "engineer", "rule"]:
     return "rule" if actor == "system" else actor
 
@@ -236,9 +240,11 @@ class RoutingDraftService:
         request_id: str,
         actor: Actor,
         extra: Sequence[Issue] = (),
+        baseline: RoutingPayload | None = None,
     ) -> SaveDraftOutput:
+        """``baseline``: bản dùng để kiểm khóa; None = ``previous``."""
         base = int(latest["version"]) if latest else None
-        validation = self.validation(payload, previous, extra)
+        validation = self.validation(payload, baseline or previous, extra)
         diff = self.diff(previous, payload, base)
         refs = self.source_refs.model_copy(
             update={"routing_graph_revision": payload.routing_graph_revision}
@@ -540,10 +546,13 @@ class RoutingDraftService:
         routes = {r.route_id: r.model_dump(mode="json") for r in previous.routes}
         runs = {c.containment_id: c.model_dump(mode="json") for c in previous.containments}
         risers = {r.riser_id: r for r in previous.risers}
+        before = {key: _json_state(value) for key, value in {**routes, **runs}.items()}
         rerouted: set[str] = set()  # "circuit" | "feeder"
         kinds: dict[str, str] = {}
         for op in ops:
             self._apply(op, routes, runs, risers, actor, rerouted, kinds)
+        # Kỹ sư được đổi trường chính mình đã khóa (M11): không so khóa trên thực thể vừa sửa.
+        touched = {k for k, v in {**routes, **runs}.items() if _json_state(v) != before[k]}
 
         notes: list[str] = []
         new_routes = [Route.model_validate(r) for r in routes.values()]
@@ -577,6 +586,27 @@ class RoutingDraftService:
             containments=new_runs,
             riser_candidates=previous.riser_candidates,
         )
+        baseline = None
+        if actor == "engineer":
+            alive = {c.containment_id for c in new_runs}
+            lost = [
+                c
+                for c in previous.containments
+                if c.containment_id not in alive and c.meta.locked_fields
+            ]
+            if lost:
+                notes.append(
+                    f"{len(lost)} ống/máng kỹ sư đã khóa loại không còn sau khi đi lại tuyến"
+                )
+            gone = {c.containment_id for c in lost}
+            baseline = previous.model_copy(
+                update={
+                    "routes": [r for r in previous.routes if r.route_id not in touched],
+                    "containments": [
+                        c for c in previous.containments if c.containment_id not in touched | gone
+                    ],
+                }
+            )
         stamped = self.stamp(payload, previous, version, actor)
         request_id = (
             "modify:"
@@ -588,7 +618,7 @@ class RoutingDraftService:
                 }
             )[:40]
         )
-        saved = self._save(stamped, previous, latest, request_id, actor)
+        saved = self._save(stamped, previous, latest, request_id, actor, baseline=baseline)
         output = ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,

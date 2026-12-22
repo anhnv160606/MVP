@@ -19,6 +19,8 @@ kỹ sư. Stage này chưa chọn CB, RCCB, cáp hay vỏ tủ (đó là `sizing
 - `panel_modify_draft`: sửa nhỏ thành version mới; backend tính lại dòng, pha, RCD của tủ bị ảnh hưởng. Thao
   tác: `set` (đổi `name`, `phases`…), `move_to` (thiết bị → path `circuit_id`; mạch → path `panel_id`),
   `remove`, `add` (cần đối tượng đầy đủ, hạn chế dùng). `expected_version` phải là version mới nhất.
+  `remove` một tủ chuyển mạch và tủ con về tủ cấp nguồn của nó; không xóa được tủ tổng hay tủ có phần kỹ sư đã
+  khóa. `remove` một mạch làm thiết bị của nó thành chưa gán mạch (`DEVICE_UNASSIGNED`).
 - `pipeline_get_status`, `pipeline_propose_change`: trạng thái pipeline; đề xuất mở lại stage trước khi lỗi nằm
   ở bố trí thiết bị.
 

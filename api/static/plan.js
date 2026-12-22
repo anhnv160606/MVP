@@ -22,13 +22,16 @@ import {
   mainPanelRequest,
   mainPanelVerdict,
   elementLayer,
+  entityOf,
   fmtPoint,
   formOperation,
   modeHiddenLayers,
   planMode,
   planOverlay,
+  removalNote,
   removeOperation,
   riserLockOps,
+  sectionActions,
   showsDetail,
   spaceAt,
   storeyLayers,
@@ -349,7 +352,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       fetchStage("sizing", ["lines"]).catch(() => ({ lines: [] })), // cáp đã chọn (3D, M23)
     ]);
     if (projectId !== st.projectId) return;
-    st.drafts = { devices: dev.draft, panels: pan.draft, routing: rou.draft };
+    st.drafts = { devices: dev.draft, panels: pan.draft, routing: rou.draft, sizing: siz.draft || null };
     st.overlayProjectId = projectId;
     st.overlay = {
       devices: dev.devices, panels: pan.panels, circuits: pan.circuits, feeders: pan.feeders, rcd_groups: pan.rcd_groups,
@@ -358,6 +361,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       changes: { devices: dev.changes, panels: pan.changes, routing: rou.changes },
     };
     updateAddButton();
+    updateAddPanelButton();
     updateMainButton();
     if (rerender && st.data && !st.pending) render(st.cur, true);
     if (onOverlay) onOverlay();
@@ -811,7 +815,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     const lines = [
       "Bấm vào phòng, tường, cửa, nội thất, thiết bị, tủ điện hoặc tuyến cáp để xem thông tin. Bấm chip lớp để ẩn/hiện.",
       "Cuộn chuột để zoom, kéo để di chuyển, bấm đúp để vừa khung.",
-      "Bấm một thiết bị rồi chọn Sửa hoặc Xóa; bấm “Thêm thiết bị” để đặt thiết bị mới. Ctrl+Z hoàn tác, Ctrl+Y làm lại.",
+      "Bấm một thiết bị, tủ, mạch hoặc tuyến rồi chọn Sửa hoặc Xóa; bấm “Thêm thiết bị” để đặt thiết bị mới. Ctrl+Z hoàn tác, Ctrl+Y làm lại.",
       "Bật “Kéo thả” rồi kéo thiết bị/tủ để dời vị trí, hoặc kéo một tuyến mạch nhánh để thêm điểm đi qua. Mỗi lần thả cần xác nhận trước khi ghi vào draft.",
     ];
     put(h("h2", {}, "Thông tin"), ...lines.map((t) => h("p", { class: "sub" }, t)));
@@ -860,6 +864,39 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     );
   }
 
+  /** Nút Sửa/Xóa của tủ, mạch, tuyến, ống/máng (M11); `more`: nút thêm vào cùng hàng. */
+  function entityActions(stage, section, item, more = []) {
+    const draft = st.drafts[stage];
+    if (!draft) return null;
+    const block = editBlock(draft.stage_status);
+    if (block) {
+      return h(
+        "div",
+        { class: "entity-actions" },
+        h("p", { class: "sub warn-text" }, block.text),
+        block.canReopen && onReopen
+          ? h("button", { type: "button", "data-act": "reopen", onclick: () => onReopen(stage) }, "Mở lại để sửa")
+          : null,
+      );
+    }
+    const { entity_type: type, entity_id: id } = entityOf(section, item);
+    const can = sectionActions(stage, section, item);
+    return h(
+      "div",
+      { class: "actions entity-actions" },
+      can.edit ? h("button", { type: "button", class: "primary", "data-act": "edit", onclick: () => openEntity(stage, type, id) }, "Sửa") : null,
+      ...more,
+      can.remove ? h("button", { type: "button", class: "danger", "data-act": "remove", onclick: () => openEntity(stage, type, id, "remove") }, "Xóa") : null,
+    );
+  }
+  /** Từ tuyến: mở form chọn cáp và CB nếu đã có kết quả Tiết diện. */
+  function sizingButton(route) {
+    const draft = st.drafts.sizing;
+    const line = (st.overlay.lines || []).find((l) => l.owner_id === route.owner_id);
+    if (!line || !draft || draft.stage_status !== "in_review") return [];
+    return [h("button", { type: "button", "data-act": "sizing", onclick: () => openEntity("sizing", "line", line.owner_id) }, "Chọn cáp, CB")];
+  }
+
   // Dàn nóng ↔ dàn lạnh (M13); máy có sẵn trong IFC không nằm trong danh sách thiết bị thiết kế.
   function linkedNames(item) {
     const devices = st.overlay.devices || [];
@@ -891,6 +928,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       h("details", { open: "" }, h("summary", {}, `Thiết bị (${(item.device_ids || []).length})`),
         h("ul", { class: "list device-links" }, ...(item.device_ids || []).map(deviceLink))),
       issueList("panels", item.circuit_id),
+      entityActions("panels", "circuits", item),
       extra,
       allFields("circuits", item),
     );
@@ -908,6 +946,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       ]),
       h("ul", { class: "list device-links" }, ...circuits.map((c) => h("li", {}, circuitLink(c)))),
       issueList("panels", item.rcd_group_id),
+      entityActions("panels", "rcd_groups", item),
       extra,
       allFields("rcd_groups", item),
     );
@@ -1082,6 +1121,10 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
           ? h("details", {}, h("summary", {}, `Mạch (${circuits.length})`),
             h("ul", { class: "list device-links" }, ...[...circuits].sort((a, b) => a.number - b.number).map((c) => h("li", {}, circuitLink(c)))))
           : null,
+        issueList("panels", item.panel_id),
+        entityActions("panels", "panels", item, [
+          h("button", { type: "button", "data-act": "add-circuit", onclick: () => openEntity("panels", "circuit", null, "add", { panel_id: item.panel_id }) }, "Thêm mạch"),
+        ]),
         allFields("panels", item),
       );
     } else if (entry.kind === "route") {
@@ -1111,6 +1154,8 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       put(
         ...header(`Tuyến ${ownerName(item)}`, draftBadge("routing")),
         table(rows),
+        issueList("routing", item.route_id),
+        entityActions("routing", "routes", item, sizingButton(item)),
         h("details", { open: "" }, h("summary", {}, `Đoạn trên tầng này (${segs.length})`), segTable),
         ...extra,
         allFields("routes", item),
@@ -1119,6 +1164,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       put(
         ...header(`Ống / máng ${item.containment_id}`, draftBadge("routing")),
         table([["Loại", item.kind], ["Lắp đặt", item.install], ["Số tuyến", (item.route_ids || []).length]]),
+        entityActions("routing", "containments", item),
       );
     } else if (entry.kind === "riser" || entry.kind === "riser_candidate") {
       const candidate = entry.kind === "riser_candidate";
@@ -1251,46 +1297,134 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     return space ? { ...values, space_id: space.guid } : values;
   }
 
-  /** Ký hiệu vàng tại vị trí trong form; chỉ vẽ khi phòng đang chọn thuộc tầng đang xem. */
+  /** Ký hiệu vàng tại vị trí trong form; chỉ vẽ khi vị trí thuộc tầng đang xem. */
   function previewForm(values) {
     const layer = svg.querySelector(".layer.ghost");
     if (!layer || !st.pending || !st.pending.form) return;
     layer.replaceChildren();
-    st.markers = st.markers.filter((m) => m !== st.pending.ghost);
+    const old = new Set(st.pending.ghosts);
+    st.markers = st.markers.filter((m) => !old.has(m));
     st.entries.delete("ghost");
-    st.pending.ghost = null;
-    const here = ((currentStorey() || {}).elements || []).some((rec) => rec.guid === values.space_id);
+    st.pending.ghosts = [];
+    const storey = currentStorey() || {};
+    if (st.pending.pick === "via") {
+      for (const p of values.via_points || []) {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || (p.storey_id && p.storey_id !== storey.guid)) continue;
+        st.pending.ghosts.push(marker(layer, "via", p.x, p.y, "ghost"));
+      }
+      return;
+    }
+    if (!st.pending.pick) return;
+    const here = st.pending.pick === "panel"
+      ? values.storey_id === storey.guid
+      : (storey.elements || []).some((rec) => rec.guid === values.space_id);
     if (!here || typeof values.x_m !== "number" || typeof values.y_m !== "number") return;
-    const ghost = marker(layer, values.device_type || "outlet", values.x_m, values.y_m, "ghost form-ghost");
+    const symbol = st.pending.pick === "panel" ? "panel" : values.device_type || "outlet";
+    const ghost = marker(layer, symbol, values.x_m, values.y_m, "ghost form-ghost");
     addEntry("ghost", { kind: "ghost", drag: true }, ghost);
-    st.pending.ghost = ghost;
+    st.pending.ghosts.push(ghost);
   }
 
-  function openForm(entityId, initial, key, defaultReason) {
-    st.pending = { entry: null, key, form: null, ghost: null };
+  /**
+   * Mở form của backend ở cột phải. `pick`: bấm mặt bằng để đổi gì — "device" | "panel" (vị trí), "via" (thêm
+   * điểm đi qua), null (form không có vị trí).
+   */
+  function openForm({ stage, type, id, initial, key, reason: defaultReason, pick, hint }) {
+    st.pending = { entry: null, key, form: null, ghosts: [], pick };
     const pending = st.pending;
     pending.form = openEntityForm(info, {
       initial,
       defaultReason,
+      hint,
+      roomLabel,
       load: (values) =>
-        api(`/projects/${st.projectId}/stages/devices/draft/form`, { method: "POST", json: { entity_id: entityId, values } }),
+        api(`/projects/${st.projectId}/stages/${stage}/draft/form`, { method: "POST", json: { entity_type: type, entity_id: id, values } }),
       onPreview: (values) => st.pending === pending && previewForm(values),
       onCancel: cancelPending,
       onSave: async (values, reason, form) => {
-        const saved = await submitOps(
-          "devices", [formOperation("device", entityId, values, reason)], key, form.draft_version,
-        );
-        if (entityId) return;
-        // Thiết bị tiêu thụ thêm kèm điểm chờ tự sinh: chọn đúng thiết bị kỹ sư vừa thêm.
+        const saved = await submitOps(stage, [formOperation(type, id, values, reason)], key, form.draft_version);
+        if (id) return;
         const added = new Set(((saved.diff && saved.diff.changes) || []).filter((c) => c.change === "added").map((c) => c.entity_id));
+        if (type !== "device") {
+          const [section, idKey] = SECTION_OF[type] || [];
+          const item = (st.overlay[section] || []).find((x) => added.has(x[idKey]));
+          if (item && !focus(type, item[idKey])) showEntity(type, item[idKey]);
+          return;
+        }
+        // Thiết bị tiêu thụ thêm kèm điểm chờ tự sinh: chọn đúng thiết bị kỹ sư vừa thêm.
         const device = (st.overlay.devices || []).find((d) => added.has(d.device_id) && /:K\d+$/.test(d.proposed_id));
         if (device) select("device:" + device.device_id);
       },
     });
   }
 
+  const HINTS = {
+    panel: "Bấm sát mặt tường trên mặt bằng để đặt tủ, hoặc gõ X, Y. Chỉ ghi khi bấm Lưu.",
+    via: "Bấm trên mặt bằng để thêm điểm đi qua. Chỉ ghi khi bấm Lưu.",
+    none: "Trường đã sửa được khóa lại, lần chạy sau engine giữ nguyên. Chỉ ghi khi bấm Lưu.",
+  };
+  /** Bấm mặt bằng khi form đang mở thì đổi gì: vị trí tủ tầng, điểm đi qua của mạch nhánh, hoặc không gì cả. */
+  function pickFor(stage, type, id) {
+    if (stage === "panels" && type === "panel") {
+      const found = id && findItem("panel", id);
+      return found && found.role === "main" ? null : "panel";
+    }
+    if (stage === "routing" && type === "route") {
+      const route = (st.overlay.routes || []).find((r) => r.route_id === id);
+      return route && route.owner_type === "circuit" ? "via" : null;
+    }
+    return null;
+  }
+  /** Mở form thêm/sửa hoặc hộp xác nhận xóa của tủ, mạch, nhóm RCD, tuyến, ống/máng, tiết diện (M11). */
+  function openEntity(stage, type, id, action = "edit", initial = {}) {
+    if (!st.drafts[stage] || !st.data) return false;
+    cancelPending();
+    setAddMode(false);
+    const key = id && st.entries.has(`${type}:${id}`) ? `${type}:${id}` : null;
+    if (action === "remove") {
+      const item = findItem(type, id);
+      if (item) confirmRemoveEntity(stage, type, item);
+      return Boolean(item);
+    }
+    const pick = pickFor(stage, type, id);
+    const start = type === "panel" && !id ? { storey_id: (currentStorey() || {}).guid, ...initial } : initial;
+    openForm({ stage, type, id, initial: start, key, pick, hint: HINTS[pick || "none"], reason: id ? "Kỹ sư sửa thông tin" : "Kỹ sư thêm mới" });
+    return true;
+  }
+
+  function confirmRemoveEntity(stage, type, item) {
+    const { entity_id: id } = entityOf(`${type}s`, item);
+    st.pending = { entry: null, key: `${type}:${id}` };
+    const label = type === "panel" ? "tủ" : "mạch";
+    const reason = h("input", { value: `Kỹ sư xóa ${label}`, maxlength: "500" });
+    const msg = h("p", { class: "sub", role: "status" });
+    const remove = h("button", { type: "button", class: "danger", "data-act": "confirm-remove" }, `Xóa ${label}`);
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      msg.textContent = "Đang kiểm tra và lưu…";
+      try {
+        await submitOps(stage, [removeOperation(type, id, reason.value)], null);
+      } catch (error) {
+        msg.textContent = `Không xóa được: ${error.message}`;
+        msg.classList.add("error-text");
+        remove.disabled = false;
+      }
+    });
+    put(
+      h("h2", {}, `Xóa ${label} ${item.name}?`),
+      h("p", { class: "sub warn-text" }, removalNote(type, item, st.overlay)),
+      h("p", { class: "sub" }, "Có thể hoàn tác bằng Ctrl+Z."),
+      h("label", { class: "field" }, "Lý do", reason),
+      h("div", { class: "actions entity-actions" }, remove, h("button", { type: "button", onclick: cancelPending }, "Hủy")),
+      msg,
+    );
+  }
+
   function openDeviceForm(item, moved = {}) {
-    openForm(item.device_id, moved, "device:" + item.device_id, "Kỹ sư sửa thông tin thiết bị");
+    openForm({
+      stage: "devices", type: "device", id: item.device_id, initial: moved, key: "device:" + item.device_id,
+      pick: "device", reason: "Kỹ sư sửa thông tin thiết bị",
+    });
   }
 
   function openAddForm(point) {
@@ -1300,12 +1434,18 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       return;
     }
     setAddMode(false);
-    openForm(null, { device_type: "outlet", ...values }, null, "Kỹ sư thêm thiết bị");
+    openForm({
+      stage: "devices", type: "device", id: null, initial: { device_type: "outlet", ...values }, key: null,
+      pick: "device", reason: "Kỹ sư thêm thiết bị",
+    });
   }
 
   function moveFormPoint(point) {
-    const { space_id: spaceId } = formPoint(point);
-    return st.pending.form.setPoint(point, spaceId);
+    const { pick, form } = st.pending;
+    if (!pick) return undefined; // form không có vị trí (mạch, cỡ cáp…)
+    const storeyId = (currentStorey() || {}).guid;
+    if (pick === "via") return form.addPoint(point, storeyId);
+    return form.setPoint(point, formPoint(point).space_id, storeyId);
   }
 
   function confirmRemove(item) {
@@ -1349,6 +1489,12 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     mainBtn.title = block ? block.text : "Bấm nút này rồi bấm sát mặt tường để đặt hoặc dời tủ tổng";
     if ((mainBtn.hidden || mainBtn.disabled) && st.place) cancelPending();
   }
+  const addPanelBtn = $("plan-add-panel");
+  function updateAddPanelButton() {
+    addPanelBtn.hidden = st.stage !== "panels" || !mainPanelOf(st.overlay.panels);
+    addPanelBtn.disabled = panelStatus() !== "in_review";
+  }
+  addPanelBtn.addEventListener("click", () => openEntity("panels", "panel", null, "add"));
   mainBtn.addEventListener("click", () => {
     if (st.place) return cancelPending();
     cancelPending();
@@ -1523,12 +1669,13 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
 
   reset();
   return {
-    load, reloadOverlays, getScene, scheduleReload, reset, openDevice, isEditing: () => Boolean(st.pending),
+    load, reloadOverlays, getScene, scheduleReload, reset, openDevice, openEntity, isEditing: () => Boolean(st.pending),
     focus, showEntity, panelsDraft: () => st.drafts.panels || null,
     mainPanel: () => mainPanelOf(st.overlay.panels),
     setStage: (stage) => {
       st.stage = stage;
       updateMainButton();
+      updateAddPanelButton();
     },
     fit: () => st.vb && applyVB(),
   };
