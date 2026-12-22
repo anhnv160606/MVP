@@ -5,6 +5,8 @@ Mô hình giả lập 2 tầng; tham số/quy tắc tuyến chỉ là giá trị
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import networkx as nx
 import pytest
 
@@ -21,6 +23,7 @@ from engines.routing.graph import (
     RoutingModel,
     axis_parallel,
     build_routing_graph,
+    infer_internal_walls,
     segment_hits_box,
 )
 
@@ -103,7 +106,7 @@ def model(space_types: dict[str, str] | None = None, **kw) -> RoutingModel:
     }
     walls = {
         W_AB: wall(W_AB, (0, 3.05), (4, 3.05), False),
-        W_AC: wall(W_AC, (4.05, 0), (4.05, 3), True),  # tường ngoài: không xuyên
+        W_AC: wall(W_AC, (4.05, 0), (4.05, 3), True),  # cờ ngoài nhưng có phòng hai phía (M23)
         W_S: wall(W_S, (0, -0.05), (4, -0.05), True),
         W_W: wall(W_W, (-0.05, 3.1), (-0.05, 6), True),
     }
@@ -239,16 +242,65 @@ def test_every_edge_is_axis_parallel_and_panel_reaches_devices():
     assert graph.edges[panel, (0.0, 5.0, 2.8)]["zone"] == "panel_entry"
 
 
-def test_crossing_only_through_internal_wall_above_door():
+def test_crossing_above_door_and_through_shared_wall_flagged_external():
     graph = build().graph
-    crossings = [(a, b, d) for a, b, d in graph.edges(data=True) if d["kind"] == "wall_crossing"]
-    assert len(crossings) == 1
-    a, b, data = crossings[0]
-    assert data["host_ids"] == [W_AB]
+    crossings = sorted(
+        (d["host_ids"][0], a, b)
+        for a, b, d in graph.edges(data=True)
+        if d["kind"] == "wall_crossing"
+    )
+    assert [c[0] for c in crossings] == sorted([W_AB, W_AC])
+    by_wall = {wall_id: (a, b) for wall_id, a, b in crossings}
+    a, b = by_wall[W_AB]
     assert a[0] == b[0] == 1.45  # tâm cửa đi
     assert {space_of(graph, a), space_of(graph, b)} == {A, B}
-    # tường ngoài W_AC: không có cạnh nối A với C
-    assert not any({space_of(graph, u), space_of(graph, v)} == {A, C} for u, v in graph.edges)
+    # M23: W_AC mang IsExternal=True nhưng có phòng A, C hai phía → tường trong, xuyên giữa đoạn
+    a, b = by_wall[W_AC]
+    assert a[1] == b[1] == 1.5
+    assert {space_of(graph, a), space_of(graph, b)} == {A, C}
+
+
+def test_wall_with_space_on_one_side_keeps_external_flag():
+    m = infer_internal_walls(model())
+    flags = {w.wall_id: w.is_external for g in m.geometries.values() for w in g.walls}
+    assert flags[W_AC] is False and flags[W_AB] is False
+    assert flags[W_S] is True and flags[W_W] is True  # chỉ một phía có phòng
+
+
+def test_unmodeled_gap_and_open_boundary_become_routable():
+    """C dời ra x=5..7, không tường: khe 1 m giữa A và C (hành lang không có IfcSpace) được suy ra;
+    C nối khe qua biên mở, A nối khe qua tường W_AC."""
+    base = model()
+    geometries = dict(base.geometries)
+    geometries[C] = geometries[C].model_copy(update={"footprint": rect(5.0, 0, 7, 3), "walls": []})
+    result = build(replace(base, geometries=geometries))
+    graph = result.graph
+    inferred = [
+        n for n, d in graph.nodes(data=True) if d["kind"] == "grid" and d["space_id"] is None
+    ]
+    assert inferred and all(4.05 < n[0] < 5.0 for n in inferred)
+    kinds = {d["kind"] for _a, _b, d in graph.edges(data=True)}
+    assert {"wall_crossing", "open_boundary"} <= kinds
+    a_node = next(n for n in graph.nodes if space_of(graph, n) == A)
+    c_node = next(n for n in graph.nodes if space_of(graph, n) == C)
+    assert nx.has_path(graph, a_node, c_node)
+    assert any("không có IfcSpace" in i.message for i in result.issues)
+
+
+def test_route_plane_drops_under_beam_when_ceiling_allows():
+    beam = ElementRef(
+        element_id=BEAM,
+        ifc_class="IfcBeam",
+        name="Dầm",
+        storey_id=T1,
+        bbox=box((2.0, -0.1, 2.78), (2.2, 6.1, 2.95)),
+    )
+    result = build(model(obstacles=[beam]))
+    assert result.z_route_m[T1] == pytest.approx(2.73)  # đáy dầm 2,78 − 0,05; trần 2,7
+    assert nx.has_path(
+        result.graph, result.panel_nodes["panel-main"], result.device_nodes["dev-outlet"]
+    )
+    assert any("dưới đáy dầm" in i.message for i in result.issues)
 
 
 def test_no_edge_through_beam_or_column():
@@ -257,7 +309,7 @@ def test_no_edge_through_beam_or_column():
         ifc_class="IfcBeam",
         name="Dầm",
         storey_id=T1,
-        bbox=box((2.0, -0.1, 2.75), (2.2, 6.1, 2.95)),
+        bbox=box((2.5, -0.1, 2.65), (2.7, 6.1, 2.95)),  # đáy dầm thấp hơn trần: không đi dưới được
     )
     column = ElementRef(
         element_id=COLUMN,
@@ -362,3 +414,45 @@ def test_missing_zone_cost_blocks():
     assert [(m.entity_id, m.field) for m in error.value.missing] == [
         ("wall_chase", "he_so_chi_phi")
     ]
+
+
+def test_device_under_window_detours_along_its_wall():
+    """M23: ổ cắm dưới cửa sổ — đoạn đứng lên mặt phẳng xuyên cửa sổ → đi ngang âm tường tới đường
+    lưới gần nhất còn thông rồi mới lên."""
+    window = Opening(
+        element_id="WN" + "n" * 20,
+        kind="window",
+        host_wall_id=W_S,
+        bbox=box((2.5, -0.1, 0.9), (3.5, 0.0, 2.1)),
+    )
+    result = build(model(openings={A: [window], B: []}))
+    graph = result.graph
+    outlet = result.device_nodes["dev-outlet"]
+    assert not graph.has_edge(outlet, (3.0, 0.0, 2.8))  # đi thẳng lên bị cửa sổ chặn
+    detours = [(a, b) for a, b, d in graph.edges(data=True) if d["kind"] == "device_detour"]
+    assert detours and all(outlet in (a, b) for a, b in detours)
+    for a, b in detours:
+        side = b if a == outlet else a
+        assert not 2.5 - 0.05 < side[0] < 3.5 + 0.05 and side[2] == outlet[2]
+    assert nx.has_path(graph, result.panel_nodes["panel-main"], outlet)
+
+
+def test_double_wall_between_rooms_is_crossed_through_both_walls():
+    """M23: mỗi phòng một tường riêng, hai tường song song sát nhau (tường kép) → cạnh xuyên qua cả
+    hai, host_ids ghi đủ hai tường."""
+    own = "WC2" + "w" * 19
+    base = model()
+    geometries = dict(base.geometries)
+    geometries[C] = geometries[C].model_copy(
+        update={"footprint": rect(4.2, 0, 7, 3), "walls": [wall(own, (4.15, 0), (4.15, 3), True)]}
+    )
+    graph = build(replace(base, geometries=geometries)).graph
+    crossing = [
+        (a, b, d)
+        for a, b, d in graph.edges(data=True)
+        if d["kind"] == "wall_crossing" and {space_of(graph, a), space_of(graph, b)} == {A, C}
+    ]
+    assert len(crossing) == 1
+    a, b, data = crossing[0]
+    assert sorted(data["host_ids"]) == sorted([W_AC, own])
+    assert a[1] == b[1] and abs(a[0] - b[0]) > 0.2  # xuyên cả bề dày tường kép

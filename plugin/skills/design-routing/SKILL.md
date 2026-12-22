@@ -16,4 +16,6 @@ description: Đi tuyến cáp feeder và mạch nhánh 3D, chọn trục đứng
 
 Không tự tính hay sửa tọa độ. Sửa tay chỉ qua `routing_modify_draft`: `riser_id`, `stops`, `via_points`, `kind` của containment.
 
+Ứng viên trục engine đã gợi ý nằm ở `routing_get_draft(section="riser_candidates")` (tốt nhất trước). Trục engine tự chọn chỉ là gợi ý (`RISER_UNCONFIRMED`): kỹ sư chọn và khóa trục trên mặt bằng Workbench; không tự khóa thay kỹ sư.
+
 Báo: trục đã chọn và lý do, số route, tổng chiều dài, cảnh báo còn lại. Nhắc kỹ sư rằng duyệt routing sẽ tự chạy tính sizing.

@@ -22,7 +22,7 @@ from tests.unit.engines.test_routing_graph import META, RULES, box, p, params, r
 
 T1 = "T1" + "0" * 20
 R, X = "R" + "s" * 21, "X" + "s" * 21
-WN, WS, WW, WE, CEIL = ("W" + k + "w" * 20 for k in "NSWEC")
+WN, WS, WW, WE, CEIL, WX = ("W" + k + "w" * 20 for k in "NSWECX")
 VALUES = {
     "DU_PHONG_DAU_TU_M": 0.5,
     "DU_PHONG_DAU_THIET_BI_M": 0.3,
@@ -104,7 +104,7 @@ LIGHTS = [
 ]
 OUTLETS = [device(f"out-{i}", "outlet", x, 0.1, 0.3) for i, x in enumerate((1.6, 3.1, 4.6, 6.1))]
 FAR = [device(f"far-{i}", "outlet", 7.0, 5.9, 0.3 + 0.1 * i) for i in range(5)]
-ISOLATED = device("out-x", "outlet", 9.1, 0.1, 0.3, space=X, host=WS)
+ISOLATED = device("out-x", "outlet", 12.5, 0.1, 0.3, space=X, host=WX)
 DEVICES = [SWITCH, *LIGHTS, *OUTLETS, *FAR, ISOLATED]
 
 
@@ -135,8 +135,11 @@ def model(devices=None) -> RoutingModel:
         WS: wall(WS, (0, -0.05), (10, -0.05), True),
         WW: wall(WW, (-0.05, 0), (-0.05, 6), True),
         WE: wall(WE, (8.05, 0), (8.05, 6), True),
+        WX: wall(WX, (11.45, 0), (11.45, 6), True),
     }
-    spec = {R: (rect(0, 0, 8, 6), [WN, WS, WW, WE]), X: (rect(8.1, 0, 10, 6), [WE, WS])}
+    # X cô lập: cách R 3,5 m (> UNMODELED_GAP_M), tường riêng — M23 nối phòng qua tường chung,
+    # tường kép và khe hành lang không có IfcSpace, nên phòng cô lập phải thật sự tách rời
+    spec = {R: (rect(0, 0, 8, 6), [WN, WS, WW, WE]), X: (rect(11.5, 0, 13.4, 6), [WX])}
     return RoutingModel(
         model_revision="m" * 64,
         storeys=[Storey(storey_id=T1, name="T1", elevation_m=0.0, height_m=3.0)],

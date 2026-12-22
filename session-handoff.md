@@ -2,6 +2,114 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M23 — Đi tuyến trên IFC Revit thật, kỹ sư chọn trục, tuyến nét đứt 2D, cáp 3D → `in_progress` — 2026-12-22
+
+### Quyết định (người dùng)
+- `tests/fixtures/ctr_tran_gia.ifc` (người dùng thêm) đã có trần giả.
+- Tường có phòng ở hai phía là tường trong, dù IFC ghi `IsExternal=True` (Revit gắn cờ này cho mọi tường).
+- Trục đứng: engine gợi ý mọi ứng viên, kỹ sư chọn một trục và khóa cứng. Sau routing, mặt bằng vẽ tuyến bằng nét đứt (theo ảnh mẫu).
+- Sizing giữ nguyên engine; sau sizing, tab 3D phải hiện đủ cáp. Sau 4 phase phải có toàn bộ cấp điện và chiếu sáng; điện nhẹ, nối đất, chống sét làm sau.
+- Người dùng cho phép tự làm hết trong lượt (không thể can thiệp khoảng 3 giờ), nên các quyết định dưới đây không chờ duyệt.
+
+### Đã hoàn thành
+- **Đồ thị đi tuyến** (`engines/routing/graph.py`):
+  - `infer_internal_walls()` bỏ cờ ngoài cho tường có phòng hai phía.
+  - Vùng sàn không có IfcSpace (hành lang, cầu thang, khe giữa phòng ≤ `UNMODELED_GAP_M`) thành lưới suy ra (`_add_unmodeled`).
+  - Cạnh xuyên qua tường kép (`_double_crossings`) và qua biên mở giữa hai phòng không có tường (`_open_crossings`).
+  - Mặt phẳng đi tuyến hạ xuống dưới đáy dầm (`_under_beams`), không thấp hơn trần.
+  - Thiết bị bị cửa sổ hoặc cột chặn thì đi vòng âm tường dọc tường chứa nó (`_detour`); vật cản chứa chính điểm thiết bị được miễn (`exempt`).
+  - Phiên bản đồ thị mang `algorithm: "m23"`.
+- **Ứng viên trục** (`engines/routing/risers.py`): dùng tường đã suy ra; điểm trục dịch ra khỏi hình chiếu dầm/cột (`RISER_NUDGE_STEPS`).
+- **Contract và bản nháp:**
+  - `RoutingPayload.riser_candidates` (section `riser_candidates`).
+  - `ErrorCode.RISER_UNCONFIRMED`: warning khi feeder đi qua trục chưa khóa `riser_id`.
+  - `RoutingDraftService.compute()` lưu ứng viên, cảnh báo trục và issue của đồ thị.
+- **Workbench:**
+  - Tuyến nét đứt (`.route` dùng `stroke-dasharray 7 4`). Ứng viên trục hiện mờ, trục chưa khóa hiện vàng, trục đã khóa có chấm khóa. Nút "Chọn trục này và khóa" / "Khóa trục này" gửi `riserLockOps()` (`api/static/ui.js`) qua `POST /stages/routing/draft/operations`.
+  - Tab 3D có công tắc "Cáp" (`cableBoxes()`, `drawCables()`); bấm cáp hiện mã cáp và CB từ section `lines` của bản nháp sizing.
+  - Nhìn từ trên với mặt cắt: cáp của tầng đang cắt được hạ xuống ngay dưới mặt cắt và vẽ đè (`cableFlatten()`). Không có bước này thì trần giả và mặt cắt che hết cáp.
+- **Tài liệu:**
+  - `docs/architecture.md` §12.3 (mục 1, 2, 3, 5, 9, dịch điểm trục), §12.4 (chọn/khóa trục), §8.5 (`RISER_UNCONFIRMED`), §17 Workbench mục 5–6 (nét đứt, cáp 3D).
+  - Skill `plugin/skills/design-routing/SKILL.md` thêm `riser_candidates` và `RISER_UNCONFIRMED`: host AI không được khóa thay kỹ sư.
+
+### Đổi test có sẵn (kèm lý do)
+Quy tắc tường trong mới là quyết định của người dùng, nên các fixture từng cô lập phòng bằng "tường ngoài" không còn cô lập được. Tôi sửa fixture, không nới điều kiện kiểm:
+- `test_routing_graph.py`:
+  - Test xuyên tường đổi tên thành `test_crossing_above_door_and_through_shared_wall_flagged_external`, giờ mong cả W_AB và W_AC.
+  - Dầm trong test hạ mặt phẳng dời sang x 2,5–2,7, để không chặn đèn.
+- `test_risers.py`: phòng R3 dời xa hơn 3 m, có tường riêng.
+- `test_route_circuits.py`: phòng X dời xa, có tường WX.
+
+### Kiểm chứng
+- `bash scripts/check.sh` đạt (994 unit test); `bash scripts/check-architecture.sh` đạt (0 vi phạm). **Không chạy integration và e2e.**
+- Test mới:
+  - `test_wall_with_space_on_one_side_keeps_external_flag`
+  - `test_unmodeled_gap_and_open_boundary_become_routable`
+  - `test_route_plane_drops_under_beam_when_ceiling_allows`
+  - `test_device_under_window_detours_along_its_wall`
+  - `test_double_wall_between_rooms_is_crossed_through_both_walls`
+  - `test_wall_candidate_axis_moves_out_of_beam_footprint`
+  - `test_candidates_are_saved_and_engine_riser_warns_until_engineer_locks`
+  - 5 test JS trong `tests/unit/api/test_riser_cable_ui.py`
+- **Chạy thử chỉ đọc** trên `ctr_tran_gia.ifc`, dùng thiết bị và tủ đã duyệt của project chính `test5`:
+  - Không ghi gì lên Supabase. Thiết bị gắn trần còn z cũ của `ctr.ifc` nên được hạ về trần trong bộ nhớ, để mô phỏng việc chạy lại devices.
+  - Đồ thị: từ 90 mảnh rời còn 1 thành phần mỗi tầng (bể nước tách riêng). z đi tuyến: TẦNG 1 là 2,8 m, TẦNG 2 là 6,1 m.
+  - Kết quả: 19/19 mạch có tuyến; feeder TĐT → TĐ-TẦNG 2 đi qua trục `6bcd3f58…`. Sizing ra 20 tuyến cáp (1,5 / 2,5 / 4 / 16 mm²) sau 2 vòng lặp.
+- **Edge headless trên Workbench chỉ đọc** (app thật, middleware chặn mọi lệnh ghi, bản nháp devices/routing/sizing tính trong bộ nhớ):
+  - Mặt bằng: TẦNG 1 có 12 tuyến, TẦNG 2 có 9 tuyến, nét đứt.
+  - Bấm trục → "Engine chọn tạm, chưa khóa" kèm nút khóa.
+  - 3D: "Cáp 20"; nhìn từ trên cắt ở TẦNG 1 thấy đủ cáp.
+  - Ảnh ở `out/m23/` (không commit).
+  - Lỗi `setPointerCapture` trong log đến từ sự kiện chuột giả của script, không phải lỗi app.
+
+### Còn lại / rủi ro
+1. **Phải chạy lại stage devices** trên project dùng `ctr_tran_gia.ifc` (hoặc tạo project mới). Đèn đặt theo `ctr.ifc` cũ nằm ở z 3,13, cao hơn trần giả, nên sẽ `NO_ROUTE`.
+2. Dữ liệu playbook còn thiếu (`PLAYBOOK_MISSING_DATA`, phải bổ sung trên project chính, cần người dùng cho phép):
+   - MCB-1P-32A chưa có đường cong và ngưỡng cắt tức thời.
+   - Bảng `mang_cap` chưa có mục `trunking` cho kiểu lắp `embedded_wall`, dùng cho đoạn trục trong rãnh tường.
+3. Feeder "Nguồn → TĐT" chưa có điểm đấu nối nguồn trên đồ thị, nên báo `NO_ROUTE` warning và cáp vào nhà chưa được sizing.
+4. `ctr_tran_gia.ifc` chỉ ra **một** ứng viên trục, nên kỹ sư chưa có gì để so sánh.
+5. Chưa chạy integration/e2e; chưa thử bấm khóa trục thật, vì lượt thử chỉ đọc.
+6. Phần MCP của M22 vẫn hoãn.
+
+### File đã sửa
+- Mới: `tests/unit/api/test_riser_cable_ui.py`. Fixture `tests/fixtures/ctr_tran_gia.ifc` do người dùng thêm.
+- Sửa:
+  - Engine và contract: `engines/routing/graph.py`, `engines/routing/risers.py`, `contracts/routing.py`, `contracts/common.py`, `tools/phase3/routing_drafts.py`
+  - Workbench: `api/static/{index.html,plan.js,styles.css,ui.js,viewer3d.js,viewer3d_logic.js}`
+  - Test: `tests/unit/engines/{test_routing_graph,test_risers,test_route_circuits}.py`, `tests/unit/workflow/test_routing_run.py`
+  - Tài liệu và theo dõi: `docs/architecture.md`, `plugin/skills/design-routing/SKILL.md`, `feature_list.json`, `sprint-contract.md`, `session-handoff.md`
+
+## M22 — Đi tuyến chạy bằng engine, không LLM → `in_progress` — 2026-12-21
+
+### Đã hoàn thành
+- Người dùng duyệt kế hoạch: engine tự chọn trục (ứng viên đứng đầu), kỹ sư bấm Chạy, chỉ unit test; **phần MCP chưa làm** (giữ nguyên `TOOLSETS[routing]` và skill `design-routing`).
+- `engines/routing/run.py` (mới, hàm thuần): `assign_risers()` nhóm feeder theo trục (feeder khác tầng → ứng viên đứng đầu; trục kỹ sư khóa được giữ), `routable_circuits()`, `locked_orders()` (stops/via kỹ sư khóa).
+- `RoutingDraftService.compute()`/`routing_run()` (`tools/phase3/routing_drafts.py`): đi tuyến feeder theo nhóm trục + mạch nhánh một lượt, giữ `kind` ống/máng đã khóa, lưu draft `created_by="system"`; trùng bản mới nhất thì không lưu. `stamp()` giữ `origin` của thực thể kỹ sư đã khóa khi engine đi lại. `_save()` nhận thêm issue (cảnh báo trục).
+- Contract `RoutingRunOutput` (`contracts/routing.py`).
+- `RoutingRunner` (`workflow/runtime_routing.py`), đăng ký trong `api/app.py`: Workbench không còn `409 no_runner`. Thiếu tham số → `TransitionError(PLAYBOOK_MISSING_DATA)`.
+- Workbench: ẩn ô feedback AI ở stage routing (`api/static/app.js`).
+- Tài liệu: `docs/architecture.md` §12.1, §12.4 (mục "Chạy stage routing bằng engine"), `docs/mcp-architecture.md` §4.
+
+### Còn lại
+1. Chưa chạy integration, e2e (theo lựa chọn người dùng); chưa thử trên Workbench với IFC thật. `tests/integration/phase3/test_route_feeders.py` cho thấy `ctr.ifc` không có ứng viên trục → feeder giữa tầng sẽ `NO_ROUTE` và bản nháp không duyệt được cho tới khi có cách chọn/khai báo trục.
+2. Phần MCP: thu hẹp `TOOLSETS[routing]` về `routing_get_draft`/`routing_modify_draft`, viết lại skill `design-routing` (cùng thay đổi), cập nhật `docs/mcp-architecture.md` §5.
+3. Phương án tủ đổi làm mất mạch có route kỹ sư đã khóa → kiểm tra khóa báo `LOCK_CONFLICT` mà kỹ sư không còn thực thể để mở khóa; chưa xử lý.
+4. Duyệt panels khi routing đang `STALE` sẽ tự đối soát bằng runner này (§5.4); không tự chạy routing lần đầu.
+
+### Quyết định khi làm (kèm lý do)
+- Trục chỉ cần khi có feeder nối hai tủ khác tầng; cảnh báo "không có ứng viên trục" chỉ gắn vào bản nháp trong trường hợp đó, để nhà một tầng không bị cảnh báo thừa.
+- Stops kỹ sư khóa nhưng không còn khớp thiết bị của mạch: engine tự xếp lại thay vì dừng, để lượt chạy vẫn ra bản nháp; `LOCK_CONFLICT` cho kỹ sư thấy.
+- Test `tests/unit/api/test_main_panel_ui.py` đọc đúng chuỗi điều kiện ẩn feedback; viết điều kiện mới theo cùng dạng thay vì sửa test.
+
+### Kiểm chứng
+- `tests/unit/workflow/test_routing_run.py` (10 test): chọn ứng viên đứng đầu và lưu draft rule, chạy lại không tạo version, khóa stops/riser_id/kind được giữ, không có ứng viên → `NO_ROUTE` error, nhà một tầng không cần trục, thiếu tham số, runner.
+- `bash scripts/check.sh` đạt (982 unit test); `bash scripts/check-architecture.sh` đạt (0 vi phạm).
+
+### File đã sửa
+- Mới: `engines/routing/run.py`, `tests/unit/workflow/test_routing_run.py`
+- Sửa: `contracts/routing.py`, `tools/phase3/routing_drafts.py`, `workflow/runtime_routing.py`, `api/app.py`, `api/static/app.js`, `docs/architecture.md`, `docs/mcp-architecture.md`, `feature_list.json`, `sprint-contract.md`, `session-handoff.md`
+
 ## M21 — Tab SLD vẽ trên trình duyệt và lớp phân mạch trên mặt bằng → `in_progress` — 2026-12-19
 
 ### Đã hoàn thành

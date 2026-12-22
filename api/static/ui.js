@@ -477,10 +477,41 @@ export function planOverlay(storeyId, data) {
     .map((c) => ({ id: c.containment_id, points: c.path.map((p) => [p.x, p.y]), item: c }));
   const risers = (d.risers || [])
     .filter((r) => (r.storey_ids || []).includes(storeyId) && r.axis_point_m)
-    .map((r) => ({ id: r.riser_id, x: r.axis_point_m.x, y: r.axis_point_m.y, item: r }));
+    .map((r) => ({ id: r.riser_id, x: r.axis_point_m.x, y: r.axis_point_m.y, locked: riserLocked(d.routes, r.riser_id), item: r }));
+  // M23: ứng viên trục engine gợi ý (chưa được chọn) — kỹ sư bấm để chọn và khóa
+  const chosen = new Set(risers.map((r) => r.id));
+  const riserCandidates = (d.riser_candidates || [])
+    .map((r, rank) => ({ r, rank }))
+    .filter(({ r }) => (r.storey_ids || []).includes(storeyId) && r.axis_point_m && !chosen.has(r.riser_id))
+    .map(({ r, rank }) => ({ id: r.riser_id, x: r.axis_point_m.x, y: r.axis_point_m.y, rank: rank + 1, item: r }));
   const hiddenIfcGuids = new Set((d.devices || []).map((item) => item.ifc_global_id).filter(Boolean));
   const circuits = circuitSchematic(storeyId, d); // M21: sơ đồ phân mạch (chỉ để xem)
-  return { devices, panels, routes, containments, risers, circuits, hiddenIfcGuids };
+  return { devices, panels, routes, containments, risers, riserCandidates, circuits, hiddenIfcGuids };
+}
+
+/** Mọi feeder đi qua trục `riserId` đã được kỹ sư khóa `riser_id` (M23). */
+export function riserLocked(routes, riserId) {
+  const feeders = (routes || []).filter((r) => r.owner_type === "feeder" && r.riser_id === riserId);
+  return feeders.length > 0 && feeders.every((r) => ((r.meta && r.meta.locked_fields) || []).includes("riser_id"));
+}
+
+/**
+ * Thao tác chọn và khóa trục `riserId` (M23): đặt `riser_id` cho mọi route feeder nối hai tủ khác tầng.
+ * Sửa bởi kỹ sư → backend tự khóa trường `riser_id`, lần chạy lại engine giữ nguyên trục này.
+ */
+export function riserLockOps(routes, panels, riserId) {
+  const storeyOf = new Map((panels || []).map((p) => [p.panel_id, p.storey_id]));
+  return (routes || [])
+    .filter((r) => {
+      if (r.owner_type !== "feeder") return false;
+      const up = storeyOf.get(r.from_panel_id);
+      const down = storeyOf.get((r.stops || [])[0]);
+      return up !== undefined && down !== undefined && up !== down;
+    })
+    .map((r) => ({
+      op: "set", entity_type: "route", entity_id: r.route_id, path: "riser_id", value: riserId,
+      reason: "Kỹ sư chọn và khóa trục đứng trên mặt bằng",
+    }));
 }
 
 const round4 = (v) => Math.round(v * 10000) / 10000;

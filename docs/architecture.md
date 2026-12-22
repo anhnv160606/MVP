@@ -951,6 +951,7 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `PANEL_LOCATION_INVALID` | error | Vị trí tủ va chạm/vi phạm quy tắc |
 | `PANEL_PLAN_INVALID` | error | Phương án tủ/mạch sai cấu trúc: cây tủ, tham chiếu, pha, RCD, dòng chưa tính đủ, vượt công suất nguồn (F015; `data.check` nêu phép kiểm tra) |
 | `NO_ROUTE` | error | Không tìm được đường đi |
+| `RISER_UNCONFIRMED` | warning | Trục đứng do engine gợi ý, kỹ sư chưa chọn/khóa (M23) |
 | `ROUTE_THROUGH_FORBIDDEN_ZONE` | error | Tuyến đi qua vùng cấm |
 | `ROUTE_INVALID` | error | Phương án đi tuyến sai cấu trúc (F023; `data.check`: `discontinuous`, `not_orthogonal`, `length_mismatch`, `empty_route`, `duplicate_route`, `duplicate_id`, `unknown_owner`, `stop_not_in_circuit`, `stops_mismatch`, `panel_mismatch`, `segment_without_containment`, `unknown_containment`, `containment_routes_mismatch`, `via_point_not_on_route`) |
 | `VOLTAGE_DROP_EXCEEDED` | error | ΔU vượt giới hạn |
@@ -2205,7 +2206,7 @@ Sinh `layer_panels`: mỗi panel một `IfcElectricDistributionBoard` hình hộ
 
 | Bước | Nội dung | Stage | Tool | Ai làm |
 |---|---|---|---|---|
-| 3.1 | Đi tuyến trục: tủ tổng → tủ tầng qua hộp kỹ thuật/trục đứng | `routing` | `routing_list_riser_candidates`, `routing_route_feeders` | Rule (hình học) + Agent chọn trục |
+| 3.1 | Đi tuyến trục: tủ tổng → tủ tầng qua hộp kỹ thuật/trục đứng | `routing` | `routing_list_riser_candidates`, `routing_route_feeders` | Rule (hình học); engine chọn trục (M22) |
 | 3.2 | Đi tuyến mạch nhánh: tủ → thiết bị (đi nối tiếp), chọn âm tường/âm trần/trên máng; ra chiều dài + dự phòng | `routing` | `routing_route_circuits` | Rule (hình học) |
 | — | Kiểm tra tuyến, lưu, kỹ sư duyệt tuyến | `routing` | `routing_validate`, `routing_save_draft`, `routing_modify_draft` | Rule + Kỹ sư |
 | 3.3 | Phương pháp lắp đặt + hệ số giảm dòng | `sizing` | `sizing_assign_installation` | Rule |
@@ -2302,15 +2303,17 @@ class RoutingPayload(Contract):
 
 Đồ thị 3D **trực giao** (mọi cạnh song song trục X, Y hoặc Z), dựng từ working model (kiến trúc + thiết bị + tủ) và tham số `quy_tac_tuyen_day`.
 
-1. **Mặt phẳng đi ngang mỗi tầng:** `z_route = ceiling_z_m + KHOANG_HO_TRAN_M` (trong không gian trần). Không có trần → `z_route = slab_above_bottom_z_m − CACH_DAY_SAN_M`, issue `GEOMETRY_MISSING` (warning).
-2. **Nút lưới:** trong mỗi `IfcSpace`, lưới bước `BUOC_LUOI_TUYEN_M` cắt theo đa giác sàn, co vào cách tường `CACH_TUONG_M`. Thêm nút **dọc theo mặt tường** (đi sát tường được ưu tiên).
-3. **Xuyên tường giữa phòng:** cạnh nối hai phòng kề nhau qua tường chung tại `z_route`; ưu tiên vị trí trên cửa đi. Tường có `is_external=True` hoặc thuộc nhóm cấm (playbook) → không tạo cạnh.
+1. **Mặt phẳng đi ngang mỗi tầng:** `z_route = ceiling_z_m + KHOANG_HO_TRAN_M` (trong không gian trần). Không có trần → `z_route = slab_above_bottom_z_m − CACH_DAY_SAN_M`, issue `GEOMETRY_MISSING` (warning). **M23:** `z_route` nằm trong chiều cao một dầm (bbox nới `KHOANG_CACH_VAT_CAN_M`) → hạ xuống đáy dầm − `KHOANG_CACH_VAT_CAN_M` (lặp tới khi không còn dầm nào chứa `z_route`), không thấp hơn trần cao nhất của tầng (tầng không trần: không thấp hơn sàn); đã hạ → `GEOMETRY_MISSING` info; không hạ được → giữ nguyên, `GEOMETRY_MISSING` warning (dầm chặn).
+2. **Nút lưới:** trong mỗi `IfcSpace`, lưới bước `BUOC_LUOI_TUYEN_M` cắt theo đa giác sàn, co vào cách tường `CACH_TUONG_M`. Thêm nút **dọc theo mặt tường** (đi sát tường được ưu tiên). **M23 – vùng không có IfcSpace** (hành lang, cầu thang, phòng thiếu): mỗi tầng, vùng = (hợp các phòng có che phía trên, đóng hình thái bán kính `UNMODELED_GAP_M/2` = 1,5 m, cắt theo bao lồi) ∪ (bao lồi các phòng ∩ phòng tầng dưới), trừ mọi phòng, mở hình thái bỏ khe hẹp hơn `max(bề dày tường/2 + GEOMETRY_TOL_M, UNMODELED_MIN_WIDTH_M/2)` (0,6 m). Mỗi mảnh thành một lưới suy ra (nút/cạnh `space_id = None`), mang các tường của tầng nằm sát biên; issue `GEOMETRY_MISSING` info. `UNMODELED_GAP_M`, `UNMODELED_MIN_WIDTH_M` là dung sai mô hình hóa kiến trúc (như `GEOMETRY_TOL_M`), không phải thông số kỹ thuật điện.
+3. **Xuyên tường giữa phòng:** cạnh nối hai phòng kề nhau qua tường chung tại `z_route`; ưu tiên vị trí trên cửa đi. Tường thuộc nhóm cấm (playbook) → không tạo cạnh. **M23 (quyết định người dùng 2026-12-22):** không dựa vào cờ `IsExternal` của IFC (Revit hay xuất mọi tường `True`): `infer_internal_walls` đặt `is_external=False` cho tường có không gian cùng tầng ở **cả hai phía**; cạnh xuyên chỉ nối hai lưới nằm hai phía tường. **Tường kép** (hai tường song song, mỗi tường thuộc phòng một phía, khoảng cách trục ≤ tổng nửa bề dày + `GEOMETRY_TOL_M`) → một cạnh xuyên cả hai, `host_ids` gồm cả hai tường. **Biên mở** (hai vùng chạm nhau, đoạn biên chung không có tường, ví dụ phòng khách–bếp không gian mở) → cạnh `kind="open_boundary"`, `host_ids=[]`.
 4. **Vật cản:** dầm (`IfcBeam`), cột (`IfcColumn`), lỗ mở: cạnh giao bbox vật cản (đã nới `KHOANG_CACH_VAT_CAN_M`) bị loại; xuyên dầm không được phép.
-5. **Đoạn xuống thiết bị:** từ hình chiếu thiết bị trên `z_route` (trên mặt tường host) đi thẳng đứng trong tường tới `position_m` → zone `wall_chase`. Thiết bị gắn trần: nối trực tiếp tại `z_route`.
+5. **Đoạn xuống thiết bị:** từ hình chiếu thiết bị trên `z_route` (trên mặt tường host) đi thẳng đứng trong tường tới `position_m` → zone `wall_chase`. Thiết bị gắn trần: nối trực tiếp tại `z_route`. **M23:** đoạn đứng bị vật cản chặn (ổ cắm dưới cửa sổ, công tắc cạnh cột) → thêm đường vòng: đi ngang âm tường host (cùng cao độ thiết bị) tới đường lưới gần nhất mỗi phía, thuộc lưới của bất kỳ vùng cùng tầng có tường host (tối đa `DETOUR_TRIES` đường), mà đoạn ngang và đoạn đứng đều thông (`kind="device_detour"`). Vật cản chứa chính điểm thiết bị (thiết bị gắn trên mặt cột/dầm) là kết cấu đỡ: được miễn cho đoạn của thiết bị đó (đoạn đứng từ đường vòng vẫn phải thông hoàn toàn).
 6. **Đoạn vào tủ:** từ đỉnh tủ đi thẳng đứng lên `z_route` → `panel_entry`.
 7. **Trục đứng:** với mỗi `RiserCandidate`, cạnh thẳng đứng nối `z_route` các tầng liên tiếp → zone `shaft` (hoặc `wall_chase` với trục âm tường).
 8. **Trọng số cạnh:** `length_m × zone_cost[zone] × space_cost[space_type]`, các hệ số trong `quy_tac_tuyen_day` (ví dụ đi qua WC đắt hơn, hành lang rẻ hơn).
-9. `routing_graph_revision` = hash(model_revision, hash các layer đầu vào, tham số tuyến).
+9. `routing_graph_revision` = hash(phiên bản thuật toán `GRAPH_ALGORITHM`, model_revision, hash các layer đầu vào, tham số tuyến).
+
+Ứng viên trục âm tường (`engines/routing/risers.py`): điểm trục cạnh tường nằm trong hình chiếu dầm/cột (nới `KHOANG_CACH_VAT_CAN_M`) → dời dần ra xa tường / dọc tường theo bước `CACH_TUONG_M` (tối đa `RISER_NUDGE_STEPS` bước mỗi hướng) tới điểm thông; không có điểm thông → không thành ứng viên (M23).
 
 Đồ thị cache trong bộ nhớ process theo `routing_graph_revision` (networkx `Graph`).
 
@@ -2378,6 +2381,20 @@ F023: lỗi cấu trúc dùng `ROUTE_INVALID` (`data.check`, §8.5); thiếu rou
 Theo §8.3–8.4. `section` ∈ `routes`, `containments`, `risers`. Thao tác sửa tay MVP hỗ trợ: đổi `riser_id`, đổi thứ tự `stops`, đặt `via_points` (điểm bắt buộc đi qua) cho một route rồi tính lại đường; đổi `kind` của containment. Sửa trực tiếp tọa độ đoạn **không** hỗ trợ.
 
 F023 (`tools/phase3/routing_drafts.py`): `DraftOperation(op="set", entity_type="route", path="riser_id"|"stops"|"via_points")` (`entity_id` = `route_id` hoặc `owner_id`), `entity_type="containment", path="kind"`. `via_points` và `stops` chỉ cho route mạch nhánh (MVP); điểm via bắt vào nút đồ thị gần nhất rồi chèn rẻ nhất vào chuỗi tủ→stops (giữ thứ tự via). Tính lại: mọi mạch nhánh đi lại với stops/via hiện có (tất định) để gom máng lại; mọi feeder đi lại theo trục của chúng. Agent lưu lại payload làm mất trường kỹ sư đã khóa → `LOCK_CONFLICT`.
+
+#### Chạy stage routing bằng engine (M22)
+
+`RoutingRunner` (`workflow/runtime_routing.py`) gọi `RoutingDraftService.routing_run()` (`tools/phase3/routing_drafts.py`), không gọi LLM. Kỹ sư bấm Chạy ở Workbench (`POST /projects/{id}/stages/routing/run`); đối soát tự động §5.4 cũng dùng runner này.
+
+1. **Trục** (`engines/routing/run.py::assign_risers`): feeder nối hai tủ khác tầng đi qua ứng viên đứng đầu của `list_riser_candidates` (xếp theo số tầng có tủ không được phục vụ, điểm, `riser_id`). Feeder cùng tầng hoặc từ điểm đấu nối nguồn không cần trục. Feeder kỹ sư đã khóa `riser_id` giữ trục đó. Không có ứng viên mà có feeder khác tầng → feeder đó `NO_ROUTE` (error, chặn duyệt) kèm cảnh báo về trục; nhà không có feeder khác tầng thì không báo gì về trục.
+   **M23 – kỹ sư chọn và khóa trục:** payload lưu mọi ứng viên ở `RoutingPayload.riser_candidates` (section `riser_candidates` của `GET /stages/routing/draft`). Trục engine tự chọn chỉ là gợi ý: feeder đi qua trục chưa khóa `riser_id` → `RISER_UNCONFIRMED` (warning, không chặn duyệt). Trên mặt bằng, ứng viên hiện mờ, trục đang dùng hiện vàng (chưa khóa) hoặc có chấm khóa; bấm ứng viên → "Chọn trục này và khóa" gửi `POST /stages/routing/draft/operations` với `set route.riser_id` cho mọi feeder nối hai tủ khác tầng (`riserLockOps` trong `api/static/ui.js`), kỹ sư sửa nên trường được khóa; chạy lại giữ trục đó.
+   Lý do cụ thể từ đồ thị (thiết bị/tủ không nối được, phòng không trần, vùng suy ra, hạ mặt phẳng dưới dầm) được thêm vào kiểm tra của bản nháp.
+2. **Feeder** đi theo từng nhóm trục bằng `route_feeders`; **mạch nhánh** (không phải `spare`, có thiết bị) đi một lượt bằng `route_circuits` để gom máng chung. Mạch kỹ sư đã khóa `stops`/`via_points` đi lại đúng thứ tự/điểm đó (`locked_orders`); `stops` khóa không còn khớp thiết bị của mạch thì engine tự xếp lại và kiểm tra báo `LOCK_CONFLICT`.
+3. Ống/máng có `kind` kỹ sư đã khóa giữ `kind` cũ khi `containment_id` không đổi.
+4. Lưu một revision `created_by="system"`, thực thể mới `origin="rule"`, thực thể kỹ sư đã khóa giữ `origin` và `locked_fields`. Kết quả trùng bản nháp mới nhất → không tạo version mới; `request_id` = `routing:run:` + hash(bản nền, payload).
+5. Thiếu tham số → `PlaybookBlocked` → `TransitionError(code=PLAYBOOK_MISSING_DATA)`, không lưu.
+
+Tool đi tuyến cũ vẫn đăng ký cho API/test; `TOOLSETS[routing]` chưa đổi (phần MCP làm sau).
 
 #### Duyệt routing
 
@@ -3494,7 +3511,7 @@ HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electric
 
 5. **Mặt bằng 2D theo tầng** (F034, quyết định người dùng 2026-12-07): tab tầng, bật/tắt lớp, zoom/kéo, chú giải ký hiệu.
    - Nền: phòng, tường, cửa, cầu thang… và **mọi thiết bị điện có trong IFC** (`IfcOutlet`, `IfcLightFixture`, `IfcSwitchingDevice`, `IfcElectricDistributionBoard`, `IfcJunctionBox`, `IfcCable*`…; không có hình học vẫn vẽ ký hiệu tại gốc placement).
-   - Overlay từ draft mới nhất: thiết bị (`devices`), tủ (`panels`), tuyến cáp + ống/máng + trục đứng (`routing`) theo `storey_id`; tải lại khi WebSocket báo `tool_result` của `*_save_draft`/`*_modify_draft` hoặc `done`/`stage_status`. Thiết bị draft che thiết bị IFC trùng `ifc_global_id`.
+   - Overlay từ draft mới nhất: thiết bị (`devices`), tủ (`panels`), tuyến cáp (nét đứt, M23) + ống/máng + trục đứng và ứng viên trục (`routing`) theo `storey_id`; tải lại khi WebSocket báo `tool_result` của `*_save_draft`/`*_modify_draft` hoặc `done`/`stage_status`. Thiết bị draft che thiết bị IFC trùng `ifc_global_id`.
    - Bấm phần tử bất kỳ → bảng thông tin (pset IFC tải lười; thiết bị/tủ/tuyến: trường draft + phòng, mạch, chiều dài…).
    - **Kéo thả** (bật công tắc "Kéo thả", luôn xác nhận + lý do trước khi ghi): thiết bị → `set position_m`, tủ → `set location.position_m` (giữ z), tuyến mạch nhánh → thêm một `via_points` (z theo đoạn bị kéo; backend đi lại tuyến). Tất cả qua `draft/operations` với `expected_version` của draft; backend quyết định trạng thái/khóa (`INVALID_TRANSITION`, `VERSION_CONFLICT`). Không sửa tọa độ đoạn tuyến trực tiếp, không sửa hình học kiến trúc.
    - **Lớp theo phần tử IFC** (F035, quyết định người dùng 2026-12-08): hiển thị **mọi `IfcElement`** của tầng (trừ lỗ mở, phần tử ảo; cụm `IfcElementAssembly` vẽ phần tử con), mỗi phần tử một `layer`: `space`, `wall` (tường/cột), `window`, `door`, `stair`, `rail`, `slab` (sàn/mái — tầng mái là một storey riêng, hiện sẵn), `covering` (trần/ốp, tắt sẵn), `structure` (dầm, mullion, tấm…), `furniture` (đồ rời: `IfcFurniture`, `IfcSystemFurnitureElement`), `sanitary`, `kitchen`, `plant` (nhận diện theo tên, M17), `equipment` (`IfcElectricAppliance`, `IfcFlowTerminal`; proxy có tên tủ lạnh/TV/máy giặt…), `other` (proxy và lớp chưa phân nhóm), `lighting` (`IfcLightFixture`/`IfcLamp` + đèn draft `device_type="light"`; công tắc, tuyến cáp giữ lớp cũ), `ifcelec` (thiết bị điện IFC còn lại), `grounding`, `lightning`. Chip lớp sinh theo tầng (kèm số lượng), trạng thái bật/tắt giữ khi đổi tầng.
@@ -3507,7 +3524,8 @@ HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electric
 6. **Trình xem 3D** (M16, quyết định người dùng 2026-12-17): tab "3D", **chỉ xem**, dùng `@thatopen/components`.
    - Hiện IFC kiến trúc (trừ khối `IfcSpace`) và thiết bị, tủ của draft mới nhất tại `position_m`. Bấm thiết bị → tên, loại, cao độ.
    - Một mặt cắt ngang, ẩn phần phía trên. Đổi cao độ bằng thanh trượt, ô nhập số, mũi tên trong cảnh, hoặc nút tầng (cắt ở `cut_z`, giống mặt bằng 2D). Mặt bị cắt tô đặc, viền đậm.
-   - Không sửa draft, không hiện tuyến cáp.
+   - Không sửa draft.
+   - **Cáp** (M23, quyết định người dùng 2026-12-22): mỗi đoạn tuyến của bản nháp Đi tuyến là một hộp mảnh theo trục đoạn (`cableBoxes()` trong `api/static/viewer3d_logic.js`, cáp trục và mạch nhánh hai màu, bề dày chỉ để vẽ), công tắc "Cáp" kèm số tuyến. Bấm đoạn cáp → tên mạch/feeder, mã cáp và thiết bị bảo vệ từ section `lines` của bản nháp Tiết diện ("chưa tính sizing" khi chưa có). Nhìn từ trên với mặt cắt, cáp của tầng đang cắt (giữa mặt cắt và sàn tầng trên, thường đi trên trần giả) được hạ xuống ngay dưới mặt cắt và vẽ đè (`cableFlatten()`), để thấy đủ như mặt bằng 2D; ở phối cảnh cáp vẽ đúng cao độ và bị mặt cắt ẩn như mọi phần tử khác.
 
 7. **Sơ đồ SLD** (M21, quyết định người dùng 2026-12-19): tab riêng, **chỉ xem**, vẽ trên trình duyệt từ bản nháp Tủ & mạch (kèm bản nháp Tiết diện khi có, công tắc "Kết quả Tiết diện"), nền tối. Nội dung giống SLD của `sld/renderer.py`; file SVG in/tải vẫn do máy chủ sinh.
    - **Cây tủ:** mỗi tầng một dải ngang (tầng cao ở trên, vạch đứt và tên tầng + cao độ bên trái), tủ là hộp trong cột theo phòng (`location.space_id`, tên phòng ở trên, cột xếp theo x của tủ). Cáp trục mỗi tuyến một màu: ra từ đáy tủ cấp, chạy làn ngang dưới dải tủ, vào đáy tủ nhận; lên tầng trên thì đi trục đứng ở lề trái, không cắt qua hộp tủ. Điểm đấu nối nguồn ở dưới cùng. Bấm tủ: viền đỏ, cáp trục vào/ra nổi bật, cáp khác mờ; bấm đúp: mở SLD của tủ.

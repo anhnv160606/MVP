@@ -73,6 +73,60 @@ export function sceneMarkers(overlay, shapes) {
   return out;
 }
 
+/** Bề dày vẽ cáp trong cảnh 3D (mét) — chỉ để nhìn, không phải tiết diện thật. */
+/** Khoảng hạ cáp dưới mặt cắt khi nhìn từ trên (chỉ để vẽ, không phải giá trị kỹ thuật). */
+export const CABLE_BELOW_CUT_M = 0.05;
+export const CABLE_DRAW_M = { feeder: 0.05, circuit: 0.028 };
+
+/**
+ * Hộp vẽ cho từng đoạn tuyến cáp (M23): mỗi đoạn song song một trục nên là một hộp dài theo trục đó.
+ * `overlay.lines` (sizing) có thì gắn tên cáp và thiết bị bảo vệ để hiện khi bấm.
+ */
+export function cableBoxes(overlay, flatten = null) {
+  const lines = new Map(((overlay && overlay.lines) || []).map((l) => [l.route_id, l]));
+  const lower = (p) => (flatten && p.z > flatten.cut_z && p.z <= flatten.up_to_z ? { ...p, z: flatten.draw_z } : p);
+  const out = [];
+  for (const route of (overlay && overlay.routes) || []) {
+    const line = lines.get(route.route_id);
+    const d = CABLE_DRAW_M[route.owner_type] || CABLE_DRAW_M.circuit;
+    for (const seg of route.segments || []) {
+      const a = ifcToThree(lower(seg.start));
+      const b = ifcToThree(lower(seg.end));
+      const span = [Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.z - b.z)];
+      if (span.every((v) => v < 1e-6)) continue;
+      out.push({
+        route_id: route.route_id,
+        owner_type: route.owner_type,
+        owner_id: route.owner_id,
+        center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 },
+        size: span.map((v) => (v < 1e-6 ? d : v + d)),
+        height: Math.min(seg.start.z, seg.end.z),
+        designation: line ? line.cable.designation : null,
+        protection: line && line.protection ? `${line.protection.kind.toUpperCase()} ${line.protection.in_a} A` : null,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Nhìn từ trên với mặt cắt `height` (cao độ IFC): cáp đi trên trần của tầng đang cắt bị mặt cắt che, nên hạ
+ * chúng xuống ngay dưới mặt cắt để thấy như mặt bằng 2D. Chỉ hạ phần nằm giữa mặt cắt và sàn tầng trên
+ * (`up_to_z`); cáp tầng trên vẫn bị cắt. Không cắt hoặc không nhìn từ trên → null (vẽ đúng cao độ).
+ */
+export function cableFlatten(storeys, height, range, topView) {
+  if (!topView || !range || height === null || height === undefined || height >= range.max) return null;
+  const above = [...(storeys || [])].map((s) => s.elevation).filter((z) => Number.isFinite(z) && z > height);
+  return { cut_z: height, up_to_z: above.length ? Math.min(...above) : Infinity, draw_z: height - CABLE_BELOW_CUT_M };
+}
+
+/** Dòng chữ khi bấm một đoạn cáp trong 3D. `name`: tên mạch/feeder. */
+export function cableText(box, name) {
+  const kind = box.owner_type === "feeder" ? "Cáp trục" : "Mạch nhánh";
+  const spec = box.designation ? ` · ${box.designation}${box.protection ? " · " + box.protection : ""}` : " · chưa tính sizing";
+  return `${kind} ${name || box.owner_id}${spec}`;
+}
+
 /** Đỉnh của lưới IFC (x, y, z liền nhau) sang trục three.js. */
 export function threePositions(positions) {
   const out = new Float32Array(positions.length);
