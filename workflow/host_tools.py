@@ -15,6 +15,11 @@ M03: tool của stage ``devices`` (``placement_get_draft``, ``placement_modify_d
 ``ifc_get_placement_context``) dùng ``PlacementService`` đã ghim theo draft (cache chung với brief và
 Workbench-editor trong cùng tiến trình). Host luôn sửa với ``actor="agent"`` (không có tham số để đổi):
 không thêm/sửa/xóa ổ cắm, đầu chờ, thiết bị điện; không đụng trường kỹ sư đã khóa.
+
+M06 (quyết định người dùng 2026-12-22): ``routing`` = đọc + sửa nhỏ (``routing_get_draft``,
+``routing_modify_draft``: ``stops``, ``via_points``, ``kind`` ống/máng; không đổi ``riser_id`` vì trục
+là quyền kỹ sư, M23). ``sizing`` = đọc + giải thích (``sizing_get_draft``, ``sizing_explain_entity``);
+muốn đổi thì ``pipeline_propose_change`` hoặc kỹ sư sửa ở Workbench. Tool đọc không mở IFC.
 """
 
 from __future__ import annotations
@@ -62,6 +67,8 @@ from tools.common.pipeline_tools import PipelineTools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
+from tools.phase3.routing_drafts import routing_draft_page
+from tools.phase3.sizing_drafts import sizing_draft_page
 from tools.registry import ToolRegistry, is_forbidden_agent_tool
 from workflow.assembly import Runtime, build_runtime
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
@@ -97,10 +104,14 @@ READ_ONLY_TOOLS = frozenset(
         "ifc_get_spaces",
         "placement_get_draft",
         "ifc_get_placement_context",
+        "routing_get_draft",
+        "sizing_get_draft",
+        "sizing_explain_entity",
     }
 )
 # Tool sửa draft chạy được cả khi stage ``in_review`` không có phiên (docs/mcp-architecture.md §4).
-MODIFY_IN_REVIEW = frozenset({"placement_modify_draft"})
+MODIFY_IN_REVIEW = frozenset({"placement_modify_draft", "routing_modify_draft"})
+
 MAX_ISSUES = 20  # issue lỗi/cảnh báo trả về mỗi lần; còn lại chỉ đếm
 
 
@@ -219,7 +230,8 @@ def draft_version(result: dict[str, Any], stage: str) -> int | None:
     """``draft_version`` của ``stage`` trong ``state`` mà Orchestrator trả sau khi đóng phiên."""
     for row in (result.get("state") or {}).get("stages", []):
         if row.get("stage") == stage:
-            return row.get("draft_version")
+            version = row.get("draft_version")
+            return None if version is None else int(version)
     return None
 
 
@@ -694,6 +706,148 @@ class HostTools:
 
         return self._stage_call(project_id, "devices", call)
 
+    # --- stage routing, sizing (M06) ----------------------------------------------------------
+
+    def _in_session_or_review(self, project_id: str, stage: Stage, tool: str) -> bool:
+        """``True`` khi có phiên mở của ``stage`` chứa ``tool``; ``False`` khi không có phiên mà
+        ``stage`` đang ``in_review`` (tool sửa draft đi đường của Orchestrator). Còn lại: lỗi."""
+        try:
+            self._session_for(project_id, tool)
+        except TransitionError as error:
+            state = self.backend.revisions.stage_state(project_id, stage)  # type: ignore[union-attr]
+            if state.status != StageStatus.IN_REVIEW or error.details.get("reason") not in (
+                "no_open_session",
+                "tool_not_in_stage",
+            ):
+                raise
+            return False
+        return True
+
+    def routing_get_draft(
+        self,
+        project_id: str,
+        section: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+        entity_ids: list[str] | None = None,
+    ) -> ToolResult[Any]:
+        """Inside an open routing session: page the routing draft the engine saved. section ∈ routes (default), containments, risers, riser_candidates (every vertical riser the engine suggested, best first). entity_ids filters by route_id/owner_id (circuit or feeder id), containment_id or riser_id. summary gives counts per section, total route length and issues per severity; validation lists NO_ROUTE (feeder/circuit without a path: never invent one) and RISER_UNCONFIRMED (the engine's riser is only a suggestion: the engineer picks and locks the riser in the Workbench). Items carry meta.locked_fields (engineer locks). Use the returned version as expected_version for routing_modify_draft. Read-only."""
+
+        def call() -> ToolResult[Any]:
+            self._session_for(project_id, "routing_get_draft")
+            latest = self.backend.revisions.latest(project_id, Stage.ROUTING)  # type: ignore[union-attr]
+            if latest is None:
+                raise ValueError(
+                    "Stage routing chưa có bản nháp; gọi stage_start(project_id, 'routing')."
+                )
+            return routing_draft_page(latest, section, offset, limit, entity_ids)
+
+        return self._stage_call(project_id, "routing", call)
+
+    def routing_modify_draft(
+        self, project_id: str, expected_version: int, operations: list[DraftOperation]
+    ) -> ToolResult[Any]:
+        """Small edits to the routing draft as a new version, each with a short reason: op set on a circuit route stops (value = a permutation of the circuit's device ids) or via_points (value = list of {x,y,z} the route must pass, snapped to the graph), or on a containment kind (conduit | tray | trunking). The backend recomputes paths and containments. The vertical riser (riser_id) belongs to the engineer, who picks and locks it in the Workbench: refused with NO_AGENT_RISER; suggest a riser in words instead. Segment coordinates cannot be edited. Fields in locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in an open routing session, or while routing is in_review (engineer feedback)."""
+
+        def call() -> ToolResult[Any]:
+            ops = [DraftOperation.model_validate(op) for op in operations]
+            for op in ops:
+                if op.entity_type == "route" and op.path == "riser_id":
+                    raise ValueError(
+                        "NO_AGENT_RISER: trục đứng do kỹ sư chọn và khóa trên mặt bằng "
+                        "Workbench; host không đổi riser_id. Gợi ý trục cho kỹ sư bằng lời."
+                    )
+            in_session = self._in_session_or_review(
+                project_id, Stage.ROUTING, "routing_modify_draft"
+            )
+            revisions = self.backend.revisions
+            latest = revisions.latest(project_id, Stage.ROUTING)  # type: ignore[union-attr]
+            if latest is None:
+                raise ValueError(
+                    "Stage routing chưa có bản nháp; gọi stage_start(project_id, 'routing')."
+                )
+            dumped = [op.model_dump(mode="json") for op in ops]
+            if in_session:
+                routing = self.runtime.routing
+                state = routing.base.state_for_revision(project_id, latest)
+                rows = routing.pinned_rows(project_id, latest["source_refs"])
+                _tools, service = routing.build(state, rows)
+                result, notes = service.modify(expected_version, dumped, "agent")
+                output: dict[str, Any] = {
+                    **result.model_dump(mode="json"),
+                    "assumptions": notes,
+                }
+            else:
+                output = self._run(
+                    self.orchestrator.modify_draft(
+                        project_id,
+                        Stage.ROUTING,
+                        str(latest["plan_id"]),
+                        expected_version,
+                        dumped,
+                        actor="agent",
+                    )
+                )
+            validation = ValidationReport.model_validate(output["validation"])
+            changes = output["diff"].get("changes", []) if isinstance(output["diff"], dict) else []
+            return ToolResult[Any](
+                status="ok",
+                data={
+                    "plan_id": output["plan_id"],
+                    "version": output["version"],
+                    "valid": validation.valid,
+                    "issue_counts": issue_counts(validation.issues),
+                    "issues": compact_issues(validation.issues),
+                    "changes": changes[:MAX_ISSUES],
+                },
+                assumptions=list(output.get("assumptions") or []),
+            )
+
+        return self._stage_call(project_id, "routing", call)
+
+    def sizing_get_draft(
+        self,
+        project_id: str,
+        section: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+        entity_ids: list[str] | None = None,
+    ) -> ToolResult[Any]:
+        """Inside an open sizing session: page the sizing draft the engine computed. section ∈ lines (default), rcd_selections, panel_selections, containment_sizings, unresolved. entity_ids filters by owner_id/sizing_id/rcd_group_id/panel_id/containment_id. summary gives counts per section, the worst voltage drop, iterations and issues per severity. Do not recompute by hand; use sizing_explain_entity to explain a result. Read-only."""
+
+        def call() -> ToolResult[Any]:
+            self._session_for(project_id, "sizing_get_draft")
+            latest = self.backend.revisions.latest(project_id, Stage.SIZING)  # type: ignore[union-attr]
+            if latest is None:
+                raise ValueError(
+                    "Stage sizing chưa có bản nháp; gọi stage_start(project_id, 'sizing')."
+                )
+            return sizing_draft_page(latest, section, offset, limit, entity_ids)
+
+        return self._stage_call(project_id, "sizing", call)
+
+    def sizing_explain_entity(
+        self, project_id: str, entity_type: str, entity_id: str
+    ) -> ToolResult[Any]:
+        """Inside an open sizing session: explain one result of the sizing draft with the calculation steps and numbers substituted (Ib, k factors, In, Iz, I2, voltage drop, Ik max/min, trip threshold, cabinet modules, conduit fill) and the playbook parameters and catalog items used. entity_type ∈ line (entity_id = sizing_id or circuit/feeder id), rcd_group, panel, containment. To change a result, propose it with pipeline_propose_change or ask the engineer to edit in the Workbench. Read-only."""
+
+        def call() -> ToolResult[Any]:
+            self._session_for(project_id, "sizing_explain_entity")
+            latest = self.backend.revisions.latest(project_id, Stage.SIZING)  # type: ignore[union-attr]
+            if latest is None:
+                raise ValueError(
+                    "Stage sizing chưa có bản nháp; gọi stage_start(project_id, 'sizing')."
+                )
+            sizing = self.runtime.sizing
+            state = sizing.base.state_for_revision(project_id, latest)
+            rows = sizing.pinned_rows(project_id, latest["source_refs"])
+            result: ToolResult[Any] = sizing.build(state, rows).sizing_explain_entity(
+                entity_type, entity_id
+            )
+            return result
+
+        return self._stage_call(project_id, "sizing", call)
+
     def session_tools(self, stage: str, *, reconcile: bool = False) -> list[str]:
         """Tool của phiên mà server này thật sự lộ ra: ``toolset_for`` giao với ``tools()``.
 
@@ -717,6 +871,10 @@ class HostTools:
             self.placement_get_draft,
             self.placement_modify_draft,
             self.ifc_get_placement_context,
+            self.routing_get_draft,
+            self.routing_modify_draft,
+            self.sizing_get_draft,
+            self.sizing_explain_entity,
         )
 
 

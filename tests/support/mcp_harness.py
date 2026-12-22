@@ -37,8 +37,21 @@ M01_TOOLS = {
 M02_TOOLS = {"stage_start", "stage_submit", "stage_cancel", "pipeline_propose_change"}
 # M03: tool của stage devices (TOOLSETS[devices] = chung + ba tool này).
 M03_TOOLS = {"placement_get_draft", "placement_modify_draft", "ifc_get_placement_context"}
-HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS
-READ_ONLY_TOOLS = M01_TOOLS | {"placement_get_draft", "ifc_get_placement_context"}
+# M06 (quyết định người dùng 2026-12-22): routing đọc + sửa nhỏ, sizing đọc + giải thích.
+M06_TOOLS = {
+    "routing_get_draft",
+    "routing_modify_draft",
+    "sizing_get_draft",
+    "sizing_explain_entity",
+}
+HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS | M06_TOOLS
+READ_ONLY_TOOLS = M01_TOOLS | {
+    "placement_get_draft",
+    "ifc_get_placement_context",
+    "routing_get_draft",
+    "sizing_get_draft",
+    "sizing_explain_entity",
+}
 
 # Nhà mẫu (Ifc4_SampleHouse.ifc): phòng và phiếu khảo sát cho đủ bốn engine (M12–M15).
 HALL = "3w0zWKm7n8SB1qbfwUzt0G"

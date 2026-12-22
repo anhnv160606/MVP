@@ -36,7 +36,7 @@
         ]
       },
       "status": "pass",
-      "evidence": "`check_architecture.py` (`scripts/check_architecture.py`) chặn SDK LLM ở mọi tầng (`tests/unit/test_check_architecture.py::test_llm_sdk_is_forbidden_everywhere[openai|groq|google|anthropic]`); gói llm/, agent/ và route cũ đã bỏ (`tests/unit/api/test_legacy_cleanup.py::test_removed_module_is_gone`, `::test_legacy_routes_are_not_mounted`, `::test_architecture_baseline_is_empty`). Prompt stage cũ common/phase_devices/phase_panels/phase_routing/phase_sizing ứng với skill electrical-design, design-devices, design-panels, design-routing, design-sizing trong plugin/skills/ (`::test_each_old_stage_prompt_has_a_skill`, `tests/unit/mcp_server/test_skills.py::test_skills_name_host_tools_with_existing_parameters`). Workbench `create_app()` (`api/app.py`) chạy stage devices và panels bằng engine qua `POST /projects/{id}/stages/{stage}/run`, `stage_states` đi running → in_review → approved (`tests/integration/api/test_stage_routes.py::test_stage_run_events_draft_and_approve`); `StageBriefs`/brief thiết bị (`tests/unit/workflow/test_briefs.py::test_device_brief_summarises_engine_result`). Edge: stage routing chưa có engine → `no_runner_error()` (`workflow/orchestrator.py`) trả 409 INVALID_TRANSITION reason=no_runner kèm lời 'Đi tuyến … M06' thay vì 500 (`test_legacy_cleanup.py::test_stage_without_engine_says_what_to_do_instead_of_500`); panels thiếu tủ chính bị từ chối (`test_stage_routes.py::test_panels_refuse_to_run_without_a_main_panel`); duyệt lại sau sự cố giữa applying là idempotent (`tests/integration/database/test_orchestrator_cloud.py::test_approve_after_crash_in_applying_is_idempotent`, `::test_restart_running_resets_with_interrupted`). Trang Workbench tải được (`tests/e2e/test_frontend_smoke.py::test_frontend_smoke`). 2026-12-22: bash init.sh, scripts/check.sh, scripts/check-architecture.sh đạt; tests/unit 1101 passed; tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed.",
+      "evidence": "`check_architecture.py` (`scripts/check_architecture.py`) chặn SDK LLM ở mọi tầng (`tests/unit/test_check_architecture.py::test_llm_sdk_is_forbidden_everywhere[openai|groq|google|anthropic]`); gói llm/, agent/ và route cũ đã bỏ (`tests/unit/api/test_legacy_cleanup.py::test_removed_module_is_gone`, `::test_legacy_routes_are_not_mounted`, `::test_architecture_baseline_is_empty`). Prompt stage cũ common/phase_devices/phase_panels/phase_routing/phase_sizing ứng với skill electrical-design, design-devices, design-panels, design-routing, design-sizing trong plugin/skills/ (`::test_each_old_stage_prompt_has_a_skill`, `tests/unit/mcp_server/test_skills.py::test_skills_name_host_tools_with_existing_parameters`). Workbench `create_app()` (`api/app.py`) chạy stage devices và panels bằng engine qua `POST /projects/{id}/stages/{stage}/run`, `stage_states` đi running → in_review → approved (`tests/integration/api/test_stage_routes.py::test_stage_run_events_draft_and_approve`); `StageBriefs`/brief thiết bị (`tests/unit/workflow/test_briefs.py::test_device_brief_summarises_engine_result`). Edge: stage routing chưa có engine → `no_runner_error()` (`workflow/orchestrator.py`) trả 409 INVALID_TRANSITION reason=no_runner kèm lời 'Đi tuyến … M06' thay vì 500 (`test_legacy_cleanup.py::test_stage_without_engine_says_what_to_do_instead_of_500`; từ 2026-12-22 routing có engine M22, test gỡ runner routing để giữ kiểm tra này, lời nhắc nay là M22); panels thiếu tủ chính bị từ chối (`test_stage_routes.py::test_panels_refuse_to_run_without_a_main_panel`); duyệt lại sau sự cố giữa applying là idempotent (`tests/integration/database/test_orchestrator_cloud.py::test_approve_after_crash_in_applying_is_idempotent`, `::test_restart_running_resets_with_interrupted`). Trang Workbench tải được (`tests/e2e/test_frontend_smoke.py::test_frontend_smoke`). 2026-12-22: bash init.sh, scripts/check.sh, scripts/check-architecture.sh đạt; tests/unit 1101 passed; tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed.",
       "notes": "Đóng 2026-12-22 (nhánh fix/close-m00-engine-features). 3 test cloud cũ sửa theo thay đổi đã duyệt (F036 phiếu khảo sát, migration playbook sau 20261208): xem session-handoff.md."
     },
     {
@@ -364,9 +364,9 @@
           "tests/e2e/test_mcp_rollback.py"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": "Xử lý luôn tests/integration/exports/test_export_build.py chập chờn (xem session-handoff 2026-12-16)."
+      "notes": "Xử lý luôn tests/integration/exports/test_export_build.py chập chờn (xem session-handoff 2026-12-16). 2026-12-22 (người dùng yêu cầu làm phần MCP của routing và sizing trước, chọn 'đọc + sửa nhỏ, không đổi trục' và 'đọc + giải thích'): HostTools có routing_get_draft, routing_modify_draft, sizing_get_draft, sizing_explain_entity; TOOLSETS[routing]/[sizing] thu hẹp; skill design-routing, design-sizing viết lại; tests/unit/mcp_server/test_routing_tools.py 7 passed. Còn: e2e toàn pipeline và rollback (cần M04, M05), duyệt routing tự chạy sizing, hash SLD/CSV."
     },
     {
       "id": "M07",
@@ -735,7 +735,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Người dùng duyệt kế hoạch 2026-12-21: engine tự chọn trục, kỹ sư bấm Chạy, chỉ unit test, bỏ phần MCP. Chưa chạy integration, e2e; chưa thử trên Workbench với IFC thật."
+      "notes": "Người dùng duyệt kế hoạch 2026-12-21: engine tự chọn trục, kỹ sư bấm Chạy, chỉ unit test, bỏ phần MCP. Chưa chạy integration, e2e; chưa thử trên Workbench với IFC thật. 2026-12-22: merge vào feature/m03-m07, RoutingRunner nối vào workflow/assembly.py::build_runtime() (Workbench và MCP chung); phần MCP làm ở M06."
     },
     {
       "id": "M23",
