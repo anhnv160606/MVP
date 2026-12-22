@@ -246,7 +246,13 @@ def _panels(
                 meta=rule_meta(context, "panel", f"storey:{storey_id}", []),
             )
         )
-    kept = [p.model_copy(update={"phases": phases}) for p in [pool.main, *pool.panels]]
+    # M11: số pha của tủ tầng kỹ sư đã khóa thì giữ; tủ khác theo nguồn cấp.
+    kept = [
+        p
+        if p.role != "main" and "phases" in p.meta.locked_fields
+        else p.model_copy(update={"phases": phases})
+        for p in [pool.main, *pool.panels]
+    ]
     return [kept[0], *fresh, *kept[1:]]
 
 

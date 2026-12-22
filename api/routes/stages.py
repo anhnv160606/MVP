@@ -47,6 +47,9 @@ class ReconcileRequest(BaseModel):
 
 class EntityFormRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    entity_type: str | None = Field(
+        default=None, max_length=40
+    )  # stage có nhiều loại phần tử (M11)
     entity_id: str | None = Field(default=None, max_length=200)
     values: dict[str, JsonValue] = Field(default_factory=dict)
 
@@ -161,7 +164,12 @@ def create_stage_router() -> APIRouter:
         """Form thêm (``entity_id=null``) / sửa phần tử: ô nhập, lựa chọn, giá trị điền sẵn (§8.3.1).
         Chỉ đọc; ``values`` là giá trị đang nhập."""
         return await asyncio.to_thread(
-            orchestrator(request).edit_form, project_id, stage, payload.entity_id, payload.values
+            orchestrator(request).edit_form,
+            project_id,
+            stage,
+            payload.entity_id,
+            payload.values,
+            payload.entity_type,
         )
 
     @router.post("/draft/undo")

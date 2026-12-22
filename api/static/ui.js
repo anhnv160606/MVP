@@ -97,15 +97,6 @@ export function rowView(section, item, changes) {
   return { entity_type, entity_id, status, locked: lockedFields.length > 0, lockedFields };
 }
 
-/** Trường cho chọn trong form sửa: khóa của thực thể trừ meta và id (backend kiểm tra quyền sửa). */
-export function editableFields(section, item) {
-  if (!item) return [];
-  const { entity_id } = entityOf(section, item);
-  return Object.keys(item || {}).filter(
-    (k) => k !== "meta" && !(k.endsWith("_id") && String(item[k]) === entity_id),
-  );
-}
-
 export function parseValue(text) {
   const trimmed = String(text).trim();
   if (trimmed === "") return "";
@@ -114,6 +105,36 @@ export function parseValue(text) {
   } catch {
     return trimmed;
   }
+}
+
+/** Bảng của bản nháp có form sửa (§8.3.1, M11); `remove`: xóa được. Thiết bị có luồng riêng trên mặt bằng. */
+export const FORM_SECTIONS = {
+  panels: { panels: { remove: true }, circuits: { remove: true }, rcd_groups: {} },
+  routing: { routes: {}, containments: {} },
+  sizing: { lines: {}, panel_selections: {}, containment_sizings: {} },
+};
+
+/** Thao tác cho một dòng: {edit, remove}; tủ tổng không xóa được. */
+export function sectionActions(stage, section, item) {
+  const found = (FORM_SECTIONS[stage] || {})[section];
+  if (!found) return { edit: false, remove: false };
+  return { edit: true, remove: Boolean(found.remove) && !(section === "panels" && item && item.role === "main") };
+}
+
+/** Câu cảnh báo trước khi xóa tủ hoặc mạch: nói rõ mạch, thiết bị đi đâu. */
+export function removalNote(entityType, item, data) {
+  if (entityType === "panel") {
+    const feeders = data.feeders || [];
+    const own = feeders.find((f) => f.downstream_panel_id === item.panel_id);
+    const source = (data.panels || []).find((p) => p.panel_id === (own && own.upstream_panel_id)) || mainPanelOf(data.panels);
+    const circuits = (data.circuits || []).filter((c) => c.panel_id === item.panel_id).length;
+    const children = feeders.filter((f) => f.upstream_panel_id === item.panel_id).length;
+    const moved = [`${circuits} mạch`, children ? `${children} tủ con` : ""].filter(Boolean).join(" và ");
+    return `${moved} chuyển về ${source ? source.name : "tủ cấp nguồn"}. Chạy lại giai đoạn có thể dựng lại tủ này tùy kiểu tủ.`;
+  }
+  const devices = (item.device_ids || []).length;
+  if (!devices) return "Mạch này không có thiết bị.";
+  return `${devices} thiết bị trở thành chưa gán mạch: phải gán lại hoặc chạy lại giai đoạn trước khi duyệt.`;
 }
 
 export function groupIssues(issues) {
@@ -569,7 +590,7 @@ const sameValue = (a, b) => {
 /** Giá trị một ô nhập (chuỗi) → kiểu của trường; số nhận cả dấu phẩy thập phân. Sai → Error. */
 export function parseFieldValue(field, raw) {
   if (field.kind === "bool") return Boolean(raw);
-  if (field.kind === "multiselect") return [...raw];
+  if (["multiselect", "order", "points"].includes(field.kind)) return [...raw];
   if (field.kind === "select") {
     if (raw === "" || raw === null || raw === undefined) return null;
     const option = field.options[Number(raw)];
@@ -592,6 +613,10 @@ export function fieldErrors(fields, values) {
     const unit = field.unit ? ` ${field.unit}` : "";
     if (empty) {
       if (field.required) errors.push({ key: field.key, message: `${field.label}: không được để trống` });
+    } else if (field.kind === "points") {
+      value.forEach((p, i) => {
+        if (![p.x, p.y].every(Number.isFinite)) errors.push({ key: field.key, message: `${field.label} ${i + 1}: cần X và Y là số` });
+      });
     } else if (field.kind === "number") {
       if (field.minimum !== null && field.minimum !== undefined && value < field.minimum)
         errors.push({ key: field.key, message: `${field.label}: tối thiểu ${field.minimum}${unit}` });
@@ -603,7 +628,8 @@ export function fieldErrors(fields, values) {
 }
 
 // Backend tự suy khi bắt vào tường: chỉ gửi khi kỹ sư tự nhập, nếu không sẽ ghim nhầm tường/góc cũ.
-const DERIVED_KEYS = new Set(["host_id", "yaw_deg"]);
+// Số thứ tự mạch đổi theo tủ cũng do backend đề xuất.
+const DERIVED_KEYS = new Set(["host_id", "yaw_deg", "number"]);
 
 /**
  * Giá trị gửi đi của form. Sửa (`original` có): chỉ trường khác giá trị gốc. Thêm (`original` = null):
@@ -627,8 +653,17 @@ export function formOperation(entityType, entityId, values, reason) {
     return { op: "set", entity_type: entityType, entity_id: entityId, path: "form", value: values,
       reason: text || "Kỹ sư sửa thông tin" };
   }
-  if (!values.space_id) throw new Error("Bấm vào bên trong một phòng để đặt thiết bị");
-  return { op: "add", entity_type: entityType, value: values, reason: text || "Kỹ sư thêm thiết bị" };
+  if (entityType === "device" && !values.space_id) throw new Error("Bấm vào bên trong một phòng để đặt thiết bị");
+  return { op: "add", entity_type: entityType, value: values, reason: text || "Kỹ sư thêm mới" };
+}
+
+/** Đổi chỗ phần tử `index` của danh sách `list` sang trái (-1) hoặc phải (+1); ngoài biên thì giữ nguyên. */
+export function moveItem(list, index, step) {
+  const to = index + step;
+  if (to < 0 || to >= list.length) return list;
+  const out = [...list];
+  [out[index], out[to]] = [out[to], out[index]];
+  return out;
 }
 
 export function removeOperation(entityType, entityId, reason) {

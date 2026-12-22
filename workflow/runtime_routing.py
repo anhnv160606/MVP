@@ -25,6 +25,7 @@ from engines.routing.graph import GraphCache
 from ifc_engine.reader import BuildingReader
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase3.routing_drafts import SCHEMA_VERSION, RoutingDraftService
+from tools.phase3.routing_form import RoutingForms
 from tools.phase3.routing_tools import RoutingTools
 from tools.registry import ToolRegistry
 from workflow.pipeline import TransitionError
@@ -191,5 +192,34 @@ class RoutingEditor:
         state = backend.base.state_for_revision(project_id, revision)
         rows = backend.pinned_rows(project_id, revision["source_refs"])
         _tools, service = backend.build(state, rows)
+        if actor == "engineer":  # M11: form sửa tuyến → thao tác chuẩn
+            operations = self._forms(revision, rows).operations(list(operations))
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
+
+    @staticmethod
+    def _forms(
+        revision: Mapping[str, Any], rows: Mapping[Stage, Mapping[str, Any]]
+    ) -> RoutingForms:
+        return RoutingForms(
+            RoutingPayload.model_validate(revision["payload"]),
+            int(revision["version"]),
+            PanelPlanPayload.model_validate(rows[Stage.PANELS]["payload"]),
+            PlacementPayload.model_validate(rows[Stage.DEVICES]["payload"]).devices,
+        )
+
+    def form(
+        self,
+        project_id: str,
+        entity_id: str | None,
+        values: dict[str, Any],
+        entity_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Form sửa tuyến, ống/máng trên draft mới nhất (§8.3.1, chỉ đọc, không mở IFC)."""
+        backend = self.backend
+        revision = backend.base.revisions.latest(project_id, Stage.ROUTING)
+        if revision is None:
+            raise KeyError("routing: chưa có draft")
+        rows = backend.pinned_rows(project_id, revision["source_refs"])
+        form = self._forms(revision, rows).form(entity_type, entity_id, values)
+        return form.model_dump(mode="json")

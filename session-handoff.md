@@ -2,9 +2,42 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M11 — Form sửa cho tủ, mạch, tuyến, tiết diện → `in_progress` — 2026-12-22
+
+### Quyết định (người dùng)
+- Làm M11 trước M07; duyệt phương án trước khi code. Chỉ chạy test của feature, không chạy integration/e2e.
+- Xóa tủ: mạch và tủ con chuyển về tủ cấp nguồn. Xóa mạch: thiết bị thành chưa gán (`DEVICE_UNASSIGNED`) cho tới khi gán lại hoặc chạy lại.
+
+### Đã hoàn thành
+- **Form ở backend** (`EntityForm`, `POST …/draft/form` nhận thêm `entity_type`): `PanelForms` (`tools/phase2/panel_form.py`), `RoutingForms` (`tools/phase3/routing_form.py`), `SizingForms` (`tools/phase3/sizing_form.py`). Mỗi lớp có `form()` và `operations()` (đổi thao tác gọn thành thao tác chuẩn); `PanelsEditor`, `RoutingEditor`, `SizingEditor` gọi chúng khi `actor="engineer"`. Bảng trường: `docs/architecture.md` §8.3.1.
+- **Dịch vụ bản nháp**: xóa tủ dồn mạch về tủ cấp nguồn (`_detach_panel`); tên feeder tự đổi theo tên tủ; engine giữ số pha tủ tầng kỹ sư đã khóa (`engines/panels/plan.py`).
+- **Lỗi có sẵn đã sửa**: kỹ sư sửa lại hoặc xóa trường chính mình đã khóa thì bị `LOCK_CONFLICT` chặn duyệt (panels, routing).
+- **Workbench**: nút Sửa/Xóa/Thêm mạch ở bảng thông tin, Thêm tủ trên mặt bằng, Sửa/Xóa/Thêm ở tab Review, "Chọn cáp, CB" từ tuyến. Form có thêm danh sách đổi thứ tự và danh sách điểm (bấm mặt bằng để thêm).
+
+### Đổi test có sẵn (kèm lý do)
+- `tests/integration/api/test_device_edit_routes.py`: `routing/draft/form` khi chưa có draft trả `404`, không còn `409 no_form`, vì routing đã có form. **Chưa chạy lại.**
+
+Form sửa theo trường (`#edit-form`, `editableFields()`) đã bỏ vì form mới thay nó ở mọi stage:
+- `tests/unit/api/test_frontend_ui.py`: ca hồi quy "chưa có bản nháp" chuyển từ `editableFields` sang `sectionActions`.
+- `tests/e2e/test_frontend_smoke.py`: `fields` lấy từ `contentFields`; phần tử phải có đổi từ `edit-form` sang `draft-add`. **Chưa chạy lại** file e2e này.
+
+### Kiểm chứng
+- Test mới: `test_panel_form.py`, `test_sizing_form.py`, `test_routing_form.py`, `test_entity_form_routes.py` (API → Editor → form, backend giả), `test_entity_forms_ui.py` (khóa, hoàn tác, giá trị sai bị từ chối, chạy lại engine vẫn giữ tủ và mạch kỹ sư thêm).
+- Chạy `tests/unit/{tools,workflow,api}`, ruff, mypy, `validate_feature_list.py`, `check-architecture.sh`: đạt. **Chưa chạy** toàn bộ unit (`check.sh`), integration, e2e.
+- Edge headless trên máy chủ thử trong bộ nhớ (giao diện và dịch vụ bản nháp thật, dữ liệu giả, không nối Supabase): thêm tủ bằng cách bấm mặt bằng, thêm mạch, xóa tủ, đổi trục, đổi thứ tự, thêm điểm đi qua, đổi cáp, hoàn tác/làm lại.
+
+### Còn lại / rủi ro
+1. Chưa thử trên project thật. Đường API → Editor → form mới chạy với backend giả, chưa chạy cùng Supabase và IFC thật.
+2. Chạy lại stage panels có thể dựng lại tủ tầng kỹ sư đã xóa, tùy kiểu tủ; hộp xác nhận xóa có nói rõ.
+3. Thêm mạch dự phòng (không thiết bị) xong thì cột phải về hướng dẫn chung thay vì mở mạch vừa thêm; mạch vẫn được lưu.
+
+### File đã sửa
+- Mới: ba file `*_form.py` và năm file test ở trên.
+- Sửa: `contracts/editing.py`, `engines/panels/{main_panel,plan}.py`, `tools/phase2/panel_drafts.py`, `tools/phase3/routing_drafts.py`, `workflow/{orchestrator,runtime,runtime_panels,runtime_routing,runtime_sizing}.py`, `api/routes/stages.py`, `api/static/{app,plan,ui,entity_form}.js`, `api/static/{index.html,styles.css}`, ba file test nêu trên, `docs/architecture.md`, `plugin/skills/design-panels/SKILL.md`, `feature_list.json`, `sprint-contract.md`.
+
 ## Đợt 3 (đêm 2026-12-22): code M08, M09, công cụ M10; M06 chạy thử — 2026-12-22
 
-Người dùng yêu cầu "code hoàn thiện nốt M6 đến M10" để tự thử cảnh người dùng gắn AI của họ vào, kèm "cứ xong phần code, test để sau cũng được". Người dùng tự code M11 (chưa thấy trên remote khi fetch mọi nhánh). Mọi feature vẫn `in_progress`.
+Người dùng yêu cầu "code hoàn thiện nốt M6 đến M10" để tự thử cảnh người dùng gắn AI của họ vào, kèm "cứ xong phần code, test để sau cũng được". M11 được duyệt và thực hiện riêng trên nhánh PR hiện tại. Mọi feature vẫn `in_progress`.
 
 ### Việc đã hoàn thành
 - **M06:** không thêm code (phần MCP đã có từ `7d25f3f`). Chạy thử bằng script:
@@ -322,7 +355,6 @@ Nhánh `feature/m01-mcp-server` (tạo từ `MCP_SERVER`). Chưa push.
 ### File đã sửa
 - Mới: `mcp_server/{__init__,__main__,adapter,server,cli}.py`, `workflow/host_tools.py`, `api/host_guard.py`, `tests/support/mcp_harness.py`, `tests/unit/mcp_server/{test_tools,test_adapter,test_transport,test_cli,test_skills}.py`, `tests/unit/workflow/test_host_tools.py`, `tests/integration/mcp/{test_http_transport,test_host_tools_cloud}.py`
 - Sửa: `pyproject.toml`, `uv.lock`, `api/app.py`, `config/settings.py`, `config/logging.py`, `contracts/pipeline.py`, `database/playbook_store.py`, `scripts/check_architecture.py`, `.env.example`, `README.md`, `AGENTS.md` (§3), `docs/mcp-architecture.md` (§2, §5, §6, §7, §9), `docs/RELIABILITY.md` (§4), `feature_list.json`, các test nêu ở mục quy tắc kiểm chứng.
-
 ## M23 — Đi tuyến trên IFC Revit thật, kỹ sư chọn trục, tuyến nét đứt 2D, cáp 3D → `in_progress` — 2026-12-22
 
 ### Quyết định (người dùng)

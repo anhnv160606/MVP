@@ -1,6 +1,6 @@
 // Form thêm/sửa phần tử (§8.3.1, F047): dựng từ mô tả trường của backend (`POST draft/form`), không tự
 // biết trường nào sửa được. Logic thuần (so sánh, kiểm tra, thao tác) nằm ở ui.js.
-import { fieldErrors, formChanges, parseFieldValue } from "./ui.js";
+import { fieldErrors, formChanges, moveItem, parseFieldValue } from "./ui.js";
 
 const MOUNTING = new Set(["space_id", "x_m", "y_m", "mounting_height_m", "host_id", "yaw_deg"]);
 const DEBOUNCE_MS = 350;
@@ -19,9 +19,10 @@ function h(tag, props, ...kids) {
 /**
  * Mở form trong `container`.
  * `load(values)` → EntityForm; `onPreview(values)` mỗi khi vị trí đổi; `onSave(changes, reason, form)`.
- * Trả `{ ready, setPoint({x, y}, spaceId) }`: kéo/bấm trên mặt bằng cập nhật ô nhập.
+ * Trả `{ ready, setPoint({x, y}, spaceId, storeyId), addPoint({x, y}, storeyId) }`: kéo/bấm trên mặt bằng cập nhật
+ * ô nhập. `roomLabel(space_id)`: tên phòng ghép vào nhãn lựa chọn.
  */
-export function openEntityForm(container, { initial, defaultReason, load, onPreview, onSave, onCancel }) {
+export function openEntityForm(container, { initial, defaultReason, hint: hintText, roomLabel, load, onPreview, onSave, onCancel }) {
   let form = null; // EntityForm mới nhất
   let original = null; // giá trị đang lưu trong draft (form sửa)
   let values = { ...initial };
@@ -31,7 +32,7 @@ export function openEntityForm(container, { initial, defaultReason, load, onPrev
   let timer = null;
 
   const title = h("h2", {}, "Đang tải form…");
-  const hint = h("p", { class: "sub" }, "Gõ số, hoặc bấm/kéo ký hiệu màu vàng trên mặt bằng để đổi vị trí. Chỉ ghi khi bấm Lưu.");
+  const hint = h("p", { class: "sub" }, hintText || "Gõ số, hoặc bấm/kéo ký hiệu màu vàng trên mặt bằng để đổi vị trí. Chỉ ghi khi bấm Lưu.");
   const body = h("div", { class: "entity-fields" });
   const reason = h("input", { maxlength: "500", value: defaultReason || "", "aria-label": "Lý do" });
   const msg = h("p", { class: "sub", role: "status" });
@@ -62,7 +63,7 @@ export function openEntityForm(container, { initial, defaultReason, load, onPrev
     const sent = form ? changes() : { ...values };
     const before = values;
     save.disabled = true;
-    say(form ? "Đang cập nhật vị trí và lựa chọn…" : "Đang đọc hình học phòng… (lần đầu với file lớn có thể mất một lúc)");
+    say(form ? "Đang cập nhật vị trí và lựa chọn…" : "Đang tải… (lần đầu với file lớn có thể mất một lúc)");
     try {
       const next = await load(sent);
       if (mine !== seq) return;
@@ -136,6 +137,62 @@ export function openEntityForm(container, { initial, defaultReason, load, onPrev
     return errors;
   }
 
+  const optionLabel = (o) => (o.space_id && roomLabel ? `${o.label} · ${roomLabel(o.space_id)}` : o.label);
+
+  /** Đổi giá trị danh sách (thứ tự, điểm đi qua) rồi vẽ lại form. */
+  function setList(field, next) {
+    values = { ...values, [field.key]: next };
+    touched.add(field.key);
+    draw();
+    check();
+    onPreview(values);
+  }
+
+  function orderControl(field, value, id) {
+    const labels = new Map(field.options.map((o) => [o.value, optionLabel(o)]));
+    const list = h("ol", { class: "order-list", id });
+    value.forEach((item, i) => {
+      const step = (d, text, name) => h(
+        "button",
+        { type: "button", title: name, "aria-label": `${name}: ${labels.get(item) || item}`, disabled: i + d < 0 || i + d >= value.length,
+          onclick: () => setList(field, moveItem(value, i, d)) },
+        text,
+      );
+      list.append(h("li", {}, h("span", {}, labels.get(item) || item), step(-1, "↑", "Lên"), step(1, "↓", "Xuống")));
+    });
+    return list;
+  }
+
+  function pointsControl(field, value, id) {
+    const box = h("div", { class: "point-list", id });
+    value.forEach((point, i) => {
+      const cell = (axis) => {
+        const input = h("input", { type: "text", inputmode: "decimal", id: `${id}-${i}-${axis}`, "aria-label": `Điểm ${i + 1} ${axis.toUpperCase()}`,
+          placeholder: axis === "z" ? "Z tự động" : axis.toUpperCase(), autocomplete: "off" });
+        input.value = point[axis] ?? "";
+        input.addEventListener("input", () => {
+          const text = input.value.trim().replace(",", ".");
+          const number = text === "" ? null : Number(text);
+          const bad = number === null ? axis !== "z" : !Number.isFinite(number);
+          input.classList.toggle("invalid", bad);
+          const next = values[field.key].map((p, n) => (n === i ? { ...p, [axis]: number } : p));
+          values = { ...values, [field.key]: next };
+          touched.add(field.key);
+          check();
+          if (bad) {
+            save.disabled = true;
+            say(`Điểm ${i + 1}: ${axis.toUpperCase()} phải là số`, true);
+          } else onPreview(values);
+        });
+        return input;
+      };
+      box.append(h("div", { class: "point-row" }, h("span", {}, String(i + 1)), cell("x"), cell("y"), cell("z"),
+        h("button", { type: "button", "aria-label": `Bỏ điểm ${i + 1}`, title: "Bỏ điểm này", onclick: () => setList(field, value.filter((_, n) => n !== i)) }, "✕")));
+    });
+    if (!value.length) box.append(h("span", { class: "sub" }, "Chưa có điểm nào."));
+    return box;
+  }
+
   function control(field) {
     const value = values[field.key];
     const common = { name: field.key, id: `ef-${field.key}`, disabled: field.readonly };
@@ -145,11 +202,15 @@ export function openEntityForm(container, { initial, defaultReason, load, onPrev
       const unknown = index < 0 && value !== null && value !== undefined;
       input = h("select", common);
       if (field.nullable || index < 0) input.append(h("option", { value: "" }, unknown ? String(value) : "—"));
-      field.options.forEach((o, i) => input.append(h("option", { value: String(i), selected: i === index }, o.label)));
+      field.options.forEach((o, i) => input.append(h("option", { value: String(i), selected: i === index }, optionLabel(o))));
       input.addEventListener("change", () => changed(field, input.value));
     } else if (field.kind === "bool") {
       input = h("input", { ...common, type: "checkbox", checked: Boolean(value) });
       input.addEventListener("change", () => changed(field, input.checked));
+    } else if (field.kind === "order") {
+      input = orderControl(field, value || [], common.id);
+    } else if (field.kind === "points") {
+      input = pointsControl(field, value || [], common.id);
     } else if (field.kind === "multiselect") {
       const chosen = new Set(value || []);
       input = h("div", { class: "checks", id: common.id });
@@ -160,9 +221,9 @@ export function openEntityForm(container, { initial, defaultReason, load, onPrev
           else chosen.delete(o.value);
           changed(field, chosen);
         });
-        input.append(h("label", {}, box, o.label));
+        input.append(h("label", {}, box, optionLabel(o)));
       }
-      if (!field.options.length) input.append(h("span", { class: "sub" }, "Phòng này chưa có lựa chọn"));
+      if (!field.options.length) input.append(h("span", { class: "sub" }, "Chưa có lựa chọn"));
     } else if (field.kind === "textarea") {
       input = h("textarea", { ...common, rows: "2" });
       input.value = value ?? "";
@@ -234,13 +295,21 @@ export function openEntityForm(container, { initial, defaultReason, load, onPrev
 
   return {
     ready: refresh(),
-    setPoint(point, spaceId) {
+    setPoint(point, spaceId, storeyId) {
       values = { ...values, x_m: Math.round(point.x * 1000) / 1000, y_m: Math.round(point.y * 1000) / 1000 };
-      if (spaceId) values.space_id = spaceId;
-      for (const key of ["x_m", "y_m", "space_id"]) touched.add(key);
+      const has = (key) => !form || form.fields.some((f) => f.key === key);
+      if (spaceId && has("space_id")) values.space_id = spaceId;
+      if (storeyId && has("storey_id")) values.storey_id = storeyId;
+      for (const key of ["x_m", "y_m", "space_id", "storey_id"]) if (has(key) && key in values) touched.add(key);
       for (const key of ["host_id", "yaw_deg"]) touched.delete(key);
       onPreview(values);
       return refresh();
+    },
+    addPoint(point, storeyId) {
+      const field = form && form.fields.find((f) => f.kind === "points");
+      if (!field) return;
+      const round = (v) => Math.round(v * 1000) / 1000;
+      setList(field, [...(values[field.key] || []), { x: round(point.x), y: round(point.y), z: null, storey_id: storeyId }]);
     },
   };
 }

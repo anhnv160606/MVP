@@ -344,7 +344,13 @@ class DevicesEditor:
         except Exception:  # noqa: BLE001 — chỉ là đọc trước; lần lưu sẽ báo lỗi thật nếu có
             log.warning("device editor warm-up failed", exc_info=True)
 
-    def form(self, project_id: str, entity_id: str | None, values: dict[str, Any]) -> dict:
+    def form(
+        self,
+        project_id: str,
+        entity_id: str | None,
+        values: dict[str, Any],
+        entity_type: str | None = None,  # stage này chỉ có thiết bị
+    ) -> dict:
         """Form thêm/sửa thiết bị trên draft mới nhất (§8.3.1, chỉ đọc)."""
         revision = self.backend.revisions.latest(project_id, Stage.DEVICES)
         if revision is None:

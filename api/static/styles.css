@@ -317,7 +317,13 @@ tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
 .sld-panel .sel .card, .sld-panel .rcd-frame.sel, .sld-panel .sel .device-box { stroke: #ef5350; stroke-width: 2.2; }
 .sld-panel .sel .wire, .sld-panel .sel.busbar .bus, .sld-panel .incoming.sel .wire { stroke: #ef5350; }
 .sld-panel .busbar:hover .bus, .sld-panel .incoming:hover .wire { stroke: var(--accent); }
-.edit-form { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr auto; gap: 6px; }
+#draft-add:empty { display: none; }
+/* M11: thứ tự thiết bị và điểm đi qua trong form tuyến */
+.order-list { display: grid; gap: 4px; max-height: 260px; margin: 0; padding-left: 22px; overflow: auto; }
+.order-list li > span { display: inline-block; width: calc(100% - 68px); vertical-align: middle; }
+.order-list button, .point-row button { padding: 2px 7px; }
+.point-list { display: grid; gap: 4px; }
+.point-row { display: grid; grid-template-columns: 16px 1fr 1fr 1fr auto; gap: 4px; align-items: center; }
 #questionnaire-form { display: grid; gap: 8px; }
 #questionnaire-form label { display: grid; grid-template-columns: 1fr 220px; gap: 8px; align-items: center; }
 
