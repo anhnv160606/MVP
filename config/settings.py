@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     workbench_url: str = "http://127.0.0.1:8000"
     mcp_host: str = "127.0.0.1"
     mcp_port: int = 8001
+    # M08: token Bearer cho /mcp. Bắt buộc khi bind ngoài localhost hoặc quảng bá MCP_PUBLIC_URL.
+    mcp_auth_token: SecretStr | None = None
+    # M08: URL /mcp mà host bên ngoài dùng (tunnel HTTPS), ví dụ https://xxx.trycloudflare.com/mcp.
+    mcp_public_url: str | None = None
     # M07: WebSocket của Workbench đọc lại stage_states mỗi chừng này giây để thấy draft/phiên do
     # tiến trình MCP ghi (hai tiến trình khác nhau). 0 = tắt. Tham số giao diện, không phải kỹ thuật điện.
     workbench_state_poll_s: float = 3.0

@@ -56,6 +56,8 @@ Bảng hỏi đã nộp mà kỹ sư muốn đổi thì vẫn lưu nháp đượ
 - Tool của stage gọi ngoài phiên, hoặc không thuộc `tools` của phiên, trả `INVALID_TRANSITION` kèm việc cần làm (thường là gọi `stage_start` trước). Làm theo, không thử tool khác để lách.
 - Mất chat giữa chừng: gọi lại `stage_start` với cùng stage để lấy lại phiên; không gọi `stage_cancel` rồi mở lại, vì như vậy engine chạy lại và bỏ các chỗ đã sửa trong phiên.
 
+Sau `stage_submit` (hoặc khi kỹ sư muốn nhìn), gọi `design_view(project_id)` để kỹ sư xem nhanh mặt bằng, SLD và lỗi ngay trong chat. Đổi tầng bằng `storey_id`, đổi stage bằng `stage`. Host không hiện được khung thì kết quả vẫn có `summary` bằng chữ. Khung chỉ để xem: sửa và duyệt vẫn ở Workbench qua `review_url`.
+
 Khi kỹ sư báo đã duyệt, gọi lại `pipeline_get_status` để xác nhận trước khi sang stage sau. Lời nói "duyệt đi" trong chat không phải là duyệt: đưa link.
 
 ## Khi vấn đề nằm ở stage trước

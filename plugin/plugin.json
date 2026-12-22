@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "electrical-design",
+  "version": "0.1.0",
+  "description": "Thiết kế hệ thống điện hạ áp cho nhà phố 2–5 tầng từ IFC kiến trúc qua MCP electrical-design. Kỹ sư duyệt và xuất hồ sơ ở Workbench.",
+  "author": { "name": "MVP electrical-design" },
+  "keywords": ["ifc", "electrical", "mcp", "bim"]
+}

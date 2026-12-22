@@ -48,16 +48,22 @@ M06_TOOLS = {
 M04_TOOLS = {"questionnaire_get_template", "questionnaire_save_draft"}
 # M05: stage panels đọc + sửa nhỏ (engine M20 dựng phương án).
 M05_TOOLS = {"panel_get_draft", "panel_modify_draft"}
-HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS | M04_TOOLS | M05_TOOLS | M06_TOOLS
-READ_ONLY_TOOLS = M01_TOOLS | {
-    "panel_get_draft",
-    "questionnaire_get_template",
-    "placement_get_draft",
-    "ifc_get_placement_context",
-    "routing_get_draft",
-    "sizing_get_draft",
-    "sizing_explain_entity",
-}
+# M09: khung xem chỉ đọc trong chat (MCP App ui://electrical-design/viewer.html).
+M09_TOOLS = {"design_view"}
+HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS | M04_TOOLS | M05_TOOLS | M06_TOOLS | M09_TOOLS
+READ_ONLY_TOOLS = (
+    M01_TOOLS
+    | M09_TOOLS
+    | {
+        "panel_get_draft",
+        "questionnaire_get_template",
+        "placement_get_draft",
+        "ifc_get_placement_context",
+        "routing_get_draft",
+        "sizing_get_draft",
+        "sizing_explain_entity",
+    }
+)
 
 # Nhà mẫu (Ifc4_SampleHouse.ifc): phòng và phiếu khảo sát cho đủ bốn engine (M12–M15).
 HALL = "3w0zWKm7n8SB1qbfwUzt0G"

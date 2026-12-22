@@ -65,7 +65,7 @@ from contracts.pipeline import (
 )
 from contracts.placement import PlacedDevice, PlacementContext
 from contracts.playbook import ObjectRule
-from contracts.project import BuildingSummary, Space
+from contracts.project import BuildingSummary, Space, Storey
 from contracts.questionnaire import (
     NOTE_QUESTION_PREFIX,
     STATUS_QUESTION_PREFIX,
@@ -77,6 +77,8 @@ from contracts.questionnaire import (
     QuestionnaireHostView,
     QuestionnaireTemplateInput,
 )
+from contracts.views import DesignView
+from database.artifact_store import ArtifactStore
 from database.errors import StoreConflict, VersionConflict
 from database.project_store import ProjectStore
 from database.questionnaire_store import QuestionnaireStore
@@ -97,9 +99,12 @@ from tools.phase0.questionnaire_get_template import questionnaire_get_template
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
 from tools.phase2.panel_drafts import agent_panel_refusal, panel_draft_page
+from tools.phase2.panel_sld import sld_file_id
 from tools.phase3.routing_drafts import routing_draft_page
 from tools.phase3.sizing_drafts import sizing_draft_page
 from tools.registry import ToolRegistry, is_forbidden_agent_tool
+from tools.views.design_view import STAGES as VIEW_STAGES
+from tools.views.design_view import build_design_view, view_rooms
 from workflow.assembly import Runtime, build_runtime
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
 from workflow.runtime import DevicesEditor, PlacementBackend
@@ -139,6 +144,7 @@ READ_ONLY_TOOLS = frozenset(
         "sizing_explain_entity",
         "questionnaire_get_template",
         "panel_get_draft",
+        "design_view",
     }
 )
 # Tool sửa draft chạy được cả khi stage ``in_review`` không có phiên (docs/mcp-architecture.md §4).
@@ -432,6 +438,72 @@ class HostTools:
                 return inspection.ifc_get_spaces(storey_id)
 
         return self._with_project(project_id, read)
+
+    # --- khung xem trong chat (M09) ---------------------------------------------------------
+
+    def design_view(
+        self,
+        project_id: str,
+        stage: Literal["devices", "panels", "routing", "sizing"] | None = None,
+        storey_id: str | None = None,
+    ) -> ToolResult[Any]:
+        """Show the latest draft of a stage as a read-only view for the engineer inside the chat: floor plan of one storey (rooms, devices with their circuit, panels, cable routes), the panel single-line diagram (panels/sizing) and the validation issues, plus review_url to open the Workbench. stage defaults to the furthest stage that has a draft; storey_id (IfcBuildingStorey GlobalId from the returned storeys) defaults to the storey with the most symbols. Hosts that render MCP Apps show it as a picture; others get the text summary. Nothing here approves or edits. Read-only."""
+
+        def read() -> ToolResult[Any]:
+            project = self._project(project_id) or {}
+            drafts = {s: self.backend.revisions.latest(project_id, s) for s in VIEW_STAGES}
+            target = stage or next((s for s in reversed(VIEW_STAGES) if drafts[s]), None)
+            if target is None or drafts.get(target) is None:
+                return project_error(
+                    project_id,
+                    f"Chưa có bản nháp {target or 'nào'} để xem. Chạy stage_start trước "
+                    "(devices là stage đầu tiên sau bảng hỏi).",
+                )
+            status = self.backend.revisions.stage_state(project_id, target).status
+            current = drafts[target] or {}
+            with self._inspection(project_id) as inspection:
+                reader = inspection.reader
+                storeys = reader.storeys()
+                chosen = storey_id or _busiest_storey(drafts, target, storeys)
+                if chosen is not None and chosen not in {s.storey_id for s in storeys}:
+                    return project_error(project_id, f"storey_id không có trong IFC: {chosen}")
+
+                def footprint(space_id: str) -> list[tuple[float, float]] | None:
+                    found = reader.footprint(reader.element(space_id, "IfcSpace"))
+                    return [(float(p[0]), float(p[1])) for p in found[0]] if found else None
+
+                rooms = view_rooms(reader.spaces(chosen), footprint) if chosen else []
+            view = build_design_view(
+                project_id=project_id,
+                project_name=str(project.get("name") or project_id),
+                stage=target,
+                stage_status=str(status),
+                review_url=self.review_url(project_id, target, current.get("version")),
+                storeys=storeys,
+                storey_id=chosen,
+                rooms=rooms,
+                drafts=drafts,
+                sld_svg=self._sld_tree_svg(project_id, target, current),
+            )
+            return ToolResult[DesignView](status="ok", data=view)
+
+        return self._with_project(project_id, read)
+
+    def _sld_tree_svg(self, project_id: str, stage: str, row: dict[str, Any]) -> str | None:
+        """SVG trang cây tủ của bản nháp ``row`` (artifact SLD đã render), hoặc ``None``."""
+        if stage not in ("panels", "sizing") or not row.get("plan_id"):
+            return None
+        plan_id, version = str(row["plan_id"]), int(row["version"])
+        wanted = sld_file_id(project_id, plan_id, version, "tree", stage)  # type: ignore[arg-type]
+        store = ArtifactStore(self.backend.client)
+        try:
+            for artifact in store.list(project_id, stage=stage):
+                if str(artifact.get("file_id")) == wanted and artifact.get("status") == "ready":
+                    data, _name = store.read(project_id, artifact)
+                    return data.decode("utf-8", errors="replace")
+        except Exception:  # SLD chỉ để xem nhanh: thiếu thì khung xem vẫn có mặt bằng
+            log.warning("design_view: không đọc được SLD", exc_info=True)
+        return None
 
     # --- phiên stage (M02) -----------------------------------------------------------------
 
@@ -1164,7 +1236,26 @@ class HostTools:
             self.sizing_explain_entity,
             self.questionnaire_get_template,
             self.questionnaire_save_draft,
+            self.design_view,
         )
+
+
+def _busiest_storey(
+    drafts: dict[str, dict[str, Any] | None], stage: str, storeys: list[Storey]
+) -> str | None:
+    """Tầng có nhiều thiết bị/tủ nhất trong draft tới ``stage``; không có thì tầng thấp nhất."""
+    counts: dict[str, int] = {}
+    for name, key in (("devices", "devices"), ("panels", "panels")):
+        if VIEW_STAGES.index(name) > VIEW_STAGES.index(stage):  # type: ignore[arg-type]
+            continue
+        for entity in ((drafts.get(name) or {}).get("payload") or {}).get(key) or []:
+            storey = entity.get("storey_id")
+            if storey:
+                counts[storey] = counts.get(storey, 0) + 1
+    if counts:
+        return max(counts, key=lambda s: counts[s])
+    lowest = min(storeys, key=lambda s: s.elevation_m, default=None)
+    return lowest.storey_id if lowest else None
 
 
 def host_registry(tools: HostTools) -> ToolRegistry:

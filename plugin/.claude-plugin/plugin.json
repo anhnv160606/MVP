@@ -1,0 +1,7 @@
+{
+  "name": "electrical-design",
+  "version": "0.1.0",
+  "description": "Thiết kế hệ thống điện hạ áp cho nhà phố 2–5 tầng từ IFC kiến trúc: bảng hỏi, đặt thiết bị, phân tủ, đi tuyến, chọn cáp. Kỹ sư duyệt và xuất hồ sơ ở Workbench.",
+  "author": { "name": "MVP electrical-design" },
+  "keywords": ["ifc", "electrical", "mcp", "bim"]
+}

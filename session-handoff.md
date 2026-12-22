@@ -2,6 +2,47 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Đợt 3 (đêm 2026-12-22): code M08, M09, công cụ M10; M06 chạy thử — 2026-12-22
+
+Người dùng yêu cầu "code hoàn thiện nốt M6 đến M10" để tự thử cảnh người dùng gắn AI của họ vào, kèm "cứ xong phần code, test để sau cũng được". Người dùng tự code M11 (chưa thấy trên remote khi fetch mọi nhánh). Mọi feature vẫn `in_progress`.
+
+### Việc đã hoàn thành
+- **M06:** không thêm code (phần MCP đã có từ `7d25f3f`). Chạy thử bằng script:
+  - Cùng kịch bản, cùng id → hash SLD, CSV, BOQ, IFC giống hệt. Khác project thì hash khác vì id là uuid5 theo `project_id`.
+  - Rollback giữ chỉnh tay: duyệt lại devices → panels tự đối soát, tên mạch kỹ sư khóa còn nguyên.
+  - Ghi vào `feature_list.json` (commit `7cd8134`, đã push). E2E hoãn theo người dùng.
+- **M08:**
+  - Xác thực Bearer: `mcp_server/auth.py`, đọc `MCP_AUTH_TOKEN` và `MCP_PUBLIC_URL`; lệnh `electrical-mcp token`; cầu nối stdio gắn token.
+  - Đóng gói: plugin Claude Code `plugin/.claude-plugin/plugin.json` + `plugin/.mcp.json`, marketplace `.claude-plugin/marketplace.json`; `scripts/build_plugins.py` sinh gói Claude Desktop (zip skill, cấu hình stdio) và gói ChatGPT.
+  - Tiện ích: `scripts/start_local.py`, `scripts/check_playbook_ready.py` (đã chạy trên Supabase của `.env`: đủ 33 bảng, 72/72 tham số). Hướng dẫn `docs/try-it.md`.
+- **M09:**
+  - Tool chỉ đọc `design_view` (`workflow/host_tools.py`, `tools/views/design_view.py`, `contracts/views.py`).
+  - MCP App `ui://electrical-design/viewer.html` (`mcp_server/apps.py`, `mcp_server/viewer.html`): mặt bằng theo tầng, SLD, lỗi, nút mở Workbench. Đã chụp màn hình trên Edge headless với host giả lập: vẽ đúng.
+  - Skill `electrical-design` nhắc `design_view`.
+- **M10:**
+  - Log tool call có `project_id`, `status`, `error_code`.
+  - `scripts/measure_run.py` (chỉ đọc) đo tool call, mạch kỹ sư sửa (< 20 %) và đối chiếu tính tay (< 2 %).
+  - Hướng dẫn đo `docs/decision-point-2.md`.
+- **Test nhỏ đã viết:** `test_auth.py` (8), `test_plugin_packages.py` (4), `test_apps.py` (4); 130 test MCP unit đạt sau khi thêm `design_view`.
+
+### Việc còn lại
+- **Test hoãn:** e2e M06 (`test_mcp_full_pipeline.py`, `test_mcp_rollback.py`), lượt integration đầy đủ cuối đợt.
+- **Người dùng:**
+  - Thử theo `docs/try-it.md` (cài plugin Claude Code/Desktop, ChatGPT qua Secure MCP Tunnel, K3, K4).
+  - Chạy Điểm quyết định 1 và 2.
+  - Thử trên trình duyệt (M07).
+- **Xác nhận các thiết kế Agent đề xuất:**
+  - M08: ChatGPT đi Secure MCP Tunnel vì không nhận token tĩnh; không dùng MCPB.
+  - M09: tool mới `design_view`.
+
+### Blocker, quyết định, rủi ro
+- **ChatGPT qua tunnel:** server không đòi token, nên ai trong workspace ChatGPT gắn được tunnel thì gọi được tool. OAuth cho tunnel công khai chưa làm.
+- **Định dạng plugin và giao thức chưa thử trên host thật:** manifest ChatGPT (`.agents/plugins/marketplace.json`) và giao thức MCP App lấy từ tài liệu OpenAI, MCP Apps (2026-01-26).
+- **Đổi ngoài phạm vi, hẹp:** `config/logging.py` thêm `status` vào `CONTEXT_FIELDS` để đo M10.
+
+### File đã sửa
+`config/settings.py`, `config/logging.py`, `.env.example`, `mcp_server/{auth.py,apps.py,viewer.html,adapter.py,server.py,cli.py}`, `contracts/views.py`, `tools/views/`, `workflow/host_tools.py`, `plugin/{plugin.json,.claude-plugin/plugin.json,.mcp.json}`, `.claude-plugin/marketplace.json`, `plugin/skills/electrical-design/SKILL.md`, `scripts/{build_plugins,check_playbook_ready,start_local,measure_run}.py`, `docs/{try-it,decision-point-2,mcp-architecture}.md`, `README.md`, `sprint-contract.md`, `feature_list.json`, `tests/support/mcp_harness.py`, `tests/unit/mcp_server/{test_auth,test_apps}.py`, `tests/unit/test_plugin_packages.py`.
+
 ## Đợt 2 (tối 2026-12-22): M04, M05 → `in_progress`; tạm dừng theo yêu cầu người dùng — 2026-12-22
 
 Nhánh `feature/m03-m07`, đã push lên origin (commit M04 `bca4bb5`, M05 `b151896`). Người dùng hoãn Điểm quyết định 1 và tạm dừng phiên; Workbench (8000) và MCP server (8001) chạy nền đã tắt.

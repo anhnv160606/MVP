@@ -427,9 +427,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": "Cần tài khoản ChatGPT của người dùng để thử (K4)."
+      "notes": "Cần tài khoản ChatGPT của người dùng để thử (K4). 2026-12-22 tối (người dùng yêu cầu code M06–M10 trong đêm, test để sau): xác thực Bearer mcp_server/auth.py (MCP_AUTH_TOKEN, MCP_PUBLIC_URL; thiếu token khi ra ngoài localhost → serve trả 2), lệnh electrical-mcp token, cầu nối stdio gắn token; plugin/ là plugin Claude Code (.claude-plugin/plugin.json, .mcp.json) và portable OpenAI (plugin.json); marketplace .claude-plugin/marketplace.json; scripts/build_plugins.py sinh dist/plugins/claude-desktop (zip skill, cấu hình stdio, --install-claude-desktop) và dist/plugins/chatgpt (marketplace cục bộ); ChatGPT đi Secure MCP Tunnel vì không nhận token tĩnh (Agent đề xuất, chờ người dùng xác nhận). scripts/start_local.py, scripts/check_playbook_ready.py, docs/try-it.md. Test: tests/unit/mcp_server/test_auth.py, tests/unit/test_plugin_packages.py (12 passed). Còn: người dùng cài trên máy mới và thử ChatGPT (K4)."
     },
     {
       "id": "M09",
@@ -454,9 +454,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "2026-12-22 tối (người dùng yêu cầu code M06–M10 trong đêm, test để sau): tool chỉ đọc design_view (workflow/host_tools.py, tools/views/design_view.py, contracts/views.py) + MCP App ui://electrical-design/viewer.html (mcp_server/apps.py, mcp_server/viewer.html): mặt bằng theo tầng (phòng, thiết bị kèm mạch, tủ, tuyến), SLD cây tủ, lỗi, nút mở Workbench qua ui/open-link; host không có UI nhận summary chữ. Chạy thử: khung vẽ đúng trên Edge headless với host giả lập. tests/unit/mcp_server/test_apps.py 4 passed. Còn: người dùng mở trong Claude và ChatGPT (K3)."
     },
     {
       "id": "M10",
@@ -480,9 +480,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": "Điểm quyết định 2. Gọi host AI thật: chỉ chạy khi người dùng cho phép."
+      "notes": "Điểm quyết định 2. Gọi host AI thật: chỉ chạy khi người dùng cho phép. 2026-12-22 tối (người dùng yêu cầu code trong đêm): công cụ đo xong, phần đo trên nhà thật chờ người dùng. RegistryAdapter.call() (mcp_server/adapter.py) ghi project_id, status, error_code mỗi tool call vào data/logs/app.jsonl (config/logging.py thêm trường status); scripts/measure_run.py (chỉ đọc) gom tool call theo project, mạch kỹ sư sửa (meta.origin=engineer hoặc locked_fields ở mạch/tuyến/sizing) so ngưỡng < 20 %, xuất bảng 10 mạch đối chiếu tính tay và đọc lại sai lệch so ngưỡng < 2 %; docs/decision-point-2.md (ma trận, bộ bài, bảng kết quả, quy tắc quyết định). Chạy thử trên fake: 1/7 mạch (14,3 %), lỗi theo mã LOCK_CONFLICT đếm đúng."
     },
     {
       "id": "M11",

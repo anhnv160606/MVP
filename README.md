@@ -27,10 +27,16 @@ Mở http://127.0.0.1:8000. Cần `SUPABASE_URL`, `SUPABASE_KEY` trong `.env` (m
 uv run electrical-mcp serve     # Streamable HTTP ở http://127.0.0.1:8001/mcp (process riêng, cùng .env)
 ```
 
-- Claude Code: `claude mcp add --transport http electrical-design http://127.0.0.1:8001/mcp`.
-- Claude Desktop: thêm server stdio với lệnh `uv`, tham số `--directory <đường dẫn repo> run electrical-mcp stdio`. Đây là cầu nối tới cổng 8001, nên `serve` phải đang chạy.
+Muốn bật cả Workbench lẫn MCP trong một lệnh: `uv run python scripts/start_local.py`.
 
-Tool hiện có: đọc `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces` (M01); phiên stage `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change` (M02); stage `devices` `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` (M03); bảng hỏi qua chat `questionnaire_get_template`, `questionnaire_save_draft` (M04, chỉ lưu nháp, kỹ sư nộp ở Workbench); phương án tủ `panel_get_draft`, `panel_modify_draft` (M05, chỉ đọc và sửa nhỏ); routing và sizing `routing_get_draft`, `routing_modify_draft`, `sizing_get_draft`, `sizing_explain_entity` (M06). Không có tool duyệt, áp dụng, mở lại hay xuất. Chạy thử với Claude thật: [docs/decision-point-1.md](docs/decision-point-1.md).
+- Claude Code (plugin, M08): `claude plugin marketplace add <đường dẫn repo>` rồi `claude plugin install electrical-design@mvp-electrical`. Cách cũ vẫn dùng được: `claude mcp add --transport http electrical-design http://127.0.0.1:8001/mcp`.
+- Claude Desktop: `uv run python scripts/build_plugins.py --install-claude-desktop` ghi cầu nối `electrical-mcp stdio` vào cấu hình Claude Desktop. `serve` phải đang chạy. Skill tải lên từ `dist/plugins/claude-desktop/skills/*.zip`.
+- ChatGPT: Secure MCP Tunnel và marketplace cục bộ `dist/plugins/chatgpt/`.
+- Ra ngoài localhost (tunnel HTTPS): bắt buộc đặt `MCP_AUTH_TOKEN` (`uv run electrical-mcp token`); xem `.env.example`.
+
+Hướng dẫn thử từng bước bằng AI của bạn: [docs/try-it.md](docs/try-it.md).
+
+Tool hiện có: đọc `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces` (M01); phiên stage `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change` (M02); stage `devices` `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` (M03); bảng hỏi qua chat `questionnaire_get_template`, `questionnaire_save_draft` (M04, chỉ lưu nháp, kỹ sư nộp ở Workbench); phương án tủ `panel_get_draft`, `panel_modify_draft` (M05, chỉ đọc và sửa nhỏ); routing và sizing `routing_get_draft`, `routing_modify_draft`, `sizing_get_draft`, `sizing_explain_entity` (M06); xem nhanh mặt bằng, SLD, lỗi trong chat `design_view` (M09, MCP App chỉ đọc). Không có tool duyệt, áp dụng, mở lại hay xuất. Chạy thử với Claude thật: [docs/decision-point-1.md](docs/decision-point-1.md).
 
 ## Kiểm chứng
 

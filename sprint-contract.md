@@ -6,7 +6,7 @@
 | Mục | Giá trị |
 |---|---|
 | Trạng thái | Đề xuất ngày 2026-12-16; D1–D4 và ngưỡng điểm quyết định 1 người dùng xác nhận ngày 2026-12-22 |
-| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), M22 (người dùng duyệt kế hoạch 2026-12-21), M23 (người dùng duyệt hướng sửa 2026-12-22), rồi M01 → M02 → M03; M04 rồi các mốc kế tiếp theo kế hoạch (người dùng yêu cầu 2026-12-22, trong lúc chờ điểm quyết định 1) |
+| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), M22 (người dùng duyệt kế hoạch 2026-12-21), M23 (người dùng duyệt hướng sửa 2026-12-22), rồi M01 → M02 → M03; M04 rồi các mốc kế tiếp theo kế hoạch (người dùng yêu cầu 2026-12-22, trong lúc chờ điểm quyết định 1); M06–M10 code trong đêm 2026-12-22, test để sau (người dùng yêu cầu 2026-12-22: "code hoàn thiện nốt M6 đến M10", "cứ xong phần code, test để sau cũng được"); M11 người dùng tự code |
 | Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
 ## Mục tiêu
@@ -39,7 +39,7 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 
 - M12–M15: công tắc riêng cho đèn sưởi, đèn trang trí, Smart Home, camera và điện nhẹ.
 - ~~Bảng hỏi qua chat, phân tủ qua MCP, đi tuyến (M04–M06)~~: người dùng đưa M04 và các mốc kế tiếp vào phạm vi ngày 2026-12-22. Tiêu chí chấp nhận giữ nguyên theo `feature_list.json`.
-- ChatGPT, tunnel, đóng gói, MCP App (M08, M09).
+- ~~ChatGPT, tunnel, đóng gói, MCP App (M08, M09)~~: người dùng đưa vào phạm vi ngày 2026-12-22.
 - M16: sửa thiết bị trong 3D, tuyến cáp 3D, cắt đứng hoặc cắt xiên, đo đạc.
 - M17: thiết bị điện 3D, xuất IFC/Revit, đổi trình xem 3D.
 - M19: đi dây tránh thông tầng, đèn hắt tường và đèn thả cho thông tầng.

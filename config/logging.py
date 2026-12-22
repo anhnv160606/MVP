@@ -22,7 +22,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Protocol
 
-CONTEXT_FIELDS = ("project_id", "run_id", "stage", "tool", "duration_ms", "error_code")
+CONTEXT_FIELDS = ("project_id", "run_id", "stage", "tool", "status", "duration_ms", "error_code")
 MAX_BYTES = 10 * 1024 * 1024
 BACKUP_COUNT = 5
 SECRET_PATTERN = re.compile(

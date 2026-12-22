@@ -21,6 +21,7 @@ from typing import Any
 import anyio.to_thread
 import mcp_types as types
 
+from mcp_server.apps import tool_meta
 from tools.registry import ToolRegistry, is_forbidden_agent_tool
 
 log = logging.getLogger(__name__)
@@ -50,7 +51,10 @@ def summary_line(name: str, result: dict[str, Any]) -> str:
         parts.append(f"{len(data)} mục")
     if issues:
         parts.append(f"{len(issues)} issue")
-    return ", ".join(parts)
+    line = ", ".join(parts)
+    if isinstance(data, dict) and isinstance(data.get("summary"), str):  # design_view (M09)
+        line += "\n" + data["summary"]
+    return line
 
 
 class RegistryAdapter:
@@ -70,6 +74,7 @@ class RegistryAdapter:
                 description=schema["description"],
                 input_schema=schema["parameters"],
                 annotations=tool_annotations(schema["name"] in read_only),
+                meta=tool_meta(schema["name"]),
             )
             for schema in schemas
         ]
@@ -88,12 +93,17 @@ class RegistryAdapter:
         started = time.perf_counter()
         with self._serial:
             result = self.registry.execute(name, arguments if arguments is not None else {})
+        errors = [i for i in result.get("issues") or [] if i.get("severity") == "error"]
+        project_id = (arguments or {}).get("project_id")
         log.info(
             "mcp tool call",
             extra={
                 "tool": name,
                 "status": result.get("status"),
                 "duration_ms": round((time.perf_counter() - started) * 1000),
+                # M10: đo theo project (scripts/measure_run.py đọc data/logs/app.jsonl)
+                "project_id": project_id if isinstance(project_id, str) else None,
+                "error_code": errors[0].get("code") if errors else None,
             },
         )
         return result
