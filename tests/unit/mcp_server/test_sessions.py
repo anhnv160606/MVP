@@ -108,7 +108,9 @@ def test_submit_without_new_draft_is_no_draft_saved_and_previous_status(world):
     world.tools.orchestrator.runners[Stage.DEVICES].save = False
     args = {"project_id": world.pid, "stage": "devices"}
     (_, _), (submit, is_error) = call(world, ("stage_start", args), ("stage_submit", args))
-    assert is_error and code(submit) == "NO_DRAFT_SAVED"
+    # V13 (2026-12-23): phiên chỉ đọc đóng lại không phải lỗi; trước đây is_error → host hiện "failed"
+    assert not is_error and code(submit) == "NO_DRAFT_SAVED"
+    assert submit["issues"][0]["severity"] == "info"
     assert submit["data"]["status"] == "not_started" and submit["data"]["review_url"] is None
     assert status(world) == "not_started"
 

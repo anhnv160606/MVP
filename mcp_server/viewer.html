@@ -56,8 +56,10 @@
   <h1 id="title">Đang chờ dữ liệu…</h1>
   <span class="pill" id="status"></span>
   <span class="spacer"></span>
+  <button id="refresh" title="Đọc lại bản nháp mới nhất">Làm mới</button>
   <button class="primary" id="open">Mở Workbench để sửa và duyệt</button>
 </header>
+<nav id="stages"></nav>
 <nav id="storeys"></nav>
 <main>
   <div class="tabs">
@@ -154,11 +156,19 @@
       view.stage_status + (view.version ? " · v" + view.version : "");
     document.getElementById("issue-count").textContent = view.issue_count ? "(" + view.issue_count + ")" : "";
 
+    // V11: chọn bước ngay trong khung (khung bên của host có thể giữ hình của lần gọi cũ)
+    const steps = document.getElementById("stages"); steps.textContent = "";
+    for (const [stage, name] of Object.entries(stageNames)) {
+      const b = document.createElement("button");
+      b.textContent = name; b.className = stage === view.stage ? "on" : "";
+      b.onclick = () => load(stage, null);
+      steps.appendChild(b);
+    }
     const nav = document.getElementById("storeys"); nav.textContent = "";
     for (const s of view.storeys) {
       const b = document.createElement("button");
       b.textContent = s.name; b.className = s.storey_id === view.storey_id ? "on" : "";
-      b.onclick = () => loadStorey(s.storey_id);
+      b.onclick = () => load(view.stage, s.storey_id);
       nav.appendChild(b);
     }
     drawPlan(); drawSld(); drawIssues();
@@ -262,13 +272,15 @@
     }
   }
 
-  async function loadStorey(storeyId) {
+  async function load(stage, storeyId) {
     if (!view) return;
+    const args = { project_id: view.project_id, stage: stage };
+    if (storeyId) args.storey_id = storeyId;
     try {
-      const result = await request("tools/call", { name: "design_view", arguments: { project_id: view.project_id, stage: view.stage, storey_id: storeyId } });
+      const result = await request("tools/call", { name: "design_view", arguments: args });
       showResult(result);
     } catch (err) {
-      document.getElementById("title").textContent = "Không tải được tầng: " + (err.message || err);
+      document.getElementById("title").textContent = "Không tải được: " + (err.message || err);
     }
   }
 
@@ -280,6 +292,7 @@
       }
     };
   }
+  document.getElementById("refresh").onclick = () => { if (view) load(view.stage, view.storey_id); };
   document.getElementById("open").onclick = () => {
     if (view) request("ui/open-link", { url: view.review_url }).catch(() => window.open(view.review_url, "_blank"));
   };

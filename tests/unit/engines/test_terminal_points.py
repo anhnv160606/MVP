@@ -129,3 +129,26 @@ def test_missing_rule_and_missing_point_are_errors():
     assert specs == [] and issues[0].code == ErrorCode.PLAYBOOK_MISSING_DATA
     missing = check_terminal_points([], ["E" * 22])
     assert [(i.code, i.data["count"]) for i in missing] == [(ErrorCode.TERMINAL_POINT_MISSING, 0)]
+
+
+def test_point_on_exterior_wall_stays_inside_the_room():
+    """N6: đường tường ngoài nằm ở trục/mặt ngoài (x = 5,1), thiết bị kỹ sư thêm sát tường → điểm chờ ở
+    mặt tường phía trong phòng (x = 5), không ra ngoài nhà."""
+    snap = snapshot()
+    geo = geometry()
+    outer = geo.walls[1].model_copy(
+        update={"start": Point3(x=5.1, y=0, z=0), "end": Point3(x=5.1, y=4, z=0)}
+    )
+    geo = geo.model_copy(update={"walls": [geo.walls[0], outer, geo.walls[2]]})
+    equipment = match_ifc_equipment(
+        [(element("E" * 22, "Máy lạnh"), Point3(x=5.15, y=2.0, z=2.3))],
+        snap.object_rules,
+        snap.mounting_rules,
+    )
+    specs, issues = place_terminal_points(
+        equipment, {SPACE: geo}, {}, snap.mounting_rules, snap.terminal_classes
+    )
+    assert issues == []
+    (spec,) = specs
+    assert spec.host_id == "B" * 22
+    assert spec.position == Point3(x=5.0, y=2.0, z=2.2)

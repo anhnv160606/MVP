@@ -319,3 +319,30 @@ def test_in_review_only_modify_works_without_a_session(tmp_path):
         assert (stage.status, stage.draft_version) == ("in_review", version + 1)
     finally:
         world.api.__exit__(None, None, None)
+
+
+def test_host_renames_a_switch_and_the_name_is_kept(world):
+    """N1: AI đổi tên công tắc trả ok thì tên mới phải nằm trong bản nháp (trước đây bị bước
+    đặt tên tự động ghi đè)."""
+    before = draft(world)["data"]["version"]
+    switch = first(world, "switch")
+    content, is_error = modify(
+        world,
+        {"op": "set", "entity_id": switch["device_id"], "path": "name", "value": "CT cửa chính"},
+        version=before,
+    )
+    assert not is_error, content
+    (after,) = draft(world, entity_ids=[switch["device_id"]])["data"]["items"]
+    assert after["name"] == "CT cửa chính"
+
+
+def test_host_edit_without_change_is_an_error_and_saves_nothing(world):
+    """V9: sửa không đổi gì → lỗi rõ ràng, không thêm version."""
+    light = first(world, "light")
+    rename = {"op": "set", "entity_id": light["device_id"], "path": "name", "value": "Đèn trần A"}
+    content, is_error = modify(world, rename, version=draft(world)["data"]["version"])
+    assert not is_error, content
+    before = draft(world)["data"]["version"]
+    content, is_error = modify(world, rename, version=before)
+    assert is_error and "không làm thay đổi" in content["issues"][0]["message"]
+    assert draft(world)["data"]["version"] == before

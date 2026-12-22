@@ -24,7 +24,14 @@ from engines.circuits.common import PlaybookBlocked
 from engines.sizing.cable import OVERLOAD_RATIO
 from engines.sizing.containment import DIAMETER_RATIO, FILL_CONDUIT, FILL_TRAY, cable_area_mm2
 from engines.sizing.network import supply_profile
-from engines.sizing.short_circuit import C_MAX, C_MIN, INSTANT_TRIP, RHO_SHORT_CIRCUIT
+from engines.sizing.short_circuit import (
+    C_MAX,
+    C_MIN,
+    EARTH_RESISTANCE,
+    INSTANT_TRIP,
+    RHO_SHORT_CIRCUIT,
+    TOUCH_VOLTAGE_LIMIT_V,
+)
 from engines.sizing.voltage_drop import RHO_20, RHO_WORKING, VoltageDropContext
 
 SELECTIVITY_RATIO = "TI_LE_CHON_LOC"
@@ -110,7 +117,28 @@ def _explain_line(
         f"→ {_ok(sc.breaking_ok)}. Ik min cuối tuyến = {sc.ik_min_end_ka:.4f} kA "
         f"(|Z vòng| = {sc.loop_impedance_ohm:.4f} Ω, nguồn {supply_profile(ws).earthing_system})."
     )
-    if p.curve is not None:
+    supply = supply_profile(ws)
+    if supply.earthing_system == "TT":
+        # V17: hệ TT không cắt bằng Ia của CB mà bằng RCD (RA·IΔn ≤ 50 V); trước đây bước này
+        # in so sánh Ik min với Ia nên kỹ sư tưởng lỗi do dòng ngắn mạch.
+        ra = supply.earth_resistance_ohm
+        if ra is None:
+            codes.append(EARTH_RESISTANCE)
+            ra = _value(ws, EARTH_RESISTANCE)
+        ra_text = "?" if ra is None else f"{ra:g}"
+        if not p.idn_ma:
+            steps.append(
+                "9. Cắt tự động (hệ TT): bảo vệ chạm vỏ dựa vào RCD, nhưng mạch không có RCD → "
+                f"{_ok(sc.disconnection_ok)}. Sửa: đưa mạch vào một nhóm RCD ở bước tủ điện "
+                "(không phải tăng tiết diện hay đổi CB)."
+            )
+        else:
+            touch = "?" if ra is None else f"{ra * p.idn_ma / 1000:.2f}"
+            steps.append(
+                f"9. Cắt tự động (hệ TT): RA × IΔn = {ra_text} Ω × {p.idn_ma / 1000:g} A = "
+                f"{touch} V ≤ {TOUCH_VOLTAGE_LIMIT_V:g} V → {_ok(sc.disconnection_ok)}."
+            )
+    elif p.curve is not None:
         code = INSTANT_TRIP[p.curve]
         codes.append(code)
         factor = _value(ws, code)

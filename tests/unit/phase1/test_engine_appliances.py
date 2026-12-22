@@ -190,7 +190,10 @@ def test_old_snapshot_without_rules_places_no_machine_and_says_so(reader):  # no
     assert any("loai_cong_tac" in n for n in notes)
 
 
-def test_low_ceiling_is_reported_not_forced(reader):  # noqa: F811
+def test_low_ceiling_lowers_the_machine_and_warns(reader):  # noqa: F811
+    """N4 (báo cáo chạy thử, 2026-12-23): trước đây trần thấp → không đặt máy, chỉ một cảnh báo lẫn
+    giữa các cảnh báo khác, và bước tủ điện báo "0 lỗi" mà thiếu mạch điều hòa. Nay engine hạ máy tới
+    cao độ cao nhất còn lắp được (tối đa một chiều cao máy) và cảnh báo PLACEMENT_ASSUMED."""
     tools = RoomTools(
         make_service(
             reader,
@@ -199,6 +202,8 @@ def test_low_ceiling_is_reported_not_forced(reader):  # noqa: F811
         )
     )
     tools.seed_devices("s1")  # trần 2,2 m, máy cần 2,45 m
-    assert devices(tools) == {}
-    (issue,) = issues(tools, ErrorCode.REQUIREMENT_UNPLACED)
-    assert "trần thấp" in issue["message"]
+    (ac,) = devices(tools).values()
+    assert ac.mounting_height_m < 2.2  # hạ dưới cao độ quy tắc
+    assert issues(tools, ErrorCode.REQUIREMENT_UNPLACED) == []
+    (issue,) = issues(tools, ErrorCode.PLACEMENT_ASSUMED)
+    assert "trần thấp" in issue["message"] and issue["severity"] == "warning"

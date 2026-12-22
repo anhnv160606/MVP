@@ -305,10 +305,13 @@ def test_unplaced_and_unallocated_devices_are_reported(reader):  # noqa: F811
     )
     _version, notes = tools.seed_devices("r1")
     payload = tools.service.payload_of(tools.service.latest())
-    assert "chưa có vị trí" in payload.unplaced["R-TL"]
+    # N4 (2026-12-23): tủ lạnh khai trong bảng hỏi mà IFC không vẽ → đặt tạm + PLACEMENT_ASSUMED
+    assert "R-TL" not in dict(payload.unplaced)
     assert any("chưa chọn phòng" in n for n in notes)
     issues = tools.service.latest()["validation"]["issues"]
     assert [i for i in issues if i["code"] == ErrorCode.REQUIREMENT_UNPLACED]
+    assumed = [i for i in issues if i["code"] == ErrorCode.PLACEMENT_ASSUMED]
+    assert assumed and all(i["severity"] == "warning" for i in assumed)
     engineer(  # sửa tay không làm mất ghi chú của lượt chạy
         tools, {"op": "remove", "entity_id": devices(tools)[f"{HALL}:L1"].device_id}
     )

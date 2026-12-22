@@ -63,7 +63,12 @@ class Classified:
 
 
 def rcd_key(context: PanelDesignContext, device: LoadDevice) -> RcdKey:
-    rule = best_rcd_rule(context.rcd_rules, device.circuit_group or "", device.space_type)
+    rule = best_rcd_rule(
+        context.rcd_rules,
+        device.circuit_group or "",
+        device.space_type,
+        context.supply.earthing_system,
+    )
     if rule is None or rule.requirement != "bat_buoc":
         return None
     return rule.idn_ma, rule.rcd_type, rule.implementation
@@ -72,7 +77,12 @@ def rcd_key(context: PanelDesignContext, device: LoadDevice) -> RcdKey:
 def _room_label(context: PanelDesignContext, devices: Sequence[LoadDevice]) -> str | None:
     labels = set()
     for device in devices:
-        rule = best_rcd_rule(context.rcd_rules, device.circuit_group or "", device.space_type)
+        rule = best_rcd_rule(
+            context.rcd_rules,
+            device.circuit_group or "",
+            device.space_type,
+            context.supply.earthing_system,
+        )
         bound = rule is not None and rule.requirement == "bat_buoc"
         labels.add(rule.space_type if bound and rule is not None else None)
     label = labels.pop() if len(labels) == 1 else None

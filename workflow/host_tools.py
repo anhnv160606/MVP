@@ -43,6 +43,8 @@ from contextlib import contextmanager
 from typing import Any, Literal, TypeVar
 from uuid import UUID
 
+from pydantic import JsonValue
+
 from config.settings import Settings
 from contracts.common import (
     DraftOperation,
@@ -86,6 +88,7 @@ from database.stage_session_store import StageSession
 from database.supabase_client import get_supabase_client
 from ifc_engine.inventory import read_inventory
 from tools.common.pipeline_tools import PipelineTools
+from tools.common.playbook_tools import playbook_query_catalog
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase0.questionnaire_drafts import (
     answer_map,
@@ -142,6 +145,7 @@ READ_ONLY_TOOLS = frozenset(
         "routing_get_draft",
         "sizing_get_draft",
         "sizing_explain_entity",
+        "sizing_query_catalog",
         "questionnaire_get_template",
         "panel_get_draft",
         "design_view",
@@ -575,23 +579,27 @@ class HostTools:
         return self._stage_call(project_id, stage, call)
 
     def stage_submit(self, project_id: str, stage: SessionStage) -> ToolResult[Any]:
-        """Close the open session of this stage and send its draft for review. If a new draft was saved during the session the stage becomes 'in_review' and review_url is returned: give it to the engineer, who reviews and approves in the Workbench (you cannot approve). Without a new draft the stage returns to its previous status with NO_DRAFT_SAVED."""
+        """Close the open session of this stage and send its draft for review. If a new draft was saved during the session the stage becomes 'in_review' and review_url is returned: give it to the engineer, who reviews and approves in the Workbench (you cannot approve). Without a new draft (e.g. a read-only session) the stage returns to its previous status and the result is ok with an info issue NO_DRAFT_SAVED: not an error, nothing to fix."""
 
         def call() -> ToolResult[Any]:
             result = self._run(self.orchestrator.submit_session(project_id, Stage(stage)))
             if not result["saved"]:
+                # V13: phiên chỉ đọc đóng lại không phải lỗi (không hiện "failed" ở host AI)
                 return ToolResult[StageCloseOutput](
-                    status="error",
+                    status="ok",
                     data=StageCloseOutput(
                         stage=Stage(stage),
                         status=result["status"],
                         saved=False,
-                        next_step="Phiên đã đóng, không có draft mới. Gọi stage_start để làm lại.",
+                        next_step=(
+                            "Phiên đã đóng, không có bản nháp mới (không phải lỗi). Muốn sửa thì gọi "
+                            "stage_start rồi sửa bản nháp."
+                        ),
                     ),
                     issues=[
                         Issue(
                             code="NO_DRAFT_SAVED",
-                            severity=Severity.ERROR,
+                            severity=Severity.INFO,
                             message=f"Phiên {stage} không lưu draft mới; stage về {result['status']}.",
                             entity_type="stage",
                             entity_id=stage,
@@ -1088,7 +1096,7 @@ class HostTools:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[Any]:
-        """Inside an open routing session: page the routing draft the engine saved. section ∈ routes (default), containments, risers, riser_candidates (every vertical riser the engine suggested, best first). entity_ids filters by route_id/owner_id (circuit or feeder id), containment_id or riser_id. summary gives counts per section, total route length and issues per severity; validation lists NO_ROUTE (feeder/circuit without a path: never invent one) and RISER_UNCONFIRMED (the engine's riser is only a suggestion: the engineer picks and locks the riser in the Workbench). Items carry meta.locked_fields (engineer locks). Use the returned version as expected_version for routing_modify_draft. Read-only."""
+        """Inside an open routing session: page the routing draft the engine saved. section ∈ routes (default), containments, risers, riser_candidates (every vertical riser the engine suggested, best first). Without entity_ids items are compact (routes: no segment coordinates, only segment_count, storey_ids, containment_ids; containments: path_points count); entity_ids filters by route_id/owner_id (circuit or feeder id), containment_id or riser_id and returns full geometry. summary gives counts per section, total route length and issues per severity; validation lists NO_ROUTE (feeder/circuit without a path: never invent one) and RISER_UNCONFIRMED (the engine's riser is only a suggestion: the engineer picks and locks the riser in the Workbench). Items carry meta.locked_fields (engineer locks). Use the returned version as expected_version for routing_modify_draft. Read-only."""
 
         def call() -> ToolResult[Any]:
             self._session_for(project_id, "routing_get_draft")
@@ -1205,6 +1213,34 @@ class HostTools:
 
         return self._stage_call(project_id, "sizing", call)
 
+    def sizing_query_catalog(
+        self,
+        project_id: str,
+        category: Literal["cable", "protective_device", "cabinet", "conduit", "tray", "fitting"],
+        filters: dict[str, JsonValue] | None = None,
+        offset: int = 0,
+        limit: int = 20,
+    ) -> ToolResult[Any]:
+        """Inside an open sizing session: look up catalog items of the playbook pinned for this sizing draft, so you quote real catalog_ids instead of guessing them. category ∈ cable, protective_device, cabinet, conduit, tray, fitting. filters match spec keys exactly (e.g. {"kind": "mcb", "poles": 1}); suffix _min/_max bounds a numeric spec (e.g. {"in_a_min": 10}). An unknown filter key returns the valid keys. Use the ids in pipeline_propose_change or tell the engineer which item to pick in the Workbench. Read-only."""
+
+        def call() -> ToolResult[Any]:
+            self._session_for(project_id, "sizing_query_catalog")
+            latest = self.backend.revisions.latest(project_id, Stage.SIZING)  # type: ignore[union-attr]
+            if latest is None:
+                raise ValueError(
+                    "Stage sizing chưa có bản nháp; gọi stage_start(project_id, 'sizing')."
+                )
+            repository = self.runtime.sizing.base.playbook
+            if repository is None:
+                raise ValueError("Server chưa cấu hình playbook")
+            snapshot = repository.load(latest["source_refs"]["playbook_revision"])
+            result: ToolResult[Any] = playbook_query_catalog(
+                snapshot, category, filters, offset, limit
+            )
+            return result
+
+        return self._stage_call(project_id, "sizing", call)
+
     def session_tools(self, stage: str, *, reconcile: bool = False) -> list[str]:
         """Tool của phiên mà server này thật sự lộ ra: ``toolset_for`` giao với ``tools()``.
 
@@ -1234,6 +1270,7 @@ class HostTools:
             self.routing_modify_draft,
             self.sizing_get_draft,
             self.sizing_explain_entity,
+            self.sizing_query_catalog,
             self.questionnaire_get_template,
             self.questionnaire_save_draft,
             self.design_view,

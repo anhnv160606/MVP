@@ -80,11 +80,16 @@ def test_questionnaire_device_goes_next_to_its_anchor():
         assert not points[rule_id].in_ifc
 
 
-def test_missing_anchor_is_reported_not_guessed():
+def test_missing_anchor_is_reported_and_ifc_only_device_is_placed_provisionally():
+    """Thiếu nội thất mốc → báo, không đoán. N4 (2026-12-23): thiết bị ``chi_ifc`` khai trong bảng
+    hỏi mà IFC không vẽ (tủ lạnh) trước đây bị bỏ; nay đặt tạm giữa đoạn tường trống dài nhất, ghi
+    ``assumed`` để engine báo PLACEMENT_ASSUMED."""
     result = plan([SupplyUnit("bep_tu", "R1", None), SupplyUnit("tu_lanh", "R2", None)])
-    assert result.points == []
     reasons = {u.requirement_id: u.reason for u in result.unplaced}
-    assert reasons == {"R1": "khong_co_moc", "R2": "chi_ifc"}
+    assert reasons == {"R1": "khong_co_moc"}
+    (fridge,) = result.points
+    assert (fridge.rule_id, fridge.requirement_id, fridge.in_ifc) == ("CD-TU-LANH", "R2", False)
+    assert fridge.height_m == 0.4 and fridge.assumed and "tạm" in fridge.assumed
 
 
 def test_tv_gets_both_outlets_behind_the_stand():

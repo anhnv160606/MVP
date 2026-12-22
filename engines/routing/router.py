@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import heapq
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 import networkx as nx
@@ -538,18 +538,30 @@ class CircuitRouter:
 FixedOrder = tuple[Sequence[str] | None, Sequence[Point3]]
 
 
+def merge_relative_order(engine_order: Sequence[str], kept: Sequence[str]) -> list[str]:
+    """Giữ thứ tự ``kept`` trên các vị trí engine dành cho chính các thiết bị đó; thiết bị mới giữ
+    vị trí engine chọn. ``kept`` lạ (không thuộc mạch) bị bỏ."""
+    members = set(engine_order)
+    queue = iter([d for d in kept if d in members])
+    chosen = set(kept)
+    return [next(queue) if d in chosen else d for d in engine_order]
+
+
 def route_circuits(
     graph: RoutingGraph,
     circuits: Sequence[Circuit],
     devices: Sequence[PlacedDevice],
     parameters: Sequence[DesignParameter],
     fixed: Mapping[str, FixedOrder] | None = None,
+    relative: Collection[str] = (),
 ) -> tuple[list[Route], list[ContainmentRun], list[Issue]]:
     """Đi tuyến mạch nhánh và gán ống/máng (§12.4). Thiếu tham số → ``PlaybookBlocked``.
 
     Mạch không có đường → issue ``NO_ROUTE`` (error), không có route; mạch khác vẫn đi. Máng dùng
     chung chỉ tính trên các mạch của lần gọi này. ``fixed`` (sửa draft, F023): thứ tự stops và
-    điểm via cố định cho từng mạch; stops sai → ``ValueError``.
+    điểm via cố định cho từng mạch; stops sai → ``ValueError``. Mạch trong ``relative`` (N2: thiết bị
+    của mạch đã đổi sau lần chỉnh tay): ``stops`` chỉ là thứ tự tương đối của các thiết bị còn lại;
+    engine xếp cả mạch rồi đặt các thiết bị đó vào đúng thứ tự kỹ sư/AI đã chỉnh.
     """
     router = CircuitRouter(graph, devices, parameters)
     min_circuits = tray_min_circuits(parameters)
@@ -558,6 +570,8 @@ def route_circuits(
     for circuit in sorted(circuits, key=lambda c: c.circuit_id):
         order, via = (fixed or {}).get(circuit.circuit_id, (None, ()))
         try:
+            if order is not None and circuit.circuit_id in relative:
+                order = merge_relative_order(router.stops(circuit)[0], order)
             stops, path, via_nodes = router.path(circuit, order, via)
         except NoRoute as error:
             issues.append(

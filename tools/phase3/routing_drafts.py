@@ -55,9 +55,10 @@ from database.revision_store import RevisionStore
 from engines.routing.router import route_circuits, route_feeders
 from engines.routing.run import (
     RISER_LOCK,
+    KeptOrders,
     assign_risers,
     crosses_storeys,
-    locked_orders,
+    kept_orders,
     routable_circuits,
 )
 from engines.validation.routing import (
@@ -174,7 +175,11 @@ class RoutingDraftService:
                     locked = (
                         meta.locked_fields
                         if actor == "engineer"
-                        else (before.meta.locked_fields if before is not None else [])
+                        else (
+                            before.meta.locked_fields
+                            if before is not None
+                            else (meta.locked_fields if actor == "system" else [])
+                        )
                     )
                     origin = meta.origin if actor == "system" else _origin(actor)
                     if actor == "system" and before is not None and locked:
@@ -318,7 +323,7 @@ class RoutingDraftService:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[GetDraftOutput]:
-        """Page the current routing draft. section ∈ routes, containments, risers, riser_candidates (default routes; riser_candidates = every riser the engine suggested, best first); summary gives counts per section, total route length and issues per severity. Items carry stable ids and meta.locked_fields (engineer locks)."""
+        """Page the current routing draft. section ∈ routes, containments, risers, riser_candidates (default routes; riser_candidates = every riser the engine suggested, best first); summary gives counts per section, total route length and issues per severity. Items carry stable ids and meta.locked_fields (engineer locks). Without entity_ids items are compact (no segment/path coordinates); pass entity_ids for full geometry."""
         return routing_draft_page(self.latest(), section, offset, limit, entity_ids)
 
     def routing_modify_draft(
@@ -362,9 +367,12 @@ class RoutingDraftService:
             if riser is not None and any(r.riser_id == riser.riser_id for r in got):
                 risers[riser.riser_id] = riser
         circuits = routable_circuits(tools.circuits)
+        kept = kept_orders(circuits, before)
         got, got_runs, got_issues = route_circuits(
-            tools.graph(()), circuits, tools.devices, params, locked_orders(circuits, before)
+            tools.graph(()), circuits, tools.devices, params, kept.fixed, kept.relative
         )
+        got = self._keep_manual_meta(got, before, kept)
+        issues += kept.issues
         routes += got
         runs += got_runs
         issues += got_issues
@@ -385,6 +393,28 @@ class RoutingDraftService:
             riser_candidates=candidates,
         )
         return payload, issues
+
+    @staticmethod
+    def _keep_manual_meta(
+        routes: list[Route], before: list[Route], kept: KeptOrders
+    ) -> list[Route]:
+        """Route đi theo chỉnh tay giữ ``origin`` (và khóa, nếu mạch đổi id) của route cũ, để lần chạy
+        sau vẫn nhận ra phần chỉnh tay (N2)."""
+        old = {r.owner_id: r for r in before if r.owner_type == "circuit"}
+        out = []
+        for route in routes:
+            if route.owner_type != "circuit" or route.owner_id not in kept.fixed:
+                out.append(route)
+                continue
+            source = kept.carried.get(route.owner_id) or old.get(route.owner_id)
+            if source is None:
+                out.append(route)
+                continue
+            update: dict[str, Any] = {"origin": source.meta.origin}
+            if route.owner_id in kept.carried:
+                update["locked_fields"] = list(source.meta.locked_fields)
+            out.append(route.model_copy(update={"meta": route.meta.model_copy(update=update)}))
+        return out
 
     @staticmethod
     def _unconfirmed_risers(routes: list[Route]) -> list[Issue]:
@@ -733,6 +763,21 @@ class RoutingDraftService:
         return [*keep_routes, *fresh_routes], [*keep_runs, *fresh_runs], risers, notes
 
 
+def _compact(section: str, row: dict[str, Any]) -> dict[str, Any]:
+    """V3: trang mặc định không kèm tọa độ từng đoạn/điểm (≈ 70 KB cho 5 tuyến ở lượt thử). Hỏi chi
+    tiết bằng ``entity_ids``."""
+    if section == "routes":
+        segments = row.pop("segments", [])
+        row["segment_count"] = len(segments)
+        row["storey_ids"] = sorted({s["storey_id"] for s in segments})
+        row["containment_ids"] = sorted(
+            {s["containment_id"] for s in segments if s["containment_id"]}
+        )
+    elif section == "containments":
+        row["path_points"] = len(row.pop("path", []))
+    return row
+
+
 def routing_draft_page(
     latest: Mapping[str, Any] | None,
     section: str | None = None,
@@ -755,6 +800,8 @@ def routing_draft_page(
         wanted = set(entity_ids)
         key = ENTITY_SECTIONS.get(name, ("riser", "riser_id"))[1]
         rows = [r for r in rows if r.get(key) in wanted or r.get("owner_id") in wanted]
+    else:
+        rows = [_compact(name, r) for r in rows]
     validation = ValidationReport.model_validate(latest["validation"]) if latest else None
     severities: dict[str, int] = {}
     for issue in validation.issues if validation else []:

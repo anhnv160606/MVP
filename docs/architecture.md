@@ -979,6 +979,7 @@ Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (
 | `PLAYBOOK_UNVERIFIED` | warning | Dùng giá trị playbook chưa "Đã phê duyệt" |
 | `PLACEMENT_INVALID` | error | Thiết bị ngoài phòng, sai host, trùng cửa/cửa sổ, sai cao độ theo `quy_tac_cao_do_lap_dat`, tham chiếu sai (F010; `data.check` nêu phép kiểm tra). Khoảng cách tối thiểu: mức warning |
 | `REQUIREMENT_UNPLACED` | warning | Yêu cầu bảng hỏi chưa đủ số thiết bị (F010) |
+| `PLACEMENT_ASSUMED` | warning | Engine đặt tạm để không bỏ tải khai báo: hạ cao độ máy khi trần thấp (tối đa một chiều cao máy), hoặc đặt thiết bị `chi_ifc` mà IFC không vẽ ở giữa đoạn tường trống dài nhất. Workbench hiện riêng và hỏi xác nhận trước khi duyệt (N4) |
 | `DEVICE_UNASSIGNED` | error | Thiết bị cần cấp điện chưa thuộc mạch nào |
 | `CIRCUIT_OVERLOADED` | error | Mạch vượt giới hạn điểm/công suất trong `quy_tac_phan_mach` |
 | `PHASE_UNBALANCED` | warning | Lệch pha vượt ngưỡng |

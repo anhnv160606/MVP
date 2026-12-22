@@ -789,8 +789,10 @@ class PlacementService:
         unplaced: Mapping[str, str] | None = None,
         engine_notes: Sequence[EngineNote] | None = None,
         links: Mapping[str, Sequence[str]] | None = None,
+        refuse_unchanged: bool = False,
     ) -> SaveDraftOutput:
-        """``None``: giữ danh sách thiết bị kỹ sư đã xóa (F047), lý do engine không đặt được (F051), ghi chú
+        """``refuse_unchanged``: thao tác sửa không đổi gì thì báo lỗi, không lưu version rỗng (V9).
+        ``None``: giữ danh sách thiết bị kỹ sư đã xóa (F047), lý do engine không đặt được (F051), ghi chú
         engine (M12) của bản trước."""
         version = (int(latest["version"]) + 1) if latest else 1
         removed = sorted(
@@ -810,6 +812,12 @@ class PlacementService:
         )
         validation = self.validation(payload, rules)
         diff = self.diff(previous, payload.devices, latest["version"] if latest else None)
+        unchanged_removed = list(payload.removed_ids) == sorted(self.payload_of(latest).removed_ids)
+        if refuse_unchanged and not diff.changes and unchanged_removed:
+            raise ValueError(
+                "Thao tác không làm thay đổi bản nháp (giá trị mới trùng giá trị cũ, hoặc bị "
+                "engine tính lại về như cũ); không lưu version mới"
+            )
         row = revision_to_row(
             request_id=request_id,
             payload=payload,
@@ -1150,6 +1158,13 @@ class PlacementService:
                 for part in parts[:-1]:
                     node = node.setdefault(part, {})
                 node[parts[-1]] = op.value
+                if path == "name":
+                    # N1: tên đặt tay làm tên gốc, để bước đặt tên tự động không ghi đè
+                    # (trước đây tên Agent đổi bị mất vì chỉ tên kỹ sư khóa mới được giữ).
+                    data["properties"] = {
+                        **(data.get("properties") or {}),
+                        NAME_BASE_PROPERTY: op.value,
+                    }
                 updated = self._refresh(PlacedDevice.model_validate(data))
                 if actor == "agent" and self.is_engine_device(updated):
                     # M03: đổi đèn/công tắc thành ổ cắm, đầu chờ, máy cũng là thêm thiết bị của engine
@@ -1188,7 +1203,21 @@ class PlacementService:
                 }
             )[:40]
         )
-        saved = self._save(list(devices.values()), previous, latest, request_id, actor, {}, removed)
+        meta_only = all(
+            o.op in ("lock", "unlock")
+            or (o.op == "add" and isinstance(o.value, dict) and "restore" in o.value)
+            for o in ops
+        )
+        saved = self._save(
+            list(devices.values()),
+            previous,
+            latest,
+            request_id,
+            actor,
+            {},
+            removed,
+            refuse_unchanged=not meta_only,
+        )
         return ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,

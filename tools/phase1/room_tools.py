@@ -349,6 +349,8 @@ class RoomTools:
                 "terminal_offset_m": item.terminal_offset_m,
                 "terminal_direction": list(item.terminal_direction),
             }
+            if item.assumed:
+                info["assumed"] = item.assumed
             result.append(
                 PlacementProposal(
                     proposed_id=f"{space_id}:{item.label}",

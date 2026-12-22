@@ -175,6 +175,22 @@ def _beside(item: Equipment, geometry: SpaceGeometry) -> tuple[str, Point3, floa
     return wall.wall_id, pos, yaw
 
 
+def _on_room_face(pos: Point3, geometry: SpaceGeometry, z: float) -> tuple[Point3, str, float]:
+    """(vị trí, host, góc) điểm chờ trên tường gần thiết bị nhất, ở **mặt tường phía trong phòng**
+    (N6). Đường tường trong IFC là trục/mặt ngoài: chiếu thẳng lên đó với tường ngoài sẽ ra ngoài nhà,
+    nên chỉ xét đoạn tường giáp phòng rồi bắt điểm vào biên mặt bằng phòng."""
+    candidates = []
+    for w in geometry.walls:
+        x, y, distance = _project(pos.x, pos.y, w.start.x, w.start.y, w.end.x, w.end.y)
+        length = wall_length(w)
+        at = 0.0 if length == 0 else math.hypot(x - w.start.x, y - w.start.y)
+        candidates.append((not faces_room(geometry, w, at), round(distance, 6), w.wall_id, w, at))
+    *_, wall, at = min(candidates, key=lambda c: c[:3])
+    point = wall_point(geometry, wall, at, z)
+    yaw = math.degrees(math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x))
+    return Point3(x=point.x, y=point.y, z=round(z, ROUND_M)), wall.wall_id, yaw
+
+
 def _inside(geometry: SpaceGeometry, x: float, y: float) -> bool:
     inside = False
     points = geometry.footprint
@@ -249,18 +265,7 @@ def place_terminal_points(
                 z=round(z, ROUND_M),
             )
         else:
-            pos = item.position
-            best = min(
-                (
-                    (*_project(pos.x, pos.y, w.start.x, w.start.y, w.end.x, w.end.y), w)
-                    for w in geometry.walls
-                ),
-                key=lambda c: (round(c[2], 6), c[3].wall_id),
-            )
-            x, y, _distance, wall = best
-            host_id = wall.wall_id
-            yaw = math.degrees(math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x))
-            position = Point3(x=round(x, ROUND_M), y=round(y, ROUND_M), z=round(z, ROUND_M))
+            position, host_id, yaw = _on_room_face(item.position, geometry, z)
         terminal = classes.get(item.terminal_class_id)
         specs.append(
             TerminalPointSpec(

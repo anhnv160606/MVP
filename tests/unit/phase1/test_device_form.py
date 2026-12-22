@@ -240,3 +240,25 @@ def test_form_previews_room_and_type_change(forms):
     assert form.draft_version == 1 and form.entity_id == outlet.device_id
     with pytest.raises(KeyError):
         forms.form("khong-co", {})
+
+
+def test_terminal_classes_without_point_height_are_flagged_in_the_add_form(forms):
+    """N7: lớp đầu cuối chưa có quy tắc cao độ điểm chờ → nhãn lựa chọn cảnh báo trước, không đợi
+    PLAYBOOK_MISSING_DATA lúc duyệt."""
+    spot = forms.rooms.outlet_candidates(HALL).kept[-1]
+    point = {"space_id": HALL, "x_m": spot.x_m, "y_m": spot.y_m}
+    blank = forms.form(None, {"device_type": "appliance", "terminal_class_id": "ĐIỂM-006", **point})
+    field = next(f for f in blank.fields if f.key == "terminal_class_id")
+    labels = {o.value: o.label for o in field.options}
+    snapshot = forms.service.snapshot
+    with_point = {
+        r.terminal_class_id for r in snapshot.mounting_rules if r.device_type == "junction_box"
+    }
+    assert "thiếu cao độ điểm chờ" not in labels["ĐIỂM-006"]
+    missing = [
+        t.terminal_class_id
+        for t in snapshot.terminal_classes
+        if t.terminal_class_id not in with_point
+    ]
+    assert missing, "fixture cần ít nhất một lớp chưa có quy tắc điểm chờ"
+    assert all("thiếu cao độ điểm chờ" in labels[m] for m in missing)

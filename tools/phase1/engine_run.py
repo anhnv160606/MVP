@@ -200,6 +200,16 @@ class EngineRun:
         proposals, reasons = self.rooms.appliance_proposals(space_id)
         self.result.proposals += proposals
         self.result.unplaced |= reasons
+        for proposal in proposals:
+            info = proposal.properties.get(APPLIANCE_PROPERTY)
+            if isinstance(info, dict) and info.get("assumed"):
+                self._note(
+                    "thiet_bi",
+                    ErrorCode.PLACEMENT_ASSUMED,
+                    f"{proposal.name}: {info['assumed']}; kỹ sư xem lại vị trí",
+                    space_id,
+                    proposal.proposed_id,
+                )
 
     def _outdoor_units(self) -> None:
         service = self.service
@@ -396,6 +406,14 @@ class EngineRun:
             wall = walls[point.wall_ref.partition("@")[0]]
             yaw = math.degrees(math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x))
             at = Point3(x=point.x_m, y=point.y_m, z=round(geometry.floor_z_m + point.height_m, 3))
+            if point.assumed:
+                self._note(
+                    "thiet_bi",
+                    ErrorCode.PLACEMENT_ASSUMED,
+                    f"{rule.device_name}: {point.assumed}; kỹ sư xem lại vị trí",
+                    space_id,
+                    f"{space_id}:{point.key}",
+                )
             served = elements.get(point.element_id or "") if point.in_ifc else None
             outer = outer_face(wall, at, served) if served else None
             if outer is not None:

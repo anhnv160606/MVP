@@ -22,8 +22,8 @@ from database.questionnaire_store import QuestionnaireStore
 from database.revision_store import RevisionStore
 from database.supabase_client import get_supabase_client
 from ifc_engine.inventory import read_inventory
-from ifc_engine.reader import BuildingReader
 from workflow.assembly import build_runtime
+from workflow.ifc_readers import shared_reader
 from workflow.runtime import PlacementBackend
 from workflow.runtime_artifacts import ArtifactRetrier
 
@@ -92,6 +92,10 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     def health():
         return {"status": "ok", "scope": "device_placement"}
 
+    def _space_rules():
+        playbook = getattr(backend, "playbook", None)
+        return playbook.object_rules() if playbook is not None else []
+
     def resolve_model(project_id):
         """Phòng của IFC kiến trúc (bảng hỏi gắn với model gốc) + model_revision."""
         try:
@@ -102,7 +106,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
         # Chỉ cần quy tắc nhận diện: đọc một bảng thay vì cả snapshot (38 bảng). Route nào cần
         # ghim playbook tự gọi ``snapshot()``.
         rules = playbook.object_rules() if playbook is not None else []
-        reader = BuildingReader(state["architecture_path"], state["model_revision"], rules)
+        reader = shared_reader(state["architecture_path"], state["model_revision"], rules)
         return reader.spaces(), state["model_revision"]
 
     inventories: dict[str, object] = {}  # model_revision → ModelInventory (cache tái tạo được)
@@ -115,7 +119,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
             return None
         revision = state["model_revision"]
         if revision not in inventories:
-            reader = BuildingReader(state["architecture_path"], revision, [])
+            reader = shared_reader(state["architecture_path"], revision, _space_rules())
             inventories[revision] = read_inventory(reader, reader.spaces())
             while len(inventories) > 8:
                 inventories.pop(next(iter(inventories)))
@@ -128,7 +132,8 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
             state = backend.runtime_state(project_id)
         except KeyError as exc:
             raise HTTPException(404, f"Unknown project_id: {project_id}") from exc
-        reader = BuildingReader(state["architecture_path"], state["model_revision"], [])
+        # cùng reader với bảng hỏi (một lần đọc IFC), tên phòng không phụ thuộc quy tắc
+        reader = shared_reader(state["architecture_path"], state["model_revision"], _space_rules())
         storeys = {s.storey_id: s.name for s in reader.storeys()}
         return [
             {

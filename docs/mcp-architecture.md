@@ -96,7 +96,7 @@ State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNIN
 |---|---|
 | `stage_start(project_id, stage, reconcile=false)` | Kiểm tra transition → ghim playbook → chạy phần engine của stage → `RUNNING` → trả brief (`workflow/briefs.py`), phản hồi của kỹ sư, đề xuất đã chấp nhận |
 | tool của stage | Chỉ chạy khi stage đang `RUNNING` và đúng phiên; `*_modify_draft` chạy được cả khi `IN_REVIEW` |
-| `stage_submit(project_id, stage)` | Có draft mới → `IN_REVIEW` + `review_url`; không có → `NO_DRAFT_SAVED`, stage về trạng thái trước |
+| `stage_submit(project_id, stage)` | Có draft mới → `IN_REVIEW` + `review_url`; không có → `status=ok` kèm issue `NO_DRAFT_SAVED` mức `info` (phiên chỉ đọc, không phải lỗi), stage về trạng thái trước |
 | `stage_cancel(project_id, stage)` | Về trạng thái trước; draft đã lưu vẫn giữ |
 
 - Phiên lưu ở bảng mới `stage_sessions` (`project_id`, `stage`, `run_id`, `playbook_revision`, `reconcile`, `feedback`, `previous_status`, `baseline_draft_version`, `opened_at`, `closed_at`). Không giữ phiên trong RAM: mất chat hay khởi động lại server vẫn tiếp tục được.

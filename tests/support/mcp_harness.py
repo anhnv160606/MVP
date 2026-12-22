@@ -43,6 +43,7 @@ M06_TOOLS = {
     "routing_modify_draft",
     "sizing_get_draft",
     "sizing_explain_entity",
+    "sizing_query_catalog",  # V8 (báo cáo chạy thử 2026-12-23): tra catalog, chỉ đọc
 }
 # M04: bảng hỏi qua chat (không cần phiên stage). Không có tool nộp.
 M04_TOOLS = {"questionnaire_get_template", "questionnaire_save_draft"}
@@ -62,6 +63,7 @@ READ_ONLY_TOOLS = (
         "routing_get_draft",
         "sizing_get_draft",
         "sizing_explain_entity",
+        "sizing_query_catalog",
     }
 )
 

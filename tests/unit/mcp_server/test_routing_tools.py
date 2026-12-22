@@ -25,7 +25,7 @@ PLAYBOOK = "a" * 64
 ROUTING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "routing_get_draft",
                  "routing_modify_draft"}  # fmt: skip
 SIZING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "sizing_get_draft",
-                "sizing_explain_entity"}  # fmt: skip
+                "sizing_explain_entity", "sizing_query_catalog"}  # fmt: skip
 
 
 class EngineRunner:
@@ -269,8 +269,14 @@ def test_sizing_session_is_read_and_explain_only(world):
     )
     world.tools.orchestrator.runners[Stage.SIZING] = SizingRunner(world)
     explainer = Explainer()
+    from tests.unit.engines.sizing_fixture import snapshot as sizing_snapshot
+
+    pinned = sizing_snapshot()
     world.tools.runtime.sizing = SimpleNamespace(  # type: ignore[assignment]
-        base=SimpleNamespace(state_for_revision=lambda _pid, _rev: {}),
+        base=SimpleNamespace(
+            state_for_revision=lambda _pid, _rev: {},
+            playbook=SimpleNamespace(load=lambda _rev: pinned),
+        ),
         pinned_rows=lambda _pid, _refs: {},
         build=lambda _state, _rows: explainer,
     )
@@ -289,6 +295,18 @@ def test_sizing_session_is_read_and_explain_only(world):
         item["code"] == "VOLTAGE_DROP_UNRESOLVABLE" and draft["data"]["summary"]["unresolved"] == 1
     )
     assert explainer.calls == [("line", "c-mix")] and why["data"] == {"steps": ["Ib = 10 A"]}
+    # V8: tra catalog của playbook ghim, thay vì đoán mã CB
+    ((found, e4), (bad, e5)) = call(
+        world,
+        (
+            "sizing_query_catalog",
+            args(world, category="protective_device", filters={"kind": "mcb"}),
+        ),
+        ("sizing_query_catalog", args(world, category="cable", filters={"khong_co": 1})),
+    )
+    assert not e4 and found["data"]["items"], found
+    assert all(i["specs"]["kind"] == "mcb" for i in found["data"]["items"])
+    assert e5  # khóa lọc sai → lỗi kèm danh sách khóa hợp lệ
 
 
 def test_server_exposes_no_sizing_edit_or_old_routing_builders(world):

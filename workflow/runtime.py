@@ -44,6 +44,7 @@ from tools.phase1.playbook_tools import PlaybookPhase1Tools
 from tools.phase1.room_tools import RoomTools
 from tools.phase2.panel_shapes import panel_shapes
 from tools.registry import ToolRegistry
+from workflow.ifc_readers import shared_reader
 from workflow.pipeline import TransitionError
 
 log = logging.getLogger(__name__)
@@ -172,7 +173,8 @@ class PlacementBackend:
             )
         snapshot = self.playbook.load(state["playbook_revision"])
         context = LoadContext.model_validate(self.load_context(state))
-        reader = BuildingReader(
+        # Workbench lag: mỗi thao tác sửa từng mở lại cả file IFC; nay dùng reader chung
+        reader = shared_reader(
             state["architecture_path"], state["model_revision"], snapshot.object_rules
         )
         refs = SourceRefs(

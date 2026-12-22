@@ -39,13 +39,19 @@ _IMPL_ORDER = {"per_circuit_rcbo": 0, "shared_rccb": 1}
 
 
 def best_rcd_rule(
-    rules: Sequence[RcdRule], circuit_group: str, space_type: str | None
+    rules: Sequence[RcdRule],
+    circuit_group: str,
+    space_type: str | None,
+    earthing_system: str | None = None,
 ) -> RcdRule | None:
+    """Quy tắc ưu tiên cao nhất khớp nhóm mạch, loại phòng và hệ nối đất (quy tắc ghi hệ nối đất
+    chỉ áp dụng cho đúng hệ đó)."""
     matches = [
         r
         for r in rules
         if (r.circuit_group is None or r.circuit_group == circuit_group)
         and (r.space_type is None or r.space_type == space_type)
+        and (r.earthing_system is None or r.earthing_system == earthing_system)
     ]
     if not matches:
         return None
@@ -67,7 +73,14 @@ def circuit_rcd_rule(
     chosen = [
         rule
         for space_type in space_types
-        if (rule := best_rcd_rule(context.rcd_rules, circuit.circuit_group, space_type or None))
+        if (
+            rule := best_rcd_rule(
+                context.rcd_rules,
+                circuit.circuit_group,
+                space_type or None,
+                context.supply.earthing_system,
+            )
+        )
         is not None
     ]
     required = [r for r in chosen if r.requirement == "bat_buoc"]

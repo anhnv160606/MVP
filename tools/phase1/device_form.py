@@ -21,7 +21,7 @@ from contracts.playbook import ApplianceRule, SupplyRule, SwitchType
 from engines.ceiling import ceiling_host
 from engines.devices.names import LUMINAIRE_PROPERTY, TYPE_LABELS
 from engines.devices.slots import nearest_wall_ref, wall_labels, wall_length, wall_point
-from engines.terminals.points import serves_of
+from engines.terminals.points import TERMINAL_POINT_TYPE, serves_of
 from engines.validation.placements import (
     OUTLET_PROPERTY,
     SWITCH_PROPERTY,
@@ -872,6 +872,13 @@ class DeviceForms:
 
     def _electric_fields(self, space_id: str, kind: str, load_fill: Any) -> list[EditField]:
         snapshot = self.service.snapshot
+        # N7: lớp đầu cuối chưa có quy tắc cao độ điểm chờ → báo ngay trên lựa chọn, không để lỗi lúc duyệt
+        # engine điểm chờ chỉ nhận quy tắc đúng lớp (place_terminal_points), không nhận quy tắc chung
+        with_point = {
+            r.terminal_class_id
+            for r in snapshot.mounting_rules
+            if r.device_type == TERMINAL_POINT_TYPE and r.terminal_class_id
+        }
         names = {c.load_class_id: c.name for c in snapshot.load_classes}
         requirements = [r for r in self.service.requirements if r.space_id == space_id]
         return [
@@ -916,7 +923,12 @@ class DeviceForms:
                 options=[
                     EditOption(
                         value=t.terminal_class_id,
-                        label=f"{t.name} ({t.terminal_class_id})",
+                        label=f"{t.name} ({t.terminal_class_id})"
+                        + (
+                            " · playbook thiếu cao độ điểm chờ, chưa duyệt được"
+                            if kind == "appliance" and t.terminal_class_id not in with_point
+                            else ""
+                        ),
                         fill=load_fill(t.load_class_id),
                     )
                     for t in snapshot.terminal_classes

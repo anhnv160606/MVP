@@ -25,6 +25,20 @@ export function isFilled(question, value) {
 
 // Bản đã nộp để mở lại form, từ kết quả ``load-context``: ``survey`` không chứa hai câu nguồn cấp
 // (lưu riêng ở ``supply``), nên ghép lại; thiếu chúng thì lần nộp sau mất hệ nối đất đã chọn.
+/** V12, V4: thông báo sau khi nộp bảng hỏi (bản số mấy, nguồn cấp, số tải) và cảnh báo khi thiếu
+ * dữ liệu nguồn cấp. ``result`` là kết quả ``POST /questionnaire/submit``. */
+export function submitNotice(result) {
+  const data = (result && result.data) || {};
+  const missing = (result && result.missing_data) || [];
+  const supply = data.supply_profile_id ? `nguồn cấp ${data.supply_profile_id}` : "CHƯA xác định được nguồn cấp";
+  const lines = [`Đã nộp bảng hỏi bản ${data.revision} · ${supply} · ${data.requirement_count || 0} tải.`];
+  for (const m of missing) lines.push(`Thiếu: ${m.field} (${m.reason})`);
+  if (!data.supply_profile_id) {
+    lines.push("Các bước tủ điện và chọn cáp cần nguồn cấp: trả lời số pha và hệ nối đất rồi nộp lại trước khi chạy tiếp.");
+  }
+  return { text: lines.join("\n"), warn: !data.supply_profile_id || missing.length > 0 };
+}
+
 export function submittedFromContext(context) {
   if (!context || !context.survey) return null;
   const survey = context.survey;

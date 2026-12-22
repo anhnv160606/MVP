@@ -41,6 +41,24 @@ export function approveState(draft, stageStatus) {
   return { disabled: false, reason: "" };
 }
 
+/** N4: tải khai báo chưa đặt được / engine đặt tạm — phải thấy ngay, xác nhận trước khi duyệt. */
+export const ATTENTION_CODES = { REQUIREMENT_UNPLACED: "Tải khai báo chưa đặt được", PLACEMENT_ASSUMED: "Engine đặt tạm, cần xem lại" };
+
+export function attentionGroups(draft) {
+  const issues = (draft && draft.validation && draft.validation.issues) || [];
+  return Object.entries(ATTENTION_CODES)
+    .map(([code, label]) => ({ code, label, items: issues.filter((i) => i.code === code) }))
+    .filter((g) => g.items.length);
+}
+
+/** Câu hỏi xác nhận trước khi duyệt; null khi không có gì cần chú ý. */
+export function approveConfirmText(draft) {
+  const groups = attentionGroups(draft);
+  if (!groups.length) return null;
+  const lines = groups.map((g) => `- ${g.label}: ${g.items.length}`);
+  return `Bản nháp còn:\n${lines.join("\n")}\n\nCác tải này sẽ thiếu mạch ở bước sau nếu duyệt ngay. Vẫn duyệt?`;
+}
+
 /** Thông báo stale của một stage (stale_reason từ stage_states), null nếu không stale. */
 export function staleNotice(stage) {
   if (!stage || stage.status !== "stale") return null;

@@ -4,7 +4,9 @@ import {
   STAGE_LABELS,
   PANEL_TREE_MODES,
   STATUS_LABELS,
+  approveConfirmText,
   approveState,
+  attentionGroups,
   changeStatusMap,
   deepLink,
   contentFields,
@@ -27,7 +29,7 @@ import {
   treeModeLabel,
 } from "./ui.js";
 import { initLayout } from "./layout.js";
-import { renderSurvey, submittedFromContext } from "./questionnaire.js";
+import { renderSurvey, submitNotice, submittedFromContext } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
 import { createViewer3d } from "./viewer3d.js";
 import { createSldView } from "./sld.js";
@@ -173,6 +175,7 @@ async function selectProject(projectId) {
   state.projectId = projectId;
   state.lastSeq = {};
   $("event-log").replaceChildren();
+  $("submit-banner").hidden = true;
   connectEvents();
   plan.load(projectId).catch(report);
   await refresh();
@@ -232,10 +235,15 @@ function renderStageBar() {
   $("link-banner").hidden = !link;
   $("link-banner").textContent = link || "";
   const lastError = state.view.last_error;
+  // V13: đóng phiên không có bản nháp mới (AI chỉ đọc) không phải lỗi → thông báo nhạt, không ô đỏ
+  const quiet = lastError && lastError.code === "NO_DRAFT_SAVED";
   $("last-error").hidden = !lastError;
-  $("last-error").textContent = lastError
-    ? `Lỗi gần nhất: ${lastError.code} (${lastError.stage || ""})${lastError.message ? ` — ${lastError.message}` : ""}`
-    : "";
+  $("last-error").className = `banner ${quiet ? "info" : "error"}`;
+  $("last-error").textContent = !lastError
+    ? ""
+    : quiet
+      ? `Phiên ${STAGE_LABELS[lastError.stage] || lastError.stage || ""} đã đóng, không có bản nháp mới (không phải lỗi).`
+      : `Lỗi gần nhất: ${lastError.code} (${lastError.stage || ""})${lastError.message ? ` — ${lastError.message}` : ""}`;
 }
 
 // M07: phiên host đang mở + nút Hủy phiên (đi qua POST .../cancel → cancel_session của M02).
@@ -351,8 +359,10 @@ async function renderQuestionnaire() {
   panel.hidden = state.stage !== "questionnaire";
   if (panel.hidden) return;
   const form = $("questionnaire-form");
-  form.replaceChildren();
+  // V16: lần đầu đọc mẫu bảng hỏi từ IFC lớn mất lâu → nói rõ đang tải, không để trống
+  form.replaceChildren(el("p", { className: "muted", textContent: "Đang tải bảng hỏi từ file IFC… File lớn có thể mất 1–2 phút ở lần mở đầu." }));
   const { data: template } = await api(`/projects/${state.projectId}/questionnaire/template`);
+  form.replaceChildren();
   if (template.mode === "survey") {
     // Phiếu khảo sát (§9.4): điền sẵn từ IFC; lần nộp lại mở bản đã nộp gần nhất.
     let submitted = null;
@@ -377,7 +387,7 @@ async function renderQuestionnaire() {
       draft,
       onSubmit: async (answers) => {
         try {
-          await api(`/projects/${state.projectId}/questionnaire/submit`, {
+          const result = await api(`/projects/${state.projectId}/questionnaire/submit`, {
             method: "POST",
             json: {
               model_revision: template.model_revision,
@@ -385,6 +395,12 @@ async function renderQuestionnaire() {
               answers,
             },
           });
+          const notice = submitNotice(result);
+          const banner = $("submit-banner");
+          banner.className = `banner ${notice.warn ? "warn" : "info"}`;
+          banner.style.whiteSpace = "pre-line";
+          banner.textContent = notice.text;
+          banner.hidden = false;
           await refresh();
         } catch (error) {
           report(error);
@@ -656,7 +672,24 @@ $("page-next").addEventListener("click", () => {
   loadSection().catch(report);
 });
 
+function renderAttention() {
+  const box = $("attention-box");
+  const groups = attentionGroups(state.draft);
+  box.hidden = !groups.length;
+  box.replaceChildren(
+    ...groups.map((g) =>
+      el(
+        "div",
+        {},
+        el("strong", { textContent: `${g.label} (${g.items.length})` }),
+        el("ul", {}, ...g.items.map((i) => el("li", { textContent: i.message }))),
+      ),
+    ),
+  );
+}
+
 function renderIssues() {
+  renderAttention();
   const list = $("issue-list");
   list.replaceChildren();
   const groups = groupIssues(state.draft && state.draft.validation ? state.draft.validation.issues : []);
@@ -677,6 +710,8 @@ function renderApprove() {
 $("btn-approve").addEventListener("click", async () => {
   const draft = state.draft;
   if (!draft || approveState(draft, (stageInfo(state.stage) || {}).status).disabled) return;
+  const question = approveConfirmText(draft);
+  if (question && !window.confirm(question)) return;
   try {
     await api(`/projects/${state.projectId}/stages/${state.stage}/approve`, {
       method: "POST",
@@ -688,7 +723,7 @@ $("btn-approve").addEventListener("click", async () => {
   }
 });
 
-// Đề xuất của Agent (change proposals)
+// Đề xuất của AI (change proposals)
 async function loadProposals() {
   const list = $("proposal-list");
   list.replaceChildren();
@@ -804,6 +839,7 @@ loadProjects()
     if (!link) return;
     state.link = link;
     if (link.stage) selectStage(link.stage);
+    if (link.stage === "questionnaire") showView("review-view"); // V16: link bảng hỏi mở đúng tab
     return selectProject(link.project);
   })
   .catch(report);

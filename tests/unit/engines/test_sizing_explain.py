@@ -48,3 +48,26 @@ def test_unknown_entity_is_rejected():
         explain_entity(ws, payload, "line", "khong-co")
     with pytest.raises(ValueError):
         explain_entity(ws, payload, "feeder", "F1")
+
+
+def test_tt_explanation_points_to_rcd_not_cable_or_cb():
+    """V17: hệ TT không có RCD → giải thích phải chỉ ra RCD, không so Ia với In."""
+    from tests.unit.engines.sizing_fixture import with_supply
+
+    ws = with_supply(valid_ws(), earthing_system="TT", earth_resistance_ohm=30.0)
+    payload = payload_of(ws)
+    no_rcd = next(line for line in payload.lines if not line.protection.idn_ma)
+    text = "\n".join(explain_entity(ws, payload, "line", no_rcd.owner_id).calculation_steps)
+    assert "hệ TT" in text and "mạch không có RCD" in text
+    assert "đưa mạch vào một nhóm RCD" in text
+    assert "Ia" not in text.split("9.")[-1]
+
+
+def test_tt_explanation_with_rcd_substitutes_touch_voltage():
+    from tests.unit.engines.sizing_fixture import with_supply
+
+    ws = with_supply(valid_ws(), earthing_system="TT", earth_resistance_ohm=30.0)
+    payload = payload_of(ws)
+    with_rcd = next(line for line in payload.lines if line.protection.idn_ma)
+    text = "\n".join(explain_entity(ws, payload, "line", with_rcd.owner_id).calculation_steps)
+    assert "RA × IΔn = 30" in text and "≤ 50 V" in text

@@ -300,6 +300,7 @@ def _rcd_rule(row: Row) -> RcdRule:
         implementation=row["cach_thuc_hien"],
         priority=row["uu_tien"],
         standard_ref=row.get("so_hieu_van_ban"),
+        earthing_system=row.get("he_noi_dat"),
         **_meta(row),
     )
 

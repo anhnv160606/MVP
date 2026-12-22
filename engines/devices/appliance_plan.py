@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from pydantic import JsonValue
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
@@ -320,6 +320,18 @@ class AppliancePlanner:
             if part.distance(Point(start)) < GEOMETRY_TOL_M:
                 return float(part.length) + GEOMETRY_TOL_M
         return 0.0
+
+    def lowered(self, rule: ApplianceRule) -> ApplianceRule | None:
+        """N4: trần thấp hơn quy tắc → cao độ tâm máy cao nhất còn lắp được (hạ tối đa một chiều cao
+        máy so với quy tắc); None nếu phải hạ nhiều hơn thế."""
+        if self.ceiling is None or rule.height_m is None or rule.mounting == "tran":
+            return None
+        size = self.inputs.sizes[rule.terminal_class_id]
+        highest = self.ceiling - self.floor - rule.ceiling_clearance_m - size.height_m / 2
+        highest = math.floor(highest * 100 + EPS) / 100
+        if highest >= rule.height_m or highest < rule.height_m - size.height_m:
+            return None
+        return rule.model_copy(update={"height_m": highest})
 
     def wall_spots(self, rule: ApplianceRule, slot: ApplianceSlot) -> tuple[list[_Spot], list[str]]:
         size = self.inputs.sizes[rule.terminal_class_id]
@@ -623,6 +635,20 @@ def plan_room_appliances(
                 best = min(spots, key=lambda s: s.score)
                 break
             reasons += [_main_reason(why)]
+        if best is None and "tran_thap" in reasons:
+            for rule in chosen:
+                low = planner.lowered(rule)
+                if low is None:
+                    continue
+                spots, _why = planner.wall_spots(low, slot)
+                if spots:
+                    best = min(spots, key=lambda s: s.score)
+                    note = (
+                        f"trần thấp: hạ tâm máy từ {rule.height_m:g} m xuống {low.height_m:g} m so "
+                        "với sàn"
+                    )
+                    best = replace(best, planned=best.planned.model_copy(update={"assumed": note}))
+                    break
         if best is not None:
             planner.bodies.append(best.body)
             if slot.emit:

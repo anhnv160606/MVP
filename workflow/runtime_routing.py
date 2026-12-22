@@ -22,12 +22,12 @@ from contracts.placement import PlacementPayload
 from contracts.routing import RoutingPayload
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import GraphCache
-from ifc_engine.reader import BuildingReader
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase3.routing_drafts import SCHEMA_VERSION, RoutingDraftService
 from tools.phase3.routing_form import RoutingForms
 from tools.phase3.routing_tools import RoutingTools
 from tools.registry import ToolRegistry
+from workflow.ifc_readers import shared_reader
 from workflow.pipeline import TransitionError
 from workflow.runtime import PlacementBackend
 
@@ -89,7 +89,7 @@ class RoutingBackend:
         if self.base.playbook is None or not state.get("playbook_revision"):
             raise ValueError("Chưa ghim playbook_revision cho lượt chạy routing")
         snapshot = self.base.playbook.load(state["playbook_revision"])
-        reader = BuildingReader(
+        reader = shared_reader(
             state["architecture_path"], state["model_revision"], snapshot.object_rules
         )
         devices = PlacementPayload.model_validate(rows[Stage.DEVICES]["payload"]).devices

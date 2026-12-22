@@ -58,6 +58,11 @@ console.log(JSON.stringify({
   approve_invalid: ui.approveState(invalid, "in_review"),
   approve_not_in_review: ui.approveState(draft, "approved"),
   approve_none: ui.approveState(null, "in_review"),
+  confirm_unplaced: ui.approveConfirmText({ validation: { issues: [
+    { code: "REQUIREMENT_UNPLACED", severity: "warning", message: "x" },
+    { code: "PLACEMENT_ASSUMED", severity: "warning", message: "y" },
+  ] } }),
+  confirm_clean: ui.approveConfirmText({ validation: { issues: [] } }),
   stale: input.stages.map((s) => ui.staleNotice(s)),
   stale_class: ui.statusClass("stale"),
   rows: rows(draft),
@@ -134,10 +139,12 @@ def test_frontend_smoke(tmp_path):
             assert asset.status_code == 200, name
         assert "javascript" in api.get("/static/ui.js").headers["content-type"]
         app_js = api.get("/static/app.js").text
-        # app.js nối các endpoint §16.1 và dùng logic đã kiểm ở ui.js.
-        for snippet in ("/stages/", "/draft/operations", "/approve", "/events", "approveState("):
-            assert snippet in app_js, snippet
         plan_js = api.get("/static/plan.js").text
+        # app.js nối các endpoint §16.1 và dùng logic đã kiểm ở ui.js. Từ M11 thao tác sửa draft nằm
+        # ở plan.js (form sửa trên mặt bằng), nên /draft/operations kiểm trên cả hai file.
+        for snippet in ("/stages/", "/approve", "/events", "approveState(", "approveConfirmText("):
+            assert snippet in app_js, snippet
+        assert "/draft/operations" in app_js + plan_js
         for snippet in ("/floor-plan", "/draft/operations", "dragOperation(", "planOverlay("):
             assert snippet in plan_js, snippet
         assert api.get("/projects").status_code == 401  # dữ liệu vẫn cần token
@@ -205,6 +212,9 @@ def test_frontend_smoke(tmp_path):
     assert "chưa hợp lệ" in out["approve_invalid"]["reason"]
     assert out["approve_not_in_review"]["disabled"] is True
     assert out["approve_none"]["disabled"] is True
+    # N4: còn tải chưa đặt / đặt tạm → hỏi xác nhận trước khi duyệt
+    assert "chưa đặt được: 1" in out["confirm_unplaced"] and "đặt tạm" in out["confirm_unplaced"]
+    assert out["confirm_clean"] is None
     notices = [n for n in out["stale"] if n]
     assert len(notices) == 1 and "stale" in notices[0] and "Bảng hỏi" in notices[0]
     assert out["stale_class"] == "status-stale"

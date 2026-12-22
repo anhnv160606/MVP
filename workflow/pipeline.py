@@ -94,6 +94,7 @@ TOOLSETS: Mapping[Stage, frozenset[str]] = {
     | {
         "sizing_get_draft",
         "sizing_explain_entity",
+        "sizing_query_catalog",  # V8: tra catalog thật thay vì đoán mã
     },
     Stage.EXPORT: frozenset(),  # system
 }

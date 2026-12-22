@@ -284,3 +284,89 @@ def test_render_sld_failure_keeps_revision():
     assert result.data is not None and result.data.version == 1
     assert [a.status for a in result.data.artifacts] == ["failed"]
     assert len(svc.revisions.rows) == 1
+
+
+def _rename(cid: str, name: str) -> dict[str, Any]:
+    return {
+        "op": "set",
+        "entity_type": "circuit",
+        "entity_id": cid,
+        "path": "name",
+        "value": name,
+        "reason": "đổi tên",
+    }
+
+
+def _set_group(cid: str, gid: str | None, version: int, service) -> Any:
+    return service.panel_modify_draft(
+        version,
+        [
+            {
+                "op": "set",
+                "entity_type": "circuit",
+                "entity_id": cid,
+                "path": "rcd_group_id",
+                "value": gid,
+                "reason": "đổi nhóm RCD",
+            }
+        ],
+    )
+
+
+def test_agent_rcd_regrouping_is_kept_not_redone_by_engine(service):
+    """N1: Agent gộp hai mạch ổ cắm vào một RCD rồi tách lại; bước gom lại RCD theo playbook
+    không được ghi đè (trước đây tool trả ok mà bản nháp không đổi)."""
+    service.panel_save_draft(payload(service.context), request_id="r1")
+    service.modify(1, [_rename("c-Q-01", "Ổ cắm khách")], "engineer")
+    before = by_id(current(service))
+    g1, g2 = before["c-Q-01"].rcd_group_id, before["c-Q-02"].rcd_group_id
+    assert g1 and g2 and g1 != g2
+
+    merged = _set_group("c-Q-02", g1, 2, service)
+    assert merged.data is not None and merged.data.version == 3
+    plan = current(service)
+    assert by_id(plan)["c-Q-02"].rcd_group_id == g1
+    groups = {g.rcd_group_id: g for g in plan.rcd_groups}
+    assert set(groups[g1].circuit_ids) == {"c-Q-01", "c-Q-02"}
+    assert g2 not in groups  # nhóm rỗng bị xóa
+
+    split = service.panel_modify_draft(
+        3,
+        [
+            {
+                "op": "add",
+                "entity_type": "rcd_group",
+                "value": {"name": "RCD tách", "circuit_ids": ["c-Q-02"]},
+                "reason": "tách để một ổ rò không cắt cả nhà",
+            }
+        ],
+    )
+    assert split.data is not None and split.data.version == 4
+    plan = current(service)
+    circuits = by_id(plan)
+    groups = {g.rcd_group_id: g for g in plan.rcd_groups}
+    new_id = circuits["c-Q-02"].rcd_group_id
+    assert new_id not in (None, g1) and circuits["c-Q-01"].rcd_group_id == g1
+    assert groups[new_id].name == "RCD tách" and groups[new_id].circuit_ids == ["c-Q-02"]
+    assert groups[g1].circuit_ids == ["c-Q-01"]
+    # thông số RCD lấy từ nhóm cũ, không hard-code
+    assert groups[new_id].required_idn_ma == groups[g1].required_idn_ma
+    assert groups[new_id].implementation == groups[g1].implementation
+    changed = {(c.entity_type, c.entity_id) for c in split.data.diff.changes}
+    assert ("rcd_group", new_id) in changed
+
+
+def test_set_rcd_group_to_unknown_group_is_refused(service):
+    service.panel_save_draft(payload(service.context), request_id="r1")
+    with pytest.raises(ValueError, match="Không có nhóm RCD"):
+        _set_group("c-Q-01", "khong-co", 1, service)
+    assert len(service.revisions.rows) == 1
+
+
+def test_modify_without_change_is_refused_and_saves_nothing(service):
+    """V9: thao tác không đổi gì không tạo version mới và không trả ok."""
+    service.panel_save_draft(payload(service.context), request_id="r1")
+    name = by_id(current(service))["c-Q-01"].name
+    with pytest.raises(ValueError, match="không làm thay đổi"):
+        service.panel_modify_draft(1, [_rename("c-Q-01", name)])
+    assert len(service.revisions.rows) == 1

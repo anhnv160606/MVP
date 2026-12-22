@@ -273,6 +273,7 @@ def plan_room_supply(
             failed = "khong_co_moc" if target is None else None
         for rule in own:
             height = rule.height_m
+            assumed: str | None = None
             spot: tuple[str, float] | str
             if failed is not None:
                 spot = failed
@@ -288,6 +289,13 @@ def plan_room_supply(
                     spot, height = (above[0], above[1]), above[2]
             elif rule.method == "do_tuong" and height is not None:
                 spot = _along_walls(planner, rule, height)
+            elif height is not None:
+                # N4: tải khai báo trong bảng hỏi mà IFC không vẽ (tủ lạnh…) → đặt tạm giữa đoạn tường
+                # trống dài nhất của phòng đã khai, kèm cảnh báo; không bỏ tải.
+                spot = _along_walls(planner, rule, height)
+                assumed = (
+                    "IFC không có vị trí thiết bị; engine đặt tạm giữa đoạn tường trống dài nhất"
+                )
             else:
                 spot = "chi_ifc"
             element_id = target.element_id if target else None
@@ -322,6 +330,7 @@ def plan_room_supply(
                     x_m=point.x,
                     y_m=point.y,
                     height_m=round(height, 3),
+                    assumed=assumed,
                 )
             )
     return plan

@@ -233,9 +233,22 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   const addBtn = $("plan-add-device");
   const mainBtn = $("plan-main-panel");
   const deviceStatus = () => st.drafts.devices && st.drafts.devices.stage_status;
+  const ADD_TITLE = addBtn.title;
+  const addHint = $("plan-add-hint");
   function updateAddButton() {
     addBtn.disabled = deviceStatus() !== "in_review";
     if (addBtn.disabled) setAddMode(false);
+    // V14: nút xám phải nói vì sao, và có nút Mở lại ngay cạnh khi bước đã duyệt
+    const block = addBtn.disabled ? editBlock(deviceStatus()) : null;
+    addBtn.title = block ? block.text : ADD_TITLE;
+    if (!addHint) return;
+    addHint.hidden = !block;
+    addHint.replaceChildren();
+    if (!block) return;
+    addHint.append(block.canReopen ? "Đã duyệt bước Thiết bị. " : block.text + " ");
+    if (block.canReopen && onReopen) {
+      addHint.append(h("button", { type: "button", "data-act": "reopen", onclick: () => onReopen("devices") }, "Mở lại để sửa"));
+    }
   }
   function setAddMode(on) {
     st.addMode = on && !addBtn.disabled;

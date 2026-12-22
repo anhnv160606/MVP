@@ -254,6 +254,7 @@ class PlannedAppliance(Contract):
     yaw_deg: float
     terminal_offset_m: float  # tâm máy → tâm điểm chờ
     terminal_direction: list[float] = Field(min_length=2, max_length=2)  # vector đơn vị mặt bằng
+    assumed: str | None = None  # N4: engine giả định (hạ cao độ vì trần thấp…), kỹ sư xem lại
 
 
 class UnplacedAppliance(Contract):
@@ -283,6 +284,7 @@ class PlannedSupply(Contract):
     x_m: float
     y_m: float
     height_m: float
+    assumed: str | None = None  # N4: IFC không có vị trí thiết bị, engine đặt tạm
 
 
 class UnplacedSupply(Contract):

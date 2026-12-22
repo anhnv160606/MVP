@@ -18,7 +18,8 @@ from contracts.placement import Orientation
 from contracts.routing import RiserCandidate
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import build_routing_graph
-from engines.routing.run import assign_risers, locked_orders, routable_circuits
+from engines.routing.router import merge_relative_order
+from engines.routing.run import assign_risers, kept_orders, locked_orders, routable_circuits
 from tests.unit.engines.test_route_circuits import all_params
 from tests.unit.engines.test_routing_graph import META, RULES, T1, T2, D, model, p
 from tests.unit.tools.test_panel_drafts import FakeRevisions
@@ -368,3 +369,80 @@ def test_candidates_are_saved_and_engine_riser_warns_until_engineer_locks():
     feeder = next(r for r in again.routes if r.owner_id == "f-t2")
     assert feeder.riser_id == "riser-other" and "riser_id" in feeder.meta.locked_fields
     assert not any(code == ErrorCode.RISER_UNCONFIRMED.value for code, _ in codes(svc))
+
+
+# --- N2: chỉnh tay thứ tự đi dây được giữ khi chạy lại ---------------------------------------
+
+
+def _mix_route(svc):
+    return next(r for r in latest(svc).routes if r.owner_id == "c-mix")
+
+
+def test_agent_reordered_stops_survive_a_rerun():
+    svc = service()
+    svc.routing_run()
+    route = _mix_route(svc)
+    flipped = list(reversed(route.stops))
+    svc.modify(
+        svc.latest()["version"],
+        [
+            {
+                "op": "set",
+                "entity_type": "route",
+                "entity_id": route.route_id,
+                "path": "stops",
+                "value": flipped,
+                "reason": "công tắc trước bình nóng lạnh",
+            }
+        ],
+        "agent",
+    )
+    assert _mix_route(svc).stops == flipped and _mix_route(svc).meta.origin == "agent"
+    svc.routing_run()  # bước trước đổi → engine chạy lại
+    assert _mix_route(svc).stops == flipped
+    svc.routing_run()
+    assert _mix_route(svc).stops == flipped  # lần chạy sau vẫn nhận ra chỉnh tay
+
+
+def test_changed_circuit_keeps_relative_order_and_warns():
+    svc = service()
+    svc.routing_run()
+    route = _mix_route(svc)
+    manual = route.model_copy(
+        update={
+            "stops": ["dev-outlet", "dev-light"],
+            "meta": route.meta.model_copy(update={"origin": "agent"}),
+        }
+    )
+    grown = [circuit("c-mix", ["dev-light", "dev-outlet", "dev-new"])]
+    kept = kept_orders(grown, [manual])
+    assert kept.fixed["c-mix"][0] == ["dev-outlet", "dev-light"] and "c-mix" in kept.relative
+    assert [(i.code, i.severity.value) for i in kept.issues] == [("LOCK_CONFLICT", "warning")]
+    assert "dev-new" in kept.issues[0].message
+    # mạch đổi id, cùng thiết bị → mang chỉnh tay sang mạch mới
+    renamed = [circuit("c-mix-2", ["dev-light", "dev-outlet"])]
+    moved = kept_orders(renamed, [manual])
+    assert moved.fixed == {"c-mix-2": (["dev-outlet", "dev-light"], [])}
+    assert moved.carried["c-mix-2"] is manual and moved.issues == []
+    # mạch mất → cảnh báo, không bỏ âm thầm
+    gone = kept_orders([circuit("c-other", ["dev-light"])], [manual])
+    assert gone.fixed == {} and "không còn" in gone.issues[0].message
+
+
+def test_merge_relative_order_keeps_new_devices_where_engine_put_them():
+    assert merge_relative_order(["a", "n", "b", "c"], ["c", "a"]) == ["c", "n", "b", "a"]
+
+
+def test_draft_page_is_compact_unless_entity_ids_are_given():
+    """V3: trang mặc định không kèm tọa độ từng đoạn; entity_ids → đủ hình học."""
+    from tools.phase3.routing_drafts import routing_draft_page
+
+    svc = service()
+    svc.routing_run()
+    compact = routing_draft_page(svc.latest()).data.items
+    assert compact and all("segments" not in r and r["segment_count"] > 0 for r in compact)
+    rid = compact[0]["route_id"]
+    (full,) = routing_draft_page(svc.latest(), entity_ids=[rid]).data.items
+    assert len(full["segments"]) == compact[0]["segment_count"]
+    runs = routing_draft_page(svc.latest(), "containments").data.items
+    assert runs and all("path" not in r and r["path_points"] >= 2 for r in runs)

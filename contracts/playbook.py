@@ -158,6 +158,9 @@ class RcdRule(Contract):
     standard_ref: str | None = None
     verification_status: str
     assumption_note: str | None = None
+    # Chỉ áp dụng cho hệ nối đất này (``he_noi_dat``); None = mọi hệ. Nhà TT cần RCD cho mọi mạch
+    # vì CB không bảo đảm tự cắt khi chạm vỏ (lỗi N3).
+    earthing_system: Literal["TT", "TN-C-S", "TN-S"] | None = None
 
 
 class PanelLocationRule(Contract):

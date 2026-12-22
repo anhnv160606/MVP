@@ -93,3 +93,31 @@ def test_only_rcbo_does_not_need_rccb_parameter():
     request = GroupRcdInput(circuits=circuits, panels=[panel("P")])
     output, _ = group_rcd(_ctx(max_rccb=None), request)
     assert [g.implementation for g in output.rcd_groups] == ["per_circuit_rcbo"]
+
+
+def _tt_rule():
+    return rcd_rule("RCD-HE-TT", None, None, "bat_buoc", priority=15).model_copy(
+        update={"earthing_system": "TT"}
+    )
+
+
+@pytest.mark.parametrize(("earthing", "lighting_has_rcd"), [("TT", True), ("TN-C-S", False)])
+def test_tt_earthing_puts_lighting_under_rcd(earthing, lighting_has_rcd):
+    """N3: nhà TT — mạch đèn cũng phải có RCD (quy tắc gắn hệ nối đất); nhà TN thì không."""
+    base = _ctx()
+    ctx = base.model_copy(
+        update={
+            "rcd_rules": [*RULES, _tt_rule()],
+            "supply": base.supply.model_copy(update={"earthing_system": earthing}),
+            "devices": [*base.devices, device(7, T1, 0.0, 0.0, group="Chiếu sáng")],
+        }
+    )
+    lighting = circuit(7, device_ids=("dev-007",), group="Chiếu sáng", kind="lighting")
+    output, _ = group_rcd(
+        ctx, GroupRcdInput(circuits=[*_circuits(), lighting], panels=[panel("P")])
+    )
+    by_circuit = {c.circuit_id: c.rcd_group_id for c in output.circuits}
+    assert (by_circuit[lighting.circuit_id] is not None) is lighting_has_rcd
+    # quy tắc nghiêm hơn (WC: RCBO 10 mA, ưu tiên 20) vẫn thắng quy tắc TT
+    wc = next(g for g in output.rcd_groups if "c-P-04" in g.circuit_ids)
+    assert wc.implementation == "per_circuit_rcbo" and wc.required_idn_ma == 10

@@ -861,8 +861,10 @@ class PanelDraftService:
             }
             for section, (_, id_field) in ENTITY_SECTIONS.items()
         }
+        before_groups = {k: list(v["circuit_ids"]) for k, v in data["rcd_groups"].items()}
         for op in ops:
             self._apply(op, data, actor, version)
+        pinned = _sync_rcd_membership(ops, data, before_groups)
 
         payload = PanelPlanPayload.model_validate(
             previous.model_dump(mode="json")
@@ -873,11 +875,53 @@ class PanelDraftService:
         affected = self._affected(previous, payload)
         notes: list[str] = []
         if affected:
+            # Nhóm RCD và mạch mà thao tác vừa đặt được ghim tạm như trường khóa, để bước gom lại
+            # nhóm RCD theo playbook không ghi đè đúng chỗ vừa sửa (lỗi N1); meta trả lại ngay sau.
+            metas = {
+                **{("circuit", c.circuit_id): c.meta for c in payload.circuits},
+                **{("rcd_group", g.rcd_group_id): g.meta for g in payload.rcd_groups},
+            }
+
+            def pin(entity: Any, key: tuple[str, str]) -> Any:
+                if key not in pinned:
+                    return entity
+                locked = sorted({*entity.meta.locked_fields, _TEMP_LOCK})
+                return entity.model_copy(
+                    update={"meta": entity.meta.model_copy(update={"locked_fields": locked})}
+                )
+
+            def restore(entity: Any, key: tuple[str, str]) -> Any:
+                meta = metas.get(key)
+                return entity if meta is None else entity.model_copy(update={"meta": meta})
+
+            payload = payload.model_copy(
+                update={
+                    "circuits": [pin(c, ("circuit", c.circuit_id)) for c in payload.circuits],
+                    "rcd_groups": [
+                        pin(g, ("rcd_group", g.rcd_group_id)) for g in payload.rcd_groups
+                    ],
+                }
+            )
             payload, _ = self.recalc_currents(payload, affected)
             payload = self._rebalance(payload, affected)
             payload, notes = self._regroup_rcd(payload, affected)
+            payload = payload.model_copy(
+                update={
+                    "circuits": [restore(c, ("circuit", c.circuit_id)) for c in payload.circuits],
+                    "rcd_groups": [
+                        restore(g, ("rcd_group", g.rcd_group_id)) for g in payload.rcd_groups
+                    ],
+                }
+            )
             payload, _ = self.recalc_currents(payload, set())  # feeder + phase_loads theo pha mới
         stamped = self.stamp(payload, previous, version, actor)
+        meta_only = any(o.op in ("lock", "unlock") for o in ops)
+        if not meta_only and not self.diff(previous, stamped, expected_version).changes:
+            # V9: không tạo version rỗng; báo rõ để Agent không tưởng đã sửa được.
+            raise ValueError(
+                "Thao tác không làm thay đổi bản nháp (giá trị mới trùng giá trị cũ, hoặc bị "
+                "engine tính lại về như cũ); không lưu version mới"
+            )
         request_id = (
             "modify:"
             + canonical_hash(
@@ -987,6 +1031,8 @@ class PanelDraftService:
             if not isinstance(op.value, dict):
                 raise ValueError("add cần value là object thực thể")
             value: dict[str, Any] = dict(op.value)
+            if op.entity_type == "rcd_group":
+                value = _rcd_group_defaults(value, data)
             value.setdefault(
                 id_field, stable_id(self.project_id, op.entity_type, canonical_hash(value))
             )
@@ -1162,3 +1208,78 @@ class PanelDraftService:
             self.panel_get_draft,
             self.panel_modify_draft,
         ]
+
+
+def _rcd_group_defaults(
+    value: dict[str, Any], data: dict[str, dict[str, dict[str, Any]]]
+) -> dict[str, Any]:
+    """Nhóm RCD mới (tách nhóm) lấy loại RCD, dòng rò, kiểu thiết bị và quy tắc từ nhóm cũ của mạch
+    đầu tiên trong nhóm, để Agent chỉ cần gửi tên, tủ và danh sách mạch."""
+    circuit_ids = [str(i) for i in value.get("circuit_ids") or []]
+    source: dict[str, Any] | None = None
+    for cid in circuit_ids:
+        circuit = data["circuits"].get(cid)
+        if circuit is not None and circuit.get("rcd_group_id") in data["rcd_groups"]:
+            source = data["rcd_groups"][circuit["rcd_group_id"]]
+            break
+    if source is None:
+        return value
+    filled = dict(value)
+    for key in ("panel_id", "implementation", "required_idn_ma", "required_type", "rule_ids"):
+        filled.setdefault(key, source[key])
+    filled.setdefault("reason", "Tách nhóm RCD theo yêu cầu kỹ sư")
+    return filled
+
+
+def _sync_rcd_membership(
+    ops: Sequence[DraftOperation],
+    data: dict[str, dict[str, dict[str, Any]]],
+    before_groups: Mapping[str, list[str]],
+) -> set[tuple[str, str]]:
+    """Giữ ``circuit.rcd_group_id`` và ``rcd_group.circuit_ids`` khớp nhau sau các thao tác, và trả
+    các thực thể vừa được đặt (cần ghim khi gom lại RCD).
+
+    - ``set circuit.rcd_group_id = G``: mạch rời nhóm cũ, vào ``G``.
+    - ``add``/``set`` nhóm RCD: các mạch trong ``circuit_ids`` trỏ về nhóm; mạch bị bỏ ra khỏi nhóm
+      thì không còn nhóm (engine gom lại theo playbook).
+    Nhóm rỗng bị xóa.
+    """
+    groups, circuits = data["rcd_groups"], data["circuits"]
+    touched_groups: list[str] = [k for k in groups if k not in before_groups]
+    for op in ops:
+        if op.entity_type == "rcd_group" and op.op == "set" and op.entity_id in groups:
+            touched_groups.append(str(op.entity_id))
+    for gid in dict.fromkeys(touched_groups):
+        members = [str(i) for i in groups[gid]["circuit_ids"]]
+        for cid in members:
+            if cid not in circuits:
+                raise ValueError(f"Nhóm RCD {groups[gid]['name']}: không có mạch {cid}")
+            for other_id, other in groups.items():
+                if other_id != gid and cid in other["circuit_ids"]:
+                    other["circuit_ids"] = [i for i in other["circuit_ids"] if i != cid]
+            circuits[cid]["rcd_group_id"] = gid
+        for cid in before_groups.get(gid, []):
+            if cid not in members and cid in circuits and circuits[cid]["rcd_group_id"] == gid:
+                circuits[cid]["rcd_group_id"] = None
+    pinned_groups = set(dict.fromkeys(touched_groups))
+    for op in ops:
+        if op.entity_type != "circuit" or op.op != "set" or op.path != "rcd_group_id":
+            continue
+        cid = str(op.entity_id)
+        target = op.value
+        for gid, group in groups.items():
+            if gid != target and cid in group["circuit_ids"]:
+                group["circuit_ids"] = [i for i in group["circuit_ids"] if i != cid]
+        if target is not None:
+            if str(target) not in groups:
+                raise ValueError(f"Không có nhóm RCD {target}; thêm nhóm trước (op add)")
+            if cid not in groups[str(target)]["circuit_ids"]:
+                groups[str(target)]["circuit_ids"].append(cid)
+            pinned_groups.add(str(target))
+    for gid in [k for k, g in groups.items() if not g["circuit_ids"]]:
+        del groups[gid]
+        pinned_groups.discard(gid)
+    pinned: set[tuple[str, str]] = {("rcd_group", g) for g in pinned_groups}
+    for gid in pinned_groups:
+        pinned |= {("circuit", str(c)) for c in groups[gid]["circuit_ids"]}
+    return pinned
