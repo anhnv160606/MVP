@@ -1,6 +1,7 @@
 """F031 — smoke test frontend tối giản (§16.2) phục vụ từ ``api/static/``.
 
-1. Trang ``/`` và tài nguyên tĩnh được phục vụ (không cần token), có đủ 4 khu vực.
+1. Trang ``/`` và tài nguyên tĩnh được phục vụ (không cần token), có đủ 4 khu vực; M07: dải phiên,
+   dải link review, hướng dẫn nối chat, không còn ô feedback của vòng lặp Agent cũ.
 2. Chạy luồng thật qua API (IFC mẫu, fake Supabase, engine đặt thiết bị) tới draft ``devices``, sửa, duyệt,
    rồi nộp lại bảng hỏi → ``devices`` stale.
 3. Logic hiển thị của ``api/static/ui.js`` (chạy bằng node trên dữ liệu thật của API): nút Duyệt
@@ -109,7 +110,9 @@ def test_frontend_smoke(tmp_path):
             'id="btn-reconcile"',
             'id="btn-export"',
             'id="event-log"',
-            'id="feedback-form"',
+            'id="session-banner"',  # M07: phiên đang mở + Hủy phiên
+            'id="link-banner"',  # M07: bản nháp của review_url
+            'id="connect-help"',  # M07: nối Claude/ChatGPT
             'id="draft-table"',
             'id="issue-list"',
             'id="sld-canvas"',  # tab Sơ đồ SLD (M21)
@@ -124,6 +127,8 @@ def test_frontend_smoke(tmp_path):
             'id="info"',
         ):
             assert marker in page.text, marker
+        # M07: không còn ô feedback/nút "Yêu cầu sửa" và chữ của vòng lặp Agent cũ.
+        assert 'id="feedback-form"' not in page.text and "Agent" not in page.text
         for name in ("app.js", "ui.js", "plan.js", "layout.js", "questionnaire.js", "styles.css"):
             asset = api.get(f"/static/{name}")
             assert asset.status_code == 200, name
@@ -168,6 +173,9 @@ def test_frontend_smoke(tmp_path):
         items = api.get(f"{base}/draft", params={"section": "devices"}).json()["items"]
 
         # Duyệt rồi nộp lại bảng hỏi → devices stale (stale_reason thật từ stage_states).
+        # M07: review_url của bản nháp v2 mở trang Workbench; trạng thái project có danh sách phiên.
+        assert api.get(f"/?project={project_id}&stage=devices&version=2").status_code == 200
+        assert api.get(f"/projects/{project_id}").json()["sessions"] == []
         approved = api.post(f"{base}/approve", json={"plan_id": draft["plan_id"], "version": 2})
         assert approved.status_code == 200, approved.text
         template = api.get(f"/projects/{project_id}/questionnaire/template").json()["data"]

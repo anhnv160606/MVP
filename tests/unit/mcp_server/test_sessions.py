@@ -75,7 +75,10 @@ def test_start_resume_and_submit_give_review_url(world):
     assert again["data"]["session"]["session_id"] == data["session"]["session_id"]
     assert submit["data"]["status"] == "in_review" and submit["data"]["saved"]
     url = submit["data"]["review_url"]
-    assert url == f"http://127.0.0.1:8000/?project={world.pid}&stage=devices"
+    # M07: link sâu mang version bản nháp vừa nộp.
+    version = world.backend.revisions.stage_state(world.pid, Stage.DEVICES).draft_version
+    assert version is not None
+    assert url == f"http://127.0.0.1:8000/?project={world.pid}&stage=devices&version={version}"
     assert "token" not in url.lower()
     assert status(world) == "in_review"
 

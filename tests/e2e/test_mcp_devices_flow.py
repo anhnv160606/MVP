@@ -78,7 +78,9 @@ def test_host_runs_devices_through_mcp_and_engineer_lock_survives(tmp_path):
         assert not (e3 or e4), (edit, submit)
         assert edit["data"]["version"] == version + 1
         assert submit["data"]["status"] == "in_review"
-        assert submit["data"]["review_url"].endswith(f"/?project={pid}&stage=devices")
+        assert submit["data"]["review_url"].endswith(
+            f"/?project={pid}&stage=devices&version={version + 1}"
+        )  # M07: mở đúng version vừa nộp
 
         # 2. Kỹ sư mở review_url, khóa vị trí công tắc trên Workbench.
         draft = api.get(f"{base}/draft").json()

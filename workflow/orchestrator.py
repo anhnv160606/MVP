@@ -210,7 +210,29 @@ class Orchestrator:
                 }
                 for stage in STAGE_ORDER
             ],
+            # M07: phiên host đang mở (Workbench hiện dải "phiên đang mở" + nút Hủy phiên).
+            "sessions": [
+                {"stage": str(s.stage), "run_id": s.run_id, "opened_at": s.opened_at}
+                for s in sorted(self.open_sessions(project_id), key=lambda s: str(s.stage))
+            ],
         }
+
+    def change_marker(self, project_id: str) -> list[Any]:
+        """Dấu thay đổi gọn của project cho WebSocket Workbench (M07): trạng thái, version mỗi stage
+        và phiên đang mở. Đổi khi tiến trình khác (MCP server) lưu draft, mở hoặc đóng phiên."""
+        stages = self._states(project_id)
+        return [
+            [
+                [
+                    str(stage),
+                    str(stages[stage].status),
+                    stages[stage].draft_version,
+                    stages[stage].approved_version,
+                ]
+                for stage in STAGE_ORDER
+            ],
+            sorted([str(s.stage), s.run_id] for s in self.open_sessions(project_id)),
+        ]
 
     async def _event(
         self,

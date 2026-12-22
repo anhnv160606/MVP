@@ -60,7 +60,7 @@ def test_host_runs_devices_session_and_engineer_approves_in_workbench(tmp_path):
 
         # Kỹ sư mở review_url (trang Workbench, không token) rồi duyệt.
         path = submit["review_url"].removeprefix(settings.workbench_url.rstrip("/"))
-        assert path == f"/?project={pid}&stage=devices"
+        assert path == f"/?project={pid}&stage=devices&version=1"  # M07: kèm version
         assert api.get(path).status_code == 200
         draft = api.get(f"/projects/{pid}/stages/devices/draft").json()
         assert draft["version"] == 1  # phiên chỉ lưu bản nháp của engine

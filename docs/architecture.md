@@ -3511,14 +3511,14 @@ HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electric
 
 1. **Danh sách project / tạo project:** tên + chọn file IFC.
 2. **Thanh tiến trình pipeline:** 6 stage với trạng thái (màu: chưa bắt đầu, đang chạy, chờ duyệt, đã duyệt, stale, lỗi), version duyệt, nút **Chạy**, **Mở lại**, **Đối soát**, **Xuất**.
-3. **Nhật ký chạy:** luồng sự kiện WebSocket (tin nhắn Agent, tool đang gọi, lỗi), ô nhập feedback.
+3. **Nhật ký chạy:** luồng sự kiện WebSocket (tin nhắn hệ thống, tool đang gọi, lỗi). Từ M07 không còn ô feedback: kỹ sư sửa bằng lời trong chat. Dải **phiên đang mở** (phiên host, nút **Hủy phiên**) và dải link review nằm dưới thanh tiến trình; khối **Kết nối Claude / ChatGPT** (lệnh chạy MCP server và `claude mcp add`) ở cột trái.
 4. **Khu review** của stage đang chọn:
    - Bảng draft phân trang theo `section` (thiết bị / mạch / tuyến / sizing) với cột trạng thái thay đổi (`new`, `affected`, `removed`, `lock_conflict`) và biểu tượng khóa.
    - Danh sách issue theo mức độ.
    - Sửa thiết bị bằng form đầy đủ trên mặt bằng (§10.12); stage khác tạm dùng form tối giản: chọn thực thể → chọn trường cho phép → nhập giá trị + lý do → gửi `draft/operations`.
    - Nút **Hoàn tác** / **Làm lại** cho stage đang chọn (§8.3.2).
-   - Nút **Duyệt** (khóa khi `validation.valid=false`), **Yêu cầu sửa** (gửi feedback và chạy lại).
-   - Hộp **Đề xuất của Agent** (change proposals) với nút Chấp nhận/Từ chối.
+   - Nút **Duyệt** (khóa khi `validation.valid=false`). Nút **Yêu cầu sửa** đã bỏ ở M07 (phản hồi đi qua chat).
+   - Hộp **Đề xuất thay đổi từ chat** (change proposals, `pipeline_propose_change`) với nút Chấp nhận/Từ chối.
    - Tải xuống artifact (SVG, CSV, IFC).
 
 5. **Mặt bằng 2D theo tầng** (F034, quyết định người dùng 2026-12-07): tab tầng, bật/tắt lớp, zoom/kéo, chú giải ký hiệu.

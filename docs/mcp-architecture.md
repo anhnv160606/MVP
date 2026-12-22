@@ -107,7 +107,8 @@ State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNIN
 - Engine lỗi trong `stage_start`: phiên đóng như lượt chạy lỗi (có draft mới → `IN_REVIEW`, không → trạng thái trước), `last_error` ghi mã lỗi.
 - MCP và Workbench có thể là hai tiến trình: khóa `asyncio` theo project chỉ có tác dụng trong một tiến trình. Chống ghi đè dựa vào Supabase: `expected_status` khi mở phiên, unique index phiên, `expected_version` khi lưu draft, `locked_fields`.
 - Khi stage `RUNNING` (phiên mở), Workbench không sửa draft được (`MODIFY_DRAFT` chỉ cho `IN_REVIEW`, trả `INVALID_TRANSITION`). Xung đột thật xảy ra ở `IN_REVIEW`: kỹ sư sửa hoặc khóa trường, lần ghi sau của host bằng version cũ nhận `VERSION_CONFLICT` hoặc `LOCK_CONFLICT` (quyết định người dùng 2026-12-21: giữ state machine).
-- `review_url` = `{WORKBENCH_URL}/?project=<project_id>&stage=<stage>`; Workbench đọc tham số này khi mở trang (`deepLink()` trong `api/static/ui.js`).
+- `review_url` = `{WORKBENCH_URL}/?project=<project_id>&stage=<stage>&version=<draft_version>` (version thêm ở M07); Workbench đọc tham số này khi mở trang (`deepLink()` trong `api/static/ui.js`), mở đúng project và stage, và dải trên thanh tiến trình nói bản nháp của link (`linkNotice()`; nếu bản nháp đã sửa sau khi nộp thì nói cả version hiện tại).
+- Workbench thấy việc của tiến trình MCP (M07, quyết định người dùng 2026-12-22): WebSocket `/projects/{id}/events` đọc lại `Orchestrator.change_marker()` (`stage_states` + phiên mở) mỗi `WORKBENCH_STATE_POLL_S` giây (mặc định 3), dấu đổi thì gửi `state_changed` (không lưu `pipeline_events`); trang tải lại draft, mặt bằng và dải phiên. `GET /projects/{id}` có `sessions` (phiên đang mở); dải phiên có nút **Hủy phiên**.
 
 | Stage | `stage_start` tự làm | Host làm | Hiện trạng code |
 |---|---|---|---|

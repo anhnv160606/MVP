@@ -46,6 +46,30 @@ async def _admit(websocket: WebSocket, project_id: str) -> bool:
     return True
 
 
+async def _watch_state(websocket: WebSocket, project_id: str) -> None:
+    """M07: MCP server là tiến trình khác, sự kiện của nó không qua ``EventBus`` của Workbench.
+    Đọc lại ``Orchestrator.change_marker()`` (stage_states + phiên mở) theo chu kỳ
+    ``workbench_state_poll_s``; dấu đổi → gửi ``state_changed`` để trang tải lại draft và phiên.
+    Sự kiện này không lưu ``pipeline_events`` và không có ``run_id``/``seq``."""
+    interval = float(websocket.app.state.settings.workbench_state_poll_s)
+    if interval <= 0:
+        return
+    orchestrator = websocket.app.state.orchestrator
+    last = None
+    while True:
+        try:
+            marker = await asyncio.to_thread(orchestrator.change_marker, project_id)
+        except Exception:  # noqa: BLE001 — mạng/Supabase chập chờn không được đóng WebSocket
+            log.warning("workbench state poll failed", exc_info=True)
+            marker = last
+        if last is not None and marker != last:
+            await websocket.send_json(
+                {"type": "state_changed", "project_id": project_id, "payload": {}}
+            )
+        last = marker
+        await asyncio.sleep(interval)
+
+
 def create_websocket_router():
     router = APIRouter()
 
@@ -91,6 +115,7 @@ def create_websocket_router():
                     await websocket.send_json(event)
 
             sender = asyncio.create_task(forward())
+            watcher = asyncio.create_task(_watch_state(websocket, project_id))
             try:
                 while True:  # client chỉ gửi ping; đọc để phát hiện ngắt kết nối
                     message = await websocket.receive_text()
@@ -98,7 +123,8 @@ def create_websocket_router():
                         await websocket.send_json({"type": "pong"})
             finally:
                 sender.cancel()
-                await asyncio.gather(sender, return_exceptions=True)
+                watcher.cancel()
+                await asyncio.gather(sender, watcher, return_exceptions=True)
         except WebSocketDisconnect:
             pass
         finally:

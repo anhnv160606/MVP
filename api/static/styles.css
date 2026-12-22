@@ -95,6 +95,13 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .banner { padding: 7px 10px; border-radius: 7px; margin: 6px 0; font-size: 12.5px; }
 .banner.warn { background: rgba(139, 92, 246, 0.14); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.35); }
 .banner.error { background: rgba(229, 72, 77, 0.14); color: #fca5a5; border: 1px solid rgba(229, 72, 77, 0.35); }
+.banner.info { background: rgba(56, 189, 248, 0.12); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.35); }
+.banner.session { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.banner.session button { flex: none; }
+/* M07: khối hướng dẫn nối chat */
+.connect-help summary { cursor: pointer; font-weight: 600; }
+.connect-help p { margin: 6px 0; font-size: 12.5px; }
+.connect-help pre { margin: 4px 0; padding: 6px 8px; background: #0d141c; border: 1px solid var(--line-2); border-radius: 7px; white-space: pre-wrap; word-break: break-all; font-size: 11.5px; }
 
 /* --- Tab giữa --- */
 .view-tabs { display: flex; gap: 4px; margin-bottom: 8px; }
@@ -320,6 +327,15 @@ tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
   .layout > .sidebar.right, .layout.right-collapsed > .sidebar.right { grid-column: 1 / -1; grid-row: 2; flex-direction: row; visibility: visible; overflow: auto; }
   .sidebar.right > * { flex: 1; max-height: 50vh; }
 }
+/* M07: đọc được ở 900 px (Workbench đặt cạnh cửa sổ chat) */
+@media (max-width: 1000px) {
+  .topbar { flex-wrap: wrap; gap: 8px; padding: 6px 10px; }
+  .token input { width: 110px; }
+  .layout { grid-template-columns: min(var(--left-w), 230px) 10px minmax(0, 1fr); padding: 8px; }
+  .view-tabs { flex-wrap: wrap; }
+  .edit-form { grid-template-columns: 1fr 1fr; }
+  #questionnaire-form label { grid-template-columns: 1fr 160px; }
+}
 @media (max-width: 800px) {
   body { height: auto; }
   .layout, .layout.left-collapsed { grid-template-columns: 1fr; row-gap: 10px; }
@@ -440,7 +456,6 @@ button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, 0.16); }
 /* Đang nhập form: nhường chỗ cho form, thu nhật ký lại */
 .inspector:has(.entity-form) { flex: 1 1 auto; max-height: none; padding-bottom: 0; }
 .sidebar.right:has(.entity-form) .log-panel { flex: 0 0 130px; min-height: 0; overflow: hidden; }
-.sidebar.right:has(.entity-form) #feedback-form { display: none; }
 #draft-table td > strong + code { display: block; }
 [hidden] { display: none !important; }
 /* M20: đặt tủ tổng, kiểu tủ, lý do chia tủ */

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     workbench_url: str = "http://127.0.0.1:8000"
     mcp_host: str = "127.0.0.1"
     mcp_port: int = 8001
+    # M07: WebSocket của Workbench đọc lại stage_states mỗi chừng này giây để thấy draft/phiên do
+    # tiến trình MCP ghi (hai tiến trình khác nhau). 0 = tắt. Tham số giao diện, không phải kỹ thuật điện.
+    workbench_state_poll_s: float = 3.0
     # Tên host (không kèm cổng) được nhận ở header Host/Origin của cả hai cổng; chống DNS rebinding.
     allowed_hosts: list[str] = ["127.0.0.1", "localhost", "[::1]"]
 

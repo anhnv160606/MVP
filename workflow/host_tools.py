@@ -215,6 +215,14 @@ class _LoopThread:
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
 
 
+def draft_version(result: dict[str, Any], stage: str) -> int | None:
+    """``draft_version`` của ``stage`` trong ``state`` mà Orchestrator trả sau khi đóng phiên."""
+    for row in (result.get("state") or {}).get("stages", []):
+        if row.get("stage") == stage:
+            return row.get("draft_version")
+    return None
+
+
 class HostTools:
     """Tool chỉ đọc của M01, phiên stage của M02 và tool stage ``devices`` của M03 trên một
     ``PlacementBackend``."""
@@ -378,9 +386,10 @@ class HostTools:
 
     # --- phiên stage (M02) -----------------------------------------------------------------
 
-    def review_url(self, project_id: str, stage: str) -> str:
-        """Link Workbench mở đúng project và stage; không chứa token."""
-        return f"{self.settings.workbench_url.rstrip('/')}/?project={project_id}&stage={stage}"
+    def review_url(self, project_id: str, stage: str, version: int | None = None) -> str:
+        """Link Workbench mở đúng project, stage và version bản nháp (M07); không chứa token."""
+        url = f"{self.settings.workbench_url.rstrip('/')}/?project={project_id}&stage={stage}"
+        return url if version is None else f"{url}&version={version}"
 
     def _stage_call(
         self, project_id: str, stage: str, call: Callable[[], ToolResult[Any]]
@@ -474,7 +483,7 @@ class HostTools:
                     stage=Stage(stage),
                     status=result["status"],
                     saved=True,
-                    review_url=self.review_url(project_id, stage),
+                    review_url=self.review_url(project_id, stage, draft_version(result, stage)),
                     next_step=(
                         "Tóm tắt kết quả và cảnh báo cho kỹ sư, đưa review_url, rồi dừng và chờ kỹ sư duyệt."
                     ),
