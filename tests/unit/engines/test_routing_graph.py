@@ -437,6 +437,38 @@ def test_device_under_window_detours_along_its_wall():
     assert nx.has_path(graph, result.panel_nodes["panel-main"], outlet)
 
 
+def test_device_beside_column_exports_exempt_spans():
+    """Ổ cắm nằm trong khoảng cách an toàn của cột: cạnh nối thiết bị được miễn và đồ thị nêu đúng
+    các cạnh đó để ``routing_validate`` không báo nhầm; cột ở nơi khác không có miễn trừ."""
+    near = ElementRef(
+        element_id=COLUMN,
+        ifc_class="IfcColumn",
+        name="Cột",
+        storey_id=T1,
+        bbox=box((2.9, -0.235, 0.0), (3.1, -0.015, 6.0)),  # mặt cột cách ổ cắm (3; 0) 15 mm
+    )
+    far = ElementRef(
+        element_id="CL2" + "c" * 19,
+        ifc_class="IfcColumn",
+        name="Cột",
+        storey_id=T1,
+        bbox=box((0.5, 0.5, 0.0), (0.8, 0.8, 6.0)),
+    )
+    result = build(model(obstacles=[near, far]))
+    outlet = result.device_nodes["dev-outlet"]
+    boxes = {oid: (lo, hi) for lo, hi, oid in result.obstacles}
+    hit = {
+        (min(a, b), max(a, b), oid)
+        for a, b in result.graph.edges
+        for oid, (lo, hi) in boxes.items()
+        if segment_hits_box(a, b, lo, hi)
+    }
+    assert hit and set(result.exempt_spans) == hit
+    assert {oid for _a, _b, oid in hit} == {COLUMN}
+    assert all(outlet in (a, b) for a, b, _oid in hit)
+    assert build(model(obstacles=[far])).exempt_spans == []
+
+
 def test_double_wall_between_rooms_is_crossed_through_both_walls():
     """M23: mỗi phòng một tường riêng, hai tường song song sát nhau (tường kép) → cạnh xuyên qua cả
     hai, host_ids ghi đủ hai tường."""

@@ -2,6 +2,24 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M23 — Sửa báo nhầm `ROUTE_THROUGH_FORBIDDEN_ZONE` ở thiết bị sát cột (vẫn `in_progress`) — 2026-12-23
+
+### Việc đã hoàn thành
+- **Lỗi:** thiết bị nằm trong khoảng cách an toàn của cột (cách mặt cột 15 mm, `KHOANG_CACH_VAT_CAN_M` = 50 mm). Đồ thị miễn cột đó cho cạnh nối thiết bị, còn `validate_routing()` không biết miễn trừ nên báo lỗi và khóa Duyệt (project test7: 4 lỗi, 3 thiết bị, 2 cột 220x220).
+- **Sửa (người dùng chọn 2026-12-23):** `RoutingGraph.exempt_spans` nêu các cạnh được miễn; `_exempted()` (`engines/validation/routing.py`) chỉ bỏ qua khi phần đoạn nằm trong hộp vật cản được cạnh miễn của **đúng** vật cản đó phủ kín. Tuyến xuyên cột ở chỗ khác vẫn là lỗi.
+- `RoutingDraftService.routing_run()`: tuyến không đổi nhưng `valid` khác báo cáo đã lưu thì lưu version mới. Trước đây Chạy lại giữ mãi báo cáo cũ.
+- Kiểm chứng: test mới `test_exempt_span_covers_only_the_supported_device_segment`, `test_device_beside_column_exports_exempt_spans`, `test_rerun_replaces_an_outdated_validation_report`. Unit đạt trừ 2 test hỏng sẵn; e2e đạt trừ 1 test hỏng sẵn. Chạy chỉ đọc trên bản nháp thật của test7: từ 4 lỗi, `valid=False` thành 0 lỗi, `valid=True`.
+
+### Việc còn lại
+- Chưa chạy integration (quyết định người dùng: chạy một lượt cuối đợt).
+- 3 test hỏng có sẵn từ `e308848`, không thuộc thay đổi này: `test_plugin_packages.py` (thiếu `plugin/.mcp.json`), `test_frontend_ui.py` (chữ "Agent" trong `app.js`), `test_frontend_smoke.py` (`/draft/operations` không còn ở `app.js`).
+
+### Rủi ro
+- Lớp phủ trước mặt cột chỉ khoảng 15 mm: ống và đế âm có thể phải đục vào cột. Hệ thống không cảnh báo; engine đặt thiết bị chưa tránh cột.
+
+### File đã sửa
+`engines/routing/graph.py`, `engines/validation/routing.py`, `tools/phase3/routing_drafts.py`, `docs/architecture.md` (§12.3, §12.4), `tests/unit/engines/{test_routing_graph,test_routing_validation}.py`, `tests/unit/workflow/test_routing_run.py`.
+
 ## M11 — Form sửa cho tủ, mạch, tuyến, tiết diện → `in_progress` — 2026-12-22
 
 ### Quyết định (người dùng)

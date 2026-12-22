@@ -127,6 +127,9 @@ class RoutingGraph:
     # routing_validate dùng để bắt ROUTE_THROUGH_FORBIDDEN_ZONE.
     obstacles: list[tuple[Node, Node, str]] = field(default_factory=list)
     forbidden_zones: frozenset[str] = frozenset()
+    # cạnh nối thiết bị sát cột/dầm được miễn đúng vật cản đó: (đầu, cuối, element_id);
+    # routing_validate phải dùng cùng miễn trừ này.
+    exempt_spans: list[tuple[Node, Node, str]] = field(default_factory=list)
 
 
 class GraphCache:
@@ -1199,6 +1202,8 @@ class _Builder:
         removed = {
             n for n, attrs in self.nodes.items() if attrs["kind"] == "grid" and blocked(n, n)
         }
+        boxes = {oid: (lo, hi) for lo, hi, oid in obstacles}
+        exempt_spans: list[tuple[Node, Node, str]] = []
         graph = nx.Graph(routing_graph_revision=self.revision)
         for node in sorted(self.nodes):
             if node not in removed:
@@ -1207,6 +1212,11 @@ class _Builder:
             edge = self.edges[key]
             if edge.a in removed or edge.b in removed or blocked(edge.a, edge.b, edge.exempt):
                 continue
+            exempt_spans.extend(
+                (edge.a, edge.b, oid)
+                for oid in edge.exempt
+                if segment_hits_box(edge.a, edge.b, *boxes[oid])
+            )
             length = max(abs(edge.a[k] - edge.b[k]) for k in range(3))
             zone_cost = self.rules[edge.zone].cost
             assert zone_cost is not None
@@ -1239,6 +1249,7 @@ class _Builder:
             riser_nodes={k: dict(v) for k, v in self.riser_nodes.items()},
             obstacles=obstacles,
             forbidden_zones=frozenset(z for z, rule in self.rules.items() if not rule.allowed),
+            exempt_spans=exempt_spans,
         )
 
     def _space_cost(self, space_types: tuple[str | None, ...]) -> float:

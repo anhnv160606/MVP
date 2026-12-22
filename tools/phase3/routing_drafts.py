@@ -120,6 +120,7 @@ class RoutingDraftService:
             feeders=self.tools.feeders,
             obstacles=graph.obstacles,
             forbidden_zones=graph.forbidden_zones,
+            exempt_spans=graph.exempt_spans,
         )
 
     def parse(self, payload: Mapping[str, Any]) -> RoutingPayload:
@@ -427,20 +428,27 @@ class RoutingDraftService:
 
     def routing_run(self, actor: Actor = "system") -> ToolResult[RoutingRunOutput]:
         """Engine đi tuyến cả phương án và lưu một draft (``created_by="system"``). Idempotent: kết quả
-        trùng draft mới nhất → không tạo version mới; cùng bản nền + kết quả → cùng ``request_id``."""
+        trùng draft mới nhất → không tạo version mới, trừ khi kiểm tra lại cho ``valid`` khác báo cáo
+        đã lưu (quy tắc kiểm tra đã đổi) → lưu version mới kèm báo cáo mới; cùng bản nền + kết quả →
+        cùng ``request_id``."""
         latest = self.latest()
         previous = self.payload_of(latest)
         base = int(latest["version"]) if latest else None
         payload, issues = self.compute(previous)
         stamped = self.stamp(payload, previous, (base or 0) + 1, actor)
-        if previous is not None and latest is not None and stamped == previous:
+        # NO_ROUTE từng feeder/mạch đã có ở kiểm tra; thêm cảnh báo trục và lý do từ đồ thị.
+        extra = [i for i in issues if i.entity_type not in ("feeder", "circuit")]
+        if (
+            previous is not None
+            and latest is not None
+            and stamped == previous
+            and latest["validation"]["valid"] == self.validation(stamped, previous, extra).valid
+        ):
             report = ValidationReport.model_validate(latest["validation"])
             plan_id, version, saved = str(latest["plan_id"]), base, False
             stored = previous
         else:
             request_id = "routing:run:" + canonical_hash({"base": base, "payload": stamped})[:40]
-            # NO_ROUTE từng feeder/mạch đã có ở kiểm tra; thêm cảnh báo trục và lý do từ đồ thị.
-            extra = [i for i in issues if i.entity_type not in ("feeder", "circuit")]
             result = self._save(stamped, previous, latest, request_id, actor, extra)
             report, plan_id, version, saved = (
                 result.validation,

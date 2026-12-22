@@ -203,6 +203,20 @@ def test_second_run_is_idempotent():
     assert len(svc.revisions.rows) == 1
 
 
+def test_rerun_replaces_an_outdated_validation_report():
+    """Draft lưu lúc bộ kiểm tra còn báo nhầm: tuyến không đổi nhưng chạy lại phải lưu báo cáo mới,
+    nếu không kỹ sư không bao giờ duyệt được."""
+    svc = service()
+    svc.routing_run()
+    row = svc.latest()
+    row["validation"]["valid"] = False
+    assert not svc.latest()["validation"]["valid"]
+    again = svc.routing_run()
+    assert again.data.saved and again.data.version == 2 and again.data.validation.valid
+    assert svc.latest()["payload"] == row["payload"]
+    assert not svc.routing_run().data.saved  # đã đúng thì lại idempotent
+
+
 def test_engineer_locks_survive_a_rerun():
     svc = service()
     svc.routing_run()
