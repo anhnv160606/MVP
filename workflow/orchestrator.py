@@ -111,6 +111,17 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+# M00: stage chưa có engine báo rõ việc phải làm (409 INVALID_TRANSITION, không phải 500).
+NO_RUNNER_MESSAGES: dict[Stage, str] = {
+    Stage.ROUTING: "Stage Đi tuyến chưa chạy được từ Workbench; sẽ có ở M06 (đi tuyến qua MCP).",
+}
+
+
+def no_runner_error(stage: Stage) -> TransitionError:
+    message = NO_RUNNER_MESSAGES.get(stage, f"Chưa có runner cho stage {stage}")
+    return TransitionError(message, reason="no_runner")
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -298,7 +309,7 @@ class Orchestrator:
                 check_transition(action, stage, states)
                 runner = self.runners.get(stage)
                 if runner is None:
-                    raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+                    raise no_runner_error(stage)
                 if not reconcile:
                     await asyncio.to_thread(self._preflight, project_id, stage)
                 accepted = self._accepted_feedback(project_id, stage)
@@ -369,7 +380,7 @@ class Orchestrator:
         states = self._states(project_id)
         check_transition(Action.RECONCILE if reconcile else Action.RUN_STAGE, stage, states)
         if stage not in self.runners:
-            raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+            raise no_runner_error(stage)
         current = self.background.get(project_id)
         if current is not None and not current.done():
             raise TransitionError("Project đang có lượt chạy khác", reason="busy")
@@ -515,7 +526,7 @@ class Orchestrator:
                 check_transition(Action.RECONCILE if reconcile else Action.RUN_STAGE, stage, states)
                 runner = self.runners.get(stage)
                 if runner is None:
-                    raise TransitionError(f"Chưa có runner cho stage {stage}", reason="no_runner")
+                    raise no_runner_error(stage)
                 if not reconcile:
                     await asyncio.to_thread(self._preflight, project_id, stage)
                 accepted = self._accepted_feedback(project_id, stage)

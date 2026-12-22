@@ -37,9 +37,14 @@ def test_snapshot_twice_same_revision_cloud(cloud_client, cloud_project):
 def test_snapshot_reads_migrated_playbook(cloud_client, cloud_project):
     snap = PlaybookRepository(cloud_client).snapshot(cloud_project["id"])
     assert len(snap.supply_profiles) == 4
-    # 38 (F006) + 3 hệ số đồng thời + DIEN_TRO_NOI_DAT_RA_OHM (20261203000001)
-    assert len(snap.parameters) == 42
-    assert len(snap.load_classes) == 21
+    # 38 (F006) + 3 hệ số đồng thời + DIEN_TRO_NOI_DAT_RA_OHM (20261203000001) = 42
+    # + 32 từ migration sau: 20261210000002 (3, F038–F040), 20261212000000 (5, F044),
+    # 20261213000000 (7, F045), 20261215000000 (1, F046), 20261216000000 (1, F051),
+    # 20261217000000 (9, M12–M15), 20261219000000 (1, M19), 20261220000000 (3, M20),
+    # 20261221000000 (2, M21)
+    assert len(snap.parameters) == 74
+    # 21 + TẢI-022..TẢI-029 của phiếu khảo sát F036 (20261208000000)
+    assert len(snap.load_classes) == 29
     counts = {}
     for item in snap.catalog:
         counts[item.specs["source_table"]] = counts.get(item.specs["source_table"], 0) + 1

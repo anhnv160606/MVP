@@ -28,7 +28,7 @@ def rules(checker, package: str, source: str) -> set[tuple[str, str]]:
     return {(v.rule, v.target) for v in checker.check_file(path)}
 
 
-@pytest.mark.parametrize("sdk", ["openai", "groq", "anthropic"])
+@pytest.mark.parametrize("sdk", ["openai", "groq", "google", "anthropic"])
 def test_llm_sdk_is_forbidden_everywhere(checker, sdk):
     assert rules(checker, "tools", f"import {sdk}\n") == {(f"forbidden-lib:{sdk}", sdk)}
 

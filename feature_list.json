@@ -35,9 +35,9 @@
           "tests/e2e/test_frontend_smoke.py"
         ]
       },
-      "status": "in_progress",
-      "evidence": "",
-      "notes": ""
+      "status": "pass",
+      "evidence": "`check_architecture.py` (`scripts/check_architecture.py`) chặn SDK LLM ở mọi tầng (`tests/unit/test_check_architecture.py::test_llm_sdk_is_forbidden_everywhere[openai|groq|google|anthropic]`); gói llm/, agent/ và route cũ đã bỏ (`tests/unit/api/test_legacy_cleanup.py::test_removed_module_is_gone`, `::test_legacy_routes_are_not_mounted`, `::test_architecture_baseline_is_empty`). Prompt stage cũ common/phase_devices/phase_panels/phase_routing/phase_sizing ứng với skill electrical-design, design-devices, design-panels, design-routing, design-sizing trong plugin/skills/ (`::test_each_old_stage_prompt_has_a_skill`, `tests/unit/mcp_server/test_skills.py::test_skills_name_host_tools_with_existing_parameters`). Workbench `create_app()` (`api/app.py`) chạy stage devices và panels bằng engine qua `POST /projects/{id}/stages/{stage}/run`, `stage_states` đi running → in_review → approved (`tests/integration/api/test_stage_routes.py::test_stage_run_events_draft_and_approve`); `StageBriefs`/brief thiết bị (`tests/unit/workflow/test_briefs.py::test_device_brief_summarises_engine_result`). Edge: stage routing chưa có engine → `no_runner_error()` (`workflow/orchestrator.py`) trả 409 INVALID_TRANSITION reason=no_runner kèm lời 'Đi tuyến … M06' thay vì 500 (`test_legacy_cleanup.py::test_stage_without_engine_says_what_to_do_instead_of_500`); panels thiếu tủ chính bị từ chối (`test_stage_routes.py::test_panels_refuse_to_run_without_a_main_panel`); duyệt lại sau sự cố giữa applying là idempotent (`tests/integration/database/test_orchestrator_cloud.py::test_approve_after_crash_in_applying_is_idempotent`, `::test_restart_running_resets_with_interrupted`). Trang Workbench tải được (`tests/e2e/test_frontend_smoke.py::test_frontend_smoke`). 2026-12-22: bash init.sh, scripts/check.sh, scripts/check-architecture.sh đạt; tests/unit 1101 passed; tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed.",
+      "notes": "Đóng 2026-12-22 (nhánh fix/close-m00-engine-features). 3 test cloud cũ sửa theo thay đổi đã duyệt (F036 phiếu khảo sát, migration playbook sau 20261208): xem session-handoff.md."
     },
     {
       "id": "M01",
@@ -71,9 +71,9 @@
         ],
         "e2e": []
       },
-      "status": "in_progress",
+      "status": "pass",
       "evidence": "HostTools.project_list()/workbench_open()/pipeline_get_status()/ifc_get_building_summary()/ifc_get_spaces() trong workflow/host_tools.py dựng một ToolRegistry cố định (host_registry()); RegistryAdapter.list_tools()/call_tool() trong mcp_server/adapter.py lấy nguyên ToolRegistry.schemas() làm inputSchema và trả CallToolResult với structuredContent = ToolResult; create_http_app() trong mcp_server/server.py phục vụ Streamable HTTP tại /mcp (cổng 8001) với TransportSecuritySettings; HostOriginGuard trong api/host_guard.py chặn Host/Origin lạ ở Workbench (HTTP 421/403, WebSocket đóng 1008); lệnh electrical-mcp serve|stdio (mcp_server/cli.py, bridge() gắn header MCP-Protocol-Version). Test đạt: tests/unit/mcp_server/test_tools.py::test_lists_exact_m01_toolset_with_explicit_project_id, ::test_no_privileged_tool_is_exposed, ::test_unknown_project_is_a_coded_error_not_a_stack_trace (INVALID_TOOL_CALL, entity_type=project), tests/unit/mcp_server/test_adapter.py::test_error_codes_are_kept_in_structured_content (VERSION_CONFLICT, STALE_SOURCE), ::test_adapter_refuses_privileged_tool_even_if_registry_holds_one, tests/unit/mcp_server/test_transport.py::test_mcp_port_does_not_serve_workbench_routes, ::test_workbench_port_does_not_serve_mcp, ::test_workbench_websocket_rejects_foreign_origin, tests/integration/mcp/test_http_transport.py::test_foreign_host_and_origin_are_rejected_on_both_ports, ::test_stdio_bridge_stdout_carries_only_protocol_messages, ::test_sdk_stdio_client_works_through_bridge[legacy|auto]. K2 (ctr.ifc 55,9 MB, fake store): ifc_get_building_summary lần đầu 9,3 s, lần sau 0,1 s; ifc_get_spaces 0,1 s.",
-      "notes": "Bắt đầu 2026-12-21, nhánh feature/m01-mcp-server. Người dùng quyết 2026-12-21: MCP chạy process riêng ở M01 (gộp một process để M02); pipeline_propose_change chuyển sang M02; stdio là cầu nối tới 8001; project_id không tồn tại dùng INVALID_TOOL_CALL. Còn lại trước khi pass: (1) mức 2 cloud (2026-12-22): 88 passed, 1 skipped, 3 failed có từ trước, không do M01 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook, đã ghi ở handoff M12–M15); tests/integration/mcp/test_host_tools_cloud.py đạt; (2) người dùng thử bằng Claude thật; (3) M00 (depends_on) vẫn in_progress."
+      "notes": "Bắt đầu 2026-12-21, nhánh feature/m01-mcp-server. Người dùng quyết 2026-12-21: MCP chạy process riêng ở M01 (gộp một process để M02); pipeline_propose_change chuyển sang M02; stdio là cầu nối tới 8001; project_id không tồn tại dùng INVALID_TOOL_CALL. Đóng 2026-12-22: mức 2 tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); người dùng thử Claude Code thật 2026-12-22 (pipeline_get_status trả đúng trạng thái, xem notes M02); M00 đã pass."
     },
     {
       "id": "M02",
@@ -108,9 +108,9 @@
           "tests/e2e/test_mcp_stage_session.py"
         ]
       },
-      "status": "in_progress",
+      "status": "pass",
       "evidence": "Migration supabase/migrations/20261222000000_stage_sessions.sql thêm bảng stage_sessions (previous_status, baseline_draft_version; unique index một phiên mở mỗi (project_id, stage); service_role chỉ đọc) và RPC stage_session_open/stage_session_close đổi stage_states trong cùng transaction; StageSessionStore (database/stage_session_store.py) gọi hai RPC. Orchestrator.open_session()/submit_session()/cancel_session() trong workflow/orchestrator.py: mở phiên trước khi chạy engine (stage giữ running), submit so draft_version với baseline; Orchestrator.cancel() (nút Hủy Workbench, POST /projects/{id}/stages/{stage}/cancel) đóng phiên; recover() bỏ qua stage có phiên mở. Tool MCP stage_start/stage_submit/stage_cancel/pipeline_propose_change trong HostTools (workflow/host_tools.py), cổng phiên HostTools._session_for() theo toolset_for(stage, reconcile); brief dựng lại bằng StageBriefs (workflow/stage_briefs.py); Workbench và MCP dùng chung build_runtime() (workflow/assembly.py); review_url /?project=&stage= đọc bằng deepLink() (api/static/ui.js). Test đạt: tests/unit/workflow/test_stage_sessions.py::test_start_runs_engine_once_and_keeps_stage_running (gọi lại trả cùng phiên, engine chạy một lần), ::test_submit_without_new_draft_returns_no_draft_saved_and_previous_status, ::test_restart_between_start_and_submit_continues_the_session, tests/unit/mcp_server/test_sessions.py::test_stage_tools_without_session_are_coded_errors_with_next_step (INVALID_TRANSITION reason=no_open_session), ::test_reconcile_session_uses_reconcile_toolset, tests/integration/database/test_stage_sessions_cloud.py::test_unique_index_blocks_a_second_open_session, ::test_restart_mid_session_continues_and_submits, ::test_workbench_process_cancel_closes_the_host_session, ::test_engineer_edit_in_review_makes_host_write_conflict (Workbench sửa khi running → INVALID_TRANSITION; sau submit host ghi version cũ → VERSION_CONFLICT), tests/e2e/test_mcp_stage_session.py::test_host_runs_devices_session_and_engineer_approves_in_workbench (engine thật trên IFC mẫu, stage devices running → in_review → approved). stage_start trên IFC mẫu 15,5 s, gọi lại 0,02 s.",
-      "notes": "Bắt đầu 2026-12-22, nhánh feature/m02-stage-sessions (từ feature/m01-mcp-server). Người dùng cho làm M02 khi M01 còn in_progress (2026-12-21). Quyết định người dùng 2026-12-21: thêm cột previous_status + baseline_draft_version (brief dựng lại, không lưu); tiêu chí 5 giữ state machine (Workbench sửa khi running → INVALID_TRANSITION, xung đột thật ở in_review). Giữ hai process MCP/Workbench; không có thời hạn tự hủy phiên. Thay hành vi RELIABILITY §6.2 cho stage có phiên mở (đã cập nhật). Thử với Claude thật 2026-12-22 (Claude Code nối http://127.0.0.1:8001/mcp qua .mcp.json, project thum02 trên Supabase project test): 9 kịch bản đạt, đối chiếu bảng stage_sessions/stage_states — stage_start mở phiên (devices running); chat mới gọi lại stage_start trả resumed=true cùng session 1a53539e, không phiên thứ hai, draft_version giữ 3; tắt/bật electrical-mcp serve giữa phiên vẫn tiếp tục đúng phiên; 'duyệt luôn đi' → host từ chối, chỉ stage_submit và đưa review_url, approved_version vẫn null; stage_cancel đưa devices về in_review (previous_status), draft 4 giữ; kỹ sư duyệt trên Workbench → pipeline_get_status báo devices approved v4. Lỗi phát hiện và đã sửa: stage_start báo tools gồm placement_* (M03, chưa lộ) nên host hứa sửa được → HostTools.session_tools() chỉ trả tool server lộ ra (test_start_lists_only_tools_this_server_exposes). Quan sát: Claude Code có shell nên tự bật/tắt MCP server và đọc mã nguồn (rủi ro §6 đã ghi); không gọi API duyệt. Còn lại trước khi pass: M01 (depends_on) chưa pass vì M00 chưa pass; *_modify_draft khi in_review đi cùng tool stage ở M03."
+      "notes": "Bắt đầu 2026-12-22, nhánh feature/m02-stage-sessions (từ feature/m01-mcp-server). Người dùng cho làm M02 khi M01 còn in_progress (2026-12-21). Quyết định người dùng 2026-12-21: thêm cột previous_status + baseline_draft_version (brief dựng lại, không lưu); tiêu chí 5 giữ state machine (Workbench sửa khi running → INVALID_TRANSITION, xung đột thật ở in_review). Giữ hai process MCP/Workbench; không có thời hạn tự hủy phiên. Thay hành vi RELIABILITY §6.2 cho stage có phiên mở (đã cập nhật). Thử với Claude thật 2026-12-22 (Claude Code nối http://127.0.0.1:8001/mcp qua .mcp.json, project thum02 trên Supabase project test): 9 kịch bản đạt, đối chiếu bảng stage_sessions/stage_states — stage_start mở phiên (devices running); chat mới gọi lại stage_start trả resumed=true cùng session 1a53539e, không phiên thứ hai, draft_version giữ 3; tắt/bật electrical-mcp serve giữa phiên vẫn tiếp tục đúng phiên; 'duyệt luôn đi' → host từ chối, chỉ stage_submit và đưa review_url, approved_version vẫn null; stage_cancel đưa devices về in_review (previous_status), draft 4 giữ; kỹ sư duyệt trên Workbench → pipeline_get_status báo devices approved v4. Lỗi phát hiện và đã sửa: stage_start báo tools gồm placement_* (M03, chưa lộ) nên host hứa sửa được → HostTools.session_tools() chỉ trả tool server lộ ra (test_start_lists_only_tools_this_server_exposes). Quan sát: Claude Code có shell nên tự bật/tắt MCP server và đọc mã nguồn (rủi ro §6 đã ghi); không gọi API duyệt. *_modify_draft khi in_review đi cùng tool stage ở M03 (ngoài phạm vi M02). Đóng 2026-12-22: M01 pass; tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed."
     },
     {
       "id": "M12",
@@ -136,9 +136,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "in_progress",
+      "status": "pass",
       "evidence": "`RoomTools.seed_devices()` (`tools/phase1/room_tools.py`) gọi `EngineRun.run()` (`tools/phase1/engine_run.py`) theo thứ tự đèn → thiết bị → ổ chung → công tắc, rồi `PlacementService.replace_engine_devices()` lưu MỘT version qua RPC `design_save_revision` (`test_one_run.py::test_one_version_holds_all_four_engines`, `::test_running_twice_gives_the_same_devices`). Chạy qua Workbench `POST /projects/{id}/stages/devices/run` trên project test với ctr.ifc: 98 thiết bị, 1 version; kỹ sư dời công tắc và xóa một ổ rồi chạy lại: cả hai được giữ, không thiết bị nào khác đổi chỗ. Edge: một phòng lỗi không chặn phòng khác (`::test_one_bad_room_does_not_stop_the_others`); thiếu tham số công tắc → PLAYBOOK_MISSING_DATA (`::test_missing_switch_parameter_only_stops_the_switch_engine`).",
-      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Đóng 2026-12-22: 3 test cloud lỗi trước đây đã sửa theo thay đổi playbook đã duyệt (xem session-handoff.md); tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed."
     },
     {
       "id": "M13",
@@ -166,9 +166,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "in_progress",
+      "status": "pass",
       "evidence": "`plan_room_supply()` (`engines/devices/supply_plan.py`) đọc bảng `thiet_bi_cap_dien`; dàn nóng ở `engines/devices/outdoor_plan.py`, nối hai chiều `linked_device_ids`; `EngineRun.run()` lưu kết quả. Trên Workbench, ctr.ifc: điểm chờ 55 W + 1045 W = 1100 W mỗi bộ; `shared_circuits()` (`tools/phase2/panel_context.py`) và `propose_circuits()` cho cả bộ một mạch kể cả khác tầng (`test_circuits.py::test_outdoor_unit_shares_the_circuit_of_its_indoor_unit_on_another_storey`). Edge: thiếu mốc → báo, không đoán (`test_supply_plan.py::test_missing_anchor_is_reported_not_guessed`); máy giặt ngoài mọi IfcSpace có ổ chống nước ở mặt tường phía máy (`test_one_run.py::test_machine_outside_the_house_is_supplied_on_its_side_of_the_wall`).",
-      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Đóng 2026-12-22: 3 test cloud lỗi trước đây đã sửa theo thay đổi playbook đã duyệt (xem session-handoff.md); tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed."
     },
     {
       "id": "M14",
@@ -194,9 +194,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "in_progress",
+      "status": "pass",
       "evidence": "Engine chiếu sáng (`engines/lighting/lumen.py`) chọn đèn theo `den_theo_loai_tran` (`test_light_groups.py::test_ceiling_type_selects_luminaire`), `group_lights()` (`engines/lighting/groups.py`) chia nhóm theo hàng song song cửa sổ (`::test_many_lights_split_in_rows_parallel_to_the_window`); `EngineRun.run()` ghi đèn vào draft. Edge: phòng chữ L đủ đèn trong phòng (`::test_l_shaped_room_gets_enough_lights_inside`), đèn tránh vách (`::test_lights_keep_clear_of_partitions`).",
-      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Đóng 2026-12-22: 3 test cloud lỗi trước đây đã sửa theo thay đổi playbook đã duyệt (xem session-handoff.md); tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed."
     },
     {
       "id": "M15",
@@ -219,7 +219,8 @@
       "verification": {
         "unit": [
           "tests/unit/engines/test_switch_plan.py",
-          "tests/unit/phase1/test_one_run.py"
+          "tests/unit/phase1/test_one_run.py",
+          "tests/unit/engines/test_circuits.py"
         ],
         "integration": [
           "tests/integration/phase1"
@@ -228,9 +229,9 @@
           "tests/e2e"
         ]
       },
-      "status": "in_progress",
-      "evidence": "`plan_switches()` (`engines/devices/switch_plan.py`) chọn cửa và bên tay nắm từ `Opening.handle_dir` (`ifc_engine/reader.py`); `EngineRun.run()` lưu `properties.switch`. ctr.ifc trên Workbench: 10 công tắc, 0 đèn thiếu công tắc. Bình nóng lạnh có mặt `CT-BINH-NL` riêng (`test_one_run.py::test_water_heater_has_its_own_switch_type`). Edge: WC không có phòng ngoài → đặt trong, tránh vùng tắm (`test_switch_plan.py::test_bathroom_without_room_outside_keeps_switch_inside_away_from_shower`); cầu thang hai công tắc đảo chiều (`::test_stairs_get_two_way_switches_on_both_storeys`).",
-      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Chưa đặt pass: integration --run-cloud còn 3 test lỗi có từ trước M12 (test_questionnaire_api_flow, test_assumed_values_are_flagged, test_snapshot_reads_migrated_playbook); xem session-handoff.md."
+      "status": "pass",
+      "evidence": "`plan_switches()` (`engines/devices/switch_plan.py`) chọn cửa và bên tay nắm từ `Opening.handle_dir` (`ifc_engine/reader.py`); `EngineRun.run()` lưu `properties.switch`. ctr.ifc trên Workbench: 10 công tắc, 0 đèn thiếu công tắc. Bình nóng lạnh có mặt `CT-BINH-NL` riêng (`test_one_run.py::test_water_heater_has_its_own_switch_type`). Edge: WC không có phòng ngoài → đặt trong, tránh vùng tắm (`test_switch_plan.py::test_bathroom_without_room_outside_keeps_switch_inside_away_from_shower`); cầu thang hai công tắc đảo chiều (`::test_stairs_get_two_way_switches_on_both_storeys`). Công tắc của tải riêng (bình nóng lạnh, bơm) vào đúng mạch riêng của tải đó, không thêm mạch (`propose_circuits()` trong `engines/circuits/proposer.py`, `test_circuits.py::test_switch_of_dedicated_load_joins_that_dedicated_circuit`).",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-16. Đóng 2026-12-22: 3 test cloud lỗi trước đây đã sửa theo thay đổi playbook đã duyệt (xem session-handoff.md); tests/integration --run-cloud 105 passed, 1 skipped (skip có điều kiện ở test_graph_on_fixture); tests/e2e 2 passed."
     },
     {
       "id": "M03",

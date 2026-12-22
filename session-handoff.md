@@ -2,6 +2,43 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Đóng M00, M12–M15, M01, M02 → `pass` — 2026-12-22
+
+Nhánh `fix/close-m00-engine-features` (từ `feature/m02-stage-sessions` ở `61fe616`). Chưa push, chưa PR, chưa làm M03.
+
+### Kết quả kiểm chứng (đúng thứ tự AGENTS §4)
+- Mức 1 `tests/unit`: 1101 passed (`check.sh` 1096 passed + 5 test prompt→skill thêm sau, chạy riêng đạt).
+- Mức 2 `tests/integration --run-cloud` (project test, eu-west-1): 105 passed, 1 skipped. Skip có điều kiện `tests/integration/phase3/test_graph_on_fixture.py:71` (playbook test đã có hệ số vùng ceiling). Thời gian 67 phút, phần lớn là upload `ctr.ifc` 56 MB (~56 KB/s).
+- Mức 3 `tests/e2e`: 2 passed (`test_frontend_smoke`, `test_mcp_stage_session`).
+- `init.sh`, `check.sh`, `check-architecture.sh` (0 vi phạm), `validate_feature_list.py` (7 pass) đạt; `cleanup_test_cloud.py --check` sạch.
+
+### Ba test cloud lỗi từ trước: nguyên nhân và cách sửa (loại b: test cũ sai do thay đổi đã duyệt)
+**Đổi quy tắc kiểm chứng, nêu rõ theo AGENTS §2.** Không sửa code hay dữ liệu. Không nới điều kiện; chỗ nào đổi thì chặt hơn.
+- `tests/integration/phase0/test_questionnaire_store.py::test_questionnaire_api_flow`: F036 (migration `20261208000000_questionnaire_survey.sql`) thêm phiếu khảo sát, nên mẫu ở chế độ `survey`. Câu hỏi tải là `KS.*`, không còn `load.TẢI-001`. Test nay khẳng định `mode == "survey"`, có `supply.*` và câu `KS.*`; phần submit `load.*` giữ nguyên.
+- `tests/integration/playbook/test_playbook_migration.py::test_assumed_values_are_flagged`:
+  - `KeyError 'muc_khao_sat'`: 12 bảng thêm ở F036/F045/F046/F051/M12–M15 chưa có trong `CALC_TABLES`. Đã thêm cả 12 nên chúng cũng chịu kiểm tra hậu tố số, cột tình trạng và RLS chỉ đọc (chặt hơn). Thêm 11 mục `ASSUMPTION_KEYS` theo khóa chính của bảng.
+  - Số dòng giả định 539 → 957 (+418 dòng từ các migration sau).
+  - `docs/playbook-assumptions.md` thiếu 312 khóa và có 4 dòng gộp kiểu wildcard. Đã thêm mục "Dòng giả định từng khóa (bổ sung 2026-12-22)", sinh từ `ghi_chu_gia_dinh` trong DB. 4 dòng gộp đổi thành gạch đầu dòng. Dữ liệu DB đúng (0 vi phạm).
+- `tests/integration/playbook/test_repository.py::test_snapshot_reads_migrated_playbook`: số đếm cũ. Tham số 42 → 74, lớp tải 21 → 29; comment ghi từng migration góp vào.
+
+### Sửa cho M00 và bổ sung test
+- `workflow/orchestrator.py`: `no_runner_error()` và `NO_RUNNER_MESSAGES`. Stage routing trả 409 INVALID_TRANSITION reason=no_runner, kèm lời "Đi tuyến … M06" (trước là thông báo chung). Test `tests/unit/api/test_legacy_cleanup.py::test_stage_without_engine_says_what_to_do_instead_of_500`.
+- `test_legacy_cleanup.py::test_each_old_stage_prompt_has_a_skill`: 5 prompt cũ ứng với 5 skill trong `plugin/skills/` (tiêu chí M00 số 3).
+- `tests/unit/test_check_architecture.py`: thêm ca `google` (tiêu chí M00 số 1 liệt kê cả 4 SDK).
+- `tests/unit/engines/test_circuits.py::test_switch_of_dedicated_load_joins_that_dedicated_circuit` (M15): đạt ngay, không đổi code. Thêm file vào `verification.unit` của M15.
+- Panels: từ M20 là engine run thật, chặn khi thiếu tủ chính (`test_panels_refuse_to_run_without_a_main_panel`), nên không cần thông báo "qua MCP".
+
+### Trạng thái
+- M00, M12, M13, M14, M15, M01, M02 đặt `pass`. Các dòng "Chưa đặt pass…" và "Còn lại trước khi pass" trong notes đã thay.
+- **M15 pass, nên điều kiện để bắt đầu M03 đã đủ.** `*_modify_draft` khi in_review đi cùng tool stage ở M03.
+
+### Còn lại / rủi ro
+- Nên tạo secret key mới cho project test (đã lộ trong ảnh chụp màn hình).
+- Workbench: danh sách project chưa cập nhật phase sau khi duyệt cho tới khi tải lại trang (có từ trước).
+
+### File đã sửa
+`workflow/orchestrator.py`, `docs/playbook-assumptions.md`, `feature_list.json`, `session-handoff.md`, `tests/integration/phase0/test_questionnaire_store.py`, `tests/integration/playbook/test_playbook_migration.py`, `tests/integration/playbook/test_repository.py`, `tests/unit/api/test_legacy_cleanup.py`, `tests/unit/engines/test_circuits.py`, `tests/unit/test_check_architecture.py`.
+
 ## M02 — thử với Claude thật và sửa danh sách `tools` → vẫn `in_progress` — 2026-12-22
 
 Người dùng đóng vai kỹ sư, dùng Claude Code (chat riêng) nối `http://127.0.0.1:8001/mcp` qua `.mcp.json` (file cục bộ, không commit). Project `thum02` trên Supabase project test (`.env` trỏ project test, `SUPABASE_TEST_ALLOW_APP_ENV=1`). Các project `thum02` trùng do bấm Tạo nhiều lần đã xóa bằng `tests/support/cloud_cleanup.delete_projects()`.
