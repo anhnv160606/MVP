@@ -2,6 +2,28 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Sửa blocker khi thử M02 bằng Claude thật: Workbench chậm và `INTERNAL_ERROR` — 2026-12-22
+
+Người dùng yêu cầu sửa ngay ("sửa luôn lỗi chậm và lỗi INTERNAL_ERROR"). Lỗi có từ trước M01/M02 và nằm ngoài phạm vi M02; theo AGENTS §2 coi là blocker của bước thử M02 bằng host thật, nên sửa hẹp nhất có thể, không thêm mục mới vào `feature_list.json`. Cùng nhánh `feature/m02-stage-sessions`.
+
+### Nguyên nhân (đo trên project test, mỗi lần hỏi Supabase ~0,28 s)
+- `GET /projects/{id}/questionnaire/template` mất ~24 s: `PlaybookRepository.snapshot()` đọc tuần tự cả 38 bảng `SNAPSHOT_TABLES` mỗi lần gọi (~11 s); `resolve_model()` trong `api/app.py` và route bảng hỏi gọi nó 2 lần.
+- `INTERNAL_ERROR`: một client supabase (httpx HTTP/2) dùng chung cho mọi thread của FastAPI; request song song làm hỏng trạng thái hpack (`RuntimeError: deque mutated during iteration`).
+
+### Đã sửa
+- `database/supabase_client.py`: `ThreadLocalClient` (mỗi thread một client, tạo lười), `get_supabase_client()` trả về nó. Áp dụng cho Workbench và MCP server.
+- `database/playbook_store.py`: `PlaybookRepository` mặc định đọc song song `PARALLEL_READS = 16` thread khi client có `thread_safe`; pool giữ lâu dài để dùng lại client/kết nối. Client thường (fake, test) vẫn đọc tuần tự. Vẫn đọc mới mỗi lần, không thêm cache theo thời gian, không đổi schema.
+- `api/app.py` `resolve_model()`: đọc `playbook.object_rules()` (1 bảng) thay vì cả snapshot.
+
+### Kết quả
+- `read_tables()`: 11 s → ~0,85 s (8 thread: ~1,45 s). Bảng hỏi trên uvicorn thật: 24 s → ~5 s. 24 request song song: 0 lỗi 500.
+- Phần còn lại của 5 s chủ yếu là `PlacementBackend.runtime_state()` (4 query tuần tự, ~1,1 s) bị gọi 2 lần mỗi request bảng hỏi; chưa sửa để giữ phạm vi hẹp.
+- Kiểm chứng: `bash scripts/check.sh` (1092 unit đạt; lần đầu lỗi `ruff format --check`, đã format, chạy lại lint/format/mypy/feature_list và `tests/unit/database` + `tests/unit/api` 156 đạt), `check-architecture` 0 vi phạm. Chưa chạy lại toàn bộ mức 2 (~1 giờ); chỉ chạy file cloud mới.
+- Test mới: `tests/unit/database/test_supabase_client.py` (5), `test_thread_safe_client_reads_tables_in_parallel_same_snapshot` trong `tests/unit/database/test_playbook_snapshot.py`, `tests/integration/database/test_supabase_client_cloud.py` (2, cloud: 96 query từ 16 thread không lỗi; đọc song song = đọc tuần tự, cùng `playbook_revision`).
+
+### File đã sửa
+`database/supabase_client.py`, `database/playbook_store.py`, `api/app.py`, `tests/unit/database/test_supabase_client.py`, `tests/unit/database/test_playbook_snapshot.py`, `tests/integration/database/test_supabase_client_cloud.py`, `session-handoff.md`.
+
 ## M02 — Phiên stage do host điều khiển → `in_progress` — 2026-12-22
 
 Nhánh `feature/m02-stage-sessions` (tạo từ `feature/m01-mcp-server`, commit M01 `d5cdbf3`). Chưa push. Người dùng cho làm M02 khi M01 còn `in_progress` (2026-12-21) và để máy tự chạy qua đêm.

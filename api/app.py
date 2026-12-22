@@ -99,7 +99,9 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
         except KeyError:
             return None
         playbook = getattr(backend, "playbook", None)
-        rules = playbook.snapshot(project_id).object_rules if playbook is not None else []
+        # Chỉ cần quy tắc nhận diện: đọc một bảng thay vì cả snapshot (38 bảng). Route nào cần
+        # ghim playbook tự gọi ``snapshot()``.
+        rules = playbook.object_rules() if playbook is not None else []
         reader = BuildingReader(state["architecture_path"], state["model_revision"], rules)
         return reader.spaces(), state["model_revision"]
 
