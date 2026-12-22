@@ -396,9 +396,9 @@
           "tests/e2e/test_frontend_smoke.py"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": "UI: xác nhận phương án với người dùng trước khi code. Kiểm chứng còn thiếu của F034, F035, F047."
+      "notes": "UI: xác nhận phương án với người dùng trước khi code. Kiểm chứng còn thiếu của F034, F035, F047. 2026-12-22: bản gọn đã code (commit d9fdd27; người dùng chọn WebSocket kiểm trạng thái để thấy việc của tiến trình MCP); tests/unit/api/test_frontend_ui.py 10 passed. Chờ lượt kiểm chứng đầy đủ (Việc 3) và người dùng thử trên trình duyệt (docs/browser-checklist.md)."
     },
     {
       "id": "M08",
