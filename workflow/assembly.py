@@ -30,6 +30,7 @@ class Runtime:
 
 def build_runtime(backend: Any) -> Runtime:
     devices_applier = DevicesApplier(backend)
+    devices_editor = DevicesEditor(backend)  # runner dùng chung cache hình học (M03)
     panels = PanelBackend(backend)
     routing = RoutingBackend(backend)
     sizing = SizingBackend(backend)
@@ -41,7 +42,7 @@ def build_runtime(backend: Any) -> Runtime:
         proposals=getattr(backend, "proposals", None) or ProposalStore(client),
         # routing không có runner: host AI đi tuyến qua MCP (docs/mcp-architecture.md §4)
         runners={
-            Stage.DEVICES: DevicesRunner(backend),
+            Stage.DEVICES: DevicesRunner(backend, devices_editor),
             Stage.PANELS: PanelsRunner(panels),
             Stage.SIZING: SizingRunner(sizing),
         },
@@ -52,7 +53,7 @@ def build_runtime(backend: Any) -> Runtime:
             Stage.SIZING: SizingApplier(sizing),
         },
         editors={
-            Stage.DEVICES: DevicesEditor(backend),
+            Stage.DEVICES: devices_editor,
             Stage.PANELS: PanelsEditor(panels),
             Stage.ROUTING: RoutingEditor(routing),
             Stage.SIZING: SizingEditor(sizing),

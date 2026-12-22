@@ -10,6 +10,11 @@ không tồn tại trả ``ToolResult`` lỗi ``INVALID_TOOL_CALL`` (không ph�
 M02: ``stage_start``/``stage_submit``/``stage_cancel`` gọi phiên stage của ``Orchestrator`` (lưu ở
 Supabase, không ở RAM). Tool của stage chỉ chạy khi có phiên mở và tool thuộc ``toolset_for(stage,
 reconcile)``; ngoài phiên trả lỗi có mã kèm việc cần làm, danh sách tool không đổi.
+
+M03: tool của stage ``devices`` (``placement_get_draft``, ``placement_modify_draft``,
+``ifc_get_placement_context``) dùng ``PlacementService`` đã ghim theo draft (cache chung với brief và
+Workbench-editor trong cùng tiến trình). Host luôn sửa với ``actor="agent"`` (không có tham số để đổi):
+không thêm/sửa/xóa ổ cắm, đầu chờ, thiết bị điện; không đụng trường kỹ sư đã khóa.
 """
 
 from __future__ import annotations
@@ -26,7 +31,17 @@ from typing import Any, Literal, TypeVar
 from uuid import UUID
 
 from config.settings import Settings
-from contracts.common import ErrorCode, Issue, Severity, Stage, ToolResult
+from contracts.common import (
+    DraftOperation,
+    ErrorCode,
+    GetDraftOutput,
+    Issue,
+    Page,
+    Severity,
+    Stage,
+    ToolResult,
+    ValidationReport,
+)
 from contracts.pipeline import (
     PipelineStatusOutput,
     ProjectSummary,
@@ -35,6 +50,7 @@ from contracts.pipeline import (
     StageStartOutput,
     WorkbenchLink,
 )
+from contracts.placement import PlacedDevice, PlacementContext
 from contracts.playbook import ObjectRule
 from contracts.project import BuildingSummary, Space
 from database.errors import StoreConflict
@@ -44,10 +60,12 @@ from database.stage_session_store import StageSession
 from database.supabase_client import get_supabase_client
 from tools.common.pipeline_tools import PipelineTools
 from tools.phase0.ifc_inspect import IfcInspection
+from tools.phase1.placement_context import PlacementContextTools
+from tools.phase1.placement_drafts import PlacementService
 from tools.registry import ToolRegistry, is_forbidden_agent_tool
 from workflow.assembly import Runtime, build_runtime
-from workflow.pipeline import TransitionError, toolset_for
-from workflow.runtime import PlacementBackend
+from workflow.pipeline import StageStatus, TransitionError, toolset_for
+from workflow.runtime import DevicesEditor, PlacementBackend
 from workflow.stage_briefs import StageBriefs
 
 log = logging.getLogger(__name__)
@@ -77,8 +95,58 @@ READ_ONLY_TOOLS = frozenset(
         "pipeline_get_status",
         "ifc_get_building_summary",
         "ifc_get_spaces",
+        "placement_get_draft",
+        "ifc_get_placement_context",
     }
 )
+# Tool sửa draft chạy được cả khi stage ``in_review`` không có phiên (docs/mcp-architecture.md §4).
+MODIFY_IN_REVIEW = frozenset({"placement_modify_draft"})
+MAX_ISSUES = 20  # issue lỗi/cảnh báo trả về mỗi lần; còn lại chỉ đếm
+
+
+def compact_issues(issues: list[Issue]) -> list[dict[str, Any]]:
+    """Lỗi và cảnh báo (bỏ ``info``), tối đa ``MAX_ISSUES``, chỉ mã, mức, thực thể và lời."""
+    kept = [i for i in issues if i.severity in (Severity.ERROR, Severity.WARNING)]
+    kept.sort(key=lambda i: i.severity != Severity.ERROR)
+    return [
+        {
+            "code": str(i.code),
+            "severity": str(i.severity),
+            "entity_id": i.entity_id,
+            "message": i.message,
+        }
+        for i in kept[:MAX_ISSUES]
+    ]
+
+
+def issue_counts(issues: list[Issue]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for issue in issues:
+        key = f"{issue.severity}:{issue.code}"
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def compact_device(device: PlacedDevice, host_can_edit: bool) -> dict[str, Any]:
+    """Một dòng thiết bị gọn cho host: id, loại, tên, phòng, vị trí (m), trường khóa."""
+    row: dict[str, Any] = {
+        "device_id": device.device_id,
+        "device_type": device.device_type,
+        "name": device.name,
+        "space_id": device.space_id,
+        "position_m": {
+            axis: round(getattr(device.position_m, axis), 3) for axis in ("x", "y", "z")
+        },
+        "mounting_height_m": round(device.mounting_height_m, 3),
+        "host_can_edit": host_can_edit,
+    }
+    if device.controls_device_ids:
+        row["controls_device_ids"] = device.controls_device_ids
+    if device.linked_device_ids:
+        row["linked_device_ids"] = device.linked_device_ids
+    if device.meta.locked_fields:
+        row["locked_fields"] = device.meta.locked_fields
+    return row
 
 
 def create_backend(settings: Settings) -> PlacementBackend:
@@ -148,7 +216,8 @@ class _LoopThread:
 
 
 class HostTools:
-    """Tool chỉ đọc của M01 và phiên stage của M02 trên một ``PlacementBackend``."""
+    """Tool chỉ đọc của M01, phiên stage của M02 và tool stage ``devices`` của M03 trên một
+    ``PlacementBackend``."""
 
     MAX_MODELS = 3  # IfcInspection giữ model ifcopenshell trong RAM; cache tái tạo được
 
@@ -472,6 +541,150 @@ class HostTools:
 
         return self._stage_call(project_id, target_stage, call)
 
+    # --- stage devices (M03) ----------------------------------------------------------------
+
+    def _devices_service(
+        self, project_id: str
+    ) -> tuple[dict[str, Any], PlacementService, threading.RLock]:
+        """Draft ``devices`` mới nhất và ``PlacementService`` ghim theo nguồn của nó (cache chung)."""
+        revision = self.backend.revisions.latest(project_id, Stage.DEVICES)  # type: ignore[union-attr]
+        if revision is None:
+            raise ValueError(
+                "Stage devices chưa có bản nháp; gọi stage_start(project_id, 'devices')."
+            )
+        editor = self.orchestrator.editors[Stage.DEVICES]
+        if not isinstance(
+            editor, DevicesEditor
+        ):  # pragma: no cover - build_runtime luôn dùng DevicesEditor
+            raise TypeError("devices editor không hỗ trợ tool của host")
+        service, lock = editor.service_for(project_id, revision)
+        return revision, service, lock
+
+    def placement_get_draft(
+        self,
+        project_id: str,
+        space_id: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+        entity_ids: list[str] | None = None,
+    ) -> ToolResult[Any]:
+        """Inside an open devices session: page the current device draft in compact rows (device_id, device_type, name, space_id, position_m, mounting_height_m, controls/linked ids, locked_fields, host_can_edit) plus counts by type, issue counts and the first errors/warnings. Filter by space_id (IfcSpace GlobalId from the brief) or entity_ids (device_id). limit 1-200. Use the returned version as expected_version for placement_modify_draft. Read-only."""
+
+        def call() -> ToolResult[Any]:
+            self._session_for(project_id, "placement_get_draft")
+            if offset < 0 or not 1 <= limit <= 200:
+                raise ValueError("offset ≥ 0; limit 1..200")
+            revision, service, lock = self._devices_service(project_id)
+            with lock:
+                payload = service.payload_of(revision)
+                devices = [
+                    d
+                    for d in payload.devices
+                    if (space_id is None or d.space_id == space_id)
+                    and (entity_ids is None or d.device_id in entity_ids)
+                ]
+                page = [
+                    compact_device(d, not service.is_engine_device(d))
+                    for d in devices[offset : offset + limit]
+                ]
+            validation = ValidationReport.model_validate(revision["validation"])
+            by_type: dict[str, int] = {}
+            for device in payload.devices:
+                by_type[device.device_type] = by_type.get(device.device_type, 0) + 1
+            summary: dict[str, Any] = {
+                "devices": len(payload.devices),
+                "by_type": dict(sorted(by_type.items())),
+                "valid": validation.valid,
+                "issue_counts": issue_counts(validation.issues),
+                "issues": compact_issues(validation.issues),
+                "unplaced_requirements": len(payload.unplaced),
+            }
+            return ToolResult[GetDraftOutput](
+                status="ok",
+                data=GetDraftOutput(
+                    plan_id=str(revision["plan_id"]),
+                    version=int(revision["version"]),
+                    review_status=revision["review_status"],
+                    summary=summary,
+                    items=page,
+                    validation=None,
+                ),
+                page=Page(
+                    offset=offset,
+                    limit=limit,
+                    total=len(devices),
+                    next_offset=offset + limit if offset + limit < len(devices) else None,
+                ),
+            )
+
+        return self._stage_call(project_id, "devices", call)
+
+    def placement_modify_draft(
+        self, project_id: str, expected_version: int, operations: list[DraftOperation]
+    ) -> ToolResult[Any]:
+        """Small edits to LIGHTS and SWITCHES of the devices draft, saved as a new draft version: op set (path = position_m, host_id, orientation, name, controls_device_ids...; value = new value), add (value = placement proposal for a light or switch), remove (entity_id = device_id). Each operation needs a short reason. Works in an open devices session, or while devices is in_review (engineer feedback). Outlets, junction boxes and appliances (incl. outdoor units, water heaters, fans) belong to the engines and the engineer: refused. Fields in locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version (placement_get_draft or pipeline_get_status): otherwise VERSION_CONFLICT. Re-running stage_start overwrites your edits; only engineer edits in the Workbench are kept."""
+
+        def call() -> ToolResult[Any]:
+            try:
+                self._session_for(project_id, "placement_modify_draft")
+            except TransitionError as error:
+                state = self.backend.revisions.stage_state(project_id, Stage.DEVICES)  # type: ignore[union-attr]
+                if state.status != StageStatus.IN_REVIEW or error.details.get("reason") not in (
+                    "no_open_session",
+                    "tool_not_in_stage",
+                ):
+                    raise
+                # in_review: đi đường sửa draft của Orchestrator (kiểm tra plan/version hiện tại).
+                revision = self.backend.revisions.latest(project_id, Stage.DEVICES)  # type: ignore[union-attr]
+                output = self._run(
+                    self.orchestrator.modify_draft(
+                        project_id,
+                        Stage.DEVICES,
+                        str(revision["plan_id"]) if revision else "",
+                        expected_version,
+                        [
+                            DraftOperation.model_validate(op).model_dump(mode="json")
+                            for op in operations
+                        ],
+                        actor="agent",
+                    )
+                )
+            else:
+                _revision, service, lock = self._devices_service(project_id)
+                with lock:
+                    output = service.modify(expected_version, operations, "agent").model_dump(
+                        mode="json"
+                    )
+            validation = ValidationReport.model_validate(output["validation"])
+            changes = output["diff"].get("changes", []) if isinstance(output["diff"], dict) else []
+            return ToolResult[Any](
+                status="ok",
+                data={
+                    "plan_id": output["plan_id"],
+                    "version": output["version"],
+                    "valid": validation.valid,
+                    "issue_counts": issue_counts(validation.issues),
+                    "issues": compact_issues(validation.issues),
+                    "changes": changes[:MAX_ISSUES],
+                },
+            )
+
+        return self._stage_call(project_id, "devices", call)
+
+    def ifc_get_placement_context(self, project_id: str, space_id: str) -> ToolResult[Any]:
+        """Inside an open devices session: geometry of one room (IfcSpace GlobalId from the brief) in world metres: footprint, floor/ceiling heights, bounding walls usable as hosts, ceiling host ids, doors/windows (with handle side), furniture hints and the devices already in the draft for this room. Use it to explain a position or to pick a valid point for a light/switch edit. The first call on a large model can take minutes (door geometry). Read-only."""
+
+        def call() -> ToolResult[Any]:
+            self._session_for(project_id, "ifc_get_placement_context")
+            _revision, service, lock = self._devices_service(project_id)
+            with lock:
+                result: ToolResult[PlacementContext] = PlacementContextTools(
+                    service
+                ).ifc_get_placement_context(space_id)
+            return result
+
+        return self._stage_call(project_id, "devices", call)
+
     def session_tools(self, stage: str, *, reconcile: bool = False) -> list[str]:
         """Tool của phiên mà server này thật sự lộ ra: ``toolset_for`` giao với ``tools()``.
 
@@ -492,6 +705,9 @@ class HostTools:
             self.stage_submit,
             self.stage_cancel,
             self.pipeline_propose_change,
+            self.placement_get_draft,
+            self.placement_modify_draft,
+            self.ifc_get_placement_context,
         )
 
 

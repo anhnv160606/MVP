@@ -8,6 +8,7 @@ File IFC cục bộ chỉ là cache trong ``workspace_dir`` (kiểm SHA-256, xó
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import threading
@@ -239,10 +240,13 @@ class PlacementBackend:
 
 class DevicesRunner:
     """StageRunner cho ``devices`` (M12): bốn engine đặt đèn, thiết bị điện, ổ cắm chung, công tắc trong một
-    lượt và lưu một draft. Host AI chỉ giải thích kết quả và sửa nhỏ đèn/công tắc theo lời kỹ sư."""
+    lượt và lưu một draft. Host AI chỉ giải thích kết quả và sửa nhỏ đèn/công tắc theo lời kỹ sư.
 
-    def __init__(self, backend: PlacementBackend):
-        self.backend = backend
+    Có ``editor``: lấy ``PlacementService`` từ cache của editor (cùng nguồn ghim) để brief và tool của host
+    dùng lại hình học đã đọc."""
+
+    def __init__(self, backend: PlacementBackend, editor: DevicesEditor | None = None):
+        self.backend, self.editor = backend, editor
 
     async def run(self, context):  # noqa: ANN001, ANN201
         from workflow.orchestrator import RunOutcome
@@ -264,9 +268,19 @@ class DevicesRunner:
             "questionnaire_revision": load["questionnaire_revision"],
             "playbook_revision": context.playbook_revision,
         }
-        service = await asyncio.to_thread(backend.service, state)
-        rooms = RoomTools(service, LightingTools(service))
-        version, notes = await asyncio.to_thread(rooms.seed_devices, f"seed:{context.run_id}")
+        if self.editor is None:
+            service = await asyncio.to_thread(backend.service, state)
+            lock: Any = contextlib.nullcontext()
+        else:
+            service, lock = await asyncio.to_thread(self.editor.service_for_state, state)
+
+        def seed() -> tuple[int, list[str]]:
+            with lock:
+                return RoomTools(service, LightingTools(service)).seed_devices(
+                    f"seed:{context.run_id}"
+                )
+
+        version, notes = await asyncio.to_thread(seed)
         text = f"Engine đã đặt thiết bị theo quy tắc, lưu bản nháp {version}."
         return RunOutcome(text="\n".join([text, *notes]), data={"version": version})
 
@@ -288,7 +302,13 @@ class DevicesEditor:
 
     def _service(self, project_id: str, revision: dict[str, Any]) -> tuple[PlacementService, Any]:
         """(service, khóa): ifcopenshell không an toàn đa luồng nên mọi lượt dùng giữ khóa này."""
-        state = self.backend.state_for_revision(project_id, revision)
+        return self.service_for_state(self.backend.state_for_revision(project_id, revision))
+
+    def service_for_state(self, state: dict[str, Any]) -> tuple[PlacementService, Any]:
+        """(service, khóa) theo nguồn ghim trong ``state``. ``DevicesRunner`` dùng chung cache này
+        (M03): hình học IFC engine đã đọc (cửa ~70 s/phòng đầu trên ctr.ifc) không phải đọc lại cho
+        brief và tool của host."""
+        project_id = state["project_id"]
         key = (
             project_id,
             state["architecture_file_id"],

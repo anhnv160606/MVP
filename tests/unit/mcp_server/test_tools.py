@@ -13,8 +13,7 @@ import pytest
 from contracts.common import ErrorCode
 from tests.support.mcp_harness import (
     HOST_TOOLS,
-    M01_TOOLS,
-    M02_TOOLS,
+    READ_ONLY_TOOLS,
     create_project,
     in_process,
     make_backend,
@@ -67,10 +66,11 @@ def test_annotations_mark_m01_tools_read_only_and_session_tools_as_writes(world)
     for tool in list_tools(world):
         assert tool.annotations is not None
         assert tool.annotations.open_world_hint is False
-        if tool.name in M01_TOOLS:
+        # M03 thêm placement_get_draft, ifc_get_placement_context (đọc), placement_modify_draft (ghi).
+        if tool.name in READ_ONLY_TOOLS:
             assert tool.annotations.read_only_hint is True
-        else:  # M02: tool ghi, không phá hủy (draft không bị xóa)
-            assert tool.name in M02_TOOLS
+        else:  # M02, M03: tool ghi, không phá hủy (draft không bị xóa)
+            assert tool.name in HOST_TOOLS - READ_ONLY_TOOLS
             assert tool.annotations.read_only_hint is False
             assert tool.annotations.destructive_hint is False
 

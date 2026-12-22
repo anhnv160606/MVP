@@ -40,9 +40,14 @@ def test_registry_holds_read_only_m01_tools_and_m02_session_tools(tmp_path):
     settings, _client, backend = make_backend(tmp_path)
     registry = host_registry(HostTools(backend, settings))
     names = {schema["name"] for schema in registry.schemas()}
-    assert names == READ_ONLY_TOOLS | {
-        "stage_start",
-        "stage_submit",
-        "stage_cancel",
-        "pipeline_propose_change",
-    }
+    assert (
+        names
+        == READ_ONLY_TOOLS
+        | {
+            "stage_start",
+            "stage_submit",
+            "stage_cancel",
+            "pipeline_propose_change",
+            "placement_modify_draft",  # M03: tool ghi của stage devices (tool đọc nằm trong READ_ONLY_TOOLS)
+        }
+    )

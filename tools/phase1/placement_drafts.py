@@ -1151,6 +1151,9 @@ class PlacementService:
                     node = node.setdefault(part, {})
                 node[parts[-1]] = op.value
                 updated = self._refresh(PlacedDevice.model_validate(data))
+                if actor == "agent" and self.is_engine_device(updated):
+                    # M03: đổi đèn/công tắc thành ổ cắm, đầu chờ, máy cũng là thêm thiết bị của engine
+                    raise ValueError(NO_AGENT_DEVICES)
                 meta = updated.meta
                 if actor == "engineer":
                     meta = meta.model_copy(

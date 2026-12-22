@@ -30,7 +30,7 @@ uv run electrical-mcp serve     # Streamable HTTP ở http://127.0.0.1:8001/mcp 
 - Claude Code: `claude mcp add --transport http electrical-design http://127.0.0.1:8001/mcp`.
 - Claude Desktop: thêm server stdio với lệnh `uv`, tham số `--directory <đường dẫn repo> run electrical-mcp stdio`. Đây là cầu nối tới cổng 8001, nên `serve` phải đang chạy.
 
-Tool hiện có (chỉ đọc): `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces`.
+Tool hiện có: đọc `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces` (M01); phiên stage `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change` (M02); stage `devices` `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` (M03). Không có tool duyệt, áp dụng, mở lại hay xuất. Chạy thử với Claude thật: [docs/decision-point-1.md](docs/decision-point-1.md).
 
 ## Kiểm chứng
 

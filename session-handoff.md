@@ -2,6 +2,39 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Đợt 1: M03 (tool đặt thiết bị qua MCP) → `in_progress`, chờ Điểm quyết định 1 — 2026-12-22
+
+Nhánh `feature/m03-m07` (từ `fix/close-m00-engine-features`). Chưa push. M07 làm sau, mục riêng bên dưới khi xong.
+
+### M03 — việc đã xong
+- `HostTools` (`workflow/host_tools.py`) lộ `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` (đủ `TOOLSETS[devices]`). Host luôn sửa với `actor="agent"`, không có tham số để đổi.
+- `placement_get_draft` trả dòng gọn (không `properties`/`meta`/toàn bộ `validation`), lọc theo `space_id`/`entity_ids`, có trang.
+- `placement_modify_draft`: trong phiên sửa thẳng draft; khi `in_review` không có phiên thì đi `Orchestrator.modify_draft(actor="agent")` (docs §4: `*_modify_draft` chạy cả khi IN_REVIEW).
+- Sửa ngoài phạm vi, hẹp:
+  - `PlacementService.modify()` (`tools/phase1/placement_drafts.py`): chặn Agent đổi `device_type` một đèn/công tắc thành ổ cắm, đầu chờ, máy (kẽ hở thêm thiết bị engine).
+  - `DevicesRunner` dùng chung cache `PlacementService` với `DevicesEditor` (`DevicesEditor.service_for_state()`, `workflow/assembly.py`): `ifc_get_placement_context` lần đầu trên ctr.ifc 70 s → 22,7 s.
+- Skill `design-devices` viết lại cho luồng host (đọc, giải thích, sửa nhỏ đèn/công tắc, phản hồi khi in_review). README, `docs/mcp-architecture.md` §5 (cài đặt M03), §9 (K2) cập nhật.
+- `docs/decision-point-1.md` cho người dùng chạy: nối Claude Code/Desktop, câu lệnh cố định, bảng 6 lượt; ngưỡng 5/6 ghi rõ là đề xuất chờ xác nhận.
+
+### Kiểm chứng
+- Unit 1122 passed; integration `--run-cloud` 105 passed, 1 skipped (skip có điều kiện); e2e 3 passed (`test_mcp_devices_flow` mới).
+- Test mới: `tests/unit/mcp_server/test_devices_tools.py` (16), `tests/unit/test_skills_match_tools.py` (5), `tests/e2e/test_mcp_devices_flow.py`. Harness: `full_playbook_backend()`, `submit_survey()` trong `tests/support/mcp_harness.py` (playbook giả đủ bốn engine, nhà mẫu có điều hòa, bình nóng lạnh, tủ lạnh).
+
+### Đổi quy tắc kiểm chứng (AGENTS §2), do M03 lộ thêm tool đã duyệt
+- `tests/unit/mcp_server/test_sessions.py::test_start_lists_only_tools_this_server_exposes`: trước khẳng định `placement_*` bị ẩn; nay mô phỏng tool chưa lộ bằng `placement_save_draft` thêm vào toolset, vẫn kiểm `tools` ⊆ tool lộ ra.
+- `tests/unit/mcp_server/test_tools.py`, `tests/integration/mcp/test_http_transport.py`: annotation chỉ đọc theo `READ_ONLY_TOOLS` (M01 + 2 tool đọc M03) thay cho `M01_TOOLS`.
+- `tests/unit/workflow/test_host_tools.py::test_registry_holds_read_only_m01_tools_and_m02_session_tools`: thêm `placement_modify_draft`.
+
+### Quyết định / lưu ý
+- Prompt yêu cầu "kỹ sư khóa một trường giữa phiên"; theo state machine (quyết định người dùng 2026-12-21) Workbench không sửa draft khi phiên đang chạy, nên e2e khóa ở `in_review`, rồi host `stage_start` làm tiếp.
+- K2 (fake store, máy dev): `stage_start(devices)` **265 s** trên ctr.ifc (12 s nhà mẫu) — có thể vượt timeout của Claude Desktop; chưa đổi gì, chờ đo ở Điểm quyết định 1. `ifc_get_placement_context` lần đầu 22,7 s (đọc nội thất), sau 0,2 s; kết quả 10–30 KB mỗi phòng.
+
+### Còn lại
+- Người dùng chạy Điểm quyết định 1 và xác nhận ngưỡng → M03 mới `pass`.
+
+### File đã sửa (M03)
+`workflow/host_tools.py`, `workflow/runtime.py`, `workflow/assembly.py`, `tools/phase1/placement_drafts.py`, `plugin/skills/design-devices/SKILL.md`, `README.md`, `docs/mcp-architecture.md`, `docs/decision-point-1.md` (mới), `feature_list.json`, `session-handoff.md`, `tests/support/mcp_harness.py`, `tests/unit/mcp_server/test_devices_tools.py` (mới), `tests/unit/test_skills_match_tools.py` (mới), `tests/e2e/test_mcp_devices_flow.py` (mới), `tests/unit/mcp_server/test_sessions.py`, `tests/unit/mcp_server/test_tools.py`, `tests/unit/workflow/test_host_tools.py`, `tests/integration/mcp/test_http_transport.py`.
+
 ## Đóng M00, M12–M15, M01, M02 → `pass` — 2026-12-22
 
 Nhánh `fix/close-m00-engine-features` (từ `feature/m02-stage-sessions` ở `61fe616`). Chưa push, chưa PR, chưa làm M03.

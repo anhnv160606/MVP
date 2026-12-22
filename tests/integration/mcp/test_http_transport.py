@@ -25,7 +25,13 @@ from mcp import Client
 from api.app import create_app
 from contracts.common import ErrorCode
 from mcp_server.server import build_adapter, create_http_app, create_server
-from tests.support.mcp_harness import FIXTURES, HOST_TOOLS, M01_TOOLS, create_project, make_backend
+from tests.support.mcp_harness import (
+    FIXTURES,
+    HOST_TOOLS,
+    READ_ONLY_TOOLS,
+    create_project,
+    make_backend,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 UNKNOWN = "00000000-0000-4000-8000-0000000000ff"
@@ -108,8 +114,8 @@ def test_streamable_http_lists_tools_and_returns_tool_results(servers):
 
     tools, status, missing = with_client(servers["url"], scenario)
     assert {tool.name for tool in tools} == HOST_TOOLS
-    # Tool M01 chỉ đọc; tool phiên stage (M02) là tool ghi.
-    assert all(tool.annotations.read_only_hint == (tool.name in M01_TOOLS) for tool in tools)
+    # Tool M01 và tool đọc của M03 chỉ đọc; tool phiên stage (M02) và placement_modify_draft là tool ghi.
+    assert all(tool.annotations.read_only_hint == (tool.name in READ_ONLY_TOOLS) for tool in tools)
     assert status.is_error is False
     assert status.structured_content["data"]["phase"] == "IFC_LOADED"
     assert missing.is_error is True

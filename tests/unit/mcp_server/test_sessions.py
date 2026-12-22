@@ -69,7 +69,7 @@ def test_start_resume_and_submit_give_review_url(world):
     data = start["data"]
     assert data["session"]["stage"] == "devices" and not data["resumed"]
     assert data["engine_summary"] == "done devices" and data["brief"]["rooms"] == 3
-    # Chỉ tool của toolset mà server lộ ra (M02 chưa lộ placement_*; xem test bên dưới).
+    # Chỉ tool của toolset mà server lộ ra (từ M03 là cả toolset devices; xem test bên dưới).
     assert set(data["tools"]) == pipeline.TOOLSETS[Stage.DEVICES] & HOST_TOOLS
     assert again["data"]["resumed"]
     assert again["data"]["session"]["session_id"] == data["session"]["session_id"]
@@ -80,17 +80,24 @@ def test_start_resume_and_submit_give_review_url(world):
     assert status(world) == "in_review"
 
 
-def test_start_lists_only_tools_this_server_exposes(world):
-    """Thử Claude thật (2026-12-22): ``tools`` có ``placement_modify_draft`` (M03, chưa lộ qua
-    MCP) nên host hứa "tôi sẽ sửa bản nháp". ``tools`` chỉ được gồm tool gọi được."""
+def test_start_lists_only_tools_this_server_exposes(world, monkeypatch):
+    """Thử Claude thật (2026-12-22): ``tools`` có ``placement_modify_draft`` (M03, lúc đó chưa lộ qua
+    MCP) nên host hứa "tôi sẽ sửa bản nháp". ``tools`` chỉ được gồm tool gọi được.
+
+    M03 đã lộ cả toolset devices; tool chưa lộ được mô phỏng bằng ``placement_save_draft`` (chỉ
+    API/test dùng) thêm vào toolset."""
+    monkeypatch.setitem(
+        pipeline.TOOLSETS,
+        Stage.DEVICES,
+        pipeline.TOOLSETS[Stage.DEVICES] | {"placement_save_draft"},
+    )
     ((start, is_error),) = call(
         world, ("stage_start", {"project_id": world.pid, "stage": "devices"})
     )
     tools = set(start["data"]["tools"])
     assert not is_error and tools <= HOST_TOOLS
-    assert tools == {"pipeline_get_status", "pipeline_propose_change"}
-    hidden = pipeline.TOOLSETS[Stage.DEVICES] - HOST_TOOLS
-    assert "placement_modify_draft" in hidden and not tools & hidden
+    assert "placement_save_draft" not in HOST_TOOLS and "placement_save_draft" not in tools
+    assert tools == pipeline.TOOLSETS[Stage.DEVICES] - {"placement_save_draft"}
     assert "Workbench" in start["data"]["next_step"]
 
 

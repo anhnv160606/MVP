@@ -6,6 +6,7 @@ MCP server đọc, giống một process thật dùng chung Supabase.
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,8 @@ from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from mcp_server.adapter import RegistryAdapter
 from mcp_server.server import build_adapter, create_server
-from tests.support.playbook_fixture import fake_playbook_client
+from tests.fakes.fake_supabase import FakeSupabase
+from tests.support.playbook_fixture import fake_playbook_client, one_run_tables
 from tests.support.stage_api import TESTCLIENT_HOSTS
 from workflow.runtime import PlacementBackend
 
@@ -33,7 +35,25 @@ M01_TOOLS = {
 }
 # M02: phiên stage (tool ghi). Danh sách tool MCP cố định = M01 + M02.
 M02_TOOLS = {"stage_start", "stage_submit", "stage_cancel", "pipeline_propose_change"}
-HOST_TOOLS = M01_TOOLS | M02_TOOLS
+# M03: tool của stage devices (TOOLSETS[devices] = chung + ba tool này).
+M03_TOOLS = {"placement_get_draft", "placement_modify_draft", "ifc_get_placement_context"}
+HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS
+READ_ONLY_TOOLS = M01_TOOLS | {"placement_get_draft", "ifc_get_placement_context"}
+
+# Nhà mẫu (Ifc4_SampleHouse.ifc): phòng và phiếu khảo sát cho đủ bốn engine (M12–M15).
+HALL = "3w0zWKm7n8SB1qbfwUzt0G"
+BEDROOM = "3w0zWKm7n8SB1qbfwUzt0J"
+LIVING = "3w0zWKm7n8SB1qbfwUzt0U"
+LOW_M = {"DTB-DH-TUONG": 1.9, "DTB-NL-THAP": 1.7, "DTB-DN-MAT-NGOAI": 1.5}  # trần nhà mẫu 2,2 m
+SURVEY_ANSWERS = [
+    {"question_id": "supply.phases", "value": "1"},
+    {"question_id": "supply.earthing_system", "value": "TT"},
+    {"question_id": "P.dieu_hoa_so_luong", "scope_id": BEDROOM, "value": 1},
+    {"question_id": "P.dieu_hoa_cong_suat", "scope_id": BEDROOM, "value": "12000"},
+    {"question_id": "P.binh_nong_lanh", "scope_id": BEDROOM, "value": "gian_tiep_20"},
+    {"question_id": "P.thiet_bi_khac", "scope_id": LIVING, "value": {"tu_lanh": 1}},
+    {"question_id": "KS.2_3.vi_tri_dan_nong", "value": ["treo_mat_ngoai"]},
+]
 
 
 def make_backend(tmp_path: Path, **settings_kwargs: Any) -> tuple[Settings, Any, PlacementBackend]:
@@ -77,3 +97,37 @@ def run_client(server: Any, scenario: Any) -> Any:
 
 def in_process(settings: Settings, backend: PlacementBackend, scenario: Any) -> Any:
     return run_client(create_server(adapter_for(settings, backend)), scenario)
+
+
+def full_playbook_backend(
+    tmp_path: Path, **settings_kwargs: Any
+) -> tuple[Settings, FakeSupabase, PlacementBackend]:
+    """Fake Supabase với playbook đủ bốn engine (``one_run_tables``): engine đặt cả đèn, công tắc,
+    ổ cắm, đầu chờ, máy (M03)."""
+    tables = one_run_tables()
+    for rule in tables["quy_tac_dat_thiet_bi"]:
+        rule["cao_do_m"] = LOW_M.get(rule["ma_quy_tac"], rule["cao_do_m"])
+    client = FakeSupabase()
+    for name, rows in tables.items():
+        client.tables[name] = copy.deepcopy(rows)
+    settings = Settings(
+        _env_file=None,
+        workspace_dir=str(tmp_path / "ws"),
+        allowed_hosts=TESTCLIENT_HOSTS,
+        **settings_kwargs,
+    )
+    return settings, client, PlacementBackend(settings, client, QuestionnaireStore(client))
+
+
+def submit_survey(api: TestClient, project_id: str) -> None:
+    """Kỹ sư nộp phiếu khảo sát ở Workbench: điều hòa + bình nóng lạnh phòng ngủ, tủ lạnh phòng khách."""
+    template = api.get(f"/projects/{project_id}/questionnaire/template").json()["data"]
+    submitted = api.post(
+        f"/projects/{project_id}/questionnaire/submit",
+        json={
+            "model_revision": template["model_revision"],
+            "expected_revision": None,
+            "answers": SURVEY_ANSWERS,
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
