@@ -23,6 +23,22 @@ export function isFilled(question, value) {
   return true;
 }
 
+// Bản đã nộp để mở lại form, từ kết quả ``load-context``: ``survey`` không chứa hai câu nguồn cấp
+// (lưu riêng ở ``supply``), nên ghép lại; thiếu chúng thì lần nộp sau mất hệ nối đất đã chọn.
+export function submittedFromContext(context) {
+  if (!context || !context.survey) return null;
+  const survey = context.survey;
+  const supply = context.supply || {};
+  const answers = (survey.answers || []).filter((a) => !String(a.question_id).startsWith("supply."));
+  if (supply.phases !== null && supply.phases !== undefined) {
+    answers.push({ question_id: "supply.phases", scope_id: null, value: String(supply.phases) });
+  }
+  if (supply.earthing_system) {
+    answers.push({ question_id: "supply.earthing_system", scope_id: null, value: supply.earthing_system });
+  }
+  return { ...survey, answers };
+}
+
 // Trạng thái làm việc của form: answers (key → entry), status (mục → trạng thái chọn tay), notes.
 // Thứ tự nạp: điền sẵn từ IFC < bản đã nộp < nháp của AI (``draft``: answers của nháp còn hiện hành).
 export function createState(template, submitted = null, draft = null) {

@@ -73,11 +73,17 @@ def desktop_server_entry(repo: Path = ROOT, uv: str | None = None) -> dict:
 
 def claude_desktop_config_path() -> Path:
     if sys.platform == "win32":
-        return (
-            Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-            / "Claude"
-            / ("claude_desktop_config.json")
-        )
+        # Bản mới: dữ liệu ở %LOCALAPPDATA%\Claude-Data\<gói> (README.txt của thư mục đó).
+        local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        for found in sorted((local / "Claude-Data").glob("*/claude_desktop_config.json")):
+            return found
+        # Bản Microsoft Store (MSIX) cũ đọc cấu hình trong thư mục ảo hóa của gói.
+        for package in sorted((local / "Packages").glob("Claude_*")):
+            msix = package / "LocalCache" / "Roaming" / "Claude"
+            if msix.is_dir():
+                return msix / "claude_desktop_config.json"
+        roaming = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+        return roaming / "Claude" / "claude_desktop_config.json"
     if sys.platform == "darwin":
         return (
             Path.home()

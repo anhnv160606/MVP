@@ -84,6 +84,14 @@ q.setAnswer(d, "P.ac", "R1", 3);                     // sửa gợi ý từ IFC
 q.setAnswer(d, "P.ac", "R2", 1);                     // ô trống → không có nhãn
 out.draftEdited = [q.badgeOf(entry("KS.bep", null)), q.badgeOf(entry("P.ac", "R1")), q.badgeOf(entry("P.ac", "R2"))];
 out.draftAnswers = q.buildAnswers(template, d).filter((a) => ["KS.bep", "supply.phases"].includes(a.question_id));
+// Mở lại sau khi nộp: load-context để hai câu nguồn cấp ở ``supply``, phải ghép lại vào form.
+const ctx = { supply: { phases: 1, earthing_system: "TN-C-S", supply_profile_id: "P1" },
+  survey: { answers: [{ question_id: "KS.bep", scope_id: null, value: "bep_tu" }], item_status: {}, notes: {} } };
+const reopened = q.createState(template, q.submittedFromContext(ctx));
+out.reopened = q.buildAnswers(template, reopened).filter((a) => !a.question_id.startsWith("status."))
+  .map((a) => [a.question_id, a.value]);
+out.reopenedUnknownEarthing = q.submittedFromContext({ supply: { phases: 3, earthing_system: null }, survey: { answers: [] } }).answers;
+out.noSurvey = q.submittedFromContext({ supply: {} });
 console.log(JSON.stringify(out));
 """
 
@@ -166,3 +174,13 @@ def test_ai_draft_overrides_prefill_and_submitted_with_its_own_badge(result):
 def test_ai_draft_answers_are_submitted_by_the_engineer_form(result):
     answers = {a["question_id"]: a["value"] for a in result["draftAnswers"]}
     assert answers == {"KS.bep": "bep_gas", "supply.phases": "3"}
+
+
+def test_reopen_after_submit_keeps_supply_answers(result):
+    """Nộp lại lần 2 không được làm mất số pha và hệ nối đất của lần nộp trước."""
+    assert ["supply.phases", "1"] in result["reopened"]
+    assert ["KS.bep", "bep_tu"] in result["reopened"]
+    assert result["reopenedUnknownEarthing"] == [
+        {"question_id": "supply.phases", "scope_id": None, "value": "3"}
+    ]
+    assert result["noSurvey"] is None

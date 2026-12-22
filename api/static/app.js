@@ -28,7 +28,7 @@ import {
   treeModeLabel,
 } from "./ui.js";
 import { initLayout } from "./layout.js";
-import { renderSurvey } from "./questionnaire.js";
+import { renderSurvey, submittedFromContext } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
 import { createViewer3d } from "./viewer3d.js";
 import { createSldView } from "./sld.js";
@@ -360,7 +360,7 @@ async function renderQuestionnaire() {
     if (template.current_revision) {
       try {
         const context = await api(`/projects/${state.projectId}/questionnaire/load-context`);
-        submitted = context.data && context.data.survey;
+        submitted = submittedFromContext(context.data);
       } catch (error) {
         console.warn("Không tải được bảng hỏi đã nộp", error);
       }
