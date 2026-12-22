@@ -37,14 +37,23 @@ CTR = Path(__file__).resolve().parents[2] / "fixtures" / "ctr.ifc"
 META = EntityMeta(origin="rule", inputs_fingerprint="0" * 64, updated_in_version=1)
 
 
-@pytest.fixture
-def snapshot(cloud_client, cloud_project):
-    return completed(PlaybookRepository(cloud_client).snapshot(cloud_project["id"]))
+def routing_snapshot_of(cloud_client, project_id: str):  # noqa: ANN001, ANN201
+    return completed(PlaybookRepository(cloud_client).snapshot(project_id))
 
 
-@pytest.fixture
-def ctr(snapshot):
+def ctr_reader_of(snapshot) -> BuildingReader:  # noqa: ANN001
     return BuildingReader(CTR, hashlib.sha256(CTR.read_bytes()).hexdigest(), snapshot.object_rules)
+
+
+# ctr.ifc, playbook và cảnh thử dựng một lần cho cả package phase3 (``conftest.py``, chỉ đọc).
+@pytest.fixture
+def snapshot(routing_snapshot):  # noqa: ANN001, ANN201
+    return routing_snapshot
+
+
+@pytest.fixture
+def ctr(ctr_reader):  # noqa: ANN001, ANN201
+    return ctr_reader
 
 
 def rooms(reader: BuildingReader):
@@ -104,7 +113,11 @@ def feeder(feeder_id: str, up: str, down: str) -> Feeder:
 
 
 @pytest.fixture
-def scene(ctr, snapshot):
+def scene(feeder_scene):  # noqa: ANN001, ANN201
+    return feeder_scene
+
+
+def feeder_scene_of(ctr: BuildingReader, snapshot):  # noqa: ANN001, ANN201
     storeys, found = rooms(ctr)
     t1, t2 = storeys["TẦNG 1"], storeys["TẦNG 2"]
     kitchen, gk = found[("BẾP + ĂN", "TẦNG 1")]

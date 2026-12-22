@@ -108,6 +108,14 @@ Ràng buộc bắt buộc:
 - Mỗi test tạo dữ liệu dưới project có tên tiền tố `pytest-<run_id>` và tự dọn trong fixture; `scripts/cleanup_test_cloud.py` dọn phần sót.
 - Mọi thao tác lên **project chính** vẫn theo mục 9.
 
+### 4.2 Nhịp chạy test và IFC dùng chung (quyết định người dùng 2026-12-22)
+
+- Trong lúc làm một feature: chạy unit và **các file integration liên quan** tới feature đó.
+- Toàn bộ `tests/integration --run-cloud` chạy **một lần ở cuối đợt**, trên code cuối cùng, trước khi đặt `pass` cho các feature trong đợt. Không feature nào được `pass` nếu chưa qua lượt đầy đủ đó.
+- IFC mẫu chỉ upload lên project test **một lần mỗi lượt chạy**, bằng fixture `scope="session"` trong `tests/integration/conftest.py` (`ctr_cloud_project`, `sample_cloud_project`), qua đúng đường upload thật (`POST /projects`). Không tách test upload file lớn ra sau một cờ riêng.
+- Test **chỉ đọc** dùng chung các project đó; test **ghi** tạo project riêng. Test đo "lần đọc đầu" dùng `workspace_dir` riêng (cache lạnh), không upload lại.
+- Dữ liệu dựng tốn kém mà chỉ đọc (reader `ctr.ifc`, cảnh thử đi tuyến) dùng chung theo package (`tests/integration/phase3/conftest.py`), không dựng lại cho từng test.
+
 ---
 
 ## 5. Kết thúc phiên (End Of Session)

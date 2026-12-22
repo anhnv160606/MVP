@@ -2,6 +2,24 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Việc 1 (đợt 2026-12-22 tối): tăng tốc test cloud — không đổi status feature — 2026-12-22
+
+### Đổi cách kiểm chứng (AGENTS §2), theo quyết định người dùng 2026-12-22 (ghi ở AGENTS §4.2)
+- Quyết định 3: IFC mẫu upload lên project test **một lần mỗi lượt** bằng fixture session (`tests/integration/conftest.py`: `ctr_cloud_project`, `sample_cloud_project`; helper `tests/support/shared_projects.py::upload_via_workbench()` đi đúng `POST /projects`). Không tách test 56 MB ra sau cờ riêng.
+- Quyết định 4: lúc làm feature chạy unit + file integration liên quan; cả `tests/integration --run-cloud` chạy một lần cuối đợt trên code cuối, trước khi `pass`.
+
+### Đo trước khi sửa (đọc code, chưa chạy lại do ĐIỂM DỪNG 0)
+- Baseline: integration 105 passed, 1 skipped; 64–67 phút (lượt có 3 lỗi: 1 giờ 43 phút). Log cũ không có thời gian từng test.
+- Thực tế chỉ **một** test upload `ctr.ifc` lên cloud (`test_upload_large_ifc_is_stored_gzip_under_object_limit`); Storage lưu gzip (~4 lần nhỏ hơn, ~14 MB ≈ 4 phút ở 56 KB/s). K2 trước đây upload vào FakeSupabase trong RAM. Nên upload **không** phải phần lớn 65 phút.
+- Nghi phần lớn nằm ở phase3: mỗi test đọc lại `ctr.ifc` và dựng lại đồ thị dò của cảnh thử (reader 7 lần, feeder scene 7 lần, circuit scene 4 lần). Sẽ xác nhận bằng `--durations=30` ở lượt đầy đủ.
+
+### Đã sửa (chỉ code test)
+- `test_upload.py::test_upload_large_ifc_is_stored_gzip_under_object_limit`: kiểm kết quả của `ctr_cloud_project`; mọi assertion cũ giữ (SHA-256, kích thước, gzip < 50 MB, đường `.ifc`, tải về đúng). `GET /ifc` chạy trên app khác có workspace trống, nên phải tải lại từ Storage (chặt hơn trước).
+- K2 `test_http_transport.py::test_ctr_building_summary_over_http_records_k2_time`: chuyển từ FakeSupabase sang project test (người dùng chốt dùng project test, 2026-12-22), marker `cloud`, dùng `ctr_cloud_project`, workspace riêng trống. Số đo "lần đầu" nay gồm cả tải IFC từ Storage. Không có `--run-cloud` thì test này skip (trước chạy với fake).
+- `test_host_tools_cloud.py`: hai test chỉ đọc dùng `sample_cloud_project`, workspace riêng mỗi test.
+- `tests/integration/phase3/conftest.py` (mới): `playbook_project`, `routing_snapshot`, `ctr_reader`, `feeder_scene`, `circuit_scene` scope `package` (nhả RAM khi rời phase3). Thân các fixture `scene` cũ thành hàm `feeder_scene_of()`, `circuit_scene_of()`; `test_routing_stage` (ghi) vẫn có `cloud_project` riêng. `--setup-plan` xác nhận mỗi fixture dựng 1 lần.
+- `tests/unit/phase1/test_void_room.py` **không sửa**: fixture đã `scope="module"`; ~106 s nằm trong chính lượt engine chiếu sáng (`EngineRun._each_room`), không ở bước đọc model. Giảm thêm phải thu hẹp test (bỏ khẳng định "chỉ PHÒNG KHÁCH có ghi chú thông tầng") hoặc tối ưu code ứng dụng: để sau, chưa làm.
+
 ## Đợt 1: M03 (tool đặt thiết bị qua MCP) → `in_progress`, chờ Điểm quyết định 1 — 2026-12-22
 
 Nhánh `feature/m03-m07` (từ `fix/close-m00-engine-features`). Chưa push. M07 làm sau, mục riêng bên dưới khi xong.

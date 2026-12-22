@@ -1,21 +1,17 @@
 """M01 — tool MCP chỉ đọc trên Supabase project test (marker cloud, AGENTS.md §4.1).
 
-Project tạo bằng Workbench ``POST /projects`` (tên ``pytest-<run_id>-...``), đọc lại qua client MCP
-trong tiến trình; dọn trong fixture.
+Project tạo bằng Workbench ``POST /projects`` (tên ``pytest-<run_id>-sample``, fixture session
+``sample_cloud_project``), đọc lại qua client MCP trong tiến trình; dọn ở cuối lượt chạy.
 """
 
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 
-from api.app import create_app
-from config.settings import Settings
 from contracts.common import ErrorCode
 from database.questionnaire_store import QuestionnaireStore
-from tests.support.cloud_cleanup import delete_projects
-from tests.support.mcp_harness import HOST_TOOLS, SAMPLE_IFC, in_process
-from tests.support.stage_api import TESTCLIENT_HOSTS
+from tests.support.mcp_harness import HOST_TOOLS, in_process
+from tests.support.shared_projects import cloud_settings
 from workflow.runtime import PlacementBackend
 
 pytestmark = pytest.mark.cloud
@@ -24,28 +20,13 @@ UNKNOWN = "00000000-0000-4000-8000-0000000000ff"
 
 
 @pytest.fixture
-def world(cloud_config, cloud_client, cloud_run_id, tmp_path):
-    settings = Settings(
-        _env_file=None,
-        supabase_url=cloud_config.url,
-        supabase_key=cloud_config.key,
-        workspace_dir=str(tmp_path / "workspace"),
-        allowed_hosts=TESTCLIENT_HOSTS,
-    )
+def world(cloud_config, cloud_client, sample_cloud_project, tmp_path):
+    """Project nhà mẫu dùng chung (upload một lần mỗi lượt, ``sample_cloud_project``); hai test ở
+    đây chỉ đọc. Workspace riêng mỗi test: MCP đọc IFC từ Storage với cache lạnh."""
+    assert sample_cloud_project.status_code == 201, sample_cloud_project.text
+    settings = cloud_settings(cloud_config, tmp_path / "workspace")
     backend = PlacementBackend(settings, cloud_client, QuestionnaireStore(cloud_client))
-    created: list[str] = []
-    with TestClient(create_app(settings, backend=backend)) as api, SAMPLE_IFC.open("rb") as f:
-        response = api.post(
-            "/projects",
-            data={"name": f"pytest-{cloud_run_id}-mcp-m01"},
-            files={"file": (SAMPLE_IFC.name, f, "application/octet-stream")},
-        )
-    assert response.status_code == 201, response.text
-    created.append(response.json()["project_id"])
-    try:
-        yield settings, backend, created[0]
-    finally:
-        delete_projects(cloud_config, cloud_client, created)
+    return settings, backend, sample_cloud_project.project_id
 
 
 def test_read_only_tools_on_test_project(world):

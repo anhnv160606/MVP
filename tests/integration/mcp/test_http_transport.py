@@ -1,7 +1,8 @@
 """M01 — MCP Streamable HTTP và cầu nối stdio trên socket thật (docs/mcp-architecture.md §2, §6, §7).
 
 Hai server uvicorn trong cùng process test: MCP (``/mcp``) và Workbench, mỗi cái một cổng localhost
-ngẫu nhiên, dùng chung fake Supabase + playbook giả. Không chạm Supabase, không gọi LLM.
+ngẫu nhiên, dùng chung fake Supabase + playbook giả. Không gọi LLM. Riêng test K2 (``ctr.ifc``) chạy
+trên Supabase project test (marker ``cloud``).
 """
 
 from __future__ import annotations
@@ -24,14 +25,16 @@ from mcp import Client
 
 from api.app import create_app
 from contracts.common import ErrorCode
+from database.questionnaire_store import QuestionnaireStore
 from mcp_server.server import build_adapter, create_http_app, create_server
 from tests.support.mcp_harness import (
-    FIXTURES,
     HOST_TOOLS,
     READ_ONLY_TOOLS,
     create_project,
     make_backend,
 )
+from tests.support.shared_projects import cloud_settings
+from workflow.runtime import PlacementBackend
 
 ROOT = Path(__file__).resolve().parents[3]
 UNKNOWN = "00000000-0000-4000-8000-0000000000ff"
@@ -254,12 +257,22 @@ def test_sdk_stdio_client_works_through_bridge(servers, mode):
 
 
 @pytest.mark.ifc
-def test_ctr_building_summary_over_http_records_k2_time(tmp_path):
-    """Ghi thời gian thật của ``ifc_get_building_summary`` lần đầu trên ``ctr.ifc`` (rủi ro K2)."""
-    settings, _client, backend = make_backend(tmp_path)
-    project_id = create_project(settings, backend, FIXTURES / "ctr.ifc", name="k2")
+@pytest.mark.cloud
+def test_ctr_building_summary_over_http_records_k2_time(
+    tmp_path, cloud_config, cloud_client, ctr_cloud_project
+):
+    """Ghi thời gian thật của ``ifc_get_building_summary`` lần đầu trên ``ctr.ifc`` (rủi ro K2).
+
+    Supabase project test (quyết định người dùng 2026-12-22): ``ctr.ifc`` upload một lần mỗi lượt
+    (``ctr_cloud_project``); server MCP có workspace riêng, trống → lần đầu gồm cả tải IFC từ Storage.
+    """
+    assert ctr_cloud_project.status_code == 201, ctr_cloud_project.text
+    project_id = ctr_cloud_project.project_id
     port = free_port()
-    settings = settings.model_copy(update={"allowed_hosts": ["127.0.0.1"], "mcp_port": port})
+    settings = cloud_settings(
+        cloud_config, tmp_path / "ws", allowed_hosts=["127.0.0.1"], mcp_port=port
+    )
+    backend = PlacementBackend(settings, cloud_client, QuestionnaireStore(cloud_client))
     app = create_http_app(create_server(build_adapter(settings, backend)), settings)
 
     async def scenario(client):  # noqa: ANN001, ANN202
