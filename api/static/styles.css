@@ -181,11 +181,13 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .label text { fill: var(--text); text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: #0a1016; stroke-width: 3px; font-family: inherit; }
 .label .a { fill: var(--muted); }
 .containment { fill: none; stroke: #6b7c8f; stroke-width: 5px; stroke-opacity: 0.35; stroke-linecap: round; }
-.route { stroke-width: 2.2px; stroke-linecap: round; }
+.route { stroke-width: 2.2px; stroke-linecap: round; stroke-dasharray: 7 4; } /* M23: tuyến nét đứt */
 .route.route-circuit { stroke: var(--route-c); }
 .route.route-feeder { stroke: var(--route-f); stroke-width: 3px; }
 .route.sel { stroke: var(--sel); stroke-width: 3.5px; }
-line.route.change-new { stroke-dasharray: 6 3; }
+line.route.change-new { stroke-dasharray: 2 3; }
+.marker.riser-candidate { opacity: 0.55; } .marker.riser-candidate:hover { opacity: 1; }
+.marker.riser-unconfirmed { --c: #ffd54f; }
 
 /* Ký hiệu thiết bị */
 .marker { cursor: pointer; }

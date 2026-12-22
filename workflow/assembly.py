@@ -16,7 +16,7 @@ from workflow.orchestrator import Orchestrator
 from workflow.runtime import DevicesApplier, DevicesEditor, DevicesRunner
 from workflow.runtime_export import ProjectExporter
 from workflow.runtime_panels import PanelBackend, PanelsApplier, PanelsEditor, PanelsRunner
-from workflow.runtime_routing import RoutingBackend, RoutingEditor
+from workflow.runtime_routing import RoutingBackend, RoutingEditor, RoutingRunner
 from workflow.runtime_sizing import SizingApplier, SizingBackend, SizingEditor, SizingRunner
 
 
@@ -40,10 +40,10 @@ def build_runtime(backend: Any) -> Runtime:
         backend.revisions,
         events=backend.events,
         proposals=getattr(backend, "proposals", None) or ProposalStore(client),
-        # routing không có runner: host AI đi tuyến qua MCP (docs/mcp-architecture.md §4)
         runners={
             Stage.DEVICES: DevicesRunner(backend, devices_editor),
             Stage.PANELS: PanelsRunner(panels),
+            Stage.ROUTING: RoutingRunner(routing),  # M22: engine đi tuyến, không LLM
             Stage.SIZING: SizingRunner(sizing),
         },
         # routing: duyệt chỉ ghi DB (§12.4) → không có applier; sizing: design_apply (§12.6)

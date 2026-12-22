@@ -106,7 +106,10 @@ def test_legacy_routes_are_not_mounted(tmp_path):
 
 
 def test_stage_without_engine_says_what_to_do_instead_of_500(tmp_path):
-    """M00: Chạy routing từ Workbench (chưa có runner tới M06) → 409 có hướng dẫn, không 500."""
+    """M00: stage không có runner → 409 có hướng dẫn, không 500.
+
+    Từ M22 routing có runner (engine), nên test gỡ runner khỏi Orchestrator để giữ đường lỗi này.
+    """
     from contracts.common import Stage
     from tests.support.mcp_harness import create_project, make_backend
 
@@ -115,12 +118,15 @@ def test_stage_without_engine_says_what_to_do_instead_of_500(tmp_path):
     for stage in (Stage.QUESTIONNAIRE, Stage.DEVICES, Stage.PANELS):
         backend.revisions.set_stage_status(pid, stage, "approved", expected="not_started")
     with TestClient(create_app(settings, backend=backend)) as api:
+        runners = api.app.state.orchestrator.runners
+        assert Stage.ROUTING in runners  # M22: Workbench chạy engine đi tuyến
+        del runners[Stage.ROUTING]
         response = api.post(f"/projects/{pid}/stages/routing/run", json={"message": "Chạy"})
     assert response.status_code == 409, response.text
     error = response.json()["error"]
     assert error["code"] == "INVALID_TRANSITION"
     assert error["details"]["reason"] == "no_runner"
-    assert "Đi tuyến" in error["message"] and "M06" in error["message"]
+    assert "Đi tuyến" in error["message"] and "M22" in error["message"]
 
 
 # Prompt stage cũ (agent/prompts/ ở commit trước fdeb9e8) → skill cho host (M00).

@@ -113,7 +113,7 @@ State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNIN
 |---|---|---|---|
 | `devices` | Toàn bộ: đèn, thiết bị điện (kể cả dàn nóng), ổ cắm chung, công tắc (`docs/architecture.md` §10.14) | Giải thích kết quả, sửa nhỏ đèn/công tắc theo lời kỹ sư, nộp duyệt | `DevicesRunner` chạy 4 engine, lưu một bản nháp |
 | `panels` | Toàn bộ: phân mạch, cây tủ, cân pha, nhóm RCD, vị trí tủ tầng (`docs/architecture.md` §11.1). Chưa có tủ tổng thì từ chối với `main_panel_missing`. Khi `reconcile`: đối soát và gán thiết bị mới | Đọc, giải thích, sửa nhỏ theo lời kỹ sư, nộp duyệt. Không chọn cây tủ, không đặt tủ | `PanelsRunner` chạy chuỗi engine, lưu một bản nháp (M20) |
-| `routing` | Dựng đồ thị tuyến | Chọn trục, gọi đi tuyến | Chưa có runner: Workbench trả `409 no_runner` |
+| `routing` | Toàn bộ (M22): chọn trục (ứng viên đứng đầu), đi tuyến feeder và mạch nhánh, gán ống/máng, lưu một bản nháp; giữ trục, thứ tự thiết bị, điểm via, loại ống kỹ sư đã khóa | Hiện vẫn lộ `TOOLSETS[routing]` cũ; thu hẹp về đọc/sửa nhỏ làm cùng phần MCP (M06) | `RoutingRunner` chạy engine, không LLM; Workbench bấm Chạy |
 | `sizing` | Toàn bộ phép tính | Giải thích, đề xuất | `SizingRunner` chạy đủ |
 
 ## 5. Tool lộ ra cho host

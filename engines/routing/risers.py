@@ -36,9 +36,11 @@ from engines.routing.graph import (
     AXIS_TOL,
     COORD_EPS_M,
     GEOMETRY_TOL_M,
+    OBSTACLE_CLEARANCE,
     WALL_OFFSET,
     RoutingModel,
     ZoneRule,
+    infer_internal_walls,
     parse_routing_rules,
     routing_parameters,
 )
@@ -93,10 +95,25 @@ def _zone_cost(rules: Mapping[str, ZoneRule], zone: str) -> float:
     return rule.cost
 
 
+RISER_NUDGE_STEPS = 6  # số bước CACH_TUONG_M thử dời trục ra khỏi hình chiếu dầm/cột (M23)
+
+
 class _Finder:
     def __init__(self, model: RoutingModel, values: Mapping[str, float]):
         self.model = model
         self.offset = values[WALL_OFFSET]
+        clearance = values[OBSTACLE_CLEARANCE]
+        # M23: hình chiếu bằng của dầm/cột (nới khoảng cách vật cản) — trục đứng không được xuyên
+        self.blockers = [
+            shapely.box(
+                o.bbox.min.x - clearance,
+                o.bbox.min.y - clearance,
+                o.bbox.max.x + clearance,
+                o.bbox.max.y + clearance,
+            )
+            for o in sorted(model.obstacles, key=lambda o: o.element_id)
+            if o.bbox is not None
+        ]
         self.storeys = sorted(model.storeys, key=lambda s: (s.elevation_m, s.storey_id))
         self.elevation = {s.storey_id: s.elevation_m for s in self.storeys}
         self.rooms: dict[str, list[_Room]] = {}
@@ -165,14 +182,32 @@ class _Finder:
         mid = (lo + hi) / 2
         shift = wall.thickness_m / 2 + self.offset + COORD_EPS_M
         line = (wall.start.y + wall.end.y) / 2 if along_x else (wall.start.x + wall.end.x) / 2
-        options: list[tuple[int, int, float, float]] = []
+        options: list[tuple[int, float, int, float, float]] = []
+        # M23: điểm sát tường thường nằm dưới dầm dọc tường → dời dần ra xa tường / dọc tường
+        # (bước CACH_TUONG_M) tới điểm không nằm trong hình chiếu dầm/cột
         for k, sign in enumerate((1.0, -1.0)):
-            x, y = (mid, line + sign * shift) if along_x else (line + sign * shift, mid)
-            options.append((-len(self.storeys_at(x, y)), k, x, y))
+            for out in range(RISER_NUDGE_STEPS + 1):
+                for slide in sorted(range(-RISER_NUDGE_STEPS, RISER_NUDGE_STEPS + 1), key=abs):
+                    a = mid + slide * self.offset
+                    if not lo + self.offset <= a <= hi - self.offset:
+                        continue
+                    b = line + sign * (shift + out * self.offset)
+                    x, y = (a, b) if along_x else (b, a)
+                    if self._blocked(x, y):
+                        continue
+                    moved = abs(out) + abs(slide)
+                    options.append((-len(self.storeys_at(x, y)), moved, k, x, y))
+                    break
+        if not options:
+            return None
         best = min(options)
         if best[0] > -2:
             return None
-        return best[2], best[3]
+        return best[3], best[4]
+
+    def _blocked(self, x: float, y: float) -> bool:
+        point = shapely.Point(x, y)
+        return any(box.covers(point) for box in self.blockers)
 
     def _walls(self, storey_id: str) -> dict[str, tuple[WallFace, set[str]]]:
         """Tường trong song song trục của tầng → loại các phòng kề."""
@@ -270,6 +305,7 @@ def list_riser_candidates(
     """
     values = routing_parameters(parameters)
     rules = parse_routing_rules(routing_rules)
+    model = infer_internal_walls(model)  # M23: tường có phòng hai phía là tường trong
     finder = _Finder(model, values)
     panels = [p for p in model.panels if p.location is not None]
     panel_storeys = {p.storey_id for p in panels}

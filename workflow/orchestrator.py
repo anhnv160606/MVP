@@ -113,7 +113,7 @@ def _now() -> str:
 
 # M00: stage chưa có engine báo rõ việc phải làm (409 INVALID_TRANSITION, không phải 500).
 NO_RUNNER_MESSAGES: dict[Stage, str] = {
-    Stage.ROUTING: "Stage Đi tuyến chưa chạy được từ Workbench; sẽ có ở M06 (đi tuyến qua MCP).",
+    Stage.ROUTING: "Stage Đi tuyến chưa có engine trong cấu hình server này (engine đi tuyến: M22).",
 }
 
 

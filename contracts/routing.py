@@ -9,7 +9,15 @@ from typing import Literal
 
 from pydantic import Field
 
-from contracts.common import Contract, EntityMeta, GlobalId, Issue, Point3, Sha256
+from contracts.common import (
+    Contract,
+    EntityMeta,
+    GlobalId,
+    Issue,
+    Point3,
+    Sha256,
+    ValidationReport,
+)
 
 SegmentZone = Literal[
     "ceiling",  # đi ngang trong không gian trần / dưới sàn trên
@@ -80,7 +88,7 @@ class ContainmentRun(Contract):
 
 
 # section của routing_get_draft / routing_modify_draft (§12.4)
-ROUTING_DRAFT_SECTIONS = ("routes", "containments", "risers")
+ROUTING_DRAFT_SECTIONS = ("routes", "containments", "risers", "riser_candidates")
 
 
 class RoutingPayload(Contract):
@@ -89,6 +97,8 @@ class RoutingPayload(Contract):
     risers: list[RiserCandidate]  # trục đã chọn
     routes: list[Route]
     containments: list[ContainmentRun]
+    # M23: mọi ứng viên trục engine gợi ý (xếp hạng tốt → kém) để kỹ sư chọn và khóa trên mặt bằng
+    riser_candidates: list[RiserCandidate] = Field(default_factory=list)
 
 
 # --- §12.4 Tool routing ----------------------------------------------------------------------
@@ -112,6 +122,19 @@ class RouteFeedersOutput(Contract):
     # F023: máng/trunking chung trong trục + ống riêng từng đoạn (mỗi containment_id có một run).
     containments: list[ContainmentRun] = Field(default_factory=list)
     issues: list[Issue]
+
+
+class RoutingRunOutput(Contract):
+    """M22: kết quả một lượt engine đi tuyến (``RoutingDraftService.routing_run``)."""
+
+    plan_id: str | None
+    version: int | None
+    saved: bool  # False: kết quả trùng bản nháp mới nhất, không tạo version mới
+    riser_ids: list[str]  # trục đã dùng
+    routes: int
+    containments: int
+    length_total_m: float
+    validation: ValidationReport
 
 
 class RouteCircuitsInput(Contract):
