@@ -67,6 +67,23 @@ out.answers = q.buildAnswers(template, s);
 out.columns = q.roomColumns(template).map((c) => [c.label, c.questions.map((x) => x.question_id)]);
 const resumed = q.createState(template, { answers: [{ question_id: "KS.bep", scope_id: null, value: "bep_tu" }], item_status: { "4.1": "Đã chốt" }, notes: { "4.1": "n" } });
 out.resumed = [resumed.answers.get(q.keyOf("KS.bep", null)).value, q.badgeOf(resumed.answers.get(q.keyOf("KS.bep", null))), resumed.status.get("4.1"), resumed.notes.get("4.1")];
+// M04: nháp do AI điền qua chat đè lên điền sẵn và bản đã nộp; kỹ sư sửa → "Kỹ sư sửa".
+const draft = { version: 2, answers: [
+  { question_id: "KS.bep", scope_id: null, value: "bep_tu", source: "agent" },
+  { question_id: "P.dev", scope_id: "R1", value: { tu_lanh: 1, den_suoi: 2 }, source: "agent" },
+  { question_id: "supply.phases", scope_id: null, value: "3", source: "agent" },
+] };
+const d = q.createState(template, { answers: [{ question_id: "supply.phases", scope_id: null, value: "1" }], item_status: {}, notes: {} }, draft);
+const entry = (id, scope) => d.answers.get(q.keyOf(id, scope));
+out.draft = { bep: [entry("KS.bep", null).value, q.badgeOf(entry("KS.bep", null))],
+  phases: [entry("supply.phases", null).value, q.badgeOf(entry("supply.phases", null))],
+  devOption: [q.badgeOf(entry("P.dev", "R1"), "den_suoi"), q.badgeOf(entry("P.dev", "R1"), "may_giat")],
+  prefillKept: q.badgeOf(entry("P.ac", "R1")) };
+q.setAnswer(d, "KS.bep", null, "bep_gas");          // sửa giá trị AI điền
+q.setAnswer(d, "P.ac", "R1", 3);                     // sửa gợi ý từ IFC
+q.setAnswer(d, "P.ac", "R2", 1);                     // ô trống → không có nhãn
+out.draftEdited = [q.badgeOf(entry("KS.bep", null)), q.badgeOf(entry("P.ac", "R1")), q.badgeOf(entry("P.ac", "R2"))];
+out.draftAnswers = q.buildAnswers(template, d).filter((a) => ["KS.bep", "supply.phases"].includes(a.question_id));
 console.log(JSON.stringify(out));
 """
 
@@ -133,3 +150,19 @@ def test_room_columns_group_questions(result):
 
 def test_resume_from_submitted_survey(result):
     assert result["resumed"] == ["bep_tu", None, "Đã chốt", "n"]
+
+
+def test_ai_draft_overrides_prefill_and_submitted_with_its_own_badge(result):
+    """M04: Workbench phân biệt giá trị từ IFC, từ AI và do kỹ sư sửa."""
+    assert result["draft"] == {
+        "bep": ["bep_tu", "agent"],  # nháp AI đè giá trị IFC
+        "phases": ["3", "agent"],  # nháp AI (lưu sau lần nộp) đè bản đã nộp
+        "devOption": ["agent", None],  # nhãn theo từng lựa chọn của bảng kê
+        "prefillKept": "inferred",  # câu AI không đụng giữ nhãn IFC
+    }
+    assert result["draftEdited"] == ["user", "user", None]
+
+
+def test_ai_draft_answers_are_submitted_by_the_engineer_form(result):
+    answers = {a["question_id"]: a["value"] for a in result["draftAnswers"]}
+    assert answers == {"KS.bep": "bep_gas", "supply.phases": "3"}

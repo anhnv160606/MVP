@@ -273,7 +273,8 @@
       "phase": "B",
       "arch_refs": [
         "docs/mcp-architecture.md §3",
-        "docs/architecture.md §6"
+        "docs/mcp-architecture.md §5",
+        "docs/architecture.md §9.4"
       ],
       "depends_on": [
         "M03"
@@ -296,9 +297,9 @@
           "tests/e2e/test_mcp_questionnaire_flow.py"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "2026-12-22: code + unit + e2e + file integration liên quan đạt; chờ lượt integration đầy đủ cuối đợt (AGENTS §4.2) trước khi pass. arch_refs sửa: docs/architecture.md §6 (layer IFC) → §9.4 (bảng hỏi). Thiết kế tool và bảng questionnaire_drafts do Agent đề xuất, chờ người dùng xác nhận (docs/mcp-architecture.md §5 'Cài đặt M04')."
     },
     {
       "id": "M05",

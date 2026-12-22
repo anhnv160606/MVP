@@ -365,8 +365,17 @@ async function renderQuestionnaire() {
         console.warn("Không tải được bảng hỏi đã nộp", error);
       }
     }
+    // M04: nháp host AI điền qua chat (chỉ khi lưu sau lần nộp mới nhất, trên đúng IFC hiện tại).
+    let draft = null;
+    try {
+      const found = await api(`/projects/${state.projectId}/questionnaire/draft?model_revision=${encodeURIComponent(template.model_revision)}`);
+      if (found.current) draft = found.data;
+    } catch (error) {
+      console.warn("Không tải được nháp bảng hỏi", error);
+    }
     renderSurvey(form, template, {
       submitted,
+      draft,
       onSubmit: async (answers) => {
         try {
           await api(`/projects/${state.projectId}/questionnaire/submit`, {

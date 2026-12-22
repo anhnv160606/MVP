@@ -20,6 +20,10 @@ M06 (quyết định người dùng 2026-12-22): ``routing`` = đọc + sửa nh
 ``routing_modify_draft``: ``stops``, ``via_points``, ``kind`` ống/máng; không đổi ``riser_id`` vì trục
 là quyền kỹ sư, M23). ``sizing`` = đọc + giải thích (``sizing_get_draft``, ``sizing_explain_entity``);
 muốn đổi thì ``pipeline_propose_change`` hoặc kỹ sư sửa ở Workbench. Tool đọc không mở IFC.
+
+M04: bảng hỏi qua chat (``questionnaire_get_template``, ``questionnaire_save_draft``) không cần phiên
+stage. Host chỉ thấy chỗ chưa điền sẵn từ IFC và chỉ lưu **nháp** (``questionnaire_drafts``); kỹ sư
+kiểm tra và nộp ở Workbench. Không có tool nộp.
 """
 
 from __future__ import annotations
@@ -58,13 +62,34 @@ from contracts.pipeline import (
 from contracts.placement import PlacedDevice, PlacementContext
 from contracts.playbook import ObjectRule
 from contracts.project import BuildingSummary, Space
-from database.errors import StoreConflict
+from contracts.questionnaire import (
+    NOTE_QUESTION_PREFIX,
+    STATUS_QUESTION_PREFIX,
+    Answer,
+    DraftAnswer,
+    ModelInventory,
+    QuestionnaireDraft,
+    QuestionnaireDraftSaveOutput,
+    QuestionnaireHostView,
+    QuestionnaireTemplateInput,
+)
+from database.errors import StoreConflict, VersionConflict
 from database.project_store import ProjectStore
 from database.questionnaire_store import QuestionnaireStore
 from database.stage_session_store import StageSession
 from database.supabase_client import get_supabase_client
+from ifc_engine.inventory import read_inventory
 from tools.common.pipeline_tools import PipelineTools
 from tools.phase0.ifc_inspect import IfcInspection
+from tools.phase0.questionnaire_drafts import (
+    answer_map,
+    check_answer,
+    draft_is_current,
+    host_view,
+    merge_answers,
+    parse_draft,
+)
+from tools.phase0.questionnaire_get_template import questionnaire_get_template
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
 from tools.phase3.routing_drafts import routing_draft_page
@@ -107,12 +132,14 @@ READ_ONLY_TOOLS = frozenset(
         "routing_get_draft",
         "sizing_get_draft",
         "sizing_explain_entity",
+        "questionnaire_get_template",
     }
 )
 # Tool sửa draft chạy được cả khi stage ``in_review`` không có phiên (docs/mcp-architecture.md §4).
 MODIFY_IN_REVIEW = frozenset({"placement_modify_draft", "routing_modify_draft"})
 
 MAX_ISSUES = 20  # issue lỗi/cảnh báo trả về mỗi lần; còn lại chỉ đếm
+MAX_DRAFT_ANSWERS = 200  # câu trả lời mỗi lần questionnaire_save_draft
 
 
 def compact_issues(issues: list[Issue]) -> list[dict[str, Any]]:
@@ -261,6 +288,8 @@ class HostTools:
         self._models: OrderedDict[tuple[str, ...], tuple[IfcInspection, threading.RLock]] = (
             OrderedDict()
         )
+        # (project_id, model_revision) → kiểm kê IFC để điền sẵn phiếu (cache tái tạo được)
+        self._inventories: OrderedDict[tuple[str, str], ModelInventory] = OrderedDict()
 
     def _run(self, coro: Coroutine[Any, Any, T]) -> T:
         with self._guard:
@@ -561,6 +590,177 @@ class HostTools:
             return tools.pipeline_propose_change(target_stage, reason, evidence, suggested_actions)
 
         return self._stage_call(project_id, target_stage, call)
+
+    # --- bảng hỏi qua chat (M04) ------------------------------------------------------------
+
+    def _questionnaire_store(self) -> QuestionnaireStore:
+        if self.backend.questionnaires is None:  # pragma: no cover - create_backend luôn có store
+            raise ValueError("Server chưa cấu hình bảng hỏi")
+        return self.backend.questionnaires
+
+    def _survey(self, project_id: str) -> dict[str, Any]:
+        """Template phiếu (điền sẵn từ IFC), snapshot, phòng, nháp hiện hành và bản đã nộp."""
+        playbook = self.backend.playbook
+        if playbook is None:  # pragma: no cover - create_backend luôn có playbook
+            raise ValueError("Server chưa cấu hình playbook")
+        snapshot = playbook.snapshot(project_id)
+        if not snapshot.survey_questions:
+            raise ValueError(
+                "Playbook của project chưa có phiếu khảo sát (bảng hỏi dạng cũ): nhờ kỹ sư điền "
+                "bảng hỏi ở Workbench (workbench_open)."
+            )
+        store = self._questionnaire_store()
+        with self._inspection(project_id) as inspection:
+            reader = inspection.reader
+            model_revision = str(reader.model_revision)
+            spaces = reader.spaces()
+            key = (project_id, model_revision)
+            with self._guard:
+                inventory = self._inventories.get(key)
+            if inventory is None:
+                inventory = read_inventory(reader, spaces)
+                with self._guard:
+                    self._inventories[key] = inventory
+                    while len(self._inventories) > self.MAX_MODELS:
+                        self._inventories.popitem(last=False)
+        current = store.current_revision(project_id)
+        template = questionnaire_get_template(
+            QuestionnaireTemplateInput(model_revision=model_revision),
+            spaces=spaces,
+            model_revision=model_revision,
+            snapshot=snapshot,
+            current_revision=current,
+            inventory=inventory,
+        ).data
+        draft = parse_draft(store.read_draft(project_id))
+        latest = store.read(project_id) if current else None
+        # Bài nộp gốc (có cả câu nguồn cấp, mà context.survey không giữ); bỏ trạng thái/ghi chú mục.
+        submitted = [
+            a
+            for a in ((latest or {}).get("submission") or {}).get("answers") or []
+            if not str(a.get("question_id", "")).startswith(
+                (STATUS_QUESTION_PREFIX, NOTE_QUESTION_PREFIX)
+            )
+        ]
+        return {
+            "store": store,
+            "snapshot": snapshot,
+            "template": template,
+            "spaces": spaces,
+            "model_revision": model_revision,
+            "current_revision": current,
+            "draft": draft,
+            "draft_current": draft_is_current(draft, current, model_revision),
+            "submitted": answer_map(submitted),
+        }
+
+    def questionnaire_get_template(
+        self,
+        project_id: str,
+        offset: int = 0,
+        limit: int = 50,
+        include_answered: bool = False,
+    ) -> ToolResult[Any]:
+        """Page the questionnaire items you still need to ask the engineer about: visible survey questions NOT already filled from the IFC model. entries = (question_id, scope_id, room) with suggested_value when a value was only inferred from the IFC (ask the engineer to confirm it); questions = the definitions used on this page (text, answer_type, choices with value/label, unit, min/max). Items already answered in the draft or in the last submission are skipped unless include_answered=true. counts gives visible/prefilled_from_ifc/suggested/answered/pending. limit 1-200. Works in any stage; no stage session needed. Read-only."""
+
+        def read() -> ToolResult[Any]:
+            survey = self._survey(project_id)
+            draft = survey["draft"]
+            current = survey["draft_current"]
+            view, page = host_view(
+                survey["template"],
+                survey["snapshot"],
+                draft=answer_map(draft.answers) if current else {},
+                submitted=survey["submitted"],
+                draft_version=draft.version if current else None,
+                offset=offset,
+                limit=limit,
+                include_answered=include_answered,
+            )
+            return ToolResult[QuestionnaireHostView](status="ok", data=view, page=page)
+
+        return self._with_project(project_id, read)
+
+    def questionnaire_save_draft(self, project_id: str, answers: list[Answer]) -> ToolResult[Any]:
+        """Save the engineer's answers (given in chat) into the questionnaire DRAFT. answers = 1-200 items {question_id, scope_id, value}: question_id and scope_id from questionnaire_get_template (scope_id = room space_id for room questions, null for building questions); value must match answer_type (choice → one option value, multi_choice → list of values, integer → whole number within min/max, count_by_option → {option value: count}). value=null removes that answer from the draft. Each wrong answer is rejected on its own (see issues) while valid ones are saved. You cannot submit: give review_url to the engineer, who checks the draft and SUBMITS it in the Workbench. Status/notes of survey items are the engineer's and are rejected."""
+
+        def call() -> ToolResult[Any]:
+            if not 1 <= len(answers) <= MAX_DRAFT_ANSWERS:
+                raise ValueError(f"answers: 1..{MAX_DRAFT_ANSWERS} câu trả lời mỗi lần")
+            # Registry đã kiểm schema rồi truyền dict (model_dump); dựng lại contract.
+            items = [Answer.model_validate(answer) for answer in answers]
+            survey = self._survey(project_id)
+            space_ids = {s.space_id for s in survey["spaces"]}
+            accepted: list[tuple[Answer, Any]] = []
+            rejected: list[Issue] = []
+            seen: set[tuple[str, str | None]] = set()
+            for answer in items:
+                key = (answer.question_id, answer.scope_id)
+                try:
+                    if key in seen:
+                        raise ValueError(f"{answer.question_id}: trả lời trùng trong cùng lần gọi")
+                    seen.add(key)
+                    accepted.append((answer, check_answer(answer, survey["snapshot"], space_ids)))
+                except ValueError as error:
+                    rejected.append(
+                        Issue(
+                            code=ErrorCode.INVALID_TOOL_CALL,
+                            severity=Severity.ERROR,
+                            message=str(error),
+                            entity_type="question",
+                            entity_id=answer.question_id,
+                            data={"scope_id": answer.scope_id},
+                        )
+                    )
+            if not accepted:
+                return ToolResult[Any](status="error", issues=rejected)
+            store: QuestionnaireStore = survey["store"]
+            draft: QuestionnaireDraft | None = survey["draft"]
+            for attempt in range(2):
+                existing: list[DraftAnswer] = (
+                    draft.answers if draft is not None and survey["draft_current"] else []
+                )
+                merged, saved, removed = merge_answers(existing, accepted)
+                try:
+                    row = store.save_draft(
+                        project_id,
+                        expected_version=draft.version if draft is not None else 0,
+                        base_revision=survey["current_revision"],
+                        model_revision=survey["model_revision"],
+                        answers=merged,
+                    )
+                    break
+                except VersionConflict:
+                    if attempt:
+                        raise
+                    # một lần ghi khác vừa xen vào: đọc lại rồi ghép
+                    draft = parse_draft(store.read_draft(project_id))
+                    survey["draft_current"] = draft_is_current(
+                        draft, survey["current_revision"], survey["model_revision"]
+                    )
+            submitted_before = survey["current_revision"] > 0
+            next_step = (
+                "Đưa review_url cho kỹ sư: kỹ sư kiểm tra nháp (nhãn 'Từ AI') và NỘP bảng hỏi ở "
+                "Workbench. Bạn không nộp được."
+            )
+            if submitted_before:
+                next_step += (
+                    " Bảng hỏi đã được nộp trước đó: nộp lại sẽ làm các stage sau thành 'stale'."
+                )
+            output = QuestionnaireDraftSaveOutput(
+                draft_version=int(row["version"]),
+                saved=saved,
+                removed=removed,
+                rejected=len(rejected),
+                answers_in_draft=len(row["answers"]),
+                review_url=self.review_url(project_id, "questionnaire"),
+                next_step=next_step,
+            )
+            return ToolResult[QuestionnaireDraftSaveOutput](
+                status="partial" if rejected else "ok", data=output, issues=rejected
+            )
+
+        return self._with_project(project_id, call)
 
     # --- stage devices (M03) ----------------------------------------------------------------
 
@@ -875,6 +1075,8 @@ class HostTools:
             self.routing_modify_draft,
             self.sizing_get_draft,
             self.sizing_explain_entity,
+            self.questionnaire_get_template,
+            self.questionnaire_save_draft,
         )
 
 

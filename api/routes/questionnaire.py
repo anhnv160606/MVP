@@ -21,6 +21,7 @@ from contracts.questionnaire import (
 from database.playbook_store import PlaybookRepository
 from database.questionnaire_store import QuestionnaireStore
 from tools.phase0.questionnaire_create_custom_device import questionnaire_create_custom_device
+from tools.phase0.questionnaire_drafts import draft_is_current, parse_draft
 from tools.phase0.questionnaire_get_load_context import questionnaire_get_load_context
 from tools.phase0.questionnaire_get_template import questionnaire_get_template
 from tools.phase0.questionnaire_submit import questionnaire_submit
@@ -69,6 +70,16 @@ def create_questionnaire_router(
                 inventory=inventory,
             )
         )
+
+    @router.get("/draft")
+    def get_draft(project_id: str, model_revision: str) -> dict:
+        """Nháp host AI điền qua chat (M04). ``current=false``: nháp lưu trước lần nộp mới nhất hoặc
+        trên IFC khác, Workbench bỏ qua. Chỉ đọc; kỹ sư nộp bằng ``POST /submit``."""
+        draft = parse_draft(store.read_draft(project_id))
+        if draft is None:
+            return {"data": None, "current": False}
+        current = draft_is_current(draft, store.current_revision(project_id), model_revision)
+        return {"data": draft.model_dump(mode="json"), "current": current}
 
     @router.post("/submit")
     def submit(project_id: str, payload: QuestionnaireSubmitInput) -> dict:

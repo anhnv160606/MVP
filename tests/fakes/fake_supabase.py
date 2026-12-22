@@ -29,6 +29,7 @@ NO_DELETE = {
     "questionnaire_revisions",
     "project_custom_devices",
     "stage_sessions",
+    "questionnaire_drafts",
 }
 ID_TABLES = {
     "projects",
@@ -769,6 +770,41 @@ class FakeSupabase:
             },
         )
         return {"status": "created", "row": saved}
+
+    # --- M04: questionnaire_drafts (migration 20261223000000_questionnaire_drafts.sql) ----------
+
+    def _rpc_questionnaire_draft_save(
+        self, p_project_id, p_expected_version, p_base_revision, p_model_revision, p_answers
+    ):
+        if not isinstance(p_answers, list):
+            return conflict("INVALID_TOOL_CALL", reason="answers_not_array")
+        rows = self._rows("questionnaire_drafts", project_id=p_project_id)
+        if not rows:
+            if (p_expected_version or 0) != 0:
+                return conflict("VERSION_CONFLICT", current_version=0)
+            row = self.insert_row(
+                "questionnaire_drafts",
+                {
+                    "project_id": p_project_id,
+                    "version": 1,
+                    "base_revision": p_base_revision or 0,
+                    "model_revision": p_model_revision,
+                    "answers": p_answers,
+                    "updated_at": now(),
+                },
+            )
+            return {"status": "created", "draft": copy.deepcopy(row)}
+        row = rows[0]
+        if row["version"] != p_expected_version:
+            return conflict("VERSION_CONFLICT", current_version=row["version"])
+        row.update(
+            version=row["version"] + 1,
+            base_revision=p_base_revision or 0,
+            model_revision=p_model_revision,
+            answers=p_answers,
+            updated_at=now(),
+        )
+        return {"status": "updated", "draft": copy.deepcopy(row)}
 
     def _rpc_questionnaire_save(self, p_project_id, p_expected_revision, p_submission, p_context):
         rows = self._rows("questionnaire_revisions", project_id=p_project_id)

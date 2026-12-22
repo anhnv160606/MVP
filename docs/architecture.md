@@ -295,6 +295,7 @@ erDiagram
     projects ||--o{ stage_states : has
     projects ||--o{ stage_sessions : has
     projects ||--o{ questionnaire_revisions : has
+    projects ||--o| questionnaire_drafts : has
     projects ||--o{ project_custom_devices : has
     projects ||--o{ design_contexts : pins
     projects ||--o{ design_revisions : has
@@ -354,6 +355,15 @@ stage_sessions(
 -- Đổi tên từ phase1_*; project_id đổi sang uuid + FK
 questionnaire_revisions(project_id uuid, revision bigint, snapshot jsonb, created_at, pk(project_id, revision))
 project_custom_devices(project_id uuid, request_id text, load_class_id text, payload jsonb, item jsonb, pk(project_id, request_id))
+
+-- M04: nháp bảng hỏi do host AI điền qua chat (docs/mcp-architecture.md §5); ghi chỉ qua RPC
+-- questionnaire_draft_save; kỹ sư nộp bằng questionnaire_save như cũ
+questionnaire_drafts(
+  project_id uuid pk, version bigint,       -- tăng mỗi lần lưu (expected_version, VERSION_CONFLICT)
+  base_revision bigint,                     -- revision đã nộp lúc lưu; khác revision hiện tại → nháp cũ
+  model_revision text,
+  answers jsonb,                            -- [{question_id, scope_id, value, source: "agent", updated_at}]
+  updated_at timestamptz)
 
 -- Gộp panel_design_contexts; dùng cho mọi stage
 design_contexts(
@@ -1359,6 +1369,7 @@ class SupplyAnswer(Contract):
 - **Nộp** (`engines/questionnaire/survey.py`): `normalize_answer()` kiểm kiểu/lựa chọn/khoảng/phạm vi (sai → 422); câu đang ẩn theo `show_if` bị bỏ; `status.<mục>` ∈ 3 trạng thái, `note.<mục>` ≤ 500 ký tự. `survey_loads()`: câu số lượng có `lop_phu_tai_ma` → `LoadRequirement` (công suất theo lựa chọn của `cong_suat_tu_cau_hoi` cùng phòng); lựa chọn có `lop_phu_tai_ma` → yêu cầu 1 hoặc theo số đếm; `ghi_de_cho` ghi đè công suất (đơn vị kW/W hoặc `cong_suat_w`) / số pha của lựa chọn đích, đích chưa có ở phòng nào mà có công suất → `unallocated`; mục "Không áp dụng" bỏ yêu cầu của mục; mục chưa chốt → `MissingData(entity_type="survey_item")` (vẫn nộp được). `requirement_id = REQ-sha256("<phòng|building>|<lớp>#<câu>:<lựa chọn>")`. Context lưu thêm `survey` (answers, item_status, notes, summary) → `LoadContext.survey`.
 - Điện nhẹ, nối đất, chống sét, vật tư, hồ sơ: chỉ lưu câu trả lời (chưa có phase thiết kế). Câu `supply.phases` / `supply.earthing_system` giữ nguyên id và logic chọn `supply_profile_id`.
 - Frontend: `api/static/questionnaire.js` (`renderSurvey()`, logic thuần `createState/derivedStatus/progress/buildAnswers`): nhãn "Từ IFC" / "Gợi ý" (✓ để xác nhận), trạng thái mục tự suy (gợi ý chưa xác nhận không tính là đã chốt) hoặc chọn tay, khối "Tổng hợp tiến độ khảo sát", nộp lại mở bản đã nộp gần nhất (`GET /load-context` → `survey`).
+- **Nháp từ chat (M04, docs/mcp-architecture.md §5):** host AI lưu câu trả lời vào `questionnaire_drafts` (`questionnaire_save_draft`), không nộp. Workbench `GET /questionnaire/draft?model_revision=` trả nháp và `current` (nháp lưu sau lần nộp mới nhất, trên đúng IFC hiện tại); `createState(template, submitted, draft)` nạp theo thứ tự điền sẵn < bản đã nộp < nháp, nhãn "Từ AI"; kỹ sư sửa giá trị từ IFC hoặc từ AI → nhãn "Kỹ sư sửa". Nộp vẫn là `POST /submit` (đúng đường kiểm tra cũ); revision tăng nên nháp cũ tự hết hiệu lực, không cần xóa.
 
 ---
 

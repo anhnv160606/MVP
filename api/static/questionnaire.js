@@ -1,8 +1,11 @@
 // Phiếu khảo sát Phase 0 (§9.4, §16.2): logic thuần (kiểm bằng node) + dựng form trên DOM.
 // Câu trả lời điền sẵn từ IFC mang nguồn "ifc" (thấy trong mô hình) hoặc "inferred" (gợi ý, cần
 // xác nhận). Mục phiếu có trạng thái "Đã chốt" / "Chưa rõ" / "Không áp dụng" như cột của phiếu.
+// M04: nháp do host AI điền qua chat mang nguồn "agent" ("Từ AI"); kỹ sư sửa một giá trị đã điền
+// sẵn hoặc do AI điền → nguồn "user" kèm nhãn "Kỹ sư sửa".
 
-export const SOURCE_LABELS = { ifc: "Từ IFC", inferred: "Gợi ý" };
+export const SOURCE_LABELS = { ifc: "Từ IFC", inferred: "Gợi ý", agent: "Từ AI", user: "Kỹ sư sửa" };
+const OVERRIDABLE = new Set(["ifc", "inferred", "agent"]);
 export const STATUS_DONE = "Đã chốt";
 export const STATUS_UNKNOWN = "Chưa rõ";
 export const STATUS_NA = "Không áp dụng";
@@ -21,7 +24,8 @@ export function isFilled(question, value) {
 }
 
 // Trạng thái làm việc của form: answers (key → entry), status (mục → trạng thái chọn tay), notes.
-export function createState(template, submitted = null) {
+// Thứ tự nạp: điền sẵn từ IFC < bản đã nộp < nháp của AI (``draft``: answers của nháp còn hiện hành).
+export function createState(template, submitted = null, draft = null) {
   const answers = new Map();
   for (const p of template.prefill || []) {
     answers.set(keyOf(p.question_id, p.scope_id), {
@@ -50,6 +54,19 @@ export function createState(template, submitted = null) {
     for (const [item, value] of Object.entries(submitted.item_status || {})) status.set(item, value);
     for (const [item, value] of Object.entries(submitted.notes || {})) notes.set(item, value);
   }
+  if (draft && Array.isArray(draft.answers)) {
+    for (const a of draft.answers) {
+      const prev = answers.get(keyOf(a.question_id, a.scope_id));
+      answers.set(keyOf(a.question_id, a.scope_id), {
+        value: structuredClone(a.value),
+        source: "agent",
+        optionSources: {},
+        evidence: prev ? prev.evidence : [],
+        notes: prev ? prev.notes : [],
+        confirmed: true,
+      });
+    }
+  }
   return { answers, status, notes };
 }
 
@@ -58,7 +75,8 @@ export function getValue(state, questionId, scopeId) {
   return entry ? entry.value : undefined;
 }
 
-// Người dùng sửa → nguồn "user" (đã xác nhận), xóa nhãn gợi ý.
+// Người dùng sửa → nguồn "user" (đã xác nhận), xóa nhãn gợi ý. ``overrode``: giá trị bị thay vốn từ
+// IFC hoặc từ AI → hiện nhãn "Kỹ sư sửa".
 export function setAnswer(state, questionId, scopeId, value) {
   const key = keyOf(questionId, scopeId);
   const prev = state.answers.get(key);
@@ -69,6 +87,7 @@ export function setAnswer(state, questionId, scopeId, value) {
     evidence: prev ? prev.evidence : [],
     notes: prev ? prev.notes : [],
     confirmed: true,
+    overrode: Boolean(prev && (OVERRIDABLE.has(prev.source) || prev.overrode)),
   });
 }
 
@@ -80,9 +99,19 @@ export function confirmAnswer(state, questionId, scopeId) {
   }
 }
 
-// Nguồn điền sẵn còn hiển thị: "ifc" | "inferred" | null (người dùng đã sửa / bản đã nộp).
+// Lựa chọn có trong giá trị (multi_choice: danh sách; count_by_option: {lựa chọn: số > 0}).
+function optionSelected(value, option) {
+  if (Array.isArray(value)) return value.includes(option);
+  return Boolean(value && typeof value === "object" && value[option] > 0);
+}
+
+// Nhãn nguồn còn hiển thị: "ifc" | "inferred" | "agent" | "user" (kỹ sư sửa giá trị từ IFC/AI) | null.
 export function badgeOf(entry, option = null) {
-  if (!entry || entry.source === "user" || entry.source === "submitted") return null;
+  if (!entry || entry.source === "submitted") return null;
+  if (entry.source === "user" || entry.source === "agent") {
+    if (entry.source === "user" && !entry.overrode) return null;
+    return option === null || optionSelected(entry.value, option) ? entry.source : null;
+  }
   if (option !== null) {
     const source = entry.optionSources[option];
     if (!source) return null;
@@ -224,8 +253,8 @@ function h(tag, props = {}, ...children) {
   return node;
 }
 
-export function renderSurvey(root, template, { submitted = null, onSubmit } = {}) {
-  const state = createState(template, submitted);
+export function renderSurvey(root, template, { submitted = null, draft = null, onSubmit } = {}) {
+  const state = createState(template, submitted, draft);
   const questions = questionMap(template);
   const roomNames = new Map(template.rooms.map((r) => [r.space_id, [r.storey_name, r.long_name || r.name].filter(Boolean).join(" · ")]));
   const refreshers = [];
@@ -465,7 +494,10 @@ export function renderSurvey(root, template, { submitted = null, onSubmit } = {}
     const submit = h("button", { type: "submit", class: "primary", textContent: "Nộp bảng hỏi" });
     return h("div", { class: "survey" },
       h("div", { class: "survey-legend muted" }, "Đã điền sẵn từ IFC kiến trúc: ", h("span", { class: "pf pf-ifc", textContent: SOURCE_LABELS.ifc }), " thấy trực tiếp trong mô hình; ",
-        h("span", { class: "pf pf-inferred", textContent: SOURCE_LABELS.inferred }), " suy luận, bấm ✓ hoặc sửa để xác nhận. Di chuột lên nhãn để xem phần tử IFC."),
+        h("span", { class: "pf pf-inferred", textContent: SOURCE_LABELS.inferred }), " suy luận, bấm ✓ hoặc sửa để xác nhận. Di chuột lên nhãn để xem phần tử IFC. ",
+        h("span", { class: "pf pf-agent", textContent: SOURCE_LABELS.agent }), " AI điền theo trả lời trong chat; ",
+        h("span", { class: "pf pf-user", textContent: SOURCE_LABELS.user }), " bạn đã sửa giá trị từ IFC hoặc từ AI."),
+      draft ? h("div", { class: "survey-draft muted", textContent: `Đã nạp nháp từ AI (version ${draft.version}, ${draft.answers.length} câu). Kiểm tra rồi bấm Nộp; AI không nộp được.` }) : null,
       h("fieldset", { class: "survey-head" }, h("legend", { textContent: "Thông tin chung" }), h("div", { class: "head-grid" }, header)),
       template.sections.map((section) => h("details", { class: "survey-section", open: true, dataset: { section: section.title } }, h("summary", { textContent: section.title }), section.items.map(itemCard))),
       h("details", { class: "survey-section", open: true, dataset: { section: "rooms" } }, h("summary", { textContent: "BẢNG KÊ CHI TIẾT THIẾT BỊ ĐIỆN & ĐẦU CHỜ THEO TỪNG PHÒNG" }), roomTable()),

@@ -399,6 +399,9 @@ tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
 .pf { display: inline-block; font-size: 10px; line-height: 15px; padding: 0 6px; border-radius: 999px; cursor: help; white-space: nowrap; font-weight: 600; }
 .pf-ifc { background: rgba(76, 194, 255, 0.16); color: var(--accent); border: 1px solid rgba(76, 194, 255, 0.5); }
 .pf-inferred { background: rgba(217, 154, 32, 0.16); color: var(--amber); border: 1px dashed rgba(217, 154, 32, 0.7); }
+.pf-agent { background: rgba(160, 120, 255, 0.16); color: #b9a2ff; border: 1px solid rgba(160, 120, 255, 0.55); }
+.pf-user { background: rgba(80, 200, 120, 0.14); color: #6fd08f; border: 1px solid rgba(80, 200, 120, 0.5); }
+.survey-draft { margin: 4px 0 8px; font-size: 12px; }
 .pf-wrap { display: inline-flex; align-items: center; gap: 2px; }
 .pf-ok { padding: 0 5px; font-size: 10px; line-height: 15px; border-radius: 999px; color: var(--green); }
 .room-table { border-collapse: collapse; width: 100%; font-size: 12px; min-width: 1180px; table-layout: auto; }

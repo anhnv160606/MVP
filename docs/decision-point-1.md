@@ -80,7 +80,7 @@ Giữa các lượt: lượt sau dùng chat mới. Nếu dùng lại project cũ
 
 ## 5. Ngưỡng đi tiếp
 
-> **ĐỀ XUẤT, CHỜ NGƯỜI DÙNG XÁC NHẬN** (do Agent đề xuất trong `docs/implementation-plan.md`).
+> Agent đề xuất; người dùng xác nhận ngày 2026-12-22 (`docs/implementation-plan.md`).
 
 Đi tiếp sang M04–M06 khi cả ba điều đúng:
 

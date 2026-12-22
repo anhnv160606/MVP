@@ -35,6 +35,7 @@ CHILD_TABLES: tuple[str, ...] = (
     "design_contexts",
     "stage_states",
     "project_state",
+    "questionnaire_drafts",
     "questionnaire_revisions",
     "project_custom_devices",
     "phase1_questionnaire_revisions",
