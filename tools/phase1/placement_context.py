@@ -7,8 +7,47 @@ from typing import Any
 
 from contracts.common import Page, ToolResult
 from contracts.placement import ListedDevice, PlacementContext
+from contracts.project import BBox3, ElementRef, Opening, Space, SpaceGeometry, WallFace
 from ifc_engine.geometry import point_in_polygon
 from tools.phase1.placement_drafts import PlacementService
+
+
+def _xy(point: Any) -> list[float]:
+    return [round(point.x, 3), round(point.y, 3)]
+
+
+def _box(box: BBox3) -> dict[str, list[float]]:
+    return {
+        "min_m": [*_xy(box.min), round(box.min.z, 3)],
+        "max_m": [*_xy(box.max), round(box.max.z, 3)],
+    }
+
+
+def compact_wall(wall: WallFace) -> dict[str, Any]:
+    return {
+        "wall_id": wall.wall_id,
+        "start_m": _xy(wall.start),
+        "end_m": _xy(wall.end),
+        "thickness_m": round(wall.thickness_m, 3),
+        "height_m": round(wall.height_m, 3),
+    }
+
+
+def compact_opening(opening: Opening) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "element_id": opening.element_id,
+        "kind": opening.kind,
+        "host_wall_id": opening.host_wall_id,
+        **_box(opening.bbox),
+    }
+    if opening.handle_dir is not None:
+        row["handle_dir"] = [round(v, 3) for v in opening.handle_dir]
+    return row
+
+
+def compact_furniture(item: ElementRef) -> dict[str, Any]:
+    row: dict[str, Any] = {"element_id": item.element_id, "name": item.name}
+    return row if item.bbox is None else {**row, **_box(item.bbox)}
 
 
 class PlacementContextTools:
@@ -21,15 +60,17 @@ class PlacementContextTools:
         source = "approved" if latest and latest["review_status"] == "approved" else "draft"
         return source, self.service.payload_of(latest).devices
 
-    def ifc_get_placement_context(self, space_id: str) -> ToolResult[PlacementContext]:
-        """Everything needed to place devices in one room (world metres): space, floor footprint, floor/ceiling heights, bounding walls usable as hosts, ceiling/slab host GlobalIds, doors/windows to avoid, devices already in the draft and furniture hints."""
+    def _space(self, space_id: str) -> Space:
         space = next((s for s in self.reader.spaces() if s.space_id == space_id), None)
         if space is None:
             raise ValueError(f"space_id không phải IfcSpace của model: {space_id}")
-        geometry = self.service.geometry(space_id)
+        return space
+
+    def _furniture(self, space: Space, geometry: SpaceGeometry) -> list[ElementRef]:
+        """``IfcFurniture`` cùng tầng có tâm nằm trong mặt bằng phòng."""
         polygon = [(p.x, p.y) for p in geometry.footprint]
         furniture, _ = self.reader.search("IfcFurniture", space.storey_id, None, 0, 200)
-        hints = [
+        return [
             item
             for item in furniture
             if item.bbox is not None
@@ -38,17 +79,36 @@ class PlacementContextTools:
                 polygon,
             )
         ]
+
+    def compact_context(self, space_id: str) -> ToolResult[dict[str, Any]]:
+        """Bản rút gọn cho host: chỉ tường, cửa, nội thất của phòng (mét, làm tròn mm)."""
+        space = self._space(space_id)
+        geometry = self.service.geometry(space_id)
+        return ToolResult[dict[str, Any]](
+            status="ok",
+            data={
+                "space_id": space_id,
+                "walls": [compact_wall(w) for w in geometry.walls],
+                "openings": [compact_opening(o) for o in self.service.openings(space_id)],
+                "furniture": [compact_furniture(f) for f in self._furniture(space, geometry)],
+            },
+        )
+
+    def ifc_get_placement_context(self, space_id: str) -> ToolResult[PlacementContext]:
+        """Everything needed to place devices in one room (world metres): space, floor footprint, floor/ceiling heights, bounding walls usable as hosts, ceiling/slab host GlobalIds, doors/windows to avoid, devices already in the draft and furniture hints."""
+        space = self._space(space_id)
+        geometry = self.service.geometry(space_id)
         _source, devices = self._devices()
         return ToolResult[PlacementContext](
             status="ok",
             data=PlacementContext(
                 space=space,
                 geometry=geometry,
-                openings=self.reader.openings(space_id),
+                openings=self.service.openings(space_id),
                 candidate_hosts=geometry.walls,
                 ceiling_host_ids=self.reader.ceiling_host_ids(space_id),
                 existing_devices=[d for d in devices if d.space_id == space_id],
-                furniture_hints=hints,
+                furniture_hints=self._furniture(space, geometry),
             ),
         )
 

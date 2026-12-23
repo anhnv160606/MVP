@@ -19,7 +19,7 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
    - Sửa: `op="set"`, `path="form"`, `value={khóa: giá trị}`. Ô và lựa chọn hợp lệ: `draft_get_form(project_id, stage, entity_type, entity_id)`; form thêm mới cần `values` có loại, phòng, x, y.
    - Xóa: `op="remove"`. Engine chạy lại không đặt lại thiết bị đã xóa. Khôi phục thứ bạn xóa: `op="add"`, `value={"restore": proposed_id}`; thứ kỹ sư xóa thì chỉ kỹ sư khôi phục.
    - `expected_version` = `version` vừa đọc từ `placement_get_draft`. Mỗi thao tác cần `reason` ngắn.
-   - Cần vị trí hợp lệ trong phòng (tường, trần, cửa, nội thất): `ifc_get_placement_context(project_id, space_id)`. Lần đầu trên nhà lớn có thể chậm.
+   - Cần vị trí hợp lệ trong phòng: `ifc_get_placement_context(project_id, space_id, compact=true)` chỉ trả tường, cửa, nội thất. Cần thêm trần, mặt bằng phòng hoặc thiết bị đã đặt thì bỏ `compact`. Lần đầu trên nhà lớn có thể chậm.
    - Chỗ bạn sửa tự khóa (`agent_locked_fields`), lần chạy engine sau giữ nguyên. `op="unlock"` để trả về cho engine.
 5. Xong: `stage_submit(project_id, stage)`, đưa `review_url`, rồi dừng và chờ kỹ sư duyệt.
 
@@ -31,7 +31,7 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
 ## Kỹ sư phản hồi sau khi nộp
 
 Stage `in_review`, kỹ sư sửa trên Workbench rồi nhờ bạn làm tiếp:
-- Chỉ cần sửa: `placement_modify_draft` vẫn chạy khi `in_review` (lấy `draft_version` từ `pipeline_get_status`). Không cần nộp lại.
+- Chỉ cần sửa: `placement_modify_draft` vẫn chạy khi `in_review` (lấy `version` từ `placement_get_draft`). `placement_get_draft` và `ifc_get_placement_context` cũng vậy: đừng gọi `stage_start` chỉ để xem bản nháp hay hình học phòng. Không cần nộp lại.
 - Cần chạy lại engine (đổi bảng hỏi, thêm phòng): `stage_start(project_id, stage)` rồi làm lại từ bước 1. Chỗ kỹ sư hoặc bạn đã sửa được giữ nguyên.
 
 ## Khi giải thích

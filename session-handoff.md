@@ -2,6 +2,25 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M25 (bổ sung) — `ifc_get_placement_context` rút gọn, đọc khi chờ duyệt — 2026-12-23
+
+### Việc đã hoàn thành
+- Tham số `compact` (mặc định `false`): chỉ trả `walls`, `openings`, `furniture` (`PlacementContextTools.compact_context()`).
+- Chạy được khi `devices` `in_review` không có phiên (`HostTools._in_session_or_review()`), không đổi trạng thái stage; `placement_get_draft` cũng vậy (người dùng đồng ý 2026-12-23). Trạng thái khác vẫn cần phiên.
+- Cả hai chế độ đọc cửa qua cache `PlacementService.openings()` thay vì dựng lại mỗi lần gọi.
+
+### Đổi quy tắc kiểm chứng
+- `test_in_review_only_modify_works_without_a_session` khẳng định hai tool đọc bị từ chối khi `in_review`; đổi thành `test_in_review_context_and_modify_work_without_a_session` theo yêu cầu người dùng. Thêm ca phiên bị hủy (vẫn từ chối) và ca `compact`.
+
+### Kiểm tra
+- `test_devices_tools.py` 13 đạt, `tests/e2e/test_mcp_devices_flow.py` đạt, kiến trúc 0 vi phạm. `check.sh` dừng ở unit: 1251 đạt, 9 lỗi, đúng số lỗi đã ghi ở mục M25 bên dưới (bố cục skill và `test_frontend_ui.py`). Chưa chạy integration.
+
+### Việc còn lại
+- Ba tool `panel_get_draft`, `routing_get_draft`, `sizing_get_draft` vẫn chỉ chạy trong phiên. Nội thất chỉ gồm `IfcFurniture` (tối đa 200 phần tử mỗi tầng), chưa có thiết bị vệ sinh; giới hạn có từ trước.
+
+### File sửa
+- `tools/phase1/placement_context.py`, `workflow/host_tools.py`, `tests/unit/mcp_server/test_devices_tools.py`, `plugin/skills/design-devices/SKILL.md`, `docs/{architecture,mcp-architecture}.md`, `feature_list.json`.
+
 ## M25 — Host AI sửa mọi phần tử như kỹ sư — 2026-12-23
 
 ### Việc đã hoàn thành

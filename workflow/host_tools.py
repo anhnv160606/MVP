@@ -62,7 +62,7 @@ from contracts.pipeline import (
     StageStartOutput,
     WorkbenchLink,
 )
-from contracts.placement import PlacedDevice, PlacementContext
+from contracts.placement import PlacedDevice
 from contracts.playbook import ObjectRule
 from contracts.project import BuildingSummary, Space, Storey
 from contracts.questionnaire import (
@@ -878,10 +878,10 @@ class HostTools:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[Any]:
-        """Inside an open devices session: page the current device draft in compact rows (device_id, device_type, name, space_id, position_m, mounting_height_m, controls/linked ids, locked_fields, agent_locked_fields) plus counts by type, issue counts and the first errors/warnings. Filter by space_id (IfcSpace GlobalId from the brief) or entity_ids (device_id). limit 1-200. Use the returned version as expected_version for placement_modify_draft. Read-only."""
+        """Works in the open devices session, or while devices is in_review (engineer feedback; no stage_start needed): page the current device draft in compact rows (device_id, device_type, name, space_id, position_m, mounting_height_m, controls/linked ids, locked_fields, agent_locked_fields) plus counts by type, issue counts and the first errors/warnings. Filter by space_id (IfcSpace GlobalId from the brief) or entity_ids (device_id). limit 1-200. Use the returned version as expected_version for placement_modify_draft. Read-only."""
 
         def call() -> ToolResult[Any]:
-            self._session_for(project_id, "placement_get_draft")
+            self._in_session_or_review(project_id, Stage.DEVICES, "placement_get_draft")
             if offset < 0 or not 1 <= limit <= 200:
                 raise ValueError("offset ≥ 0; limit 1..200")
             revision, service, lock = self._devices_service(project_id)
@@ -1013,17 +1013,19 @@ class HostTools:
             project_id, Stage.DEVICES, "placement_modify_draft", expected_version, operations
         )
 
-    def ifc_get_placement_context(self, project_id: str, space_id: str) -> ToolResult[Any]:
-        """Inside an open devices session: geometry of one room (IfcSpace GlobalId from the brief) in world metres: footprint, floor/ceiling heights, bounding walls usable as hosts, ceiling host ids, doors/windows (with handle side), furniture hints and the devices already in the draft for this room. Use it to explain a position or to pick a valid point for an edit. The first call on a large model can take minutes (door geometry). Read-only."""
+    def ifc_get_placement_context(
+        self, project_id: str, space_id: str, compact: bool = False
+    ) -> ToolResult[Any]:
+        """Works in the open devices session, or while devices is in_review (engineer feedback): no need to call stage_start, which would re-run the engines. Geometry of one room (IfcSpace GlobalId from the brief) in world metres: footprint, floor/ceiling heights, bounding walls usable as hosts, ceiling host ids, doors/windows (with handle side), furniture hints and the devices already in the draft for this room. compact=true returns only walls (wall_id, start/end, thickness, height), openings (doors/windows: host wall, box, handle side) and furniture (name, box); prefer it when picking a point for an edit, and read devices with placement_get_draft. compact=false (default) returns everything. The first call on a large model can take minutes (door geometry). Read-only."""
 
         def call() -> ToolResult[Any]:
-            self._session_for(project_id, "ifc_get_placement_context")
+            self._in_session_or_review(project_id, Stage.DEVICES, "ifc_get_placement_context")
             _revision, service, lock = self._devices_service(project_id)
             with lock:
-                result: ToolResult[PlacementContext] = PlacementContextTools(
-                    service
-                ).ifc_get_placement_context(space_id)
-            return result
+                context = PlacementContextTools(service)
+                if compact:
+                    return context.compact_context(space_id)
+                return context.ifc_get_placement_context(space_id)
 
         return self._stage_call(project_id, "devices", call)
 
@@ -1031,7 +1033,8 @@ class HostTools:
 
     def _in_session_or_review(self, project_id: str, stage: Stage, tool: str) -> bool:
         """``True`` khi có phiên mở của ``stage`` chứa ``tool``; ``False`` khi không có phiên mà
-        ``stage`` đang ``in_review`` (tool sửa draft đi đường của Orchestrator). Còn lại: lỗi."""
+        ``stage`` đang ``in_review`` (tool sửa draft đi đường của Orchestrator; tool đọc cứ đọc).
+        Còn lại: lỗi."""
         try:
             self._session_for(project_id, tool)
         except TransitionError as error:

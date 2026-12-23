@@ -1518,6 +1518,8 @@ class PlacementContext(Contract):
     furniture_hints: list[ElementRef]  # IfcFurniture nếu có
 ```
 
+Tool MCP cùng tên có thêm `compact` (chỉ tường, cửa, nội thất) và chạy được khi `devices` `in_review`: `docs/mcp-architecture.md` §5.
+
 #### `ifc_list_placed_devices` — agent
 
 Input: `storey_id: GlobalId | None`, `space_id: GlobalId | None`, `offset`, `limit`. Output: `list[PlacedDevice]` + `Page` (từ approved layer hoặc draft hiện tại, có trường `source: "draft" | "approved"`).

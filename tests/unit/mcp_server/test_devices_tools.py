@@ -17,6 +17,7 @@ from contracts.common import Stage
 from mcp_server.server import build_adapter, create_server
 from tests.support.mcp_harness import (
     HALL,
+    LIVING,
     M03_TOOLS,
     create_project,
     full_playbook_backend,
@@ -261,9 +262,58 @@ def test_placement_context_reads_one_room(world):
     assert is_error and bad["issues"][0]["code"] == "INVALID_TOOL_CALL"
 
 
-def test_in_review_only_modify_works_without_a_session(tmp_path):
-    """§4: ngoài phiên, tool đọc của stage bị từ chối; ``placement_modify_draft`` chạy được khi
-    ``in_review`` (kỹ sư phản hồi) qua đường sửa draft của Orchestrator, stage giữ ``in_review``."""
+def test_compact_placement_context_has_only_walls_openings_and_furniture(world):
+    def context(space_id, **extra):
+        arguments = {"project_id": world.pid, "space_id": space_id, **extra}
+        ((content, is_error),) = call(world, ("ifc_get_placement_context", arguments))
+        assert not is_error, content
+        return content["data"]
+
+    full, brief = context(LIVING), context(LIVING, compact=True)
+    assert set(brief) == {"space_id", "walls", "openings", "furniture"}
+    assert [w["wall_id"] for w in brief["walls"]] == [w["wall_id"] for w in full["candidate_hosts"]]
+    assert [o["element_id"] for o in brief["openings"]] == [
+        o["element_id"] for o in full["openings"]
+    ]
+    assert [f["element_id"] for f in brief["furniture"]] == [
+        f["element_id"] for f in full["furniture_hints"]
+    ]
+    assert brief["walls"] and brief["openings"] and brief["furniture"]
+    wall, source = brief["walls"][0], full["candidate_hosts"][0]
+    assert wall["start_m"] == pytest.approx([source["start"]["x"], source["start"]["y"]], abs=1e-3)
+    assert len(json.dumps(brief)) < len(json.dumps(full)) / 2
+    ((bad, is_error),) = call(
+        world,
+        (
+            "ifc_get_placement_context",
+            {"project_id": world.pid, "space_id": "x" * 22, "compact": True},
+        ),
+    )
+    assert is_error and bad["issues"][0]["code"] == "INVALID_TOOL_CALL"
+
+
+def test_reads_need_a_session_when_stage_is_not_in_review(tmp_path):
+    world = open_world(tmp_path)
+    try:
+        ((closed, is_error),) = call(
+            world, ("stage_cancel", {"project_id": world.pid, "stage": "devices"})
+        )
+        assert not is_error, closed
+        assert world.backend.revisions.stage_state(world.pid, Stage.DEVICES).status != "in_review"
+        for name, extra in (
+            ("placement_get_draft", {}),
+            ("ifc_get_placement_context", {"space_id": HALL, "compact": True}),
+        ):
+            ((content, is_error),) = call(world, (name, {"project_id": world.pid, **extra}))
+            assert is_error and content["issues"][0]["data"]["reason"] == "no_open_session"
+    finally:
+        world.api.__exit__(None, None, None)
+
+
+def test_in_review_context_and_modify_work_without_a_session(tmp_path):
+    """§4: ``in_review`` (kỹ sư phản hồi) không cần phiên: ``placement_get_draft`` và
+    ``ifc_get_placement_context`` đọc được, ``placement_modify_draft`` đi đường sửa draft của
+    Orchestrator, stage giữ ``in_review``."""
     world = open_world(tmp_path)
     try:
         args = {"project_id": world.pid, "stage": "devices"}
@@ -271,14 +321,17 @@ def test_in_review_only_modify_works_without_a_session(tmp_path):
         ((submit, is_error),) = call(world, ("stage_submit", args))
         assert not is_error and submit["data"]["status"] == "in_review"
 
-        for name, extra in (
-            ("placement_get_draft", {}),
-            ("ifc_get_placement_context", {"space_id": HALL}),
-        ):
-            ((content, is_error),) = call(world, (name, {"project_id": world.pid, **extra}))
-            assert is_error and content["issues"][0]["data"]["reason"] == "no_open_session"
+        before = world.backend.revisions.stage_state(world.pid, Stage.DEVICES)
+        content = draft(world, entity_ids=[light["device_id"]])
+        assert content["data"]["version"] == before.draft_version
+        assert content["data"]["items"] == [light]
+        room = {"project_id": world.pid, "space_id": HALL}
+        for extra in ({}, {"compact": True}):
+            ((content, is_error),) = call(world, ("ifc_get_placement_context", {**room, **extra}))
+            assert not is_error, content
+        assert world.backend.revisions.stage_state(world.pid, Stage.DEVICES) == before
 
-        version = world.backend.revisions.stage_state(world.pid, Stage.DEVICES).draft_version
+        version = before.draft_version
         stale, is_error = modify(
             world,
             {
