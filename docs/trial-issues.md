@@ -155,6 +155,31 @@ Cách đọc: **Nặng** là sai kết quả hoặc mất dữ liệu mà kỹ s
 
 Chưa sửa, cần quyết định: **V2** (cáp nguồn từ công tơ: hỏi chiều dài trong bảng hỏi hay để kỹ sư nhập, và biểu diễn tuyến không có hình học), **V4** (chặn hay chỉ cảnh báo: hiện chỉ cảnh báo), **S4**. **V15:** công tắc bình nóng lạnh đặt ngoài cửa WC là đúng quy tắc `outside_door` (thông lệ không đặt công tắc trong phòng tắm); tọa độ công tắc nghi ngoài tường chưa tái hiện được.
 
+### Lượt 3 (2026-12-23, ctr.ifc, project "nha mau 2") — chưa sửa
+
+| Mã | Lỗi | Ở đâu | Trạng thái |
+|---|---|---|---|
+| T1 | Bảng hỏi tự điền "bếp gas" từ IFC trong khi nhà dùng bếp từ; câu này không nằm trong danh sách AI phải hỏi nên lọt qua | Kiểm kê IFC điền sẵn phiếu (`ifc_engine/inventory.py`, quy tắc điền sẵn) | Chưa sửa |
+| T2 | Máy giặt có trong IFC (tầng 1) và khai trong bảng hỏi (ban công): engine đặt ổ cho cả hai | Gộp trùng thiết bị IFC với bảng hỏi | Chưa sửa |
+| T3 | Ổ máy giặt cao 1,2 m gắn vào lan can cao 0,5 m (lơ lửng), đè lên dàn nóng | Engine chọn vật chủ không kiểm chiều cao tường | Chưa sửa |
+| T4 | Ban công 3,4 m² chứa 4 dàn nóng cùng máy giặt, máy sấy | Engine dàn nóng không kiểm sức chứa | Chưa sửa |
+| T5 | Cầu thang không đèn và công tắc (IFC không có IfcSpace cầu thang); phòng khách tầng 2 không được chiếu sáng | Phụ thuộc IfcSpace | Chưa sửa |
+| T6 | Công tắc WC tầng 2 nằm trong phòng; 4 công tắc không ở phía tay nắm cửa | Quy tắc công tắc (V15) | Chưa sửa |
+| T7 | Engine báo 0 lỗi dù có các chỗ sai như T3, T4 | Kiểm tra hình học | Chưa sửa |
+| T8 | AI không xóa được câu trả lời đã nộp, chỉ ghi đè | `questionnaire_save_draft` | Chưa sửa |
+| T9 | Vị trí dàn nóng chỉ có một câu chung cho cả nhà, không theo phòng; engine không đọc ghi chú phòng | Phiếu khảo sát, engine dàn nóng | Chưa sửa |
+| T10 | IFC không có phòng sân thượng/tầng mái nên không gán được thiết bị và dàn nóng ở đó | Phụ thuộc IfcSpace | Chưa sửa |
+| T11 | Câu hãng vật tư không có lựa chọn "mặc định của playbook" | Phiếu khảo sát | Chưa sửa |
+| T12 | Bước thiết bị với ctr.ifc mất khoảng 7 phút | Hiệu năng engine | Chưa sửa |
+| T13 | Server tắt giữa lúc engine chạy thì phiên kẹt "running" không có nháp; gọi lại `stage_start` không tự chạy lại | `HostTools.stage_start` | Chưa sửa |
+| T14 | Workbench không có chức năng xóa project | Workbench | Chưa sửa |
+| T15 | Server vẫn dựng mặt bằng cho project đã xóa, chiếm CPU | Workbench | Chưa sửa |
+| D1 | Workbench không tự tải lại khi AI lưu nháp bảng hỏi | WebSocket | **Đã sửa** (a7e08d9) |
+| D2 | Bấm Tạo project nhiều lần lúc đang tải IFC sinh project trùng | Workbench | **Đã sửa** (a7e08d9) |
+| D3 | Trên Windows, client hết giờ cắt kết nối làm MCP server ngừng nhận kết nối (WinError 64) dù engine vẫn chạy | `mcp_server/cli.py`, `scripts/start_local.py` | **Đã sửa** (a8a65fb, SelectorEventLoop) |
+
+Đã kiểm ở lượt 3: V11 (khung xem trong chat có nút bước, tầng), V6 (AI không hỏi lại), V1 một phần (trả `running` sau 4 phút; lượt chạy lại sau sửa D3 chưa thử).
+
 ## 6. Vướng mắc cài đặt và sản phẩm
 
 | Mã | Vướng mắc | Ghi chú |

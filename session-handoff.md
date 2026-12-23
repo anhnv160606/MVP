@@ -2,6 +2,13 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Lượt thử 3 trên ctr.ifc (tạm dừng) — 2026-12-23
+
+- Project test "nha mau 2" (`29ea28bc…`, ctr.ifc). Bảng hỏi đã nộp; devices `in_review` v1. Đang dừng ở bước: kỹ sư sửa nháp bảng hỏi v6 (bếp từ 4 kW, vị trí giặt sấy), nộp lại rồi nhờ AI chạy lại devices. Hai project trùng `609e8039…`, `496f1398…` đã xóa trên project test theo yêu cầu người dùng.
+- Đã sửa trong lượt: Workbench tự tải lại khi AI lưu nháp bảng hỏi + khóa nút Tạo project (a7e08d9); SelectorEventLoop trên Windows cho cả hai server (a8a65fb). Test cũ đổi: `test_pages_have_no_old_agent_loop_and_wire_m07_parts` khẳng định `refresh({ remote: true })`.
+- Lỗi mới T1–T15 ghi ở `docs/trial-issues.md` (lượt 3), chưa sửa. Ưu tiên đề xuất: T13 (phiên kẹt), T1/T2 (đầu vào sai), T3/T4 (engine đặt sai), T12 (7 phút).
+- Chưa chạy `check.sh` đầy đủ sau hai commit này (đã chạy `tests/unit/api` 126 passed, `tests/unit/mcp_server` 137 passed).
+
 ## Sửa lỗi chạy thử (docs/trial-issues.md) và giảm lag Workbench — 2026-12-23
 
 Yêu cầu người dùng: sửa toàn bộ lỗi trong báo cáo chạy thử, chỉ push lên nhánh `feature/m03-m07` (không push `main`); cải thiện độ trễ Workbench với IFC nặng. Bảng trạng thái từng mã: `docs/trial-issues.md` mục 5 "Sửa ngày 2026-12-23". Commit 77f8c15 (đợt 1–3) và commit sau đó (đợt 4).
