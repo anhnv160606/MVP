@@ -97,6 +97,18 @@ class QuestionnaireStore:
         )
         return dict(rows[0]) if rows else None
 
+    def draft_version(self, project_id: str) -> int | None:
+        """Chỉ ``version`` của nháp (dấu thay đổi cho WebSocket Workbench, không kéo cả câu trả lời)."""
+        rows = (
+            self.client.table("questionnaire_drafts")
+            .select("version")
+            .eq("project_id", project_id)
+            .limit(1)
+            .execute()
+            .data
+        )
+        return int(rows[0]["version"]) if rows else None
+
     def save_draft(
         self,
         project_id: str,

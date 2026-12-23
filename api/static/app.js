@@ -55,6 +55,7 @@ const state = {
   socket: null,
   lastSeq: {},
   link: null, // review_url đã mở trang (M07): {project, stage, version}
+  formDirty: false, // kỹ sư đang sửa form bảng hỏi: thay đổi từ chat không ghi đè
 };
 
 // --- HTTP ------------------------------------------------------------------------------------
@@ -157,9 +158,17 @@ async function loadProjects() {
   }
 }
 
+for (const kind of ["input", "change"]) {
+  $("questionnaire-form").addEventListener(kind, () => { state.formDirty = true; });
+}
+
 $("create-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const button = event.target.querySelector("button[type=submit]");
+  if (button.disabled) return; // đang tải lên: bấm thêm không tạo project trùng
   const form = new FormData(event.target);
+  button.disabled = true;
+  button.textContent = "Đang tải IFC lên và đọc file… (file lớn mất vài phút)";
   try {
     const created = await api("/projects", { method: "POST", body: form });
     event.target.reset();
@@ -167,6 +176,9 @@ $("create-form").addEventListener("submit", async (event) => {
     await selectProject(created.project_id);
   } catch (error) {
     report(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Tạo project";
   }
 });
 
@@ -174,6 +186,7 @@ async function selectProject(projectId) {
   if (state.link && state.link.project !== projectId) state.link = null;
   state.projectId = projectId;
   state.lastSeq = {};
+  state.formDirty = false;
   $("event-log").replaceChildren();
   $("submit-banner").hidden = true;
   connectEvents();
@@ -188,13 +201,13 @@ function stageInfo(stage) {
   return state.view && state.view.stages.find((s) => s.stage === stage);
 }
 
-async function refresh() {
+async function refresh(options = {}) {
   if (!state.projectId) return;
   state.view = await api(`/projects/${state.projectId}`);
   viewer.load(state.projectId, state.view.model_revision);
   $("project-title").textContent = `${state.view.name} · ${state.view.phase}`;
   renderStageBar();
-  await renderQuestionnaire();
+  await renderQuestionnaire(options);
   await loadDraft();
   await loadProposals();
   await loadArtifacts();
@@ -354,11 +367,19 @@ $("btn-export").addEventListener("click", async () => {
 
 // --- Bảng hỏi --------------------------------------------------------------------------------
 
-async function renderQuestionnaire() {
+async function renderQuestionnaire({ remote = false } = {}) {
   const panel = $("questionnaire");
   panel.hidden = state.stage !== "questionnaire";
   if (panel.hidden) return;
   const form = $("questionnaire-form");
+  if (remote && state.formDirty) {
+    // AI vừa lưu nháp trong khi kỹ sư đang sửa form: không ghi đè phần đang gõ.
+    const banner = $("submit-banner");
+    banner.className = "banner info";
+    banner.textContent = "AI vừa lưu thêm câu trả lời vào nháp bảng hỏi. Bạn đang sửa form nên trang chưa tải lại; nộp hoặc nhấn F5 để xem bản mới.";
+    banner.hidden = false;
+    return;
+  }
   // V16: lần đầu đọc mẫu bảng hỏi từ IFC lớn mất lâu → nói rõ đang tải, không để trống
   form.replaceChildren(el("p", { className: "muted", textContent: "Đang tải bảng hỏi từ file IFC… File lớn có thể mất 1–2 phút ở lần mở đầu." }));
   const { data: template } = await api(`/projects/${state.projectId}/questionnaire/template`);
@@ -382,6 +403,7 @@ async function renderQuestionnaire() {
     } catch (error) {
       console.warn("Không tải được nháp bảng hỏi", error);
     }
+    state.formDirty = false;
     renderSurvey(form, template, {
       submitted,
       draft,
@@ -833,7 +855,7 @@ function connectEvents() {
       // M07: MCP server (tiến trình khác) vừa lưu draft / mở, đóng phiên → tải lại, không cần F5.
       log(event);
       plan.scheduleReload();
-      refresh().catch(report);
+      refresh({ remote: true }).catch(report);
       return;
     }
     const last = state.lastSeq[event.run_id];

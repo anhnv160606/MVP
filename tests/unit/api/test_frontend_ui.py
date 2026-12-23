@@ -192,7 +192,7 @@ def test_pages_have_no_old_agent_loop_and_wire_m07_parts():
     assert "/stages/${session.stage}/cancel" in sessions and "Hủy phiên" in sessions
     # state_changed (tiến trình MCP lưu draft) → tải lại draft + mặt bằng, không cần F5.
     handler = app.split('event.type === "state_changed"')[1][:300]
-    assert "refresh()" in handler and "plan.scheduleReload()" in handler
+    assert "refresh({ remote: true })" in handler and "plan.scheduleReload()" in handler
 
 
 def test_css_reads_at_900_px():
@@ -298,3 +298,34 @@ def test_state_poll_can_be_turned_off(tmp_path):
     Socket.app.state.settings = type("S", (), {"workbench_state_poll_s": 0})()
     Socket.app.state.orchestrator = None  # không được chạm tới
     assert asyncio.run(_watch_state(Socket(), "p")) is None
+
+
+def test_ai_questionnaire_draft_reaches_the_open_workbench(tmp_path):
+    """Lượt thử 2026-12-23: AI lưu nháp bảng hỏi qua chat mà Workbench không tự tải lại (phải F5).
+    Version nháp nay nằm trong dấu thay đổi của WebSocket → ``state_changed``."""
+    from fastapi.testclient import TestClient
+
+    from api.app import create_app
+    from tests.support.mcp_harness import create_project, make_backend
+
+    settings, _client, backend = make_backend(tmp_path, workbench_state_poll_s=0.05)
+    pid = create_project(settings, backend, name="draft-live")
+    store = backend.questionnaires
+    assert store.draft_version(pid) is None
+    with TestClient(create_app(settings, backend=backend)) as api:
+        with api.websocket_connect(f"/projects/{pid}/events") as ws:
+            time.sleep(0.3)  # watcher đã chụp dấu ban đầu
+            store.save_draft(pid, 0, 0, "rev", [])
+            receive_until(ws, "state_changed")
+    assert store.draft_version(pid) == 1
+
+
+def test_remote_change_does_not_overwrite_a_form_being_edited():
+    """Thay đổi từ chat không dựng lại form bảng hỏi kỹ sư đang sửa; nút Tạo project khóa khi tải lên."""
+    app = (UI.parent / "app.js").read_text(encoding="utf-8")
+    handler = app.split('event.type === "state_changed"')[1][:300]
+    assert "refresh({ remote: true })" in handler
+    guard = app.split("async function renderQuestionnaire")[1][:600]
+    assert "remote && state.formDirty" in guard
+    create = app.split('$("create-form").addEventListener("submit"')[1][:400]
+    assert "button.disabled" in create

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hmac
 import logging
+from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -48,17 +49,25 @@ async def _admit(websocket: WebSocket, project_id: str) -> bool:
 
 async def _watch_state(websocket: WebSocket, project_id: str) -> None:
     """M07: MCP server là tiến trình khác, sự kiện của nó không qua ``EventBus`` của Workbench.
-    Đọc lại ``Orchestrator.change_marker()`` (stage_states + phiên mở) theo chu kỳ
+    Đọc lại ``Orchestrator.change_marker()`` (stage_states + phiên mở) và version nháp bảng hỏi theo chu kỳ
     ``workbench_state_poll_s``; dấu đổi → gửi ``state_changed`` để trang tải lại draft và phiên.
     Sự kiện này không lưu ``pipeline_events`` và không có ``run_id``/``seq``."""
     interval = float(websocket.app.state.settings.workbench_state_poll_s)
     if interval <= 0:
         return
     orchestrator = websocket.app.state.orchestrator
+    # Nháp bảng hỏi do host AI lưu (M04) nằm ngoài stage_states: thêm version của nó vào dấu.
+    questionnaires = getattr(getattr(websocket.app.state, "backend", None), "questionnaires", None)
+
+    def marker_of() -> list[Any]:
+        marker = orchestrator.change_marker(project_id)
+        draft = questionnaires.draft_version(project_id) if questionnaires is not None else None
+        return [marker, draft]
+
     last = None
     while True:
         try:
-            marker = await asyncio.to_thread(orchestrator.change_marker, project_id)
+            marker = await asyncio.to_thread(marker_of)
         except Exception:  # noqa: BLE001 — mạng/Supabase chập chờn không được đóng WebSocket
             log.warning("workbench state poll failed", exc_info=True)
             marker = last
