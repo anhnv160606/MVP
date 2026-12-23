@@ -6,6 +6,7 @@ Hình học tổng hợp (giá trị chỉ dùng trong test): tầng T1 có phò
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -157,6 +158,20 @@ def test_forbidden_space_never_returned():
     # Không có quy tắc cấm thì WC (gần tâm tải hơn) đứng đầu → quy tắc cấm thực sự lọc.
     free, _, _ = suggest_location(ctx(rules=[]), request(), geometry())
     assert free.candidates[0].location.space_id == WC
+
+
+def test_panel_stays_outside_shaft_but_close_to_it():
+    """Hộp kỹ thuật bị cấm (VTT-HKT) vẫn là điểm trục: tủ ở phòng bên cạnh, về phía hộp."""
+    base = geometry()
+    shaft = space(WC, "hop_ky_thuat", 4.1, 6)
+    with_shaft = replace(base, spaces=[base.spaces[0], shaft], riser_points_m=[p(5.0, 1.5)])
+    rules = [loc_rule("VTT-HKT", "hop_ky_thuat", False)]
+    output, _, _ = suggest_location(
+        ctx(rules=rules), request(load_center_m=p(5.0, 1.5), max_candidates=20), with_shaft
+    )
+    assert output.candidates
+    assert {c.location.space_id for c in output.candidates} == {LIV}
+    assert output.candidates[0].location.position_m.x > 3.0
 
 
 def test_forbidden_rule_for_other_role_does_not_apply():

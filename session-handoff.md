@@ -2,6 +2,14 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Playbook — Không đặt tủ trong hộp kỹ thuật — 2026-12-23
+
+- Migration `supabase/migrations/20261223000002_no_panel_in_shaft.sql`: `VTT-HKT` thành `cho_phep = false` (người dùng chốt). Đã áp lên **project test**; project chính chưa áp.
+- Quy tắc chung cho mọi loại tủ và cả tủ kỹ sư đặt tay: đặt trong hộp bị báo `PANEL_LOCATION_INVALID`. Hộp vẫn là điểm trục để chọn chỗ gần nó.
+- Test: `test_panel_location.py::test_panel_stays_outside_shaft_but_close_to_it`.
+- Giới hạn: hành lang không có `IfcSpace` không nhận được tủ, nên với `ctr_tran_gia_hop_ky_thuat.ifc` tủ TẦNG 2 rơi vào P. NGỦ 01.
+- Project đã chạy panels giữ playbook cũ, phải chạy lại. Chưa chạy integration/e2e.
+
 ## Playbook — Đường cong cắt loại C cho MCB — 2026-12-23
 
 ### Việc đã hoàn thành

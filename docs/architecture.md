@@ -1802,7 +1802,7 @@ Kỹ sư đặt tủ tổng trên mặt bằng, chọn kiểu tủ rồi bấm c
 
 **Chạy lại.** Giữ nguyên tủ, feeder, mạch, nhóm RCD mà kỹ sư đã thêm hoặc khóa; chỉ chia lại phần còn lại. Thiết bị đã bị xóa được rút khỏi mạch khóa kèm ghi chú, nên không sinh `LOCK_CONFLICT`.
 
-**Vị trí tủ tầng.** Gần hộp kỹ thuật, không có thì thẳng trục với tủ tổng; thử lắp âm rồi lắp nổi. Tủ đã đặt và nội thất áp tường là vật cản. Không đặt được thì `location=None` kèm lỗi.
+**Vị trí tủ tầng.** Gần hộp kỹ thuật nhưng không nằm trong hộp (quy tắc `VTT-HKT` cấm, người dùng chốt 2026-12-23), không có hộp thì thẳng trục với tủ tổng; thử lắp âm rồi lắp nổi. Tủ đã đặt và nội thất áp tường là vật cản. Không đặt được thì `location=None` kèm lỗi.
 
 **Lỗi.** Thiếu tham số → `PLAYBOOK_MISSING_DATA`, không lưu. Phương án có lỗi khác vẫn được lưu kèm danh sách lỗi để kỹ sư xử lý; việc engine phải báo nằm ở `payload.engine_notes`.
 
