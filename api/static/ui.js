@@ -340,10 +340,10 @@ export const ELECTRIC_LAYERS = [
   "lighting", "ifcelec", "devices", "panels", "routes", "circuits", "containments", "grounding", "lightning",
 ];
 export const DEFAULT_PLAN_MODE = "design";
+/** `design` là mặc định (nội thất xám nhạt); nút "Kiến trúc" bật/tắt `architecture` (nội thất đủ nét, ẩn hệ điện). */
 export const PLAN_MODES = [
-  { key: "architecture", label: "Kiến trúc", hide: ELECTRIC_LAYERS, title: "Nội thất đủ nét, ẩn hệ điện" },
-  { key: "design", label: "Thiết kế điện", hide: [], title: "Nội thất xám nhạt, thiết bị điện nổi bật" },
-  { key: "electrical", label: "Chỉ điện", hide: FURNISHING_LAYERS, title: "Ẩn nội thất" },
+  { key: "architecture", hide: ELECTRIC_LAYERS },
+  { key: "design", hide: [] },
 ];
 
 /** Chế độ hợp lệ; giá trị lạ (localStorage cũ) → mặc định. */

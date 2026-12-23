@@ -57,6 +57,7 @@ const ZONE_LABELS = {
 };
 const PLAN_LAYER_LABEL = Object.fromEntries(PLAN_LAYERS.map((l) => [l.key, l.label]));
 const MODE_KEY = "mvp.plan-mode.v1"; // chỉ là tùy chọn hiển thị
+const TOOLS_KEY = "mvp.plan-tools-collapsed.v1"; // chỉ là tùy chọn hiển thị
 const SYMBOL_PX = 8; // bán kính ký hiệu trên màn hình (px), không đổi khi zoom
 
 const f = (n) => Math.round(n * 1000) / 1000;
@@ -194,15 +195,14 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   function applyLayerVisibility() {
     for (const [key, group] of Object.entries(st.groups)) group.style.display = st.hidden.has(key === "risers" ? "routes" : key) ? "none" : ""; // trục theo chip Tuyến cáp
   }
+  const archBtn = $("plan-architecture");
   /** Chọn chế độ: đặt lại chip lớp theo chế độ, sau đó người dùng vẫn bật tắt từng lớp. */
   function setMode(key) {
     st.mode = planMode(key);
     st.hidden = modeHiddenLayers(st.mode);
     for (const m of PLAN_MODES) svg.classList.toggle(`mode-${m.key}`, m.key === st.mode);
-    for (const b of $("plan-modes").children) {
-      b.classList.toggle("on", b.dataset.mode === st.mode);
-      b.setAttribute("aria-pressed", String(b.dataset.mode === st.mode));
-    }
+    archBtn.classList.toggle("on", st.mode === "architecture");
+    archBtn.setAttribute("aria-pressed", String(st.mode === "architecture"));
     for (const chip of layersBox.children) chip.classList.toggle("on", !st.hidden.has(chip.dataset.layer));
     applyLayerVisibility();
     try {
@@ -213,14 +213,33 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   function ensureDevicesVisible() {
     if (st.mode === "architecture") setMode("design");
   }
-  for (const m of PLAN_MODES) {
-    $("plan-modes").append(h("button", { type: "button", "data-mode": m.key, title: m.title, onclick: () => setMode(m.key) }, m.label));
-  }
+  archBtn.addEventListener("click", () => setMode(st.mode === "architecture" ? "design" : "architecture"));
   let savedMode = null;
   try {
     savedMode = localStorage.getItem(MODE_KEY);
   } catch { /* dùng chế độ mặc định */ }
   setMode(savedMode);
+  /** Thu gọn công cụ và chip lớp để bản vẽ cao hơn; chỉ ẩn nút, không đổi lớp hay chế độ đang bật. */
+  const collapseBtn = $("plan-collapse");
+  function setToolsCollapsed(on) {
+    $("plan-view").classList.toggle("tools-collapsed", on);
+    collapseBtn.textContent = on ? "▼ Công cụ" : "▲ Thu gọn";
+    collapseBtn.title = on ? "Mở công cụ và lớp" : "Thu gọn công cụ và lớp";
+    collapseBtn.setAttribute("aria-label", collapseBtn.title);
+    collapseBtn.setAttribute("aria-expanded", String(!on));
+  }
+  collapseBtn.addEventListener("click", () => {
+    const on = !$("plan-view").classList.contains("tools-collapsed");
+    setToolsCollapsed(on);
+    try {
+      localStorage.setItem(TOOLS_KEY, on ? "1" : "0");
+    } catch { /* chỉ mất ghi nhớ */ }
+  });
+  let savedTools = null;
+  try {
+    savedTools = localStorage.getItem(TOOLS_KEY);
+  } catch { /* mặc định: mở */ }
+  setToolsCollapsed(savedTools === "1");
   const legend = $("plan-legend");
   for (const kind of ["outlet", "light", "switch", "junction_box", "appliance", "isolator", "panel", "earth", "lightning", "other"]) {
     const icon = S("svg", { viewBox: "-2.2 -2.2 4.4 4.4", width: 18, height: 18 });

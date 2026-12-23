@@ -2,6 +2,24 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M17 — Thu gọn công cụ mặt bằng, bỏ hai chế độ hiển thị (`in_progress`) — 2026-12-23
+
+### Quyết định (người dùng duyệt trước khi làm)
+- Bỏ nút "Thiết kế điện" và "Chỉ điện" (trùng với chip lớp); "Kiến trúc" thành nút bật/tắt.
+- Thêm nút thu gọn công cụ và chip lớp, giữ hàng chọn tầng và "Vừa khung".
+
+### Việc đã hoàn thành
+- `PLAN_MODES` (`api/static/ui.js`) còn `architecture`, `design`; `setToolsCollapsed()` (`api/static/plan.js`) ghi nhớ ở `mvp.plan-tools-collapsed.v1`. Giá trị "electrical" lưu cũ tự về mặc định.
+- Bỏ kiểm tra chế độ `electrical` trong `test_display_modes_and_furniture_layers` vì chế độ này không còn.
+- Đã bấm thử trên trình duyệt với test7 (chỉ đọc).
+
+### Việc còn lại
+- Chưa chạy integration/e2e (cuối đợt).
+- Unit đạt trừ 3 test: hai test hỏng có sẵn (`test_plugin_packages.py`, `test_frontend_ui.py`, xem mục M23) và `test_panels_tools.py::test_get_draft_pages_sections_compactly` (mạch đầu tiên không có `device_ids`; chưa rõ nguyên nhân, thay đổi này không chạm mã Python của server).
+
+### File đã sửa
+`api/static/{index.html,plan.js,ui.js,styles.css}`, `tests/unit/api/test_plan_ui.py`, `docs/{architecture,PRODUCT,browser-checklist}.md`.
+
 ## M24 — Kỹ sư tự đặt trục đứng; engine gợi ý trục ở khu không có phòng IFC (`in_progress`) — 2026-12-23
 
 ### Quyết định (người dùng duyệt kế hoạch 2026-12-23)
@@ -27,6 +45,12 @@ Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/se
 - test7 tính trong bộ nhớ: bản nháp cũ 61 lỗi ở 12 tuyến; chạy lại 22 tuyến, hợp lệ, 0 m băng qua thông tầng; mạch nhánh 685,5 m thành 709,9 m; trục của engine 41,5 m thành 43,8 m; trục (-9,75; -4,45) giữ 11,98 m. Dựng đồ thị 0,5 giây.
 - Bản nháp đã lưu trước đây vẫn mang báo cáo hợp lệ cũ: phải Chạy lại routing trước khi duyệt.
 
+### Bổ sung: hộp kỹ thuật khoét sàn không phải thông tầng (người dùng yêu cầu)
+- Lỗi: lỗ sàn trong hộp kỹ thuật bị `ceiling_zones` ghi là `thong_tang`, nên engine bỏ ứng viên `shaft_space`.
+- Sửa: `shaft_area()` (`engines/routing/graph.py`) được trừ khỏi `void_at()`, `inferred_areas()`, `_voids()` và `_Finder`. `GRAPH_ALGORITHM="m24.1"`.
+- Test: `test_risers.py::test_shaft_with_slab_opening_is_not_a_void` (lỗ ghi ở hộp, hoặc ở phòng bao quanh hộp).
+- File thử `tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc` (chưa commit, 56 MB): bản sao `ctr_tran_gia.ifc` thêm hộp 0,5 × 0,3 m có khoét sàn TẦNG 2. Hộp thành ứng viên số 1, cáp trục 42,2 m, 21 mạch có tuyến. Chưa thử qua Workbench.
+
 ### Rủi ro
 - Đèn treo giữa thông tầng sẽ `NO_ROUTE` và chặn duyệt; vùng hở trời (`ho_troi`) chưa xét.
 - Đoạn âm tường ngang quanh thông tầng cần đục tường ở cao độ trần (2,8 m với test7).
@@ -45,12 +69,6 @@ Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/se
 ### Việc còn lại
 - Chưa chạy integration (quyết định người dùng: chạy một lượt cuối đợt).
 - 3 test hỏng có sẵn từ `e308848`, không thuộc thay đổi này: `test_plugin_packages.py` (thiếu `plugin/.mcp.json`), `test_frontend_ui.py` (chữ "Agent" trong `app.js`), `test_frontend_smoke.py` (`/draft/operations` không còn ở `app.js`).
-### Bổ sung: hộp kỹ thuật khoét sàn không phải thông tầng (người dùng yêu cầu)
-- Lỗi: lỗ sàn trong hộp kỹ thuật bị `ceiling_zones` ghi là `thong_tang`, nên engine bỏ ứng viên `shaft_space`.
-- Sửa: `shaft_area()` (`engines/routing/graph.py`) được trừ khỏi `void_at()`, `inferred_areas()`, `_voids()` và `_Finder`. `GRAPH_ALGORITHM="m24.1"`.
-- Test: `test_risers.py::test_shaft_with_slab_opening_is_not_a_void` (lỗ ghi ở hộp, hoặc ở phòng bao quanh hộp).
-- File thử `tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc` (chưa commit, 56 MB): bản sao `ctr_tran_gia.ifc` thêm hộp 0,5 × 0,3 m có khoét sàn TẦNG 2. Hộp thành ứng viên số 1, cáp trục 42,2 m, 21 mạch có tuyến. Chưa thử qua Workbench.
-
 
 ### Rủi ro
 - Lớp phủ trước mặt cột chỉ khoảng 15 mm: ống và đế âm có thể phải đục vào cột. Hệ thống không cảnh báo; engine đặt thiết bị chưa tránh cột.

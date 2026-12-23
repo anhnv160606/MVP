@@ -194,14 +194,12 @@ def test_storey_layers_split_lighting_and_role_layers(tmp_path):
 @pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
 def test_display_modes_and_furniture_layers(tmp_path):
     modes = run_ui(tmp_path)["modes"]
-    assert modes["keys"] == ["architecture", "design", "electrical"]
+    assert modes["keys"] == ["architecture", "design"]
     assert modes["fallback"] == ["design", "design", "architecture"]  # giá trị lạ → mặc định
     hidden = modes["hidden"]
     assert hidden["design"] == ["covering"]
     assert {"devices", "lighting", "panels", "routes", "ifcelec"} <= set(hidden["architecture"])
     assert not {"furniture", "sanitary", "kitchen", "plant"} & set(hidden["architecture"])
-    assert {"furniture", "sanitary", "kitchen", "plant", "equipment"} <= set(hidden["electrical"])
-    assert "devices" not in hidden["electrical"]
     assert modes["known"] and modes["newLayers"] == ["sanitary", "kitchen", "plant"]
     assert modes["wall"] is False  # tường, phòng, cửa hiện ở mọi chế độ
     # Món cao vẽ sau để che món thấp; bản ghi không có z_level giữ thứ tự, nằm dưới.
