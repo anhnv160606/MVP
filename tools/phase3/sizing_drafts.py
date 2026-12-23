@@ -41,6 +41,13 @@ from contracts.common import (
     ValidationReport,
     canonical_hash,
 )
+from contracts.locks import (
+    AGENT_LOCK_REFUSAL,
+    engineer_locked,
+    lock_op_update,
+    lock_state,
+    lock_update,
+)
 from contracts.sizing import (
     SIZING_DRAFT_SECTIONS,
     ExplainEntityInput,
@@ -84,10 +91,6 @@ RenderSld = Callable[[str, int], list[ArtifactRef]]
 
 def _comparable(entity: BaseModel) -> dict[str, Any]:
     return entity.model_dump(mode="json", exclude={"meta"})
-
-
-def _overlaps(locked: str, path: str) -> bool:
-    return locked == path or locked.startswith(path + ".") or path.startswith(locked + ".")
 
 
 class SizingBlocked(RuntimeError):
@@ -199,7 +202,7 @@ class SizingDraftService:
                 if before is not None and before.meta.locked_fields:
                     meta = entity.meta.model_copy(
                         update={
-                            "locked_fields": list(before.meta.locked_fields),
+                            **lock_state(before.meta),
                             "origin": before.meta.origin,
                         }
                     )
@@ -233,7 +236,7 @@ class SizingDraftService:
             items = []
             for entity in getattr(payload, section):
                 before = old.get(getattr(entity, id_field))
-                keep = {"locked_fields": entity.meta.locked_fields, "origin": entity.meta.origin}
+                keep = {**lock_state(entity.meta), "origin": entity.meta.origin}
                 if before is not None and _comparable(before) == _comparable(entity):
                     meta = before.meta.model_copy(update=keep)
                 else:
@@ -538,12 +541,11 @@ class SizingDraftService:
         section, target = self._find(op, sections)
         key = getattr(target, ENTITY_SECTIONS[section][1])
         path = _ALIASES.get(op.path or "", op.path or "")
-        locked: list[str] = list(target.meta.locked_fields)
         if op.op in ("lock", "unlock"):
-            if actor != "engineer":
-                raise LockConflict("Chỉ kỹ sư được khóa/mở khóa trường", {"entity_id": key})
-            fields = set(locked) | {path} if op.op == "lock" else set(locked) - {path}
-            meta = target.meta.model_copy(update={"locked_fields": sorted(fields)})
+            locks = lock_op_update(target.meta, op.op, path, actor)
+            if locks is None:
+                raise LockConflict(AGENT_LOCK_REFUSAL, {"entity_id": key})
+            meta = target.meta.model_copy(update=locks)
             sections[section][key] = target.model_copy(update={"meta": meta})
             if section == "lines":
                 touched.add(target.owner_id)
@@ -559,11 +561,7 @@ class SizingDraftService:
             raise ValueError(f"{op.entity_type} chỉ sửa được: {', '.join(allowed)} (§12.6)")
         if not isinstance(op.value, str) or not op.value:
             raise ValueError("value phải là catalog_id (chuỗi)")
-        if (
-            actor == "agent"
-            and target.meta.origin == "engineer"
-            and any(_overlaps(lock, path) for lock in locked)
-        ):
+        if actor == "agent" and engineer_locked(target.meta, path):
             raise LockConflict(
                 f"Trường {path} của {op.entity_type} {key} đã được kỹ sư khóa",
                 {"entity_id": key, "path": path},
@@ -578,10 +576,7 @@ class SizingDraftService:
             category = "conduit" if target.kind == "conduit" else "tray"
             self._catalog_item(op.value, (category,))
             updated = target.model_copy(update={"catalog_id": op.value})
-        origin = "engineer" if actor == "engineer" else "agent"
-        meta = updated.meta.model_copy(
-            update={"locked_fields": sorted({*locked, path}), "origin": origin}
-        )
+        meta = updated.meta.model_copy(update=lock_update(target.meta, [path], actor))
         sections[section][key] = updated.model_copy(update={"meta": meta})
         notes.append(f"{op.entity_type} {key}: {path} = {op.value} (đã khóa trường)")
 

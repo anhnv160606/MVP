@@ -43,7 +43,8 @@ STAGE_ORDER: tuple[Stage, ...] = (
 # Mô tả các mẫu cấm; kiểm tra thực tế ở tools.registry.is_forbidden_agent_tool().
 AGENT_FORBIDDEN_PATTERNS: tuple[str, ...] = ("*_approve", "*_apply", "export_*", "stage_reopen")
 
-COMMON_TOOLS = frozenset({"pipeline_get_status", "pipeline_propose_change"})
+# draft_get_form (M25): chỉ đọc, ô sửa được và lựa chọn hợp lệ của một phần tử, mọi stage.
+COMMON_TOOLS = frozenset({"pipeline_get_status", "pipeline_propose_change", "draft_get_form"})
 IFC_READ_TOOLS = frozenset(
     {
         "ifc_get_building_summary",
@@ -68,32 +69,33 @@ PLAYBOOK_PHASE1_TOOLS = frozenset(
 # chưa có trong registry.
 TOOLSETS: Mapping[Stage, frozenset[str]] = {
     Stage.QUESTIONNAIRE: frozenset(),  # stage của kỹ sư, không chạy Agent
-    # M12: bốn engine đặt toàn bộ thiết bị trong một lượt; host AI chỉ đọc draft và sửa nhỏ.
+    # M12: bốn engine đặt toàn bộ thiết bị trong một lượt; M25: host AI sửa được mọi phần tử của draft.
     Stage.DEVICES: COMMON_TOOLS
     | {
         "placement_get_draft",
         "placement_modify_draft",
         "ifc_get_placement_context",
     },
-    # M20: engine dựng cả phương án; host AI chỉ đọc, giải thích và sửa nhỏ.
+    # M20: engine dựng cả phương án; host AI đọc, giải thích và sửa.
     # Tool hàm thuần cũ (panel_suggest_topology, panel_save_draft...) vẫn đăng ký cho API/test.
     Stage.PANELS: COMMON_TOOLS
     | {
         "panel_get_draft",
         "panel_modify_draft",
     },
-    # M22 + M06 (quyết định người dùng 2026-12-22): engine chọn trục, đi tuyến cả phương án; host AI
-    # đọc, giải thích, sửa nhỏ (không đổi trục). Tool hàm thuần cũ vẫn đăng ký cho API/test.
+    # M22: engine chọn trục, đi tuyến cả phương án; host AI đọc, giải thích, sửa, đặt trục (M25). Tool hàm thuần cũ vẫn đăng ký cho API/test.
     Stage.ROUTING: COMMON_TOOLS
     | {
         "routing_get_draft",
         "routing_modify_draft",
+        "routing_place_riser",
     },
-    # SizingRunner tính đủ; host AI chỉ đọc và giải thích, muốn đổi thì đề xuất (M06).
+    # SizingRunner tính đủ; host AI đọc, giải thích, chọn catalog (M25).
     Stage.SIZING: COMMON_TOOLS
     | {
         "sizing_get_draft",
         "sizing_explain_entity",
+        "sizing_modify_draft",
     },
     Stage.EXPORT: frozenset(),  # system
 }

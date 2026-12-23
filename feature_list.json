@@ -797,7 +797,7 @@
         "dry_run trả chiều dài cáp trục mới và hiện tại, không ghi gì",
         "Lưu tạo version mới, trục được khóa, chạy lại giữ nguyên kể cả khi không đi được tuyến; hoàn tác được",
         "Engine gợi ý trục ở vùng không có IfcSpace, không gợi ý sát tường bao",
-        "Trục luôn vẽ trên icon thiết bị; không tool MCP nào đặt được trục",
+        "Trục luôn vẽ trên icon thiết bị; trục do host AI đặt vẫn chờ kỹ sư xác nhận (M25 thay điều kiện cũ: không tool MCP nào đặt được trục)",
         "Tuyến và trục không băng qua thông tầng; sát tường quanh thông tầng thì đi âm tường; bản nháp có tuyến băng qua bị báo lỗi"
       ],
       "verification": {
@@ -815,6 +815,49 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Người dùng duyệt kế hoạch 2026-12-23. Trục xa tủ chỉ hiện số, không có ngưỡng. Người dùng yêu cầu thêm 2026-12-23: tuyến và trục tránh thông tầng. Chưa chạy integration/e2e."
+    },
+    {
+      "id": "M25",
+      "title": "Host AI sửa được mọi phần tử như kỹ sư qua MCP",
+      "phase": "B",
+      "arch_refs": [
+        "docs/mcp-architecture.md §5",
+        "docs/architecture.md §5.2",
+        "docs/architecture.md §8.3.1"
+      ],
+      "depends_on": [
+        "M24"
+      ],
+      "description": "Bỏ giới hạn loại phần tử với actor=agent ở bốn stage; thêm panel_place_main, routing_place_riser, sizing_modify_draft, draft_get_form. Trường host sửa tự khóa và ghi vào agent_locked_fields; khóa của kỹ sư vẫn chặn host.",
+      "acceptance_criteria": [
+        "Host thêm, sửa, xóa được mọi thiết bị, tủ, feeder, mạch, nhóm RCD, tuyến, trục, ống/máng, cáp, CB, vỏ tủ mà kỹ sư sửa được",
+        "Host sửa, xóa hoặc mở khóa trường kỹ sư đã khóa → LOCK_CONFLICT, bản nháp không đổi",
+        "Chỗ host sửa tự khóa, ghi trong agent_locked_fields, engine chạy lại giữ nguyên; host sửa tiếp và unlock được",
+        "Thiết bị kỹ sư đã xóa thì host không khôi phục được",
+        "Trục host chọn hoặc đặt vẫn báo RISER_UNCONFIRMED tới khi kỹ sư khóa",
+        "Không tool MCP nào duyệt, áp dụng, mở lại hay xuất",
+        "Skill nêu đủ tool của stage và đúng tham số"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/workflow/test_host_tools.py",
+          "tests/unit/workflow/test_panels_run.py",
+          "tests/unit/workflow/test_routing_run.py",
+          "tests/unit/tools/test_sizing_drafts.py",
+          "tests/unit/phase1/test_room_tools.py",
+          "tests/unit/mcp_server/test_devices_tools.py",
+          "tests/unit/mcp_server/test_panels_tools.py",
+          "tests/unit/mcp_server/test_routing_tools.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_mcp_devices_flow.py",
+          "tests/e2e/test_mcp_panels_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Người dùng yêu cầu 2026-12-23, chốt: vẫn tôn trọng khóa của kỹ sư; chỗ host sửa tự khóa và ghi nguồn. Chưa chạy integration."
     }
   ]
 }

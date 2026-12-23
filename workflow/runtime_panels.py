@@ -46,7 +46,7 @@ from tools.phase2.circuits import PanelCircuitTools
 from tools.phase2.load_summary import PanelTopologyTools
 from tools.phase2.panel_apply import panel_apply
 from tools.phase2.panel_context import build_panel_design_context
-from tools.phase2.panel_drafts import PanelDraftService
+from tools.phase2.panel_drafts import Actor, PanelDraftService
 from tools.phase2.panel_form import PanelForms
 from tools.phase2.panel_location import PanelLocationTools, spaces_near, storey_geometry
 from tools.phase2.panel_sld import PanelSldRenderer
@@ -443,12 +443,12 @@ class PanelsEditor:
         context = backend.pinned_context(project_id, revision["payload"]["context_id"])
         state = backend.state_for_revision(project_id, revision)
         service, _reader, devices, _snapshot = backend.service(state, context)
-        if actor == "engineer":  # M11: form thêm/sửa tủ, mạch → thao tác chuẩn
-            with backend._ifc_lock:
-                try:
-                    operations = PanelForms(service, devices).operations(list(operations))
-                except PlaybookBlocked as error:
-                    raise _blocked(error) from error
+        # M11: form thêm/sửa tủ, mạch → thao tác chuẩn. Host AI đi cùng đường (M25).
+        with backend._ifc_lock:
+            try:
+                operations = PanelForms(service, devices).operations(list(operations))
+            except PlaybookBlocked as error:
+                raise _blocked(error) from error
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
 
@@ -475,9 +475,9 @@ class PanelsEditor:
         return result.model_dump(mode="json")
 
     def place_main_panel(
-        self, project_id: str, request: PlaceMainPanelInput
+        self, project_id: str, request: PlaceMainPanelInput, actor: Actor = "engineer"
     ) -> PlaceMainPanelOutput:
-        """M20: kiểm tra điểm kỹ sư bấm và (trừ ``dry_run``) lưu tủ tổng vào draft."""
+        """M20, M25: kiểm tra điểm vừa chọn và (trừ ``dry_run``) lưu tủ tổng vào draft."""
         backend, revisions = self.backend, self.backend.base.revisions
         latest = revisions.latest(project_id, Stage.PANELS)
         devices_row = backend.approved_devices(project_id)
@@ -520,7 +520,7 @@ class PanelsEditor:
             raise _blocked(error) from error
         if request.dry_run:
             return PlaceMainPanelOutput(check=check)
-        saved, moved = service.place_main_panel(check, request.expected_version)
+        saved, moved = service.place_main_panel(check, request.expected_version, actor)
         return PlaceMainPanelOutput(
             check=check,
             saved=True,

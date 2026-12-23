@@ -7,7 +7,7 @@ Kịch bản cố định trên nhà mẫu, playbook giả đủ bốn engine, M
 2. Kỹ sư khóa vị trí một công tắc trên Workbench (stage ``in_review``; khi phiên đang chạy Workbench
    không sửa được draft — docs/mcp-architecture.md §4).
 3. Host sửa đúng trường đó → ``LOCK_CONFLICT``, chỗ khóa còn nguyên.
-4. Host làm tiếp: ``stage_start`` chạy lại engine → công tắc khóa giữ nguyên, sửa của AI bị ghi đè
+4. Host làm tiếp: ``stage_start`` chạy lại engine → công tắc khóa và đèn AI đã dời đều giữ nguyên (M25)
    → ``stage_submit``.
 5. Kỹ sư duyệt qua API → stage ``approved``, layer IFC thiết bị được ghi và có công tắc đó.
 """
@@ -54,7 +54,7 @@ def test_host_runs_devices_through_mcp_and_engineer_lock_survives(tmp_path):
         assert {"light", "switch", "outlet"} <= {i["device_type"] for i in items}
         light = next(i for i in items if i["device_type"] == "light")
         switch = next(i for i in items if i["device_type"] == "switch")
-        moved = {**light["position_m"], "x": light["position_m"]["x"] + 0.05}
+        moved = {**light["position_m"], "x": round(light["position_m"]["x"] + 0.05, 3)}
         version = read["data"]["version"]
         (edit, e3), (submit, e4) = host(
             (
@@ -137,7 +137,9 @@ def test_host_runs_devices_through_mcp_and_engineer_lock_survives(tmp_path):
         kept = rows[switch["device_id"]]
         assert kept["locked_fields"] == ["position_m"]
         assert kept["position_m"] == switch["position_m"]  # chỗ khóa còn nguyên
-        assert rows[light["device_id"]]["position_m"] == light["position_m"]  # sửa của AI bị ghi đè
+        # M25: sửa của AI tự khóa, giữ nguyên khi engine chạy lại.
+        assert rows[light["device_id"]]["position_m"] == moved
+        assert rows[light["device_id"]]["agent_locked_fields"] == ["position_m"]
         assert resubmit["data"]["status"] == "in_review"
 
         # 5. Kỹ sư duyệt → approved, layer thiết bị được ghi.

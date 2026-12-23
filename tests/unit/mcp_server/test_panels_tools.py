@@ -2,7 +2,7 @@
 
 Fake Supabase, nhà mẫu, engine thật: bốn engine đặt thiết bị (M12–M15) rồi engine tủ điện (M20) với
 playbook giả ``add_full_panel_playbook``. Host chỉ đọc, giải thích, sửa nhỏ; không chọn cây tủ, không
-đặt tủ (``NO_AGENT_PANEL_TREE``). Test chạy theo thứ tự trong file trên một phiên dùng chung.
+đụng khóa của kỹ sư (M25). Test chạy theo thứ tự trong file trên một phiên dùng chung.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from tests.support.mcp_harness import (
     submit_survey,
 )
 from tests.support.panel_playbook import add_full_panel_playbook
-from tools.phase2.panel_drafts import NO_AGENT_PANEL_TREE
 from workflow.host_tools import HostTools
 
 PANEL_TOOLS = {"panel_get_draft", "panel_modify_draft"}
@@ -75,6 +74,17 @@ def world(tmp_path_factory):
     w.missing = one(w, "stage_start", stage="panels")
     spaces, _ = one(w, "ifc_get_spaces")
     living = next(s for s in spaces["data"] if s["space_id"] == LIVING)
+    # M25: host tự đặt tủ tổng trước; sau đó kỹ sư dời và khóa.
+    spot = {
+        "storey_id": living["storey_id"],
+        "x_m": living["bbox"]["max"]["x"] - 0.02,
+        "y_m": living["bbox"]["min"]["y"] + 1.5,
+        "mounting": "surface",
+    }
+    w.tried = one(w, "panel_place_main", **spot)
+    w.untouched = backend.revisions.latest(pid, Stage.PANELS)
+    w.placed = one(w, "panel_place_main", **spot, dry_run=False)
+    w.agent_main = backend.revisions.latest(pid, Stage.PANELS)
     placed = api.post(
         f"/projects/{pid}/stages/panels/main-panel",
         json={
@@ -82,9 +92,11 @@ def world(tmp_path_factory):
             "x_m": living["bbox"]["max"]["x"] - 0.02,
             "y_m": living["bbox"]["min"]["y"] + 2.5,
             "mounting": "surface",
+            "expected_version": 1,
         },
     )
     assert placed.status_code == 200, placed.text
+    w.refused = one(w, "panel_place_main", **spot, expected_version=2, dry_run=False)
     w.start = one(w, "stage_start", stage="panels")
     yield w
     api.__exit__(None, None, None)
@@ -103,12 +115,25 @@ def test_start_without_main_panel_names_what_the_engineer_must_do(world):
     assert "Workbench" in issue["message"] and "tủ tổng" in issue["message"]
 
 
+def test_host_places_the_main_panel_until_the_engineer_locks_it(world):
+    tried, error = world.tried
+    assert not error and tried["data"]["saved"] is False and world.untouched is None
+    placed, error = world.placed
+    assert not error and placed["data"]["version"] == 1, placed
+    (main,) = world.agent_main["payload"]["panels"]
+    assert main["meta"]["agent_locked_fields"] == ["location", "storey_id"]
+    assert world.agent_main["created_by"] == "agent"
+    refused, error = world.refused  # kỹ sư đã dời và khóa
+    assert error and refused["issues"][0]["code"] == "LOCK_CONFLICT"
+
+
 def test_start_runs_the_engine_and_lists_only_panel_tools(world):
     result, error = world.start
     assert not error, result
     assert set(result["data"]["tools"]) == PANEL_TOOLS | {
         "pipeline_get_status",
         "pipeline_propose_change",
+        "draft_get_form",
     }
     assert result["data"]["engine_summary"].startswith("Đã dựng")
     latest = world.backend.revisions.latest(world.pid, Stage.PANELS)
@@ -135,36 +160,59 @@ def test_get_draft_pages_sections_compactly(world):
     assert error and bad["issues"][0]["code"] == "INVALID_TOOL_CALL"
 
 
-@pytest.mark.parametrize(
-    "operation",
-    [
-        {"op": "remove", "entity_type": "panel"},
-        {
-            "op": "set",
-            "entity_type": "panel",
-            "path": "location.position_m",
-            "value": {"x": 0, "y": 0, "z": 1},
-        },
-        {"op": "set", "entity_type": "panel", "path": "role", "value": "storey"},
-        {"op": "add", "entity_type": "panel", "value": {"name": "Tủ phụ"}},
-        {"op": "set", "entity_type": "feeder", "path": "to_panel_id", "value": "x"},
-        {"op": "lock", "entity_type": "circuit", "path": "name"},
-    ],
-)
-def test_host_cannot_change_the_panel_tree_or_locks(world, operation):
+def test_host_cannot_touch_what_the_engineer_locked_on_the_main_panel(world):
+    """Kỹ sư đặt tủ tổng → vị trí bị khóa; host không dời, không mở khóa, không ai xóa được tủ tổng."""
     panels, _ = one(world, "panel_get_draft", section="panels")
     main = next(p for p in panels["data"]["items"] if p["role"] == "main")
+    assert "location" in main["locked_fields"] and "agent_locked_fields" not in main
     before = version_of(world)
-    entity_id = None if operation["op"] == "add" else main["panel_id"]
+    for operation, code in (
+        ({"op": "set", "path": "location.position_m", "value": {"x": 0, "y": 0, "z": 1}}, "LOCK"),
+        ({"op": "unlock", "path": "location"}, "LOCK"),
+        ({"op": "lock", "path": "name"}, "LOCK"),
+        ({"op": "remove"}, "LOCK"),
+    ):
+        base = {"entity_type": "panel", "entity_id": main["panel_id"], "reason": "thử"}
+        result, error = one(
+            world,
+            "panel_modify_draft",
+            expected_version=before,
+            operations=[{**base, **operation}],
+        )
+        assert error and result["issues"][0]["code"].startswith(code), result
+    assert version_of(world) == before
+
+
+def test_host_adds_and_removes_a_storey_panel(world):
+    """M25: thêm tủ bằng form (feeder tự sinh), rồi xóa: mạch và feeder về như cũ."""
+    form, error = one(world, "draft_get_form", stage="panels", entity_type="panel")
+    assert not error, form
+    given = {k: form["data"]["values"][k] for k in ("storey_id", "upstream_panel_id", "phases")}
     result, error = one(
         world,
         "panel_modify_draft",
-        expected_version=before,
-        operations=[{"entity_id": entity_id, "reason": "thử", **operation}],
-    )
-    assert error and result["issues"][0]["code"] == "INVALID_TOOL_CALL"
-    assert NO_AGENT_PANEL_TREE in result["issues"][0]["message"]
-    assert version_of(world) == before
+        expected_version=version_of(world),
+        operations=[{"op": "add", "entity_type": "panel", "reason": "kỹ sư nhờ",
+                     "value": {**given, "name": "Tủ AI"}}],
+    )  # fmt: skip
+    assert not error, result
+    payload = world.backend.revisions.latest(world.pid, Stage.PANELS)["payload"]
+    panel = next(p for p in payload["panels"] if p["name"] == "Tủ AI")
+    feeder = next(f for f in payload["feeders"] if f["downstream_panel_id"] == panel["panel_id"])
+    for meta in (panel["meta"], feeder["meta"]):
+        assert meta["origin"] == "agent" and meta["agent_locked_fields"] == meta["locked_fields"]
+        assert meta["locked_fields"]
+    result, error = one(
+        world,
+        "panel_modify_draft",
+        expected_version=version_of(world),
+        operations=[{"op": "remove", "entity_type": "panel", "entity_id": panel["panel_id"],
+                     "reason": "bỏ lại"}],
+    )  # fmt: skip
+    assert not error, result
+    payload = world.backend.revisions.latest(world.pid, Stage.PANELS)["payload"]
+    assert panel["panel_id"] not in {p["panel_id"] for p in payload["panels"]}
+    assert feeder["feeder_id"] not in {f["feeder_id"] for f in payload["feeders"]}
 
 
 def test_host_renames_a_circuit_and_a_panel_in_the_session(world):

@@ -1,36 +1,38 @@
 ---
 name: design-devices
-description: Chạy và giải thích bước đặt thiết bị điện (đèn, ổ cắm, đầu chờ, công tắc) bằng MCP electrical-design. Engine đặt toàn bộ. Dùng khi stage devices đang chạy, hoặc khi kỹ sư hỏi vì sao thiết bị nằm ở đó hay muốn sửa nhỏ đèn, công tắc.
+description: Chạy và giải thích bước đặt thiết bị điện (đèn, ổ cắm, đầu chờ, công tắc) bằng MCP electrical-design. Engine đặt trước, bạn sửa được mọi thiết bị. Dùng khi stage devices đang chạy, hoặc khi kỹ sư hỏi vì sao thiết bị nằm ở đó hay muốn thêm, dời, sửa, xóa thiết bị.
 ---
 
 # Đặt thiết bị (stage devices)
 
 Đọc quy tắc chung trong skill `electrical-design` trước.
 
-`stage_start(project_id, stage)` với stage `devices` đã chạy 4 engine cho cả nhà và lưu một bản nháp: chiếu sáng, thiết bị điện (gồm dàn nóng), ổ cắm chung, công tắc. **Bạn không tự đặt thiết bị.** Lần đầu trên nhà lớn có thể mất vài phút.
+`stage_start(project_id, stage)` với stage `devices` đã chạy 4 engine cho cả nhà và lưu một bản nháp: chiếu sáng, thiết bị điện (gồm dàn nóng), ổ cắm chung, công tắc. Bạn sửa trên bản nháp đó. Lần đầu trên nhà lớn có thể mất vài phút.
 
 ## Các bước
 
 1. Đọc `brief` của `stage_start`: số thiết bị theo phòng, `unplaced_requirements`, `engine_notes`.
 2. `placement_get_draft(project_id)` cho tổng quan: `summary` (số thiết bị theo loại, `valid`, số lỗi/cảnh báo, các lỗi đầu tiên) và từng dòng thiết bị gọn có trang. Xem một phòng: `placement_get_draft(project_id, space_id)`; xem vài thiết bị: `placement_get_draft(project_id, entity_ids)`.
-3. Báo kỹ sư: số thiết bị theo loại, phòng nào thiếu đèn hoặc công tắc, cảnh báo, và từng mục engine không đặt được kèm lý do (`REQUIREMENT_UNPLACED`, `TERMINAL_POINT_MISSING`). Không đoán vị trí thay engine.
-4. Kỹ sư yêu cầu sửa nhỏ **đèn hoặc công tắc** (dời, đổi tên, đổi đèn mà công tắc điều khiển, bỏ một đèn): `placement_modify_draft(project_id, expected_version, operations)`.
+3. Báo kỹ sư: số thiết bị theo loại, phòng nào thiếu đèn hoặc công tắc, cảnh báo, và từng mục engine không đặt được kèm lý do (`REQUIREMENT_UNPLACED`, `TERMINAL_POINT_MISSING`). Muốn tự đặt mục còn thiếu thì đề xuất vị trí và chờ kỹ sư đồng ý.
+4. Thêm, dời, sửa, xóa bất kỳ thiết bị nào (đèn, công tắc, ổ cắm, đầu chờ, máy): `placement_modify_draft(project_id, expected_version, operations)`.
+   - Thêm: `op="add"`, `value={device_type, space_id, x_m, y_m}` cộng các ô khác nếu cần (`name`, `mounting_height_m`, `terminal_class_id`…). Cao độ, tường và công suất mặc định lấy từ playbook.
+   - Sửa: `op="set"`, `path="form"`, `value={khóa: giá trị}`. Ô và lựa chọn hợp lệ: `draft_get_form(project_id, stage, entity_type, entity_id)`; form thêm mới cần `values` có loại, phòng, x, y.
+   - Xóa: `op="remove"`. Engine chạy lại không đặt lại thiết bị đã xóa. Khôi phục thứ bạn xóa: `op="add"`, `value={"restore": proposed_id}`; thứ kỹ sư xóa thì chỉ kỹ sư khôi phục.
    - `expected_version` = `version` vừa đọc từ `placement_get_draft`. Mỗi thao tác cần `reason` ngắn.
    - Cần vị trí hợp lệ trong phòng (tường, trần, cửa, nội thất): `ifc_get_placement_context(project_id, space_id)`. Lần đầu trên nhà lớn có thể chậm.
-   - Nói rõ: sửa của bạn không khóa, lần chạy engine sau sẽ ghi đè. Muốn giữ lâu dài thì kỹ sư sửa trên Workbench.
+   - Chỗ bạn sửa tự khóa (`agent_locked_fields`), lần chạy engine sau giữ nguyên. `op="unlock"` để trả về cho engine.
 5. Xong: `stage_submit(project_id, stage)`, đưa `review_url`, rồi dừng và chờ kỹ sư duyệt.
 
 ## Không được
 
-- Ổ cắm, đầu chờ, điều hòa, dàn nóng, bình nóng lạnh, quạt hút và máy khác (`host_can_edit=false`) là của engine và kỹ sư: thêm, sửa, xóa đều bị từ chối, kể cả đổi loại một đèn thành các loại này. Hướng dẫn kỹ sư sửa trên mặt bằng ở Workbench.
-- Trường trong `locked_fields` là của kỹ sư: `LOCK_CONFLICT` thì bỏ thao tác đó, không thử cách khác.
+- Trường trong `locked_fields` mà không có trong `agent_locked_fields` là của kỹ sư: `LOCK_CONFLICT` thì bỏ thao tác đó, không thử cách khác.
 - `VERSION_CONFLICT`: bản nháp vừa đổi (thường do kỹ sư). Đọc lại bằng `placement_get_draft` rồi mới sửa tiếp.
 
 ## Kỹ sư phản hồi sau khi nộp
 
 Stage `in_review`, kỹ sư sửa trên Workbench rồi nhờ bạn làm tiếp:
-- Chỉ sửa nhỏ: `placement_modify_draft` vẫn chạy khi `in_review` (lấy `draft_version` từ `pipeline_get_status`). Không cần nộp lại.
-- Cần chạy lại engine (đổi bảng hỏi, thêm phòng): `stage_start(project_id, stage)` rồi làm lại từ bước 1. Chỗ kỹ sư đã sửa trên Workbench được giữ nguyên; sửa của bạn trước đó bị ghi đè.
+- Chỉ cần sửa: `placement_modify_draft` vẫn chạy khi `in_review` (lấy `draft_version` từ `pipeline_get_status`). Không cần nộp lại.
+- Cần chạy lại engine (đổi bảng hỏi, thêm phòng): `stage_start(project_id, stage)` rồi làm lại từ bước 1. Chỗ kỹ sư hoặc bạn đã sửa được giữ nguyên.
 
 ## Khi giải thích
 

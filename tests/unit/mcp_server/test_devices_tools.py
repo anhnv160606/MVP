@@ -23,7 +23,6 @@ from tests.support.mcp_harness import (
     run_client,
     submit_survey,
 )
-from tools.phase1.placement_drafts import NO_AGENT_DEVICES
 from workflow import pipeline
 from workflow.host_tools import HostTools
 
@@ -34,10 +33,10 @@ COMPACT_KEYS = {
     "space_id",
     "position_m",
     "mounting_height_m",
-    "host_can_edit",
     "controls_device_ids",
     "linked_device_ids",
     "locked_fields",
+    "agent_locked_fields",
 }
 
 
@@ -168,7 +167,6 @@ def test_draft_is_compact_paged_and_filtered(world):
     assert len(data["summary"]["issues"]) <= 20
     for item in data["items"]:
         assert set(item) <= COMPACT_KEYS  # không có properties, meta, rule_ids...
-        assert item["host_can_edit"] == (item["device_type"] in ("light", "switch"))
     assert len(json.dumps(data["items"])) < 400 * len(data["items"])
 
     page = draft(world, limit=5)
@@ -177,59 +175,47 @@ def test_draft_is_compact_paged_and_filtered(world):
     assert hall and {i["space_id"] for i in hall} == {HALL}
 
 
-@pytest.mark.parametrize(
-    ("device_type", "op"),
-    [
-        ("outlet", "set"),
-        ("outlet", "remove"),
-        ("junction_box", "set"),
-        ("junction_box", "remove"),
-        ("appliance", "set"),
-        ("appliance", "remove"),
-    ],
-)
-def test_host_cannot_change_or_remove_engine_devices(world, device_type, op):
-    before = draft(world)["data"]["version"]
-    target = first(world, device_type)
-    assert target["host_can_edit"] is False
-    operation = {"op": op, "entity_id": target["device_id"]}
-    if op == "set":
-        operation |= {"path": "position_m", "value": moved(target)}
-    content, is_error = modify(world, operation, version=before)
+def test_host_adds_edits_and_removes_an_outlet_like_the_engineer(world):
+    """M25: thêm dạng gọn (điểm + phòng), sửa qua form, xóa; engine không còn giữ riêng ổ cắm."""
+    outlet = first(world, "outlet")
+    spot = outlet["position_m"]
+    given = {
+        "device_type": "outlet",
+        "space_id": outlet["space_id"],
+        "x_m": spot["x"],
+        "y_m": spot["y"],
+    }
+    ask = {"project_id": world.pid, "stage": "devices", "entity_type": "device", "values": given}
+    ((form, is_error),) = call(world, ("draft_get_form", ask))
+    assert not is_error, form
+    assert {"x_m", "y_m", "name", "terminal_class_id"} <= {f["key"] for f in form["data"]["fields"]}
+    known = {i["device_id"] for i in draft(world)["data"]["items"]}
+    value = {**given, "name": "Ổ của AI"}
+    content, is_error = modify(world, {"op": "add", "value": value})
+    assert not is_error, content
+    (added,) = [i for i in draft(world)["data"]["items"] if i["device_id"] not in known]
+    assert added["name"] == "Ổ của AI" and "position_m" in added["agent_locked_fields"]
+    edit = {"op": "set", "entity_id": added["device_id"], "path": "form"}
+    content, is_error = modify(world, {**edit, "value": {"name": "Ổ TV"}})
+    assert not is_error, content
+    content, is_error = modify(world, {**edit, "value": {"khong_co": 1}})
     assert is_error and content["issues"][0]["code"] == "INVALID_TOOL_CALL"
-    assert NO_AGENT_DEVICES in content["issues"][0]["message"]
-    assert draft(world)["data"]["version"] == before
+    content, is_error = modify(world, {"op": "remove", "entity_id": added["device_id"]})
+    assert not is_error, content
+    assert {i["device_id"] for i in draft(world)["data"]["items"]} == known
 
 
 @pytest.mark.parametrize("device_type", ["outlet", "junction_box", "appliance"])
-def test_host_cannot_add_engine_devices(world, device_type):
-    before = draft(world)["data"]["version"]
-    light = first(world, "light")
-    proposal = {
-        "proposed_id": f"{HALL}:X1",
-        "device_type": device_type,
-        "space_id": HALL,
-        "host_id": HALL,
-        "position": moved(light, 0.3),
-    }
-    content, is_error = modify(world, {"op": "add", "value": proposal}, version=before)
-    assert is_error and NO_AGENT_DEVICES in content["issues"][0]["message"]
-    # Đổi loại một đèn thành thiết bị của engine cũng là thêm thiết bị của engine.
-    content, is_error = modify(
-        world,
-        {
-            "op": "set",
-            "entity_id": light["device_id"],
-            "path": "device_type",
-            "value": device_type,
-        },
-        version=before,
-    )
-    assert is_error and NO_AGENT_DEVICES in content["issues"][0]["message"]
-    assert draft(world)["data"]["version"] == before
+def test_host_renames_engine_devices(world, device_type):
+    target = first(world, device_type)
+    op = {"op": "set", "entity_id": target["device_id"], "path": "name", "value": "Tên AI"}
+    content, is_error = modify(world, op)
+    assert not is_error, content
+    (after,) = draft(world, entity_ids=[target["device_id"]])["data"]["items"]
+    assert after["name"] == "Tên AI" and after["agent_locked_fields"] == ["name"]
 
 
-def test_host_moves_a_light_without_locking_it(world):
+def test_host_moves_a_light_and_the_edit_is_locked_as_its_own(world):
     before = draft(world)["data"]["version"]
     light = first(world, "light")
     content, is_error = modify(
@@ -243,7 +229,7 @@ def test_host_moves_a_light_without_locking_it(world):
     assert [c["entity_id"] for c in data["changes"]] == [light["device_id"]]
     (after,) = draft(world, entity_ids=[light["device_id"]])["data"]["items"]
     assert after["position_m"]["x"] == pytest.approx(light["position_m"]["x"] + 0.05, abs=1e-3)
-    assert "locked_fields" not in after  # sửa của AI không khóa; chạy lại engine sẽ ghi đè
+    assert after["locked_fields"] == after["agent_locked_fields"] == ["position_m"]
     stage = world.backend.revisions.stage_state(world.pid, Stage.DEVICES)
     assert (stage.status, stage.draft_version) == ("running", before + 1)
 

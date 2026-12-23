@@ -28,6 +28,7 @@ from tests.unit.engines.test_route_circuits import all_params
 from tests.unit.engines.test_routing_graph import META, RULES, T1, T2, D, model, p
 from tests.unit.tools.test_panel_drafts import FakeRevisions
 from tests.unit.workflow.test_pipeline_transitions import approve_through, env  # noqa: F401
+from tools.phase1.placement_drafts import LockConflict
 from tools.phase3 import routing_drafts as drafts
 from tools.phase3.routing_drafts import RoutingDraftService
 from tools.phase3.routing_tools import RoutingTools
@@ -439,6 +440,32 @@ def test_place_riser_checks_then_saves_locked_and_survives_rerun():
     assert ErrorCode.RISER_UNCONFIRMED.value not in [c for c, _ in codes(svc)]
 
 
+def test_agent_places_riser_until_the_engineer_locks_it():
+    """M25: trục AI đặt sống qua lượt chạy lại, vẫn chờ kỹ sư xác nhận; kỹ sư khóa rồi thì AI bị từ chối."""
+    svc = service()
+    svc.routing_run()
+    request = PlaceRiserInput(x_m=1.0, y_m=5.0, expected_version=1)
+    svc.place_riser(request, "agent")
+    route = next(r for r in latest(svc).routes if r.owner_id == "f-t2")
+    placed = route.riser_id
+    assert route.meta.origin == "agent" and svc.latest()["created_by"] == "agent"
+    assert route.meta.locked_fields == route.meta.agent_locked_fields == ["riser_id"]
+    assert (ErrorCode.RISER_UNCONFIRMED.value, placed) in codes(svc)
+    svc.routing_run()
+    route = next(r for r in latest(svc).routes if r.owner_id == "f-t2")
+    assert route.riser_id == placed and route.meta.agent_locked_fields == ["riser_id"]
+
+    version = int(svc.latest()["version"])
+    confirm = {"op": "set", "entity_type": "route", "entity_id": route.route_id,
+               "path": "riser_id", "value": placed, "reason": "Kỹ sư chọn trục này"}  # fmt: skip
+    svc.modify(version, [confirm], "engineer")
+    route = next(r for r in latest(svc).routes if r.owner_id == "f-t2")
+    assert route.meta.locked_fields == ["riser_id"] and not route.meta.agent_locked_fields
+    with pytest.raises(LockConflict):
+        svc.place_riser(request.model_copy(update={"expected_version": version + 1}), "agent")
+    assert svc.latest()["version"] == version + 1
+
+
 def test_place_riser_works_when_engine_found_no_candidate():
     svc = service(candidates=())
     svc.routing_run()
@@ -501,8 +528,8 @@ class RiserEditor:
     def __init__(self, svc):
         self.svc = svc
 
-    def place_riser(self, project_id, request):  # noqa: ANN001, ANN201
-        return self.svc.place_riser(request)
+    def place_riser(self, project_id, request, actor="engineer"):  # noqa: ANN001, ANN201
+        return self.svc.place_riser(request, actor)
 
 
 def test_orchestrator_places_riser_only_while_routing_is_in_review(env):  # noqa: F811

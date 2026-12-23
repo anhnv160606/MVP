@@ -40,6 +40,15 @@ from contracts.common import (
     ValidationReport,
     canonical_hash,
 )
+from contracts.locks import (
+    AGENT_LOCK_REFUSAL,
+    engineer_locked,
+    engineer_locks,
+    lock_op_update,
+    lock_state,
+    lock_update,
+    without_agent_locks,
+)
 from contracts.panels import (
     PANEL_DRAFT_SECTIONS,
     BalancePhasesInput,
@@ -89,10 +98,13 @@ _MODELS: dict[str, type[BaseModel]] = {
 _SECTION_OF = {entity_type: section for section, (entity_type, _) in ENTITY_SECTIONS.items()}
 _ID_FIELD = {entity_type: id_field for entity_type, id_field in ENTITY_SECTIONS.values()}
 _TEMP_LOCK = "phases"
-
-
-def _overlaps(locked: str, path: str) -> bool:
-    return locked == path or locked.startswith(path + ".") or path.startswith(locked + ".")
+# Trường khóa khi host AI thêm thực thể mà không qua form, để lượt chạy engine sau giữ nó (M25).
+_ADD_LOCKS: dict[str, list[str]] = {
+    "panel": ["location", "name", "storey_id"],
+    "feeder": ["upstream_panel_id"],
+    "circuit": ["circuit_group", "device_ids", "name"],
+    "rcd_group": ["circuit_ids"],
+}
 
 
 def _comparable(entity: BaseModel) -> dict[str, Any]:
@@ -105,6 +117,8 @@ def _compact_item(item: dict[str, Any], *, keep_devices: bool) -> dict[str, Any]
     locked = (item.get("meta") or {}).get("locked_fields") or []
     if locked:
         out["locked_fields"] = locked
+    if agent_locked := (item.get("meta") or {}).get("agent_locked_fields"):
+        out["agent_locked_fields"] = agent_locked
     if not keep_devices and isinstance(out.get("device_ids"), list):
         out["device_count"] = len(out.pop("device_ids"))
     return out
@@ -230,32 +244,6 @@ def panel_draft_page(
             next_offset=offset + limit if offset + limit < len(rows) else None,
         ),
     )
-
-
-NO_AGENT_PANEL_TREE = "NO_AGENT_PANEL_TREE"
-# Host chỉ được đổi tên tủ; cây tủ, vị trí tủ và feeder là việc của engine và kỹ sư (M05).
-AGENT_PANEL_PATHS = frozenset({"name"})
-
-
-def agent_panel_refusal(op: DraftOperation) -> str | None:
-    """Lời từ chối nếu host AI (``actor="agent"``) không được làm thao tác này, ngược lại ``None``.
-
-    Host không chọn cây tủ, không đặt tủ (docs/mcp-architecture.md §4): không thêm/xóa/chuyển tủ hay
-    feeder, không sửa feeder, chỉ đổi ``name`` của tủ; không khóa/mở khóa (quyền kỹ sư).
-    """
-    if op.op in ("lock", "unlock"):
-        return f"{NO_AGENT_PANEL_TREE}: khóa/mở khóa trường là quyền kỹ sư trên Workbench."
-    if op.entity_type == "feeder":
-        return (
-            f"{NO_AGENT_PANEL_TREE}: cây tủ (feeder) do engine dựng theo kiểu tủ kỹ sư chọn; "
-            "mời kỹ sư đổi kiểu tủ và chạy lại trên Workbench."
-        )
-    if op.entity_type == "panel" and not (op.op == "set" and op.path in AGENT_PANEL_PATHS):
-        return (
-            f"{NO_AGENT_PANEL_TREE}: host chỉ đổi tên tủ. Thêm, bỏ, dời tủ hay đổi vai trò tủ là "
-            "việc của kỹ sư trên Workbench (tủ tổng không bao giờ bị dời)."
-        )
-    return None
 
 
 class PanelDraftService:
@@ -448,11 +436,15 @@ class PanelDraftService:
         previous: PanelPlanPayload | None,
         version: int,
         actor: Actor,
+        *,
+        edited: bool = False,
     ) -> PanelPlanPayload:
         """Giữ ``meta`` của thực thể không đổi; thực thể đổi/mới nhận ``updated_in_version``.
 
-        Agent không gỡ được khóa: ``locked_fields`` luôn lấy từ bản trước.
+        ``edited``: payload đến từ ``modify()`` (khóa đã được kiểm và ghi ở ``_apply``) nên lấy khóa của
+        payload. Payload khác không gỡ được khóa: hai trường khóa luôn lấy từ bản trước.
         """
+        own_locks = edited or actor == "engineer"
         update: dict[str, Any] = {}
         # §5.3: fingerprint = hash đầu vào phụ thuộc (không phải hash của chính thực thể).
         fingerprints = plan_fingerprints(
@@ -467,22 +459,18 @@ class PanelDraftService:
                 fingerprint = fingerprints[(section, str(getattr(entity, id_field)))]
                 if before is not None and _comparable(before) == _comparable(entity):
                     keep: dict[str, Any] = {"inputs_fingerprint": fingerprint}
-                    if actor == "engineer":
-                        keep["locked_fields"] = meta.locked_fields
+                    if own_locks:
+                        keep |= {**lock_state(meta), "origin": meta.origin}
                     meta = before.meta.model_copy(update=keep)
                 else:
-                    locked = (
-                        meta.locked_fields
-                        if actor == "engineer"
-                        else (before.meta.locked_fields if before is not None else [])
-                    )
+                    source = meta if own_locks else before.meta if before is not None else {}
                     # M20: kỹ sư sửa một mạch thì mạch khác đổi pha theo vẫn là của engine; thực thể
-                    # kỹ sư chạm vào đã được ``_apply`` đặt origin="engineer".
-                    origin = _origin(actor) if actor == "agent" else meta.origin
+                    # kỹ sư hoặc host AI chạm vào đã được ``_apply`` ghi nguồn.
+                    origin = _origin(actor) if actor == "agent" and not edited else meta.origin
                     meta = meta.model_copy(
                         update={
                             "origin": origin,
-                            "locked_fields": list(locked),
+                            **lock_state(source),
                             "inputs_fingerprint": fingerprint,
                             "updated_in_version": version,
                         }
@@ -608,9 +596,9 @@ class PanelDraftService:
     # --- M20: tủ tổng do kỹ sư đặt, phương án do engine dựng --------------------------------
 
     def place_main_panel(
-        self, check: MainPanelCheck, expected_version: int | None
+        self, check: MainPanelCheck, expected_version: int | None, actor: Actor = "engineer"
     ) -> tuple[SaveDraftOutput, bool]:
-        """Lưu vị trí tủ tổng kỹ sư vừa chọn (khóa ``location``, ``storey_id``). Trả (kết quả, đã từng
+        """Lưu vị trí tủ tổng vừa chọn (khóa ``location``, ``storey_id``). Trả (kết quả, đã từng
         chạy engine với vị trí khác). Vị trí không vừa vẫn được giữ và báo lỗi kèm số cm còn thiếu."""
         latest = self.latest()
         if (int(latest["version"]) if latest else None) != expected_version:
@@ -621,6 +609,13 @@ class PanelDraftService:
         version = (expected_version or 0) + 1
         previous = self.payload_of(latest)
         old = next((p for p in previous.panels if p.role == "main"), None) if previous else None
+        if actor == "agent" and old is not None:
+            for path in ("location", "storey_id"):
+                if engineer_locked(old.meta, path):
+                    raise LockConflict(
+                        f"Vị trí tủ tổng {old.name} đã được kỹ sư khóa",
+                        {"entity_id": old.panel_id, "path": path},
+                    )
         phases = ["L1", "L2", "L3"] if self.context.supply.phases == 3 else ["L1"]
         panel = old or Panel(
             panel_id=topology_id(self.project_id, "panel", "main"),
@@ -635,7 +630,12 @@ class PanelDraftService:
         )
         # Đã chạy rồi thì giữ cỡ ước tính theo số mạch thật.
         envelope = old.envelope_m if old and previous and previous.basis else check.envelope_m
-        locked = {f for f in panel.meta.locked_fields if f.split(".")[0] != "location"}
+        # Bỏ các khóa con như ``location.position_m``: cả ``location`` được khóa lại bên dưới.
+        rest = {
+            key: [f for f in fields if f.split(".")[0] != "location"]
+            for key, fields in lock_state(panel.meta).items()
+        }
+        locks = lock_update(rest, ["location", "storey_id"], actor)
         panel = panel.model_copy(
             update={
                 "storey_id": check.storey_id,
@@ -643,15 +643,14 @@ class PanelDraftService:
                 "location": check.location,
                 "meta": panel.meta.model_copy(
                     update={
-                        "origin": "engineer",
-                        "locked_fields": sorted({*locked, "location", "storey_id"}),
+                        **locks,
                         "updated_in_version": version,
                     }
                 ),
             }
         )
         payload = main_only_plan(self.context, panel, previous if old else None)
-        payload = self.stamp(payload, previous, version, "engineer")
+        payload = self.stamp(payload, previous, version, actor, edited=True)
         moved = any(i.data.get("check") == "main_panel_moved" for i in plan_state_issues(payload))
 
         # Phần khác của phương án không đổi nên giữ kết quả kiểm tra cũ, không dựng lại hình cả tầng.
@@ -688,7 +687,7 @@ class PanelDraftService:
         body = {"base": expected_version, "storey": check.storey_id, "location": check.location}
         # Tiền tố ``modify:`` để Hoàn tác/Làm lại coi đây là một lần kỹ sư sửa (§8.3.2).
         request_id = f"modify:main-panel:{canonical_hash(body)[:32]}"
-        saved = self._save(payload, previous, latest, request_id, "engineer", validation=report)
+        saved = self._save(payload, previous, latest, request_id, actor, validation=report)
         return saved, moved
 
     def main_panel(self) -> Panel | None:
@@ -829,7 +828,7 @@ class PanelDraftService:
     def panel_modify_draft(
         self, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[ModifyDraftOutput]:
-        """Apply operations to the current panel draft as a NEW revision: set (entity_type panel|feeder|circuit|rcd_group, path = field such as name, phases, device_ids, location.position_m), add (value = full entity object), remove, move_to (device → path "circuit_id", value = target circuit_id; circuit → path "panel_id", value = target panel_id). Backend recomputes currents, phases and RCD groups only for affected panels; engineer-locked fields cannot be changed (LOCK_CONFLICT); wrong expected_version → VERSION_CONFLICT."""
+        """Apply operations to the current panel draft as a NEW revision: set (entity_type panel|feeder|circuit|rcd_group, path = field such as name, phases, device_ids, location.position_m), add (value = full entity object), remove, move_to (device → path "circuit_id", value = target circuit_id; circuit → path "panel_id", value = target panel_id). Edited fields are locked for the agent, so engine re-runs keep them; unlock releases the agent's own locks. Backend recomputes currents, phases and RCD groups only for affected panels; engineer-locked fields cannot be changed (LOCK_CONFLICT); wrong expected_version → VERSION_CONFLICT."""
         result, notes = self.modify(expected_version, operations, "agent")
         return ToolResult[ModifyDraftOutput](
             status="ok", data=result, issues=result.validation.issues, assumptions=notes
@@ -869,7 +868,11 @@ class PanelDraftService:
             | {section: list(items.values()) for section, items in data.items()}
         )
         payload = self._rename_feeders(previous, payload)
-        baseline = self._unchanged(previous, payload) if actor == "engineer" else previous
+        baseline = (
+            self._unchanged(previous, payload)
+            if actor == "engineer"
+            else without_agent_locks(previous, ENTITY_SECTIONS)
+        )
         affected = self._affected(previous, payload)
         notes: list[str] = []
         if affected:
@@ -877,7 +880,7 @@ class PanelDraftService:
             payload = self._rebalance(payload, affected)
             payload, notes = self._regroup_rcd(payload, affected)
             payload, _ = self.recalc_currents(payload, set())  # feeder + phase_loads theo pha mới
-        stamped = self.stamp(payload, previous, version, actor)
+        stamped = self.stamp(payload, previous, version, actor, edited=True)
         request_id = (
             "modify:"
             + canonical_hash(
@@ -999,6 +1002,10 @@ class PanelDraftService:
                 ).model_dump(mode="json"),
             )
             entity = _MODELS[op.entity_type].model_validate(value)
+            if actor == "agent":  # khóa và nguồn của host AI, kể cả khi form dựng sẵn meta
+                paths = entity.meta.locked_fields or _ADD_LOCKS[op.entity_type]
+                meta = entity.meta.model_copy(update=lock_update({}, paths, actor))
+                entity = entity.model_copy(update={"meta": meta})
             key = str(getattr(entity, id_field))
             if key in items:
                 raise ValueError(f"{id_field} đã tồn tại: {key}")
@@ -1007,9 +1014,8 @@ class PanelDraftService:
         target = items.get(op.entity_id or "")
         if target is None:
             raise ValueError(f"Không có {op.entity_type} {op.entity_id} trong draft")
-        locked: list[str] = list(target["meta"].get("locked_fields", []))
         if op.op == "remove":
-            if actor == "agent" and locked:
+            if actor == "agent" and engineer_locks(target["meta"]):
                 raise LockConflict(
                     f"{op.entity_type} {target.get('name')} có trường đã khóa; Agent không được xóa",
                     {"entity_id": op.entity_id},
@@ -1025,25 +1031,22 @@ class PanelDraftService:
                         circuit["rcd_group_id"] = None
             return
         if op.op in ("lock", "unlock"):
-            if actor != "engineer":
-                raise LockConflict(
-                    "Chỉ kỹ sư được khóa/mở khóa trường", {"entity_id": op.entity_id}
-                )
-            path = op.path or ""
-            fields = set(locked) | {path} if op.op == "lock" else set(locked) - {path}
-            target["meta"]["locked_fields"] = sorted(fields)
+            locks = lock_op_update(target["meta"], op.op, op.path or "", actor)
+            if locks is None:
+                raise LockConflict(AGENT_LOCK_REFUSAL, {"entity_id": op.entity_id})
+            target["meta"].update(locks)
             return
         if op.op == "move_to" and op.entity_type == "circuit" and op.path == "panel_id":
-            self._check_lock(actor, locked, "panel_id", op)
+            self._check_lock(actor, target["meta"], "panel_id", op)
             self._move_circuit(target, str(op.value), data)
-            self._lock_if_engineer(target, actor, "panel_id")
+            self._lock_edited(target, actor, "panel_id")
             return
         if op.op != "set":
             raise ValueError(f"Thao tác {op.op} không áp dụng cho {op.entity_type}")
         path = op.path or ""
         if not path or path.split(".")[0] in (id_field, "meta"):
             raise ValueError(f"Trường không sửa được: {path!r}")
-        self._check_lock(actor, locked, path, op)
+        self._check_lock(actor, target["meta"], path, op)
         node = target
         parts = path.split(".")
         for part in parts[:-1]:
@@ -1052,7 +1055,7 @@ class PanelDraftService:
             node = node[part]
         node[parts[-1]] = op.value
         _MODELS[op.entity_type].model_validate(target)
-        self._lock_if_engineer(target, actor, path)
+        self._lock_edited(target, actor, path)
 
     def _move_circuit(
         self, circuit: dict[str, Any], panel_id: str, data: dict[str, dict[str, dict[str, Any]]]
@@ -1090,36 +1093,32 @@ class PanelDraftService:
             raise ValueError("Không có tủ cấp nguồn để nhận mạch của tủ bị xóa")
         circuits = [c for c in data["circuits"].values() if c["panel_id"] == panel_id]
         for circuit in sorted(circuits, key=lambda c: (c["number"], c["circuit_id"])):
-            self._check_lock(actor, circuit["meta"].get("locked_fields", []), "panel_id", op)
+            self._check_lock(actor, circuit["meta"], "panel_id", op)
             self._move_circuit(circuit, str(parent), data)
         for key in own:
-            self._check_lock(
-                actor, feeders[key]["meta"].get("locked_fields", []), "downstream_panel_id", op
-            )
+            self._check_lock(actor, feeders[key]["meta"], "downstream_panel_id", op)
             del feeders[key]
         for feeder in feeders.values():
             if feeder["upstream_panel_id"] == panel_id:
-                locks = feeder["meta"].get("locked_fields", [])
-                self._check_lock(actor, locks, "upstream_panel_id", op)
+                self._check_lock(actor, feeder["meta"], "upstream_panel_id", op)
                 feeder["upstream_panel_id"] = parent
         groups = data["rcd_groups"]
         for key in [k for k, g in groups.items() if g["panel_id"] == panel_id]:
             del groups[key]
 
     @staticmethod
-    def _check_lock(actor: Actor, locked: Sequence[str], path: str, op: DraftOperation) -> None:
-        if actor == "agent" and any(_overlaps(lock, path) for lock in locked):
+    def _check_lock(actor: Actor, meta: Mapping[str, Any], path: str, op: DraftOperation) -> None:
+        if actor == "agent" and engineer_locked(meta, path):
             raise LockConflict(
                 f"Trường {path} của {op.entity_type} {op.entity_id} đã được kỹ sư khóa",
                 {"entity_id": op.entity_id, "path": path},
             )
 
     @staticmethod
-    def _lock_if_engineer(target: dict[str, Any], actor: Actor, path: str) -> None:
-        if actor == "engineer":
-            meta = target["meta"]
-            meta["locked_fields"] = sorted({*meta.get("locked_fields", []), path})
-            meta["origin"] = "engineer"
+    def _lock_edited(target: dict[str, Any], actor: Actor, path: str) -> None:
+        """Trường kỹ sư hoặc host AI vừa sửa được khóa để lượt chạy engine sau giữ nguyên (M25)."""
+        if actor != "system":
+            target["meta"].update(lock_update(target["meta"], [path], actor))
 
     @staticmethod
     def _drop_from_groups(groups: dict[str, dict[str, Any]], circuit_id: str) -> None:
@@ -1141,8 +1140,7 @@ class PanelDraftService:
             raise ValueError(f"Không có mạch đích {op.value}")
         sources = [c for c in circuits.values() if device_id in c["device_ids"]]
         for circuit in [*sources, target]:
-            locked = circuit["meta"].get("locked_fields", [])
-            if actor == "agent" and any(_overlaps(lock, "device_ids") for lock in locked):
+            if actor == "agent" and engineer_locked(circuit["meta"], "device_ids"):
                 raise LockConflict(
                     f"device_ids của mạch {circuit['name']} đã được kỹ sư khóa",
                     {"circuit_id": circuit["circuit_id"], "device_id": device_id},
@@ -1151,9 +1149,8 @@ class PanelDraftService:
             circuit["device_ids"] = [i for i in circuit["device_ids"] if i != device_id]
         if device_id not in target["device_ids"]:
             target["device_ids"] = [*target["device_ids"], device_id]
-        if actor == "engineer":
-            for circuit in [*sources, target]:
-                self._lock_if_engineer(circuit, actor, "device_ids")
+        for circuit in [*sources, target]:
+            self._lock_edited(circuit, actor, "device_ids")
 
     def tools(self) -> list[Any]:
         return [

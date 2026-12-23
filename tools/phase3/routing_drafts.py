@@ -41,6 +41,14 @@ from contracts.common import (
     ValidationReport,
     canonical_hash,
 )
+from contracts.locks import (
+    AGENT_LOCK_REFUSAL,
+    engineer_locked,
+    lock_op_update,
+    lock_state,
+    lock_update,
+    without_agent_locks,
+)
 from contracts.routing import (
     ROUTING_DRAFT_SECTIONS,
     ContainmentRun,
@@ -96,10 +104,6 @@ def _json_state(entity: Mapping[str, Any]) -> str:
 
 def _origin(actor: Actor) -> Literal["agent", "engineer", "rule"]:
     return "rule" if actor == "system" else actor
-
-
-def _overlaps(locked: str, path: str) -> bool:
-    return locked == path or locked.startswith(path + ".") or path.startswith(locked + ".")
 
 
 class RoutingDraftService:
@@ -159,11 +163,15 @@ class RoutingDraftService:
         previous: RoutingPayload | None,
         version: int,
         actor: Actor,
+        *,
+        edited: bool = False,
     ) -> RoutingPayload:
         """Giữ ``meta`` của thực thể không đổi; thực thể đổi/mới nhận ``updated_in_version``.
 
-        Agent không gỡ được khóa: ``locked_fields`` lấy từ bản trước (kỹ sư: từ payload đã sửa).
+        ``edited``: payload đến từ ``modify()``/``place_riser()`` (khóa đã được kiểm và ghi) nên lấy khóa
+        của payload. Payload khác không gỡ được khóa: hai trường khóa lấy từ bản trước.
         """
+        own_locks = edited or actor == "engineer"
         update: dict[str, Any] = {}
         for section in _META_SECTIONS:
             _, id_field = ENTITY_SECTIONS[section]
@@ -174,25 +182,24 @@ class RoutingDraftService:
                 meta: EntityMeta = entity.meta
                 if before is not None and _comparable(before) == _comparable(entity):
                     keep: dict[str, Any] = {}
-                    if actor == "engineer":
-                        keep["locked_fields"] = meta.locked_fields
+                    if own_locks:
+                        keep |= {**lock_state(meta), "origin": meta.origin}
                     meta = before.meta.model_copy(update=keep)
                 else:
-                    locked = (
-                        meta.locked_fields
-                        # engine: route mới chỉ mang khóa của trục kỹ sư đặt (M24)
-                        if actor == "engineer" or (actor == "system" and before is None)
-                        else (before.meta.locked_fields if before is not None else [])
-                    )
-                    origin = meta.origin if actor == "system" else _origin(actor)
-                    if actor == "system" and before is not None and locked:
+                    # engine: route mới chỉ mang khóa của trục đã đặt tay (M24)
+                    if own_locks or (actor == "system" and before is None):
+                        locks = lock_state(meta)
+                    else:
+                        locks = lock_state(before.meta if before is not None else {})
+                    origin = meta.origin if actor == "system" or edited else _origin(actor)
+                    if actor == "system" and before is not None and locks["locked_fields"]:
                         origin = before.meta.origin  # engine đi lại phần kỹ sư đã khóa
-                    if actor == "agent" and before is None and meta.origin == "rule":
+                    if origin == "agent" and before is None and meta.origin == "rule":
                         origin = "rule"  # route/ống do engine sinh, Agent chỉ lưu
                     meta = meta.model_copy(
                         update={
                             "origin": origin,
-                            "locked_fields": list(locked),
+                            **locks,
                             "updated_in_version": version,
                         }
                     )
@@ -332,7 +339,7 @@ class RoutingDraftService:
     def routing_modify_draft(
         self, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[ModifyDraftOutput]:
-        """Apply operations to the current routing draft as a NEW revision. Supported: set route riser_id (feeder; value = riser_id from routing_list_riser_candidates), set route stops (circuit; value = permutation of the circuit's device ids), set route via_points (circuit; value = list of {x,y,z} points the route must pass, snapped to the nearest graph node) — the backend recomputes the paths and containments; set containment kind (conduit|tray|trunking). Editing segment coordinates directly is not supported. Engineer-locked fields → LOCK_CONFLICT; wrong expected_version → VERSION_CONFLICT."""
+        """Apply operations to the current routing draft as a NEW revision. Supported: set route riser_id (feeder; value = riser_id from routing_list_riser_candidates), set route stops (circuit; value = permutation of the circuit's device ids), set route via_points (circuit; value = list of {x,y,z} points the route must pass, snapped to the nearest graph node) — the backend recomputes the paths and containments; set containment kind (conduit|tray|trunking). Editing segment coordinates directly is not supported. Edited fields are locked for the agent, so engine re-runs keep them; op unlock releases the agent's own locks. Engineer-locked fields → LOCK_CONFLICT; wrong expected_version → VERSION_CONFLICT."""
         result, notes = self.modify(expected_version, operations, "agent")
         return ToolResult[ModifyDraftOutput](
             status="ok", data=result, issues=result.validation.issues, assumptions=notes
@@ -405,24 +412,19 @@ class RoutingDraftService:
         return payload, issues
 
     @staticmethod
-    def _riser_locked(meta: EntityMeta) -> EntityMeta:
-        return meta.model_copy(
-            update={
-                "origin": "engineer",
-                "locked_fields": sorted({*meta.locked_fields, RISER_LOCK}),
-            }
-        )
+    def _riser_locked(meta: EntityMeta, actor: Actor = "engineer") -> EntityMeta:
+        return meta.model_copy(update=lock_update(meta, [RISER_LOCK], actor))
 
     @staticmethod
     def _unconfirmed_risers(routes: list[Route]) -> list[Issue]:
-        """Feeder qua trục mà kỹ sư chưa khóa ``riser_id`` → cảnh báo (engine chỉ gợi ý)."""
+        """Feeder qua trục mà kỹ sư chưa khóa ``riser_id`` → cảnh báo (engine và host AI chỉ gợi ý)."""
         pending = sorted(
             {
                 r.riser_id
                 for r in routes
                 if r.owner_type == "feeder"
                 and r.riser_id is not None
-                and RISER_LOCK not in r.meta.locked_fields
+                and not engineer_locked(r.meta, RISER_LOCK)
             }
         )
         return [
@@ -430,7 +432,7 @@ class RoutingDraftService:
                 code=ErrorCode.RISER_UNCONFIRMED.value,
                 severity=Severity.WARNING,
                 message=(
-                    f"Trục đứng '{riser_id}' do engine gợi ý (điểm tốt nhất); kỹ sư chọn và khóa trục "
+                    f"Trục đứng '{riser_id}' do engine hoặc AI chọn; kỹ sư chọn và khóa trục "
                     'trên mặt bằng (bấm ứng viên trục → "Chọn trục này").'
                 ),
                 entity_type="riser",
@@ -555,10 +557,11 @@ class RoutingDraftService:
             )
             # khóa/kind đã sửa trong lượt này được giữ trên thực thể tính lại
             for rid, route in list(enumerate(new_routes)):
-                locked = routes.get(route.route_id, {}).get("meta", {}).get("locked_fields")
-                if locked:
+                edited = routes.get(route.route_id, {}).get("meta", {})
+                if edited.get("locked_fields"):
+                    locks = {**lock_state(edited), "origin": edited["origin"]}
                     new_routes[rid] = route.model_copy(
-                        update={"meta": route.meta.model_copy(update={"locked_fields": locked})}
+                        update={"meta": route.meta.model_copy(update=locks)}
                     )
             for i, run in enumerate(new_runs):
                 before = runs.get(run.containment_id)
@@ -566,7 +569,11 @@ class RoutingDraftService:
                     continue
                 locked = before["meta"].get("locked_fields", [])
                 update: dict[str, Any] = {
-                    "meta": run.meta.model_copy(update={"locked_fields": locked})
+                    "meta": run.meta.model_copy(
+                        update={**lock_state(before["meta"]), "origin": before["meta"]["origin"]}
+                        if locked
+                        else {"locked_fields": [], "agent_locked_fields": []}
+                    )
                 }
                 if "kind" in locked or run.containment_id in kinds:
                     update["kind"] = before["kind"]
@@ -578,7 +585,10 @@ class RoutingDraftService:
             containments=new_runs,
             riser_candidates=previous.riser_candidates,
         )
-        baseline = None
+        baseline = without_agent_locks(previous, _META_SECTIONS) if actor == "agent" else None
+        extra: list[Issue] = []
+        if actor == "agent":  # kỹ sư vẫn phải xác nhận trục
+            extra = self._unconfirmed_risers(new_routes)
         if actor == "engineer":
             alive = {c.containment_id for c in new_runs}
             lost = [
@@ -599,7 +609,7 @@ class RoutingDraftService:
                     ],
                 }
             )
-        stamped = self.stamp(payload, previous, version, actor)
+        stamped = self.stamp(payload, previous, version, actor, edited=True)
         request_id = (
             "modify:"
             + canonical_hash(
@@ -610,7 +620,7 @@ class RoutingDraftService:
                 }
             )[:40]
         )
-        saved = self._save(stamped, previous, latest, request_id, actor, baseline=baseline)
+        saved = self._save(stamped, previous, latest, request_id, actor, extra, baseline)
         output = ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,
@@ -619,10 +629,10 @@ class RoutingDraftService:
         )
         return output, notes
 
-    # --- M24: kỹ sư tự đặt trục đứng --------------------------------------------------------------
+    # --- M24, M25: đặt trục đứng bằng tay --------------------------------------------------------------
 
-    def place_riser(self, request: PlaceRiserInput) -> PlaceRiserOutput:
-        """Kiểm tra điểm kỹ sư bấm, đi lại cáp trục qua đó và (trừ ``dry_run``) lưu version mới.
+    def place_riser(self, request: PlaceRiserInput, actor: Actor = "engineer") -> PlaceRiserOutput:
+        """Kiểm tra điểm vừa chọn, đi lại cáp trục qua đó và (trừ ``dry_run``) lưu version mới.
 
         Mọi feeder nối hai tầng dùng trục này và khóa ``riser_id``, kể cả feeder lượt trước không có
         tuyến. Điểm không đạt, hoặc còn feeder không đi được, thì không lưu.
@@ -638,6 +648,8 @@ class RoutingDraftService:
         crossing = [f for f in self.tools.feeders if crosses_storeys(f, storey_of)]
         owners = {f.feeder_id for f in crossing}
         old = [r for r in previous.routes if r.owner_type == "feeder" and r.owner_id in owners]
+        if actor == "agent" and any(engineer_locked(r.meta, RISER_LOCK) for r in old):
+            raise LockConflict("Trục đứng đã được kỹ sư khóa", {"path": RISER_LOCK})
         check = self.tools.check_riser_point(request.x_m, request.y_m)
         check = check.model_copy(
             update={
@@ -674,11 +686,10 @@ class RoutingDraftService:
                     "meta": self._riser_locked(
                         r.meta.model_copy(
                             update={
-                                "locked_fields": meta[r.owner_id].locked_fields
-                                if r.owner_id in meta
-                                else []
+                                **lock_state(meta.get(r.owner_id, {})),
                             }
-                        )
+                        ),
+                        actor,
                     )
                 }
             )
@@ -696,7 +707,7 @@ class RoutingDraftService:
                 "containments": kept + self._keep_locked_kinds(got_runs, previous),
             }
         )
-        stamped = self.stamp(payload, previous, request.expected_version + 1, "engineer")
+        stamped = self.stamp(payload, previous, request.expected_version + 1, actor, edited=True)
         alive = {c.containment_id for c in stamped.containments}
         baseline = previous.model_copy(
             update={
@@ -705,7 +716,8 @@ class RoutingDraftService:
             }
         )
         request_id = f"modify:riser:{request.expected_version}:{riser.riser_id}"
-        saved = self._save(stamped, previous, latest, request_id, "engineer", baseline=baseline)
+        extra = self._unconfirmed_risers(stamped.routes) if actor == "agent" else []
+        saved = self._save(stamped, previous, latest, request_id, actor, extra, baseline)
         return PlaceRiserOutput(
             check=check, saved=True, plan_id=saved.plan_id, version=saved.version
         )
@@ -740,21 +752,18 @@ class RoutingDraftService:
             )
         if target is None:
             raise ValueError(f"Không có {op.entity_type} {op.entity_id} trong draft")
-        locked: list[str] = list(target["meta"].get("locked_fields", []))
         path = op.path or ""
         if op.op in ("lock", "unlock"):
-            if actor != "engineer":
-                raise LockConflict(
-                    "Chỉ kỹ sư được khóa/mở khóa trường", {"entity_id": op.entity_id}
-                )
-            fields = set(locked) | {path} if op.op == "lock" else set(locked) - {path}
-            target["meta"]["locked_fields"] = sorted(fields)
+            locks = lock_op_update(target["meta"], op.op, path, actor)
+            if locks is None:
+                raise LockConflict(AGENT_LOCK_REFUSAL, {"entity_id": op.entity_id})
+            target["meta"].update(locks)
             return
         if op.op != "set":
             raise ValueError(
                 f"Thao tác {op.op} không hỗ trợ cho routing (chỉ set/lock/unlock; §12.4)"
             )
-        if actor == "agent" and any(_overlaps(lock, path) for lock in locked):
+        if actor == "agent" and engineer_locked(target["meta"], path):
             raise LockConflict(
                 f"Trường {path} của {op.entity_type} {op.entity_id} đã được kỹ sư khóa",
                 {"entity_id": op.entity_id, "path": path},
@@ -796,10 +805,8 @@ class RoutingDraftService:
                 points = _POINTS.validate_python(op.value or [])
                 target["via_points"] = [p.model_dump(mode="json") for p in points]
             rerouted.add(owner)
-        if actor == "engineer":
-            meta = target["meta"]
-            meta["locked_fields"] = sorted({*meta.get("locked_fields", []), path})
-            meta["origin"] = "engineer"
+        if actor != "system":
+            target["meta"].update(lock_update(target["meta"], [path], actor))
 
     def _reroute(
         self,

@@ -491,7 +491,8 @@ class EntityMeta(Contract):
 
 - Khi kỹ sư sửa một trường qua `*_modify_draft`, backend **tự thêm** đường dẫn trường đó vào `locked_fields` và đặt `origin="engineer"`.
 - Kỹ sư có thể mở khóa bằng thao tác `unlock`.
-- Agent **không được** sửa trường bị khóa: tool trả lỗi `LOCK_CONFLICT`.
+- Agent **không được** sửa trường kỹ sư đã khóa: tool trả lỗi `LOCK_CONFLICT`.
+- **M25 (quyết định người dùng 2026-12-23):** Agent sửa được mọi phần tử như kỹ sư. Trường Agent sửa cũng tự khóa, và được ghi thêm vào `EntityMeta.agent_locked_fields` (tập con của `locked_fields`), nên engine giữ khi chạy lại còn Agent vẫn sửa tiếp được. Khóa của kỹ sư = `locked_fields` trừ `agent_locked_fields`. Agent chỉ `unlock` khóa của mình. Quy tắc nằm ở `contracts/locks.py`; chi tiết ở [mcp-architecture.md](mcp-architecture.md) §5, "Cài đặt M25".
 
 ### 5.3 Đồ thị phụ thuộc và fingerprint
 
@@ -902,7 +903,7 @@ Quyết định người dùng 2026-12-15: kỹ sư sửa, thêm, xóa được 
 - `POST /projects/{id}/stages/{stage}/draft/form` `{entity_type?, entity_id|null, values}` (`entity_type` bắt buộc ở stage có nhiều loại phần tử) → `EntityForm` (`contracts/editing.py`): `fields` (`key`, `label`, `kind`, `unit`, `group`, `options` kèm `fill`, `required`, `minimum`/`maximum`, `help`, `refresh`) và `values` điền sẵn. Chỉ đọc. `values` gửi lên là giá trị đang nhập; trường `refresh=true` đổi thì frontend gọi lại. Stage chưa có form → `409 INVALID_TRANSITION` (`reason="no_form"`).
 - Lưu vẫn qua `draft/operations`, dạng gọn: sửa = `op="set", path="form", value={chỉ trường đã đổi}`; thêm = `op="add", value={device_type, space_id, x_m, y_m, …}`; xóa = `op="remove"`. Backend đổi thành thao tác chuẩn, nên khóa trường, validation, version như cũ.
 - Frontend **không** tự biết trường nào sửa được và không tính hình học.
-- Có ở cả bốn stage: `devices` (§10.12) và ba stage dưới đây (M11). Form theo trường (gõ JSON) đã bỏ. Chỉ `actor="engineer"` được dùng thao tác dạng gọn; host AI gửi thao tác chuẩn.
+- Có ở cả bốn stage: `devices` (§10.12) và ba stage dưới đây (M11). Form theo trường (gõ JSON) đã bỏ. Từ M25, host AI cũng dùng được thao tác dạng gọn và đọc form qua `draft_get_form`.
 
 | Stage | Phần tử | Form | Thêm / xóa |
 |---|---|---|---|
@@ -1437,6 +1438,7 @@ class PlacementPayload(Contract):
     schema_version: Literal[2] = 2
     devices: list[PlacedDevice] = Field(max_length=2000)
     removed_ids: list[str] = Field(default_factory=list)  # F047: proposed_id kỹ sư đã xóa
+    agent_removed_ids: list[str] = []  # M25: phần của removed_ids do Agent xóa
     # F051: requirement_id → lý do engine không đặt được
     unplaced: dict[str, str] = Field(default_factory=dict)
 ```
@@ -1598,7 +1600,7 @@ class ApplyOutput(Contract):
 - Contract `contracts/placement.py`: bổ sung so với §10.2 — `Orientation.yaw_deg` mặc định 0; `PlacementContext.ceiling_host_ids` (trần/sàn trên làm host cho thiết bị gắn trần); `ListedDevice{source, device}` cho `ifc_list_placed_devices`; `DEVICE_IFC_CLASS`, `EDITABLE_DEVICE_FIELDS`.
 - Tool: `tools/phase1/playbook_tools.py` (`PlaybookPhase1Tools`), `placement_context.py`, `placement_drafts.py` (`PlacementService`: `placement_validate`, `placement_save_draft(proposals, request_id)`, `placement_get_draft`, `placement_modify_draft`, `calc_preliminary_load`), `placement_apply.py` (system). Engine thuần `engines/validation/placements.py`, `engines/load/preliminary.py`.
 - `device_id = uuid5(project_id, "devices", proposed_id)` (ổn định giữa các lần lưu); `ifc_global_id = deterministic_global_id(project_id, "devices", device_id, "element")`. `p_w`, `power_factor`, `phases_required` lấy từ yêu cầu bảng hỏi (`requirement_id`), không có thì từ `LoadClass`.
-- Khóa trường: kỹ sư `set` qua `POST /projects/{id}/stages/{stage}/draft/operations` (§8.3) → `meta.locked_fields += path`, `origin="engineer"`; Agent `set`/`remove`/lưu toàn bộ làm đổi trường khóa hoặc xóa thiết bị có trường khóa → `LOCK_CONFLICT`; `lock`/`unlock` chỉ kỹ sư.
+- Khóa trường: kỹ sư `set` qua `POST /projects/{id}/stages/{stage}/draft/operations` (§8.3) → `meta.locked_fields += path`, `origin="engineer"`; Agent `set`/`remove`/lưu toàn bộ làm đổi trường khóa hoặc xóa thiết bị có trường khóa → `LOCK_CONFLICT`; `lock` chỉ kỹ sư, Agent chỉ `unlock` khóa của mình (M25).
 - Kiểm tra (`placement_validate` và mỗi lần lưu): trong phòng (dung sai hình học 0,05 m), host là tường bao (điểm trong bề dày tường) hoặc trần/sàn trên, cao độ ± dung sai quy tắc, không trùng hộp bao cửa đi/cửa sổ, công tắc chỉ điều khiển đèn, `requirement_id` tồn tại → `PLACEMENT_INVALID` (error); khoảng cách tối thiểu (khi có `rules.min_separation_m`) → `PLACEMENT_INVALID` (warning); yêu cầu chưa đủ thiết bị → `REQUIREMENT_UNPLACED` (warning); quy tắc playbook chưa phê duyệt → `PLAYBOOK_UNVERIFIED`; thiếu quy tắc → `PLAYBOOK_MISSING_DATA`.
 - Apply (`DevicesApplier` → `placement_apply`): `ifc_engine/layers.py::build_layer` → `ifc-files/{project_id}/layers/devices/{plan_id}-v{version}.ifc` (`project_files.file_kind = layer_devices`), `ifc_engine/merger.py::merge_layers` → working model `{project_id}/working/devices-{plan_id}-v{version}.ifc` (`working_model`), `ifc_engine/validator.py::validate_model`; `file_id = uuid5(project, kind, plan, version)`; RPC `stage_mark_applied` nhận artifact `ifc_layer`. `GET /projects/{id}/ifc` trả working model mới nhất.
 - Đã xóa code Phase 1 cũ: `tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py`, cầu nối `phien_ban_phuong_an_bo_tri`/`legacy_plan_id`. Còn lại vì code Phase 2/3 cũ import: `tools/ifc_read.py` (bởi `tools/panel_calc.py`), `tools/calc_preliminary_load.py` (bởi `tools/panel_*`), `ifc_engine/writer.py` (bởi `tools/routing.py`) — dọn ở F017/F032.
@@ -1667,7 +1669,7 @@ Nguyên tắc (thay §10.9 cho ổ cắm): **engine quyết định, LLM xử l�
 
 ### 10.11 Ổ cắm không qua LLM; kỹ sư thêm ổ trên mặt bằng (F046)
 
-Quyết định người dùng 2026-12-15 (thay phần "LLM xử lý ngoại lệ" của §10.10): **Agent không đặt, sửa hay xóa ổ cắm.** Ổ cắm = ổ engine đặt (`A*`, §10.10) + ổ kỹ sư thêm/sửa trên mặt bằng. Lý do: LLM thiếu vị trí nội thất và không biết ổ nào trong draft đã phục vụ mục thiếu → đặt lặp/sai chỗ (ctr.ifc test4: 4 ổ `O*` cho cùng kệ TV qua hai lần chạy, `O12` trùng `A2`).
+Quyết định người dùng 2026-12-15 (thay phần "LLM xử lý ngoại lệ" của §10.10): **Agent không đặt, sửa hay xóa ổ cắm** (M25 thay từ 2026-12-23: Agent sửa được mọi thiết bị trên bản nháp engine, §5.2). Ổ cắm = ổ engine đặt (`A*`, §10.10) + ổ kỹ sư thêm/sửa trên mặt bằng. Lý do: LLM thiếu vị trí nội thất và không biết ổ nào trong draft đã phục vụ mục thiếu → đặt lặp/sai chỗ (ctr.ifc test4: 4 ổ `O*` cho cùng kệ TV qua hai lần chạy, `O12` trùng `A2`).
 
 - **Seed trước Agent**: `DevicesRunner` gọi `RoomTools.seed_devices()` → `PlacementService.replace_engine_devices()` (một version, từ F051 gồm cả thiết bị §10.13, revision `created_by=system`, ổ engine `meta.origin="rule"`): thay toàn bộ ổ cắm của draft bằng ổ `A*` của mọi phòng + ổ kỹ sư đã thêm/khóa (`RoomTools.kept_outlets()`); ổ Agent đặt theo slot `O*` ở draft cũ bị bỏ. Ổ khóa không được đổi/xóa (`LOCK_CONFLICT`).
 - **Agent**: skill `design-devices` cấm ổ cắm. Brief (`devices_get_room_brief`) không còn slot `O*`, `slot_tags`, `outlets_auto`, `outlets_missing`, yêu cầu loại ổ cắm, ổ cắm trong `existing`. `placement_upsert_room(space_id, items, request_id)` từ chối item `type="outlet"`, luôn giữ ổ `A*` + ổ kỹ sư của phòng (`RoomTools.save_room()`), không trả issue của ổ cắm/yêu cầu loại ổ cắm. `placement_modify_draft` của Agent không được `add`/`set`/`remove` ổ cắm (`NO_AGENT_DEVICES`; kiểm tra khóa vẫn báo `LOCK_CONFLICT` trước). `room_index` không đếm yêu cầu loại ổ cắm.
@@ -1716,7 +1718,7 @@ Quyết định người dùng 2026-12-16, **thay** phần phân công ở §10.
 | 4. Công tắc | `engines/devices/switch_plan.py` | `CT<n>`, công tắc bình nóng lạnh `CTNL<n>` |
 
 **Quy tắc chung**
-- Engine sở hữu mọi thiết bị trong draft trừ thiết bị kỹ sư thêm/khóa (giữ nguyên) và `removed_ids` (không đặt lại). Sửa của AI không khóa trường nên bị ghi đè ở lượt chạy sau.
+- Engine sở hữu mọi thiết bị trong draft trừ thiết bị kỹ sư thêm/khóa (giữ nguyên) và `removed_ids` (không đặt lại). Từ M25, sửa của AI cũng khóa trường nên được giữ ở lượt chạy sau.
 - Lỗi một phòng/engine ghi vào ghi chú lượt chạy; phần còn lại vẫn chạy. Không đặt được → `PlacementPayload.unplaced` + cảnh báo, không đoán.
 - Snapshot playbook cũ (thiếu bảng mới) vẫn chạy: thiết bị theo §10.13, TV/tủ lạnh/hút mùi theo §10.10, không có công tắc (`PLAYBOOK_MISSING_DATA`).
 
@@ -2208,7 +2210,7 @@ Theo §8.3–8.4. `section` ∈ `panels`, `feeders`, `circuits`, `rcd_groups`, `
 
 ### 11.4.1 Tool cho host AI
 
-Host chỉ có `panel_get_draft` và `panel_modify_draft`. Tool gộp `panel_get_overview`, `panel_build_plan` (F043) đã bị xóa ở M20 vì engine tự dựng phương án. `panel_get_draft(compact=True)` mặc định bỏ `meta` (giữ `locked_fields` khi có) và rút `device_ids` thành `device_count`, trừ khi lọc `entity_ids`.
+Host có `panel_get_draft`, `panel_modify_draft`, `draft_get_form` và `panel_place_main` (M25). Tool gộp `panel_get_overview`, `panel_build_plan` (F043) đã bị xóa ở M20 vì engine tự dựng phương án. `panel_get_draft(compact=True)` mặc định bỏ `meta` (giữ `locked_fields` khi có) và rút `device_ids` thành `device_count`, trừ khi lọc `entity_ids`.
 
 #### `panel_render_sld` — system · `sld/renderer.py`
 

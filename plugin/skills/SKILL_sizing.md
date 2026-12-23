@@ -5,11 +5,15 @@ description: Rà soát và giải thích kết quả chọn cáp, CB, RCD, vỏ 
 
 # Rà soát chọn cáp và thiết bị đóng cắt (stage sizing)
 
-Đọc quy tắc chung trong skill `electrical-design` trước. Duyệt routing tự chạy sizing; `stage_start(project_id, stage="sizing")` mở phiên và engine tính lại bản nháp. Không tính lại bằng tay. Bạn chỉ đọc và giải thích.
+Đọc quy tắc chung trong skill `electrical-design` trước. Duyệt routing tự chạy sizing; `stage_start(project_id, stage="sizing")` mở phiên và engine tính lại bản nháp. Không tính lại bằng tay.
 
 1. `sizing_get_draft(project_id, section="unresolved")`, rồi `section="lines"` nếu cần.
 2. Với mỗi lỗi quan trọng hoặc câu hỏi của kỹ sư: `sizing_explain_entity(project_id, entity_type, entity_id)` để lấy các bước tính đã thế số, rồi giải thích nguyên nhân.
-3. Kỹ sư muốn đổi cáp, CB, vỏ tủ, ống/máng: nhờ kỹ sư chọn trên Workbench (trường chọn tay được khóa). Bạn không sửa bản nháp sizing.
+3. Đổi cáp, CB, vỏ tủ, ống/máng khi kỹ sư yêu cầu hoặc đồng ý:
+   - `draft_get_form(project_id, stage="sizing", entity_type, entity_id)` với `entity_type` là `line`, `panel` hoặc `containment`: lấy mã catalog hợp lệ. Không tự nghĩ ra mã, tiết diện hay In.
+   - `sizing_modify_draft(project_id, expected_version, operations)` với `set` `cable.catalog_id`, `protection.catalog_id` (line), `cabinet_catalog_id` (panel), `catalog_id` (containment).
+   - Engine kiểm tra lại các tuyến bị ảnh hưởng. Lựa chọn tay không đạt thì vẫn được lưu kèm lỗi: đọc `issues`, báo kỹ sư, không để lỗi mới mà không nói.
+   - `op="unlock"` trên đúng `path` để engine tự chọn lại chỗ bạn đã sửa.
 4. Cần đổi ở stage trước (dời tủ, tách mạch, đổi tuyến): `pipeline_propose_change`.
 5. `stage_submit(project_id, stage="sizing")`, đưa `review_url`. Nếu bản nháp không đổi so với lúc duyệt routing tự tính, `stage_submit` trả `NO_DRAFT_SAVED` và stage vẫn `in_review`: đưa link `workbench_open(project_id)` cho kỹ sư.
 

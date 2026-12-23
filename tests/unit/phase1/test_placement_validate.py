@@ -169,16 +169,38 @@ def test_engineer_unlock_then_agent_may_edit(reader):
     with pytest.raises(StoreConflict):
         service.modify(2, [{**base, "op": "unlock", "path": "host_id"}], "agent")
     service.modify(2, [{**base, "op": "unlock", "path": "host_id"}], "engineer")
-    # F046: Agent không còn được xóa/sửa ổ cắm kể cả khi đã mở khóa (ổ do engine/kỹ sư quản lý)
-    with pytest.raises(ValueError, match="Agent không"):
-        service.modify(3, [{**base, "op": "remove"}], "agent")
-    box = {**outlet("j1"), "device_type": "junction_box"}
-    service.modify(
-        3, [{"op": "add", "entity_type": "device", "value": box, "reason": "x"}], "engineer"
-    )
-    other = {"entity_type": "device", "entity_id": device_id_for(service.project_id, "j1")}
-    service.modify(4, [{**other, "op": "unlock", "path": "position_m", "reason": "x"}], "engineer")
-    assert service.modify(5, [{**other, "op": "remove", "reason": "x"}], "agent").version == 6
+    assert service.modify(3, [{**base, "op": "remove"}], "agent").version == 4  # M25
+
+
+def test_agent_and_engineer_locks_on_one_device_stay_apart(reader):
+    """M25: kỹ sư khóa tên, AI sửa vị trí; mỗi bên chỉ chặn đúng phần của mình."""
+    service = make_service(reader)
+    service.placement_save_draft([outlet()], "r1")
+    device = device_id_for(service.project_id, "o1")
+    base = {"entity_type": "device", "entity_id": device, "reason": "x"}
+
+    def current():
+        return service.payload_of(service.latest()).devices[0]
+
+    service.modify(1, [{**base, "op": "set", "path": "name", "value": "Ổ TV"}], "engineer")
+    height = current().position_m.model_dump(mode="json")
+    for version in (2, 3):  # AI sửa tiếp được chỗ chính mình đã khóa
+        height = {**height, "x": height["x"] + 0.01}
+        op = {**base, "op": "set", "path": "position_m", "value": height}
+        service.modify(version, [op], "agent")
+    meta = current().meta
+    assert meta.locked_fields == ["name", "position_m"]
+    assert meta.agent_locked_fields == ["position_m"] and meta.origin == "engineer"
+    for op in (
+        {"op": "set", "path": "name", "value": "AI"},
+        {"op": "unlock", "path": "name"},
+        {"op": "lock", "path": "host_id"},
+        {"op": "remove"},
+    ):
+        with pytest.raises(StoreConflict):
+            service.modify(4, [{**base, **op}], "agent")
+    service.modify(4, [{**base, "op": "unlock", "path": "position_m"}], "agent")
+    assert current().meta.locked_fields == ["name"] and not current().meta.agent_locked_fields
 
 
 def test_modify_draft_stale_version_conflicts(reader):

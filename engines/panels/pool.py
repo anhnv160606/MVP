@@ -42,7 +42,7 @@ class Pool:
 
 
 def main_panel(payload: PanelPlanPayload | None) -> Panel | None:
-    """Tủ tổng do kỹ sư đặt (vị trí bị khóa); tủ do AI/engine cũ đặt không tính."""
+    """Tủ tổng kỹ sư hoặc host AI đã đặt (vị trí bị khóa); tủ do engine cũ đặt không tính."""
     for panel in payload.panels if payload else []:
         placed = any(f.split(".")[0] == "location" for f in panel.meta.locked_fields)
         if panel.role == "main" and panel.location is not None and placed:

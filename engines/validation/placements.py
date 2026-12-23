@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pydantic import JsonValue
 
 from contracts.common import ErrorCode, Issue, Severity
+from contracts.locks import engineer_locks
 from contracts.placement import PlacedDevice
 from contracts.playbook import (
     APPROVED_STATUS,
@@ -395,7 +396,7 @@ def _check_device(
         )
     elif abs(pos.z - expected) > rule.tolerance_m + 1e-9:
         # F047: cao độ do chính kỹ sư nhập (position_m bị khóa) lệch playbook → cảnh báo, vẫn duyệt được.
-        by_engineer = "position_m" in device.meta.locked_fields
+        by_engineer = "position_m" in engineer_locks(device.meta)
         issues.append(
             _issue(
                 device,

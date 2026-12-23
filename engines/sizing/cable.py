@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from contracts.common import ErrorCode, Issue, PhaseName, Severity
+from contracts.locks import lock_state
 from contracts.panels import Circuit, Feeder, RcdGroup
 from contracts.playbook import CatalogItem, CircuitRule
 from contracts.routing import Route
@@ -492,7 +493,7 @@ def apply_locked(ws: SizingWorkspace, line: LineSizing, previous: LineSizing) ->
     ok = ok and i2 <= OVERLOAD_RATIO * iz + TOL
     overload = OverloadCheck(ib_a=line.ib_a, in_a=protection.in_a, iz_a=iz, i2_a=i2, ok=ok)
     meta = line.meta.model_copy(
-        update={"origin": previous.meta.origin, "locked_fields": list(locked)}
+        update={"origin": previous.meta.origin, **lock_state(previous.meta)}
     )
     return line.model_copy(
         update={"cable": cable, "protection": protection, "overload": overload, "meta": meta}

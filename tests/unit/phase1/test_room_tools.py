@@ -121,16 +121,14 @@ def test_room_without_walls_does_not_stop_other_rooms(tools):
     assert (HALL, "outlet") not in kinds and (BEDROOM, "outlet") in kinds
 
 
-def test_agent_cannot_touch_outlets(tools):
+def test_agent_moves_outlet_and_rerun_keeps_it(tools):
     tools.seed_devices("r1")
     outlet = next(d for d in _devices(tools.service).values() if d.device_type == "outlet")
-    move = {"op": "set", "entity_type": "device", "entity_id": outlet.device_id}
-    with pytest.raises(ValueError, match="Agent không"):
-        tools.service.modify(
-            1,
-            [{**move, "path": "position_m", "value": {"x": 0, "y": 0, "z": 0.4}, "reason": "x"}],
-            "agent",
-        )
+    name = {"op": "set", "entity_type": "device", "entity_id": outlet.device_id, "path": "name"}
+    tools.service.modify(1, [{**name, "value": "Ổ của AI", "reason": "x"}], "agent")
+    tools.seed_devices("r2")
+    kept = _devices(tools.service)[outlet.proposed_id]
+    assert kept.name == "Ổ của AI" and kept.meta.agent_locked_fields == ["name"]
 
 
 def test_rerun_drops_devices_agent_placed_in_old_drafts(tools):

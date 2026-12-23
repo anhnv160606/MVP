@@ -33,7 +33,7 @@ import { createViewer3d } from "./viewer3d.js";
 import { createSldView } from "./sld.js";
 
 const PAGE = 50;
-const HIDDEN_SECTIONS = new Set(["removed_ids", "rationale", "engine_notes"]);
+const HIDDEN_SECTIONS = new Set(["removed_ids", "agent_removed_ids", "rationale", "engine_notes"]);
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
   const node = document.createElement(tag);

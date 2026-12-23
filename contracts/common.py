@@ -163,6 +163,8 @@ class SourceRefs(Contract):
 class EntityMeta(Contract):
     origin: Literal["rule", "agent", "engineer", "reconcile"]
     locked_fields: list[str] = Field(default_factory=list)
+    # Phần của locked_fields do host AI sửa (M25); phần còn lại là khóa của kỹ sư.
+    agent_locked_fields: list[str] = Field(default_factory=list)
     inputs_fingerprint: Sha256
     updated_in_version: int = Field(ge=1)
     notes: list[str] = Field(default_factory=list)

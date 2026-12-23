@@ -1,36 +1,41 @@
 ---
 name: design-panels
-description: Đọc, giải thích và sửa nhỏ phương án tủ điện và phân mạch do engine dựng (cây tủ, mạch, cân pha, nhóm RCD, vị trí tủ) bằng MCP electrical-design. Dùng khi kỹ sư hỏi vì sao chia tủ như vậy, muốn tách/gộp mạch, chuyển thiết bị, đổi pha, đổi tên, hoặc cần hiểu các lỗi của bản nháp ở stage panels.
+description: Đọc, giải thích và sửa phương án tủ điện và phân mạch do engine dựng (cây tủ, mạch, cân pha, nhóm RCD, vị trí tủ) bằng MCP electrical-design. Dùng khi kỹ sư hỏi vì sao chia tủ như vậy, muốn đặt tủ tổng, thêm/bỏ/dời tủ, tách/gộp mạch, chuyển thiết bị, đổi pha, đổi tên, hoặc cần hiểu các lỗi của bản nháp ở stage panels.
 ---
 
 # Tủ điện và phân mạch (stage panels)
 
 Đọc quy tắc chung trong skill `electrical-design` trước.
 
-**Engine dựng cả phương án, không phải bạn.** Kỹ sư đặt tủ tổng trên mặt bằng trong Workbench, chọn kiểu tủ
-(Tự động, Một tủ, Mỗi tầng một tủ) rồi bấm chạy. Engine chia mạch từng tầng, dựng cây tủ, gán mạch, tính
-dòng, cân pha, gom RCD, đặt tủ tầng và lưu một bản nháp. Việc của bạn là đọc, giải thích và sửa nhỏ theo lời
+**Engine dựng cả phương án, bạn sửa trên bản nháp đó.** Cần có tủ tổng trước: kỹ sư đặt trong Workbench,
+hoặc bạn đặt bằng `panel_place_main`. Engine chia mạch từng tầng, dựng cây tủ, gán mạch, tính
+dòng, cân pha, gom RCD, đặt tủ tầng và lưu một bản nháp. Việc của bạn là đọc, giải thích và sửa theo lời
 kỹ sư. Stage này chưa chọn CB, RCCB, cáp hay vỏ tủ (đó là `sizing`).
 
 ## Tool
 - `panel_get_draft`: đọc bản nháp theo trang (`section` = `panels` | `feeders` | `circuits` | `rcd_groups` |
   `phase_loads`). `summary` có sẵn kiểu tủ, `rationale` và `engine_notes`. Mặc định gọn (`device_ids` rút thành `device_count`); truyền
   `entity_ids` để xem đủ `device_ids` của vài mạch trước khi chuyển thiết bị.
-- `panel_modify_draft`: sửa nhỏ thành version mới; backend tính lại dòng, pha, RCD của tủ bị ảnh hưởng. Thao
-  tác: `set` (đổi `name`, `phases`…), `move_to` (thiết bị → path `circuit_id`; mạch → path `panel_id`),
-  `remove`, `add` (cần đối tượng đầy đủ, hạn chế dùng). `expected_version` phải là version mới nhất.
+- `draft_get_form`: ô sửa được và lựa chọn hợp lệ của một `panel`, `circuit` hoặc `rcd_group`.
+- `panel_place_main`: đặt hoặc dời tủ tổng, gọi **ngoài** phiên panels. Mặc định `dry_run` chỉ kiểm tra.
+- `panel_modify_draft`: sửa tủ, feeder, mạch, nhóm RCD thành version mới; backend tính lại dòng, pha, RCD của tủ bị ảnh hưởng. Thao
+  tác: `set` với `path="form"` (nhiều ô một lúc) hoặc một trường (`name`, `phases`…), `move_to` (thiết bị → path `circuit_id`; mạch → path `panel_id`),
+  `remove`, `add` (tủ hoặc mạch, `value` là các ô của form; thêm tủ thì feeder tự sinh), `unlock` (khóa của chính bạn). `expected_version` phải là version mới nhất.
   `remove` một tủ chuyển mạch và tủ con về tủ cấp nguồn của nó; không xóa được tủ tổng hay tủ có phần kỹ sư đã
   khóa. `remove` một mạch làm thiết bị của nó thành chưa gán mạch (`DEVICE_UNASSIGNED`).
 - `pipeline_get_status`, `pipeline_propose_change`: trạng thái pipeline; đề xuất mở lại stage trước khi lỗi nằm
   ở bố trí thiết bị.
 
-Không có tool nào dựng lại cả phương án. Cần dựng lại thì mời kỹ sư bấm chạy trong Workbench; phần kỹ sư đã
+Không có tool nào dựng lại cả phương án. Cần dựng lại thì nộp hoặc hủy phiên rồi `stage_start` lại, hoặc mời
+kỹ sư bấm chạy trong Workbench (chọn được kiểu tủ: Tự động, Một tủ, Mỗi tầng một tủ). Phần kỹ sư hoặc bạn đã
 khóa được engine giữ nguyên.
 
 ## Chưa có bản nháp, hoặc bản nháp chỉ có tủ tổng
-- Chưa có tủ tổng: engine từ chối chạy. Mời kỹ sư đặt tủ tổng sát một bức tường trên mặt bằng và chọn lắp âm
-  hoặc nổi. Không tự đề xuất tọa độ, không tự thêm tủ bằng `panel_modify_draft`.
-- Đã có tủ tổng, chưa phân mạch (issue `check = not_run`): mời kỹ sư bấm chạy.
+- Chưa có tủ tổng: engine từ chối chạy. Hỏi kỹ sư nguồn vào ở đâu, tủ đặt trên tường nào, lắp âm hay nổi. Rồi
+  `panel_place_main(project_id, storey_id, x_m, y_m, mounting)` để kiểm tra điểm (`ifc_get_spaces` cho tọa độ
+  phòng), báo kết quả, và gọi lại với `dry_run=false` khi kỹ sư đồng ý. Kỹ sư cũng tự đặt được ở Workbench.
+  Không tự nghĩ ra vị trí khi kỹ sư chưa nói gì.
+- Đã có tủ tổng, chưa phân mạch (issue `check = not_run`): gọi `stage_start` để engine chạy.
 
 ## Giải thích phương án
 1. Đọc `summary.rationale`: lý do chia tủ kèm số mạch và ngưỡng. Nói lại bằng lời của kỹ sư, giữ đúng số.
@@ -48,11 +53,11 @@ Quy tắc engine dùng, để trả lời câu hỏi "vì sao":
 
 ## Sửa theo lời kỹ sư
 - Chỉ sửa đúng điều được yêu cầu, ghi `reason` theo lời kỹ sư.
-- Với tủ, bạn chỉ đổi tên (`set` `name`). Thêm, bỏ, dời tủ, đổi vai trò tủ, sửa feeder, khóa/mở khóa đều bị
-  từ chối với `NO_AGENT_PANEL_TREE`: đó là việc của engine và kỹ sư. Đổi kiểu tủ, thêm hoặc bỏ tủ tầng: mời
-  kỹ sư chọn kiểu tủ khác và chạy lại trên Workbench.
-- Trường đã khóa (`locked_fields`) thì giữ nguyên.
-- `panel_get_draft` chỉ chạy trong phiên. Khi stage đang `in_review` mà kỹ sư nhờ sửa nhỏ, `panel_modify_draft`
+- Thêm, bỏ, dời tủ, đổi tủ cấp nguồn, đổi pha, sửa mạch và nhóm RCD đều làm được. Dời tủ: `x_m`, `y_m` trong
+  form của tủ; tủ bám vào tường gần nhất, không vừa thì có lỗi `PANEL_LOCATION_INVALID`.
+- Đổi cây tủ ảnh hưởng nhiều mạch: nói trước với kỹ sư mạch nào sẽ chuyển.
+- Trường kỹ sư đã khóa thì giữ nguyên. Tủ tổng kỹ sư đã đặt thì vị trí luôn khóa: chỉ kỹ sư dời được.
+- `panel_get_draft` chỉ chạy trong phiên. Khi stage đang `in_review` mà kỹ sư nhờ sửa, `panel_modify_draft`
   vẫn chạy (lấy `version` từ `review_url` hoặc `pipeline_get_status`); muốn đọc lại cả phương án thì
   `stage_start(project_id, stage)` với `stage` = `panels`.
 
@@ -63,8 +68,8 @@ nhóm mạch là lỗi dữ liệu, báo kỹ sư.
 
 ## Xử lý theo mã lỗi
 - `STALE_SOURCE` với `check = main_panel_moved`: kỹ sư đã dời tủ tổng sau lượt chạy; cần chạy lại.
-- `PANEL_LOCATION_INVALID`: tủ không vừa hoặc chưa có chỗ. Đọc thông điệp (có số cm còn thiếu) cho kỹ sư; tủ
-  tầng thì kỹ sư kéo tới chỗ khác, tủ tổng thì kỹ sư đặt lại hoặc đổi kiểu lắp.
+- `PANEL_LOCATION_INVALID`: tủ không vừa hoặc chưa có chỗ. Đọc thông điệp (có số cm còn thiếu) cho kỹ sư; đề
+  xuất chỗ khác hoặc đổi kiểu lắp, rồi sửa khi kỹ sư đồng ý.
 - `DEVICE_UNASSIGNED`: thiết bị chưa vào mạch, xử lý như mục đối soát.
 - `CIRCUIT_OVERLOADED`: một thiết bị tự nó vượt giới hạn mạch; hỏi kỹ sư có muốn cho nó mạch riêng.
 - `PHASE_UNBALANCED` (nguồn 3 pha): engine đã thử mọi cách chuyển một mạch và đổi chỗ hai mạch. Thường do một
@@ -73,7 +78,6 @@ nhóm mạch là lỗi dữ liệu, báo kỹ sư.
 - `PLAYBOOK_MISSING_DATA`: playbook thiếu dữ liệu. Nêu đúng mục còn thiếu, không tự đặt giá trị.
 - `GEOMETRY_MISSING`: hình học không đọc được; báo kỹ sư.
 - `LOCK_CONFLICT`: bạn vừa đụng trường kỹ sư đã khóa; bỏ thao tác đó.
-- `INVALID_TOOL_CALL` với `NO_AGENT_PANEL_TREE`: thao tác thuộc quyền kỹ sư; nói kỹ sư làm trên Workbench.
 - `VERSION_CONFLICT`: đọc lại bằng `panel_get_draft` rồi làm lại.
 
 ## Câu trả lời (tiếng Việt, ngắn gọn, có số liệu)

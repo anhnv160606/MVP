@@ -84,9 +84,11 @@ def test_devices_toolset_uses_placement_names():
     )
     exposed = {schema["name"] for schema in registry.subset(TOOLSETS[Stage.DEVICES]).schemas()}
     # F019: tool chung (pipeline_*) đã hiện thực → mọi tên trong toolset đều được đăng ký.
-    assert exposed == TOOLSETS[Stage.DEVICES]
-    assert COMMON_TOOLS <= exposed
-    # M12: engine đặt toàn bộ; host AI chỉ đọc draft và sửa nhỏ.
+    # draft_get_form (M25) chỉ có ở HostTools, không ở registry runtime.
+    host_only = {"draft_get_form"}
+    assert exposed == TOOLSETS[Stage.DEVICES] - host_only
+    assert COMMON_TOOLS - host_only <= exposed
+    # M12: engine đặt toàn bộ; M25: host AI đọc và sửa mọi thiết bị của draft.
     assert {"placement_get_draft", "placement_modify_draft"} <= exposed
     assert not {"devices_get_room_brief", "placement_upsert_room"} & set(registry.tools)
     assert (

@@ -166,8 +166,8 @@ class SizingEditor:
         state = backend.base.state_for_revision(project_id, revision)
         rows = backend.pinned_rows(project_id, revision["source_refs"])
         service = backend.build(state, rows)
-        if actor == "engineer":  # M11: form chọn catalog → thao tác chuẩn
-            operations = SizingForms(service).operations(list(operations))
+        # M11: form chọn catalog → thao tác chuẩn. Host AI đi cùng đường (M25).
+        operations = SizingForms(service).operations(list(operations))
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
 

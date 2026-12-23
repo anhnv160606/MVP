@@ -2,6 +2,29 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M25 — Host AI sửa mọi phần tử như kỹ sư — 2026-12-23
+
+### Việc đã hoàn thành
+- Người dùng chốt: host sửa mọi phần tử, **vẫn tôn trọng khóa của kỹ sư**; chỗ host sửa **tự khóa và ghi nguồn** (`EntityMeta.agent_locked_fields`, `contracts/locks.py`). Thay các giới hạn cũ của M03/M05/M06/M24 (`NO_AGENT_*`).
+- Tool mới: `panel_place_main`, `routing_place_riser` (đều `dry_run` mặc định `true`), `sizing_modify_draft`, `draft_get_form`. Chi tiết: `docs/mcp-architecture.md` §5 "Cài đặt M25".
+- `PlacementPayload.agent_removed_ids`: host chỉ khôi phục được thiết bị do host xóa. `RISER_UNCONFIRMED` còn tới khi kỹ sư khóa trục.
+- Skill sửa tại chỗ trong các file người dùng đã dời (`plugin/skills/SKILL_*.md`, `design-devices/SKILL.md`).
+
+### Đổi quy tắc kiểm chứng
+- Test khẳng định "host bị cấm sửa" (devices, panels, routing, toolset, hai e2e) đổi thành quyền mới kèm ca khóa của kỹ sư → `LOCK_CONFLICT`. e2e devices: sửa của AI giờ được giữ khi engine chạy lại, trước là bị ghi đè.
+
+### Kiểm tra
+- Unit: 8 test lỗi vì `SKILL.md` của 4 skill đã bị dời khỏi `<tên>/SKILL.md` (thay đổi chưa commit của người dùng); `test_frontend_ui.py::test_pages_have_no_old_agent_loop_and_wire_m07_parts` lỗi từ trước. Còn lại đạt. Kiểm skill đạt trên bản sao tạm đúng bố cục.
+- Bốn e2e MCP (`tests/e2e/test_mcp_*.py`) đạt. Chưa chạy: integration, `test_frontend_smoke.py`, trình duyệt, host AI thật.
+- Máy dev ít RAM: chạy hơn 3 nhóm pytest song song thì import `ifcopenshell` lỗi hoặc segfault. Đặt `PYTHONUTF8=1`.
+
+### Việc còn lại
+- Bố cục skill: đóng gói chỉ nhận `plugin/skills/<tên>/SKILL.md`, hiện chỉ còn `design-devices`.
+- Workbench chưa có nút mở khóa (API có `unlock`), nên trường kỹ sư khóa thì host không sửa được tới khi mở qua API. Hoàn tác vẫn chỉ cho sửa của kỹ sư.
+
+### File sửa
+- `contracts/{common,locks,placement}.py`, `engines/{validation/placements,sizing/*,panels/pool}.py`, `tools/phase1/placement_drafts.py`, `tools/phase2/panel_drafts.py`, `tools/phase3/{routing,sizing}_drafts.py`, `workflow/{host_tools,orchestrator,pipeline,runtime*}.py`, `api/static/{app,ui}.js`, docs, skill, test.
+
 ## M20 — Tủ tầng đặt sát hộp kỹ thuật — 2026-12-23
 
 - Người dùng chốt: tủ tầng phải nằm sát hộp, không nằm trong phòng ngủ. `_beside_shaft()` (`engines/panels/locate.py`) tìm chỗ trên mặt ngoài tường hộp trước; không có mới dùng cách cũ.

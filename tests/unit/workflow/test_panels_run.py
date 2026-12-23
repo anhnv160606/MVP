@@ -230,7 +230,7 @@ class FakeEditor:
     def __init__(self, revisions):
         self.revisions = revisions
 
-    def place_main_panel(self, project_id, request):
+    def place_main_panel(self, project_id, request, actor="engineer"):
         check = check_main_panel(
             house({T1: 1}), T1, request.x_m, request.y_m, request.mounting, geometry_of(T1)
         )

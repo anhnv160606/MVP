@@ -504,10 +504,13 @@ export function planOverlay(storeyId, data) {
   return { devices, panels, routes, containments, risers, riserCandidates, circuits, hiddenIfcGuids };
 }
 
-/** Mọi feeder đi qua trục `riserId` đã được kỹ sư khóa `riser_id` (M23). */
+/** Mọi feeder đi qua trục `riserId` đã được kỹ sư khóa `riser_id` (M23); khóa của AI chưa tính là xác nhận (M25). */
 export function riserLocked(routes, riserId) {
   const feeders = (routes || []).filter((r) => r.owner_type === "feeder" && r.riser_id === riserId);
-  return feeders.length > 0 && feeders.every((r) => ((r.meta && r.meta.locked_fields) || []).includes("riser_id"));
+  return feeders.length > 0 && feeders.every((r) => {
+    const meta = r.meta || {};
+    return (meta.locked_fields || []).includes("riser_id") && !(meta.agent_locked_fields || []).includes("riser_id");
+  });
 }
 
 /**

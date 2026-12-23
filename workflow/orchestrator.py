@@ -689,9 +689,9 @@ class Orchestrator:
             return result
 
     async def place_main_panel(
-        self, project_id: str, request: PlaceMainPanelInput
+        self, project_id: str, request: PlaceMainPanelInput, *, actor: str = "engineer"
     ) -> PlaceMainPanelOutput:
-        """M20: kỹ sư đặt hoặc dời tủ tổng. ``dry_run`` chỉ kiểm tra. Stage ``STALE`` giữ nguyên
+        """M20, M25: kỹ sư hoặc host AI đặt hoặc dời tủ tổng. ``dry_run`` chỉ kiểm tra. Stage ``STALE`` giữ nguyên
         ``STALE`` để không duyệt được bản dựng trên thiết bị cũ."""
         stage = Stage.PANELS
         place = getattr(self.editors.get(stage), "place_main_panel", None)
@@ -700,7 +700,9 @@ class Orchestrator:
         async with self._lock(project_id):
             states = self._states(project_id)
             check_transition(Action.PLACE_MAIN_PANEL, stage, states)
-            result: PlaceMainPanelOutput = await asyncio.to_thread(place, project_id, request)
+            result: PlaceMainPanelOutput = await asyncio.to_thread(
+                place, project_id, request, actor
+            )
             if result.saved:
                 current = states[stage].status
                 if current not in (StageStatus.STALE, StageStatus.IN_REVIEW):
@@ -710,8 +712,10 @@ class Orchestrator:
                 self._sync_phase(project_id, last_error=None)
             return result
 
-    async def place_riser(self, project_id: str, request: PlaceRiserInput) -> PlaceRiserOutput:
-        """M24: kỹ sư tự đặt trục đứng trên bản nháp routing đang chờ duyệt."""
+    async def place_riser(
+        self, project_id: str, request: PlaceRiserInput, *, actor: str = "engineer"
+    ) -> PlaceRiserOutput:
+        """M24, M25: kỹ sư hoặc host AI đặt trục đứng trên bản nháp routing đang chờ duyệt."""
         stage = Stage.ROUTING
         place = getattr(self.editors.get(stage), "place_riser", None)
         if place is None:
@@ -727,7 +731,7 @@ class Orchestrator:
                 plan_id=str(latest["plan_id"]),
                 version=request.expected_version,
             )
-            result: PlaceRiserOutput = await asyncio.to_thread(place, project_id, request)
+            result: PlaceRiserOutput = await asyncio.to_thread(place, project_id, request, actor)
             if result.saved:
                 self._sync_phase(project_id)
             return result

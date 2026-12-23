@@ -373,8 +373,8 @@ class DevicesEditor:
             raise ValueError("Không tìm thấy draft devices cần sửa")
         service, lock = self._service(project_id, revision)
         with lock:
-            if actor == "engineer":  # F047: form thêm/sửa; F046: kéo ổ cắm bắt vào tường
-                operations = DeviceForms(RoomTools(service)).operations(list(operations))
+            # F047: form thêm/sửa; F046: kéo ổ cắm bắt vào tường. Host AI đi cùng đường (M25).
+            operations = DeviceForms(RoomTools(service)).operations(list(operations))
             return service.modify(version, operations, actor).model_dump(mode="json")
 
     def shapes(self, project_id: str) -> dict[str, Any]:

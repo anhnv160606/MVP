@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
+from contracts.common import EntityMeta
+from contracts.locks import engineer_locks
 from contracts.playbook import DesignParameter
 from contracts.sizing import (
     ContainmentSizing,
@@ -34,6 +36,11 @@ RCD_SIMULTANEITY = "HE_SO_DONG_THOI_NHOM_RCD"
 
 def _ok(flag: bool | None) -> str:
     return "đạt" if flag else ("chưa kiểm tra" if flag is None else "KHÔNG đạt")
+
+
+def _lock_notes(meta: EntityMeta) -> list[str]:
+    groups = (("kỹ sư đã khóa", engineer_locks(meta)), ("AI đã sửa", meta.agent_locked_fields))
+    return [f"Trường {who}: {', '.join(fields)}." for who, fields in groups if fields]
 
 
 def _params(ws: SizingWorkspace, codes: Iterable[str]) -> list[DesignParameter]:
@@ -128,8 +135,7 @@ def _explain_line(
         f"10. Bền nhiệt k²S² ≥ I²t (k = {c.k_thermal:g}, S = {c.phase_mm2:g} mm²) → "
         f"{_ok(sc.thermal_ok)}; số lần tăng tiết diện/In: {line.iterations}."
     )
-    if line.meta.locked_fields:
-        steps.append(f"Trường kỹ sư đã khóa: {', '.join(line.meta.locked_fields)}.")
+    steps += _lock_notes(line.meta)
     return steps, codes
 
 
@@ -199,8 +205,7 @@ def _explain_panel(
         )
     d = selection.cabinet_dimensions_m
     steps.append(f"4. Kích thước tủ thật: {d.width_m:.3f} × {d.height_m:.3f} × {d.depth_m:.3f} m.")
-    if selection.meta.locked_fields:
-        steps.append(f"Trường kỹ sư đã khóa: {', '.join(selection.meta.locked_fields)}.")
+    steps += _lock_notes(selection.meta)
     return steps, [SELECTIVITY_RATIO, MODULE_SPARE]
 
 
@@ -229,8 +234,7 @@ def _explain_containment(
                 f"3. Đường kính trong ≥ {DIAMETER_RATIO} × D_max = {ratio:g} × {d_max:g} = "
                 f"{ratio * d_max:.1f} mm."
             )
-    if sizing.meta.locked_fields:
-        steps.append(f"Trường kỹ sư đã khóa: {', '.join(sizing.meta.locked_fields)}.")
+    steps += _lock_notes(sizing.meta)
     return steps, codes
 
 

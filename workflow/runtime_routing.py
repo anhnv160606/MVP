@@ -25,7 +25,7 @@ from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import GraphCache, RoutingModel
 from ifc_engine.reader import BuildingReader
 from tools.common.playbook_tools import register_playbook_tools
-from tools.phase3.routing_drafts import SCHEMA_VERSION, RoutingDraftService
+from tools.phase3.routing_drafts import SCHEMA_VERSION, Actor, RoutingDraftService
 from tools.phase3.routing_form import RoutingForms
 from tools.phase3.routing_graph import routing_model
 from tools.phase3.routing_tools import RoutingTools
@@ -218,13 +218,15 @@ class RoutingEditor:
         state = backend.base.state_for_revision(project_id, revision)
         rows = backend.pinned_rows(project_id, revision["source_refs"])
         _tools, service = backend.build(state, rows)
-        if actor == "engineer":  # M11: form sửa tuyến → thao tác chuẩn
-            operations = self._forms(revision, rows).operations(list(operations))
+        # M11: form sửa tuyến → thao tác chuẩn. Host AI đi cùng đường (M25).
+        operations = self._forms(revision, rows).operations(list(operations))
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
 
-    def place_riser(self, project_id: str, request: PlaceRiserInput) -> PlaceRiserOutput:
-        """M24: kiểm tra điểm kỹ sư bấm và (trừ ``dry_run``) lưu trục vào draft, đúng nguồn đã ghim."""
+    def place_riser(
+        self, project_id: str, request: PlaceRiserInput, actor: Actor = "engineer"
+    ) -> PlaceRiserOutput:
+        """M24, M25: kiểm tra điểm vừa chọn và (trừ ``dry_run``) lưu trục vào draft, đúng nguồn đã ghim."""
         backend = self.backend
         revision = backend.base.revisions.latest(project_id, Stage.ROUTING)
         if revision is None:
@@ -232,7 +234,7 @@ class RoutingEditor:
         rows = backend.pinned_rows(project_id, revision["source_refs"])
         _tools, service = backend.build(backend.base.state_for_revision(project_id, revision), rows)
         try:
-            return service.place_riser(request)
+            return service.place_riser(request, actor)
         except PlaybookBlocked as error:
             raise _blocked(error) from error
 

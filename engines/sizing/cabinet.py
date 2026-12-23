@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from contracts.common import Dimensions, ErrorCode, Issue, Severity
+from contracts.locks import lock_state
 from contracts.panels import Feeder, Panel, RcdGroup
 from contracts.playbook import CatalogItem
 from contracts.sizing import (
@@ -202,7 +203,7 @@ def _update_feeder(
                 "voltage_drop": line.voltage_drop,
                 "short_circuit": line.short_circuit,
                 "iterations": line.iterations,
-                "meta": new.meta.model_copy(update={"locked_fields": line.meta.locked_fields}),
+                "meta": new.meta.model_copy(update=lock_state(line.meta)),
             }
         ),
         [],

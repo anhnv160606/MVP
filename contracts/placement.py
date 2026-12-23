@@ -100,6 +100,8 @@ class PlacementPayload(Contract):
     devices: list[PlacedDevice] = Field(max_length=2000)
     # F047: proposed_id thiết bị engine/Agent đặt mà kỹ sư đã xóa → lần chạy lại không đặt lại.
     removed_ids: list[str] = Field(default_factory=list)
+    # Phần của removed_ids do host AI xóa (M25): host AI chỉ khôi phục được các mục này.
+    agent_removed_ids: list[str] = Field(default_factory=list)
     # F051: yêu cầu bảng hỏi engine không đặt được → lý do hiển thị cho kỹ sư.
     unplaced: dict[str, str] = Field(default_factory=dict)
     engine_notes: list[EngineNote] = Field(default_factory=list)  # M12

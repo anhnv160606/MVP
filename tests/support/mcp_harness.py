@@ -37,23 +37,30 @@ M01_TOOLS = {
 M02_TOOLS = {"stage_start", "stage_submit", "stage_cancel", "pipeline_propose_change"}
 # M03: tool của stage devices (TOOLSETS[devices] = chung + ba tool này).
 M03_TOOLS = {"placement_get_draft", "placement_modify_draft", "ifc_get_placement_context"}
-# M06 (quyết định người dùng 2026-12-22): routing đọc + sửa nhỏ, sizing đọc + giải thích.
+# M06, M25: routing và sizing đọc, giải thích, sửa mọi phần tử, đặt trục.
 M06_TOOLS = {
     "routing_get_draft",
     "routing_modify_draft",
+    "routing_place_riser",
     "sizing_get_draft",
     "sizing_explain_entity",
+    "sizing_modify_draft",
 }
 # M04: bảng hỏi qua chat (không cần phiên stage). Không có tool nộp.
 M04_TOOLS = {"questionnaire_get_template", "questionnaire_save_draft"}
-# M05: stage panels đọc + sửa nhỏ (engine M20 dựng phương án).
-M05_TOOLS = {"panel_get_draft", "panel_modify_draft"}
+# M05, M25: stage panels đọc + sửa (engine M20 dựng phương án), đặt tủ tổng trước khi mở phiên.
+M05_TOOLS = {"panel_get_draft", "panel_modify_draft", "panel_place_main"}
+# M25: form sửa một phần tử, dùng chung cho mọi stage (chỉ đọc).
+M25_TOOLS = {"draft_get_form"}
 # M09: khung xem chỉ đọc trong chat (MCP App ui://electrical-design/viewer.html).
 M09_TOOLS = {"design_view"}
-HOST_TOOLS = M01_TOOLS | M02_TOOLS | M03_TOOLS | M04_TOOLS | M05_TOOLS | M06_TOOLS | M09_TOOLS
+HOST_TOOLS = (
+    M01_TOOLS | M02_TOOLS | M03_TOOLS | M04_TOOLS | M05_TOOLS | M06_TOOLS | M09_TOOLS | M25_TOOLS
+)
 READ_ONLY_TOOLS = (
     M01_TOOLS
     | M09_TOOLS
+    | M25_TOOLS
     | {
         "panel_get_draft",
         "questionnaire_get_template",

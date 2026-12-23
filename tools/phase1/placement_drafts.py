@@ -35,6 +35,14 @@ from contracts.common import (
     ValidationReport,
     canonical_hash,
 )
+from contracts.locks import (
+    AGENT_LOCK_REFUSAL,
+    engineer_locked,
+    engineer_locks,
+    lock_op_update,
+    lock_update,
+    overlaps,
+)
 from contracts.placement import (
     DEVICE_IFC_CLASS,
     EDITABLE_DEVICE_FIELDS,
@@ -85,10 +93,6 @@ from ifc_engine.reader import BuildingReader
 log = logging.getLogger(__name__)
 
 Actor = Literal["agent", "engineer", "system"]
-# F046, M13: Agent không đặt/sửa ổ cắm, đầu chờ và máy (engine đặt, kỹ sư bổ sung trên mặt bằng).
-NO_AGENT_DEVICES = (
-    "Ổ cắm, đầu chờ và thiết bị điện do engine và kỹ sư đặt; Agent không thêm/sửa/xóa"
-)
 NEAREST_ROOM = "BO_TRI_GAN_PHONG_TOI_DA_M"
 MIN_VOID_AREA = "THONG_TANG_DIEN_TICH_TOI_THIEU_M2"
 INDOOR_SHARE = "DIEU_HOA_TY_LE_CS_DAN_LANH_PCT"
@@ -132,10 +136,6 @@ def _path_value(data: Mapping[str, Any], path: str) -> Any:
     for part in path.split("."):
         value = value.get(part) if isinstance(value, Mapping) else None
     return value
-
-
-def _overlaps(locked: str, path: str) -> bool:
-    return locked == path or locked.startswith(path + ".") or path.startswith(locked + ".")
 
 
 def footprint_distance(geometry: Any, x: float, y: float) -> float:
@@ -208,17 +208,9 @@ class PlacementService:
         found = self.snapshot.parameters.get(code)
         return None if found is None or found.value_num is None else float(found.value_num)
 
-    def is_engine_device(self, device: PlacedDevice | PlacementProposal) -> bool:
-        """Ổ cắm, đầu chờ, máy do engine đặt (F046, F051, M13): Agent không thêm/sửa/xóa."""
-        if device.device_type == "outlet":
-            return True
-        if self.snapshot.supply_rules:
-            return device.device_type in ("appliance", "junction_box")
-        return device.device_type == "appliance" and device.terminal_class_id in self.engine_classes
-
     @staticmethod
     def engineer_owned(device: PlacedDevice) -> bool:
-        """Thiết bị kỹ sư đã thêm, sửa hoặc khóa: lượt chạy engine giữ nguyên."""
+        """Thiết bị kỹ sư hoặc host AI đã thêm, sửa hoặc khóa: lượt chạy engine giữ nguyên."""
         return device.meta.origin == "engineer" or bool(device.meta.locked_fields)
 
     # --- ngữ cảnh hình học ---------------------------------------------------------------
@@ -789,6 +781,7 @@ class PlacementService:
         unplaced: Mapping[str, str] | None = None,
         engine_notes: Sequence[EngineNote] | None = None,
         links: Mapping[str, Sequence[str]] | None = None,
+        agent_removed_ids: Iterable[str] | None = None,
     ) -> SaveDraftOutput:
         """``None``: giữ danh sách thiết bị kỹ sư đã xóa (F047), lý do engine không đặt được (F051), ghi chú
         engine (M12) của bản trước."""
@@ -801,6 +794,14 @@ class PlacementService:
         payload = PlacementPayload(
             devices=sorted(devices, key=lambda d: d.device_id),
             removed_ids=removed,
+            agent_removed_ids=sorted(
+                set(
+                    self.payload_of(latest).agent_removed_ids
+                    if agent_removed_ids is None
+                    else agent_removed_ids
+                )
+                & set(removed)
+            ),
             engine_notes=list(
                 self.payload_of(latest).engine_notes if engine_notes is None else engine_notes
             ),
@@ -940,7 +941,7 @@ class PlacementService:
         for key, device in devices.items():
             wanted = pairs.get(key, [])
             if device.linked_device_ids != wanted and not any(
-                _overlaps(lock, "linked_device_ids") for lock in device.meta.locked_fields
+                overlaps(lock, "linked_device_ids") for lock in device.meta.locked_fields
             ):
                 devices[key] = device.model_copy(update={"linked_device_ids": wanted})
         for proposal in self._without_removed(proposals, latest):
@@ -1046,7 +1047,7 @@ class PlacementService:
     def placement_modify_draft(
         self, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[ModifyDraftOutput]:
-        """Apply operations to the current device draft as a NEW revision: set (path = a PlacedDevice field such as position_m, host_id, device_type), add (value = proposal object), remove. Fields locked by the engineer cannot be changed (LOCK_CONFLICT); wrong expected_version → VERSION_CONFLICT."""
+        """Apply operations to the current device draft as a NEW revision: set (path = a PlacedDevice field such as position_m, host_id, device_type), add (value = proposal object), remove, unlock (own edits only). Edited fields are locked for the agent, so engine re-runs keep them. Fields locked by the engineer cannot be changed (LOCK_CONFLICT); wrong expected_version → VERSION_CONFLICT."""
         result = self.modify(expected_version, operations, "agent")
         return ToolResult[ModifyDraftOutput](
             status="ok", data=result, issues=result.validation.issues
@@ -1084,29 +1085,28 @@ class PlacementService:
         previous = self.payload_of(latest).devices
         devices = {d.device_id: d for d in previous}
         removed = set(self.payload_of(latest).removed_ids)
+        agent_removed = set(self.payload_of(latest).agent_removed_ids)
         version = expected_version + 1
         for op in ops:
             if op.entity_type != "device":
                 raise ValueError("entity_type hợp lệ: device")
             if op.op == "add" and isinstance(op.value, dict) and "restore" in op.value:
-                # F047: bỏ ghi nhớ "kỹ sư đã xóa"; điểm chờ sinh lại ngay, thiết bị khác ở lượt chạy sau
-                if actor != "engineer":
-                    raise ValueError("Chỉ kỹ sư được khôi phục thiết bị đã xóa")
+                # F047: bỏ ghi nhớ "đã xóa"; điểm chờ sinh lại ngay, thiết bị khác ở lượt chạy sau
                 if op.value["restore"] not in removed:
                     raise ValueError(f"Thiết bị {op.value['restore']} không nằm trong mục đã xóa")
+                self._check_removed(actor, str(op.value["restore"]), removed, agent_removed)
                 removed.discard(str(op.value["restore"]))
                 continue
             if op.op == "add":
                 proposal = PlacementProposal.model_validate(op.value)
-                if actor == "agent" and self.is_engine_device(proposal):
-                    raise ValueError(NO_AGENT_DEVICES)
+                self._check_removed(actor, proposal.proposed_id, removed, agent_removed)
                 device = self.build_device(proposal, None, version, actor)  # type: ignore[arg-type]
-                if (
-                    actor == "engineer"
-                ):  # F046: kỹ sư thêm → khóa vị trí, Agent/engine không dời/xóa
+                if actor != "system":  # F046, M25: khóa vị trí để lượt chạy engine sau giữ thiết bị
                     device = device.model_copy(
                         update={
-                            "meta": device.meta.model_copy(update={"locked_fields": ["position_m"]})
+                            "meta": device.meta.model_copy(
+                                update=lock_update(device.meta, ["position_m"], actor)
+                            )
                         }
                     )
                 if device.device_id in devices:
@@ -1117,19 +1117,21 @@ class PlacementService:
             target = devices.get(op.entity_id or "")
             if target is None:
                 raise ValueError(f"Không có thiết bị {op.entity_id} trong draft")
-            locked = target.meta.locked_fields
             if op.op == "remove":
-                if actor == "agent" and locked:
+                if actor == "agent":
+                    self._check_agent_remove(devices, target)
+                if actor == "agent" and engineer_locks(target.meta):
                     raise LockConflict(
                         f"Thiết bị {target.proposed_id} có trường đã khóa; Agent không được xóa",
                         {"device_id": target.device_id},
                     )
-                if actor == "agent" and self.is_engine_device(target):
-                    raise ValueError(NO_AGENT_DEVICES)
                 del devices[target.device_id]
-                if actor == "engineer":
+                if actor != "system":
                     if not _ENGINEER_ID.search(target.proposed_id):  # thiết bị tự thêm: khỏi nhớ
                         removed.add(target.proposed_id)
+                        (agent_removed.add if actor == "agent" else agent_removed.discard)(
+                            target.proposed_id
+                        )
                     self._drop_control_refs(devices, target.device_id, version)
             elif op.op == "set":
                 path = op.path or ""
@@ -1137,13 +1139,11 @@ class PlacementService:
                     raise ValueError(
                         f"Trường không sửa được: {path}; cho phép {sorted(EDITABLE_DEVICE_FIELDS)}"
                     )
-                if actor == "agent" and any(_overlaps(lock, path) for lock in locked):
+                if actor == "agent" and engineer_locked(target.meta, path):
                     raise LockConflict(
                         f"Trường {path} của {target.proposed_id} đã được kỹ sư khóa",
                         {"device_id": target.device_id, "path": path},
                     )
-                if actor == "agent" and self.is_engine_device(target):
-                    raise ValueError(NO_AGENT_DEVICES)
                 data = target.model_dump(mode="json")
                 node = data
                 parts = path.split(".")
@@ -1151,30 +1151,21 @@ class PlacementService:
                     node = node.setdefault(part, {})
                 node[parts[-1]] = op.value
                 updated = self._refresh(PlacedDevice.model_validate(data))
-                if actor == "agent" and self.is_engine_device(updated):
-                    # M03: đổi đèn/công tắc thành ổ cắm, đầu chờ, máy cũng là thêm thiết bị của engine
-                    raise ValueError(NO_AGENT_DEVICES)
                 meta = updated.meta
-                if actor == "engineer":
-                    meta = meta.model_copy(
-                        update={"origin": "engineer", "locked_fields": sorted({*locked, path})}
-                    )
+                if actor != "system":
+                    meta = meta.model_copy(update=lock_update(meta, [path], actor))
                 devices[target.device_id] = updated.model_copy(
                     update={"meta": meta.model_copy(update={"updated_in_version": version})}
                 )
                 if path == "linked_device_ids":
-                    self._mirror_links(devices, target, updated, version)
+                    self._mirror_links(devices, target, updated, version, actor)
             elif op.op in ("lock", "unlock"):
-                if actor != "engineer":
-                    raise LockConflict(
-                        "Chỉ kỹ sư được khóa/mở khóa trường", {"device_id": target.device_id}
-                    )
                 path = op.path or ""
-                fields = set(locked) | {path} if op.op == "lock" else set(locked) - {path}
+                locks = lock_op_update(target.meta, op.op, path, actor)
+                if locks is None:
+                    raise LockConflict(AGENT_LOCK_REFUSAL, {"device_id": target.device_id})
                 devices[target.device_id] = target.model_copy(
-                    update={
-                        "meta": target.meta.model_copy(update={"locked_fields": sorted(fields)})
-                    }
+                    update={"meta": target.meta.model_copy(update=locks)}
                 )
             else:
                 raise ValueError(f"Thao tác {op.op} không áp dụng cho thiết bị")
@@ -1188,7 +1179,16 @@ class PlacementService:
                 }
             )[:40]
         )
-        saved = self._save(list(devices.values()), previous, latest, request_id, actor, {}, removed)
+        saved = self._save(
+            list(devices.values()),
+            previous,
+            latest,
+            request_id,
+            actor,
+            {},
+            removed,
+            agent_removed_ids=agent_removed,
+        )
         return ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,
@@ -1197,21 +1197,48 @@ class PlacementService:
         )
 
     @staticmethod
+    def _check_removed(actor: Actor, key: str, removed: set[str], agent_removed: set[str]) -> None:
+        """Host AI không đưa lại thiết bị kỹ sư đã xóa (M25)."""
+        if actor == "agent" and key in removed and key not in agent_removed:
+            raise LockConflict(
+                f"Thiết bị {key} do kỹ sư xóa; chỉ kỹ sư được khôi phục", {"proposed_id": key}
+            )
+
+    @staticmethod
+    def _check_agent_remove(devices: Mapping[str, PlacedDevice], target: PlacedDevice) -> None:
+        """Xóa thiết bị sẽ gỡ nó khỏi công tắc/máy khác: từ chối nếu kỹ sư đã khóa danh sách đó."""
+        for other in devices.values():
+            for path in ("controls_device_ids", "linked_device_ids"):
+                if target.device_id in getattr(other, path) and engineer_locked(other.meta, path):
+                    raise LockConflict(
+                        f"{target.proposed_id} nằm trong {path} của {other.proposed_id} mà kỹ sư đã khóa",
+                        {"device_id": other.device_id, "path": path},
+                    )
+
+    @staticmethod
     def _mirror_links(
-        devices: dict[str, PlacedDevice], old: PlacedDevice, new: PlacedDevice, version: int
+        devices: dict[str, PlacedDevice],
+        old: PlacedDevice,
+        new: PlacedDevice,
+        version: int,
+        actor: Actor,
     ) -> None:
-        """Kỹ sư đổi liên kết dàn nóng ↔ dàn lạnh ở một máy → cập nhật máy kia (M13)."""
+        """Đổi liên kết dàn nóng ↔ dàn lạnh ở một máy → cập nhật máy kia (M13)."""
         before, after = set(old.linked_device_ids), set(new.linked_device_ids)
         for key in before ^ after:
             other = devices.get(key)
             if other is None:
                 continue
+            if actor == "agent" and engineer_locked(other.meta, "linked_device_ids"):
+                raise LockConflict(
+                    f"Liên kết của {other.proposed_id} đã được kỹ sư khóa",
+                    {"device_id": key, "path": "linked_device_ids"},
+                )
             links = set(other.linked_device_ids)
             links = links | {new.device_id} if key in after else links - {new.device_id}
             meta = other.meta.model_copy(
                 update={
-                    "origin": "engineer",
-                    "locked_fields": sorted({*other.meta.locked_fields, "linked_device_ids"}),
+                    **lock_update(other.meta, ["linked_device_ids"], actor),
                     "updated_in_version": version,
                 }
             )

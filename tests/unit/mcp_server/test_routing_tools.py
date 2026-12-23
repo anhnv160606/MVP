@@ -1,8 +1,7 @@
 """M06 — tool MCP của stage ``routing`` và ``sizing`` (quyết định người dùng 2026-12-22).
 
-``routing``: đọc + sửa nhỏ (``routing_get_draft``, ``routing_modify_draft``: ``stops``, ``via_points``,
-``kind``); host không đổi ``riser_id`` (trục là quyền kỹ sư, M23). ``sizing``: đọc + giải thích
-(``sizing_get_draft``, ``sizing_explain_entity``). Client MCP trong tiến trình, fake Supabase; engine
+M25 (quyết định người dùng 2026-12-23): host sửa được mọi phần tử, gồm chọn và đặt trục đứng, chọn
+catalog ở ``sizing``; trường kỹ sư đã khóa vẫn bị từ chối. Client MCP trong tiến trình, fake Supabase; engine
 đi tuyến **thật** (M22) trên mô hình 2 tầng giả lập của ``test_routing_run`` (không IFC).
 """
 
@@ -20,13 +19,12 @@ from tests.unit.workflow.test_routing_run import BEST, FEEDERS, MAIN, OTHER, UPP
 from tools.phase3.routing_drafts import RoutingDraftService
 from workflow.host_tools import HostTools
 from workflow.orchestrator import RunOutcome
-from workflow.pipeline import TOOLSETS
 
 PLAYBOOK = "a" * 64
 ROUTING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "routing_get_draft",
-                 "routing_modify_draft"}  # fmt: skip
+                 "routing_modify_draft", "routing_place_riser", "draft_get_form"}  # fmt: skip
 SIZING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "sizing_get_draft",
-                "sizing_explain_entity"}  # fmt: skip
+                "sizing_explain_entity", "sizing_modify_draft", "draft_get_form"}  # fmt: skip
 
 
 class EngineRunner:
@@ -50,6 +48,10 @@ class Editor:
         self.actors.append(actor)
         output, notes = self.service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
+
+    def place_riser(self, project_id, request, actor="engineer"):  # noqa: ANN001, ANN201
+        self.actors.append(actor)
+        return self.service.place_riser(request, actor)
 
 
 @pytest.fixture
@@ -76,12 +78,6 @@ def world(tmp_path):
     orch.playbook_source = lambda _pid: PLAYBOOK
     editor = Editor(service)
     orch.editors[Stage.ROUTING] = editor
-    # Trong phiên, host dựng service routing từ nguồn ghim của draft; ở đây là mô hình giả lập.
-    tools.runtime.routing = SimpleNamespace(  # type: ignore[assignment]
-        base=SimpleNamespace(state_for_revision=lambda _pid, _rev: {}),
-        pinned_rows=lambda _pid, _refs: {},
-        build=lambda _state, _rows: (service.tools, service),
-    )
     return SimpleNamespace(
         settings=settings, backend=backend, pid=pid, tools=tools, service=service, editor=editor
     )
@@ -126,7 +122,7 @@ def test_stage_start_runs_the_engine_and_host_reads_the_draft(world):
     assert [c["riser_id"] for c in risers["data"]["items"]][0] == "riser-other"
 
 
-def test_host_cannot_change_the_riser(world):
+def test_host_changes_the_riser_and_the_engineer_still_confirms(world):
     call(world, ("stage_start", args(world, stage="routing")))
     feeder = route_of(world, "f-t2")
     op = {
@@ -140,9 +136,10 @@ def test_host_cannot_change_the_riser(world):
     ((got, err),) = call(
         world, ("routing_modify_draft", args(world, expected_version=1, operations=[op]))
     )
-    assert err and code(got) == ErrorCode.INVALID_TOOL_CALL
-    assert "NO_AGENT_RISER" in got["issues"][0]["message"]
-    assert version(world) == 1 and route_of(world, "f-t2").riser_id == "riser-other"
+    assert not err, got
+    after = route_of(world, "f-t2")
+    assert after.riser_id == "riser-best" and after.meta.agent_locked_fields == ["riser_id"]
+    assert "warning:RISER_UNCONFIRMED" in got["data"]["issue_counts"]
 
 
 def test_host_reorders_stops_in_session_and_engineer_lock_wins(world):
@@ -264,7 +261,7 @@ class Explainer:
         return ToolResult(status="ok", data={"steps": ["Ib = 10 A"]})
 
 
-def test_sizing_session_is_read_and_explain_only(world):
+def test_sizing_session_reads_explains_and_edits(world):
     world.backend.revisions.set_stage_status(
         world.pid, Stage.ROUTING, "approved", expected="not_started"
     )
@@ -291,8 +288,26 @@ def test_sizing_session_is_read_and_explain_only(world):
     )
     assert explainer.calls == [("line", "c-mix")] and why["data"] == {"steps": ["Ib = 10 A"]}
 
+    seen = []
 
-def test_server_exposes_no_sizing_edit_or_old_routing_builders(world):
+    class CatalogEditor:
+        def modify(self, _pid, stage, _plan, version, operations, actor):  # noqa: ANN001, ANN202
+            seen.append((stage, version, operations[0]["path"], actor))
+            report = {"valid": True, "validated_payload_hash": "a" * 64}
+            return {"plan_id": "p", "version": version + 1, "validation": report, "diff": {}}
+
+    world.tools.orchestrator.editors[Stage.SIZING] = CatalogEditor()
+    op = {"op": "set", "entity_type": "line", "entity_id": "c-mix", "path": "cable.catalog_id",
+          "value": "CU-4", "reason": "Kỹ sư muốn cáp lớn hơn"}  # fmt: skip
+    now = version(world, Stage.SIZING)
+    ((edit, err),) = call(
+        world, ("sizing_modify_draft", args(world, expected_version=now, operations=[op]))
+    )
+    assert not err and edit["data"]["version"] == now + 1, edit
+    assert seen == [(Stage.SIZING, now, "cable.catalog_id", "agent")]
+
+
+def test_server_exposes_no_old_routing_builders(world):
     async def scenario(client):  # noqa: ANN001, ANN202
         return {tool.name: tool for tool in (await client.list_tools()).tools}
 
@@ -301,7 +316,6 @@ def test_server_exposes_no_sizing_edit_or_old_routing_builders(world):
     listed = run_client(create_server(build_adapter(world.settings, tools=world.tools)), scenario)
     assert set(listed) == HOST_TOOLS
     for name in (
-        "sizing_modify_draft",
         "sizing_rerun",
         "routing_route_feeders",
         "routing_route_circuits",
@@ -314,7 +328,23 @@ def test_server_exposes_no_sizing_edit_or_old_routing_builders(world):
     assert listed["routing_modify_draft"].annotations.read_only_hint is False
 
 
-def test_no_host_tool_can_place_a_riser(world):
-    """M24: tự đặt trục là việc của kỹ sư ở Workbench, không có đường nào qua MCP."""
-    exposed = set(HOST_TOOLS) | set().union(*TOOLSETS.values())
-    assert not [name for name in exposed if "riser" in name]
+def test_host_places_a_riser_in_session_but_not_over_an_engineer_lock(world):
+    call(world, ("stage_start", args(world, stage="routing")))
+    point = {"x_m": 1.0, "y_m": 5.0}
+    (tried, e1), (saved, e2) = call(
+        world,
+        ("routing_place_riser", args(world, **point, expected_version=1)),
+        ("routing_place_riser", args(world, **point, expected_version=1, dry_run=False)),
+    )
+    assert not (e1 or e2), (tried, saved)
+    assert tried["data"]["check"]["fits"] and not tried["data"]["saved"]
+    assert saved["data"]["version"] == version(world) == 2
+    assert world.editor.actors == ["agent", "agent"]
+    lock = {"op": "lock", "entity_type": "route", "entity_id": route_of(world, "f-t2").route_id,
+            "path": "riser_id", "reason": "Kỹ sư chốt trục"}  # fmt: skip
+    world.service.modify(2, [lock], "engineer")
+    ((got, err),) = call(
+        world, ("routing_place_riser", args(world, **point, expected_version=3, dry_run=False))
+    )
+    assert err and code(got) == ErrorCode.LOCK_CONFLICT
+    assert version(world) == 3

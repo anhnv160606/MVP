@@ -7,6 +7,7 @@ import math
 import pytest
 
 from contracts.common import ErrorCode
+from database.errors import StoreConflict
 from database.playbook_store import build_snapshot
 from engines.terminals.points import serves_of
 from tests.support.playbook_fixture import appliance_tables
@@ -170,16 +171,25 @@ def test_equipment_in_ifc_is_not_duplicated(tools):
     assert issues(tools, ErrorCode.REQUIREMENT_UNPLACED) == []
 
 
-def test_agent_cannot_change_engine_devices(tools):
+def test_agent_removes_engine_device_and_rerun_keeps_it_removed(tools):
     tools.seed_devices("s1")
-    op = {
-        "op": "remove",
-        "entity_type": "device",
-        "entity_id": devices(tools)["DH1"].device_id,
-        "reason": "x",
-    }
-    with pytest.raises(ValueError, match="Agent không"):
-        tools.service.modify(tools.service.latest()["version"], [op], "agent")
+    service = tools.service
+    target = devices(tools)["DH1"]
+    base = {"entity_type": "device", "reason": "x"}
+    service.modify(1, [{**base, "op": "remove", "entity_id": target.device_id}], "agent")
+    tools.seed_devices("s2")
+    assert "DH1" not in devices(tools)
+    draft = service.payload_of(service.latest())
+    assert target.proposed_id in draft.removed_ids and draft.agent_removed_ids
+    # AI khôi phục được thứ chính mình xóa; thứ kỹ sư xóa thì không.
+    restore = {**base, "op": "add", "value": {"restore": target.proposed_id}}
+    service.modify(service.latest()["version"], [restore], "agent")
+    tools.seed_devices("s3")
+    again = devices(tools)["DH1"]
+    remove = {**base, "op": "remove", "entity_id": again.device_id}
+    service.modify(service.latest()["version"], [remove], "engineer")
+    with pytest.raises(StoreConflict, match="kỹ sư xóa"):
+        service.modify(service.latest()["version"], [restore], "agent")
 
 
 def test_old_snapshot_without_rules_places_no_machine_and_says_so(reader):  # noqa: F811

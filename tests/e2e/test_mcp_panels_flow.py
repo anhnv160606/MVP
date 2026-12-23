@@ -7,7 +7,7 @@ engine tủ điện (M20, ``add_full_panel_playbook``):
 2. Host ``stage_start(panels)`` khi chưa có tủ tổng → ``main_panel_missing`` kèm việc kỹ sư cần làm.
 3. Kỹ sư đặt tủ tổng sát tường phòng khách (``POST .../panels/main-panel``).
 4. Host ``stage_start(panels)``: engine dựng phương án; ``panel_get_draft`` đọc và giải thích; đổi tên một
-   mạch bằng ``panel_modify_draft``; thêm tủ bị từ chối (``NO_AGENT_PANEL_TREE``); ``stage_submit``.
+   mạch bằng ``panel_modify_draft``; xóa tủ tổng kỹ sư đã khóa bị từ chối (``LOCK_CONFLICT``); ``stage_submit``.
 5. SLD sơ bộ có trong artifact; kỹ sư duyệt → ``panels`` ``approved``.
 """
 
@@ -130,7 +130,7 @@ def test_host_runs_panels_through_mcp_and_engineer_approves(tmp_path):
             ),
         )
         assert not e7 and renamed["data"]["version"] == version + 1, renamed
-        assert e8 and "NO_AGENT_PANEL_TREE" in refused["issues"][0]["message"]
+        assert e8 and refused["issues"][0]["code"] == "LOCK_CONFLICT"
         ((submitted, e9),) = host(("stage_submit", {"stage": "panels"}))
         assert not e9 and submitted["data"]["status"] == "in_review", submitted
         assert submitted["data"]["review_url"].endswith(f"stage=panels&version={version + 1}")

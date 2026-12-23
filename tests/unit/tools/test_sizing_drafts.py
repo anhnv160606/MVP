@@ -170,6 +170,28 @@ def test_engineer_catalog_edit_locks_field_and_rechecks():
         service.modify(1, [op], "engineer")
 
 
+def test_agent_catalog_edit_survives_full_rerun_and_engineer_takes_it_over():
+    """M25: cáp AI chọn sống qua lượt tính lại, AI sửa tiếp được; kỹ sư chọn lại thì khóa là của kỹ sư."""
+    service, _client, _rev = make_service()
+    service.sizing_run()
+    op = {"op": "set", "entity_type": "line", "entity_id": "C1", "path": "cable.catalog_id",
+          "value": "CU-PVC-1C-4", "reason": "Kỹ sư nhờ"}  # fmt: skip
+
+    def line():
+        payload = service.payload_of(service.latest())
+        return next(x for x in payload.lines if x.owner_id == "C1")  # type: ignore[union-attr]
+
+    service.modify(1, [op], "agent")
+    service.sizing_run()
+    assert line().cable.catalog_id == "CU-PVC-1C-4" and line().meta.origin == "agent"
+    assert line().meta.agent_locked_fields == ["cable.catalog_id"]
+    service.modify(service.latest()["version"], [{**op, "value": "CU-PVC-1C-2_5"}], "agent")
+    service.modify(service.latest()["version"], [op], "engineer")
+    assert line().meta.agent_locked_fields == [] and line().meta.origin == "engineer"
+    with pytest.raises(LockConflict):
+        service.modify(service.latest()["version"], [{**op, "op": "unlock"}], "agent")
+
+
 def test_locked_cabinet_edit_too_small_is_flagged_not_replaced():
     service, _client, _rev = make_service()
     service.sizing_run()
