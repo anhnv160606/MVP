@@ -6,9 +6,9 @@ from dataclasses import replace
 
 import pytest
 
-from contracts.common import Dimensions, EntityMeta, ErrorCode, Severity
+from contracts.common import Dimensions, EntityMeta, ErrorCode, Point3, Severity
 from contracts.panels import PanelPlanPayload
-from contracts.playbook import RcdRule
+from contracts.playbook import PanelLocationRule, RcdRule
 from engines.circuits.common import PlaybookBlocked
 from engines.location.panel_location import Furniture
 from engines.panels.locate import modules_needed
@@ -17,6 +17,7 @@ from engines.panels.plan import build_panel_plan
 from engines.validation.panels import validate_panel_plan
 from tests.unit.engines.panel_context import T1, T2, T3, device
 from tests.unit.engines.plan_fixture import (
+    FLOOR,
     NORTH,
     ROOM,
     SOUTH,
@@ -25,6 +26,7 @@ from tests.unit.engines.plan_fixture import (
     geometry_of,
     house,
     main_draft,
+    wall,
     with_riser,
 )
 
@@ -155,6 +157,82 @@ def test_device_without_group_is_reported_and_left_unassigned():
 
 
 # --- vị trí ----------------------------------------------------------------------------------
+
+
+NO_SHAFT = PanelLocationRule(
+    rule_id="VTT-HKT",
+    panel_role="all",
+    space_type="hop_ky_thuat",
+    allowed=False,
+    penalty=0.0,
+    min_door_clearance_m=None,
+    verification_status="Cần xác minh",
+)
+
+
+def test_storey_panel_sits_on_shaft_wall_even_when_only_surface_mounting_fits():
+    """Tường hộp mỏng không lắp âm được: lắp nổi sát hộp vẫn hơn lắp âm ở tường khác."""
+
+    def with_shaft(s):
+        base = with_riser(s, 5.0, 3.35)
+        shape = base.geometries[ROOM[s]]
+        thin = wall(NORTH[s], 3.05, FLOOR[s], 0.1)
+        shape = shape.model_copy(update={"walls": [shape.walls[0], thin]})
+        room = base.spaces[0]
+        shaft = room.model_copy(update={"space_id": "S" * 22, "space_type": "hop_ky_thuat"})
+        ring = [
+            Point3(x=x, y=y, z=FLOOR[s])
+            for x, y in ((4.7, 3.1), (5.3, 3.1), (5.3, 3.6), (4.7, 3.6))
+        ]
+        inner = shape.model_copy(update={"space_id": "S" * 22, "footprint": ring, "walls": [thin]})
+        return replace(
+            base,
+            spaces=[room, shaft],
+            geometries={ROOM[s]: shape, "S" * 22: inner},
+            shaft_wall_ids=frozenset({NORTH[s]}),
+            inferred_space_ids=frozenset({ROOM[s]}),
+        )
+
+    ctx = house({T1: 20, T2: 12}, panel_location_rules=[NO_SHAFT])
+    plan = build(ctx, geometry=with_shaft).payload
+    storey = next(p for p in plan.panels if p.role == "storey")
+    assert storey.location.host_id == NORTH[T2]
+    assert storey.location.mounting == "surface"
+    assert abs(storey.location.position_m.x - 5.0) < 0.2
+
+
+def test_recessed_beside_shaft_beats_surface_nearer_to_it():
+    """Tường dày ngay cạnh hộp: lắp âm ở đó; tường dày ở xa thì vẫn lắp nổi trên mặt hộp."""
+
+    def with_shaft(thick_from):
+        def load(s):
+            base = with_riser(s, 5.0, 3.35)
+            room, shape = base.spaces[0], base.geometries[ROOM[s]]
+            thin = wall(NORTH[s], 3.05, FLOOR[s], 0.1)
+            thick = wall("K" * 22, 3.125, FLOOR[s], 0.25)
+            thin = thin.model_copy(update={"end": Point3(x=5.3, y=3.05, z=FLOOR[s])})
+            thick = thick.model_copy(update={"start": Point3(x=thick_from, y=3.125, z=FLOOR[s])})
+            shaft = room.model_copy(update={"space_id": "S" * 22, "space_type": "hop_ky_thuat"})
+            corners = ((4.7, 3.1), (5.3, 3.1), (5.3, 3.6), (4.7, 3.6))
+            ring = [Point3(x=x, y=y, z=FLOOR[s]) for x, y in corners]
+            return replace(
+                base,
+                spaces=[room, shaft],
+                geometries={
+                    ROOM[s]: shape.model_copy(update={"walls": [shape.walls[0], thin, thick]}),
+                    "S" * 22: shape.model_copy(update={"space_id": "S" * 22, "footprint": ring}),
+                },
+                shaft_wall_ids=frozenset({NORTH[s], "K" * 22}),
+                inferred_space_ids=frozenset({ROOM[s]}),
+            )
+
+        return load
+
+    ctx = house({T1: 20, T2: 12}, panel_location_rules=[NO_SHAFT])
+    near = build(ctx, geometry=with_shaft(5.3)).payload.panels[1].location
+    assert (near.host_id, near.mounting) == ("K" * 22, "recessed")
+    far = build(ctx, geometry=with_shaft(7.5)).payload.panels[1].location
+    assert (far.host_id, far.mounting) == (NORTH[T2], "surface")
 
 
 def test_storey_panel_lines_up_with_the_riser_or_the_main_panel():

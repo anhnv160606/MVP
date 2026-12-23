@@ -792,7 +792,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   // --- Chọn + bảng thông tin -------------------------------------------------------------------
   const roomLabel = (spaceId) => {
     const r = st.rooms.get(spaceId);
-    if (!r) return spaceId || "—";
+    if (!r) return spaceId ? (st.rooms.size ? "Hành lang (IFC không có phòng)" : spaceId) : "—";
     return r.long_name && r.long_name !== r.name ? `${r.name} – ${r.long_name}` : r.name;
   };
   const panelName = (panelId) => {

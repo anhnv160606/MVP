@@ -296,6 +296,21 @@ def test_unmodeled_gap_and_open_boundary_become_routable():
     assert any("không có IfcSpace" in i.message for i in result.issues)
 
 
+def test_panel_in_corridor_without_ifc_space_is_connected():
+    """Tủ sát hộp kỹ thuật ở hành lang mang mã vùng suy ra: nối vào đồ thị theo tọa độ."""
+    base = model()
+    geometries = dict(base.geometries)
+    geometries[C] = geometries[C].model_copy(update={"footprint": rect(5.0, 0, 7, 3), "walls": []})
+    main = base.panels[0]
+    location = main.location.model_copy(
+        update={"space_id": "0" * 22, "position_m": p(4.6, 1.5, 1.5)}
+    )
+    panels = [main.model_copy(update={"location": location})]
+    result = build(replace(base, geometries=geometries, panels=panels))
+    outlet = result.device_nodes["dev-outlet"]
+    assert nx.has_path(result.graph, result.panel_nodes["panel-main"], outlet)
+
+
 def test_route_plane_drops_under_beam_when_ceiling_allows():
     beam = ElementRef(
         element_id=BEAM,

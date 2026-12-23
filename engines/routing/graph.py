@@ -21,6 +21,7 @@ cũng không phải sàn của tầng trên. Hộp kỹ thuật có lỗ sàn kh
 
 from __future__ import annotations
 
+import math
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -1054,6 +1055,14 @@ class _Builder:
         for panel in sorted(self.model.panels, key=lambda p: p.panel_id):
             location = panel.location
             grid = self.grids.get(location.space_id) if location is not None else None
+            if grid is None and location is not None:  # tủ ở hành lang không có IfcSpace
+                # tâm mặt trước tủ: tủ lắp âm có mặt sau nằm trong tường, ngoài vùng hành lang
+                yaw, depth = math.radians(location.orientation.yaw_deg), panel.envelope_m.depth_m
+                grid = self._space_at(
+                    panel.storey_id,
+                    location.position_m.x + depth * math.cos(yaw),
+                    location.position_m.y + depth * math.sin(yaw),
+                )
             if location is None or grid is None:
                 self._unreachable("panel", panel.panel_id, "tủ chưa có vị trí trong đồ thị")
                 continue

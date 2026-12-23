@@ -1802,7 +1802,12 @@ Kỹ sư đặt tủ tổng trên mặt bằng, chọn kiểu tủ rồi bấm c
 
 **Chạy lại.** Giữ nguyên tủ, feeder, mạch, nhóm RCD mà kỹ sư đã thêm hoặc khóa; chỉ chia lại phần còn lại. Thiết bị đã bị xóa được rút khỏi mạch khóa kèm ghi chú, nên không sinh `LOCK_CONFLICT`.
 
-**Vị trí tủ tầng.** Gần hộp kỹ thuật nhưng không nằm trong hộp (quy tắc `VTT-HKT` cấm, người dùng chốt 2026-12-23), không có hộp thì thẳng trục với tủ tổng; thử lắp âm rồi lắp nổi. Tủ đã đặt và nội thất áp tường là vật cản. Không đặt được thì `location=None` kèm lỗi.
+**Vị trí tủ tầng.** Thử lần lượt:
+
+1. Sát hộp kỹ thuật (người dùng chốt 2026-12-23): mặt ngoài tường hộp, mép tủ cách lòng hộp không quá một bề rộng tủ; ưu tiên lắp âm, không có chỗ mới lắp nổi, cùng kiểu lắp thì lấy chỗ gần tâm hộp nhất; chỉ ở nơi không bị playbook phạt điểm. Hành lang không có `IfcSpace` cũng được: `storey_geometry()` thêm vùng `inferred_areas()` (§12.3) giáp tường hộp vào `StoreyGeometry.inferred_space_ids`; vùng này chỉ dùng cho bước 1 và cho tủ kỹ sư đặt tay. Vùng bao trọn quanh hộp chưa hỗ trợ.
+2. Phòng gần hộp nhất; không có hộp thì thẳng trục với tủ tổng. Thử lắp âm rồi lắp nổi.
+
+Không bao giờ nằm trong hộp (quy tắc `VTT-HKT` cấm). Tủ đã đặt, nội thất áp tường, cột và dầm (`StoreyGeometry.structure`) là vật cản. Không đặt được thì `location=None` kèm lỗi.
 
 **Lỗi.** Thiếu tham số → `PLAYBOOK_MISSING_DATA`, không lưu. Phương án có lỗi khác vẫn được lưu kèm danh sách lỗi để kỹ sư xử lý; việc engine phải báo nằm ở `payload.engine_notes`.
 

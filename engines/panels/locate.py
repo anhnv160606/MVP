@@ -1,7 +1,7 @@
 """Ước tính cỡ tủ theo số mạch thật và đặt tủ tầng (§11.1 bước 11, M20). Engine thuần.
 
 Tủ đã có vị trí (tủ tổng, tủ kỹ sư đặt) không bao giờ bị dời; ``validate_panel_plan`` báo lỗi kèm số cm còn
-thiếu khi cỡ mới không vừa. Tủ chưa có vị trí: gần hộp kỹ thuật, không có thì thẳng trục với tủ tổng.
+thiếu khi cỡ mới không vừa. Tủ chưa có vị trí: sát mặt ngoài hộp kỹ thuật, không được thì gần hộp, không có thì thẳng trục với tủ tổng.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from contracts.panels import (
     Panel,
     PanelDesignContext,
     PanelEngineNote,
+    PanelLocation,
     RcdGroup,
     SuggestLocationInput,
 )
@@ -197,6 +198,13 @@ def locate_panels(
         geometry = replace(geometry, panels=obstacles)
         target = nearest_riser(geometry, axis) or axis
         rejected: dict[str, int] = {}
+        beside = _beside_shaft(context, panel, geometry, target, size_of)
+        if beside is not None:
+            location, size, estimate = beside
+            panel = panel.model_copy(update={"envelope_m": size, "location": location})
+            report(panel, estimate)
+            result[panel.panel_id] = panel
+            continue
         for mounting in ("recessed", "surface"):
             size, estimate = size_of(panel, mounting)
             output, issues, _ = suggest_location(
@@ -232,6 +240,37 @@ def locate_panels(
             )
         result[panel.panel_id] = panel
     return [result[p.panel_id] for p in panels], notes
+
+
+def _beside_shaft(
+    context: PanelDesignContext,
+    panel: Panel,
+    geometry: StoreyGeometry,
+    target: Point3,
+    size_of: Callable[[Panel, str], tuple[Dimensions, CabinetEstimate | None]],
+) -> tuple[PanelLocation, Dimensions, CabinetEstimate | None] | None:
+    """Chỗ gần tâm hộp nhất trên mặt ngoài tường hộp kỹ thuật; có chỗ lắp âm thì không lắp nổi."""
+    if not geometry.shaft_wall_ids:
+        return None
+    for mounting in ("recessed", "surface"):
+        size, estimate = size_of(panel, mounting)
+        output, _, _ = suggest_location(
+            context,
+            SuggestLocationInput(
+                panel_id=panel.panel_id,
+                panel_role=panel.role,
+                storey_id=panel.storey_id,
+                load_center_m=target,
+                envelope_m=size,
+                mounting="recessed" if mounting == "recessed" else "surface",
+                max_candidates=1,
+            ),
+            geometry,
+            beside_shaft=True,
+        )
+        if output.candidates:
+            return output.candidates[0].location, size, estimate
+    return None
 
 
 def nearest_riser(geometry: StoreyGeometry | None, axis: Point3) -> Point3 | None:

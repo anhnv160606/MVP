@@ -17,9 +17,10 @@ from contracts.playbook import DesignParameter, PanelLocationRule
 from contracts.project import Opening, Space, SpaceGeometry, WallFace
 from engines.circuits.common import PlaybookBlocked
 from engines.location.panel_location import StoreyGeometry, suggest_location
+from engines.panels.main_panel import check_main_panel
 from tests.unit.engines.panel_context import T1, context
 
-LIV, WC = "L" * 22, "W" * 22
+LIV, WC, HALL = "L" * 22, "W" * 22, "H" * 22
 SOUTH_LIV, SOUTH_WC, NORTH, WEST, EAST, MID = (c * 22 for c in "ABCDEF")
 DOOR, DOOR2 = "G" * 22, "H" * 22
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "Ifc4_SampleHouse.ifc"
@@ -172,6 +173,86 @@ def test_panel_stays_outside_shaft_but_close_to_it():
     assert output.candidates
     assert {c.location.space_id for c in output.candidates} == {LIV}
     assert output.candidates[0].location.position_m.x > 3.0
+
+
+def beside_shaft_geometry():
+    """Hộp kỹ thuật giữa x = 4,1 và 6; hành lang không có IfcSpace ở phía đông, phòng khách ở phía tây."""
+    base = geometry()
+    shaft = space(WC, "hop_ky_thuat", 4.1, 6)
+    hall = space(HALL, "hanh_lang", 6.1, 8).model_copy(update={"space_type": None})
+    walls = [w for w in base.geometries[WC].walls if w.wall_id == EAST]
+    return replace(
+        base,
+        spaces=[base.spaces[0], shaft, hall],
+        geometries={**base.geometries, HALL: rect(HALL, 6.1, 8, walls)},
+        riser_points_m=[p(5.0, 1.5)],
+        shaft_wall_ids=frozenset({MID, EAST}),
+        inferred_space_ids=frozenset({HALL}),
+    )
+
+
+SHAFT_RULES = [
+    ("VTT-HKT", "hop_ky_thuat", False, 0.0),
+    ("VTT-PK", "phong_khach", True, 1.0),
+]
+
+
+def test_corridor_without_ifc_space_takes_panel_on_shaft_wall_only():
+    rules = [loc_rule(*r) for r in SHAFT_RULES]
+    req = request(load_center_m=p(5.0, 1.5), mounting="surface", max_candidates=20)
+    beside, _, _ = suggest_location(
+        ctx(rules=rules), req, beside_shaft_geometry(), beside_shaft=True
+    )
+    assert beside.candidates
+    assert {(c.location.space_id, c.location.host_id) for c in beside.candidates} == {(HALL, EAST)}
+    # Tìm chỗ thông thường không dùng hành lang suy ra (có thể là cầu thang).
+    usual, _, _ = suggest_location(ctx(rules=rules), req, beside_shaft_geometry())
+    assert {c.location.space_id for c in usual.candidates} == {LIV}
+
+
+def test_blocked_shaft_wall_gives_no_place_beside_shaft():
+    blocked = replace(
+        beside_shaft_geometry(), openings={HALL: [door("D" * 22, EAST, 6.0, 6.1, 0.1, 2.9)]}
+    )
+    req = request(load_center_m=p(5.0, 1.5), mounting="surface")
+    output, issues, _ = suggest_location(
+        ctx(rules=[loc_rule(*r) for r in SHAFT_RULES]), req, blocked, beside_shaft=True
+    )
+    assert output.candidates == [] and issues
+
+
+def test_click_on_wall_shared_with_shaft_picks_the_room_in_front():
+    """Tường bắc chạy dài qua hộp kỹ thuật và hành lang: bấm ở hành lang không bị coi là trong hộp."""
+    base = beside_shaft_geometry()
+    shapes = dict(base.geometries)
+    north = wall(NORTH, (-0.05, 3.05), (8.05, 3.05), 0.1)
+    for sid in (WC, HALL):
+        shapes[sid] = shapes[sid].model_copy(update={"walls": [north]})
+    both = replace(base, geometries=shapes)
+    context = ctx(rules=[loc_rule(*r) for r in SHAFT_RULES])
+    size = Dimensions(width_m=0.4, height_m=0.5, depth_m=0.12)
+    hall = check_main_panel(context, T1, 7.0, 3.0, "surface", both, size=size)
+    assert hall.location.space_id == HALL and hall.fits
+    shaft = check_main_panel(context, T1, 5.0, 3.0, "surface", both, size=size)
+    assert shaft.location.space_id == WC
+    assert shaft.problem.reason == "forbidden_space"
+
+
+def test_column_hidden_in_wall_is_not_a_place_for_a_panel():
+    """Cột nằm trong tường: không lắp âm vào cột; cột phẳng mặt tường thì lắp nổi được."""
+    column = BBox3(min=p(1.8, -0.25), max=p(2.2, 0.0, 3.0))
+    base = replace(geometry(), structure=[column])
+    for x, reason in ((2.3, "structure_collision"), (2.5, None)):
+        size = Dimensions(width_m=0.4, height_m=0.5, depth_m=0.12)
+        check = check_main_panel(ctx(), T1, x, 0.0, "recessed", base, size=size)
+        assert (check.problem.reason if check.problem else None) == reason
+    assert check_main_panel(ctx(), T1, 2.0, 0.0, "surface", base, size=size).fits
+    output, _, _ = suggest_location(ctx(), request(max_candidates=20), base)
+    assert all(
+        abs(c.location.position_m.x - 2.0) >= 0.4 - 1e-6
+        for c in output.candidates
+        if c.location.host_id == SOUTH_LIV
+    )
 
 
 def test_forbidden_rule_for_other_role_does_not_apply():

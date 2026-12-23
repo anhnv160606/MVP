@@ -2,12 +2,22 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M20 — Tủ tầng đặt sát hộp kỹ thuật — 2026-12-23
+
+- Người dùng chốt: tủ tầng phải nằm sát hộp, không nằm trong phòng ngủ. `_beside_shaft()` (`engines/panels/locate.py`) tìm chỗ trên mặt ngoài tường hộp trước; không có mới dùng cách cũ.
+- Người dùng chốt ưu tiên lắp âm: tường hộp 110 mm không đủ (cần 125 mm) nên tủ TẦNG 2 của IFC thử nằm âm ở tường 140 mm ngay cạnh hộp. "Cạnh hộp" = mép tủ cách lòng hộp không quá một bề rộng tủ.
+- `storey_geometry()` (`tools/phase2/panel_location.py`) thêm hành lang không có `IfcSpace` giáp hộp (`inferred_areas()`), nên kỹ sư cũng bấm đặt tay được ở đó. Đồ thị đi tuyến nối tủ này theo tọa độ khi mã vùng không khớp.
+- Vị trí tủ (cả đặt tay) giờ xét cột và dầm, báo `structure_collision`; trước đây có thể gợi ý lắp âm trùng cột bê tông. Phương án cũ có tủ trùng cột sẽ bị báo lỗi vị trí. Cửa trên tường hành lang lấy qua `BuildingReader.wall_openings()`.
+- UI: tủ ở đó hiện "Hành lang (IFC không có phòng)".
+- Bấm đặt tay trên tường dài dùng chung với hộp: `check_main_panel()` lấy phòng nằm trước mặt điểm bấm (trước đây có thể ghi nhầm là trong hộp, như TĐT của test8).
+- Giới hạn: nội thất trong hành lang không được xét; vùng bao trọn quanh hộp bị bỏ qua. Chưa chạy integration/e2e.
+- File sửa: các file trên, `engines/location/panel_location.py`, `engines/routing/graph.py`, `api/static/plan.js`, `api/static/sld.js`, `docs/architecture.md`, test engine.
+
 ## Playbook — Không đặt tủ trong hộp kỹ thuật — 2026-12-23
 
 - Migration `supabase/migrations/20261223000002_no_panel_in_shaft.sql`: `VTT-HKT` thành `cho_phep = false` (người dùng chốt). Đã áp lên **project test**; project chính chưa áp.
 - Quy tắc chung cho mọi loại tủ và cả tủ kỹ sư đặt tay: đặt trong hộp bị báo `PANEL_LOCATION_INVALID`. Hộp vẫn là điểm trục để chọn chỗ gần nó.
 - Test: `test_panel_location.py::test_panel_stays_outside_shaft_but_close_to_it`.
-- Giới hạn: hành lang không có `IfcSpace` không nhận được tủ, nên với `ctr_tran_gia_hop_ky_thuat.ifc` tủ TẦNG 2 rơi vào P. NGỦ 01.
 - Project đã chạy panels giữ playbook cũ, phải chạy lại. Chưa chạy integration/e2e.
 
 ## Playbook — Đường cong cắt loại C cho MCB — 2026-12-23
