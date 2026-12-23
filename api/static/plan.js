@@ -30,7 +30,11 @@ import {
   planOverlay,
   removalNote,
   removeOperation,
+  placedRiserOf,
+  riserCables,
   riserLockOps,
+  riserRequest,
+  riserVerdict,
   sectionActions,
   showsDetail,
   spaceAt,
@@ -44,7 +48,7 @@ const NS = "http://www.w3.org/2000/svg";
 const DRAW_ORDER = [
   "slab", "covering", "space", "structure", "furniture", "plant", "kitchen", "sanitary", "equipment", "other", "wall", "window", "door",
   "stair", "rail", "grounding", "lightning", "ifcelec", "lighting", "containments", "routes", "circuits", "panels",
-  "devices", "label", "ghost",
+  "devices", "risers", "label", "ghost", // trục đứng trên thiết bị (M24): không bị icon che
 ];
 const CHANGE_LABELS = { new: "mới", affected: "đã sửa", removed: "đã xóa", lock_conflict: "xung đột khóa" };
 const ZONE_LABELS = {
@@ -53,6 +57,7 @@ const ZONE_LABELS = {
 };
 const PLAN_LAYER_LABEL = Object.fromEntries(PLAN_LAYERS.map((l) => [l.key, l.label]));
 const MODE_KEY = "mvp.plan-mode.v1"; // chỉ là tùy chọn hiển thị
+const TOOLS_KEY = "mvp.plan-tools-collapsed.v1"; // chỉ là tùy chọn hiển thị
 const SYMBOL_PX = 8; // bán kính ký hiệu trên màn hình (px), không đổi khi zoom
 
 const f = (n) => Math.round(n * 1000) / 1000;
@@ -188,17 +193,16 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     }
   }
   function applyLayerVisibility() {
-    for (const [key, group] of Object.entries(st.groups)) group.style.display = st.hidden.has(key) ? "none" : "";
+    for (const [key, group] of Object.entries(st.groups)) group.style.display = st.hidden.has(key === "risers" ? "routes" : key) ? "none" : ""; // trục theo chip Tuyến cáp
   }
+  const archBtn = $("plan-architecture");
   /** Chọn chế độ: đặt lại chip lớp theo chế độ, sau đó người dùng vẫn bật tắt từng lớp. */
   function setMode(key) {
     st.mode = planMode(key);
     st.hidden = modeHiddenLayers(st.mode);
     for (const m of PLAN_MODES) svg.classList.toggle(`mode-${m.key}`, m.key === st.mode);
-    for (const b of $("plan-modes").children) {
-      b.classList.toggle("on", b.dataset.mode === st.mode);
-      b.setAttribute("aria-pressed", String(b.dataset.mode === st.mode));
-    }
+    archBtn.classList.toggle("on", st.mode === "architecture");
+    archBtn.setAttribute("aria-pressed", String(st.mode === "architecture"));
     for (const chip of layersBox.children) chip.classList.toggle("on", !st.hidden.has(chip.dataset.layer));
     applyLayerVisibility();
     try {
@@ -209,14 +213,33 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   function ensureDevicesVisible() {
     if (st.mode === "architecture") setMode("design");
   }
-  for (const m of PLAN_MODES) {
-    $("plan-modes").append(h("button", { type: "button", "data-mode": m.key, title: m.title, onclick: () => setMode(m.key) }, m.label));
-  }
+  archBtn.addEventListener("click", () => setMode(st.mode === "architecture" ? "design" : "architecture"));
   let savedMode = null;
   try {
     savedMode = localStorage.getItem(MODE_KEY);
   } catch { /* dùng chế độ mặc định */ }
   setMode(savedMode);
+  /** Thu gọn công cụ và chip lớp để bản vẽ cao hơn; chỉ ẩn nút, không đổi lớp hay chế độ đang bật. */
+  const collapseBtn = $("plan-collapse");
+  function setToolsCollapsed(on) {
+    $("plan-view").classList.toggle("tools-collapsed", on);
+    collapseBtn.textContent = on ? "▼ Công cụ" : "▲ Thu gọn";
+    collapseBtn.title = on ? "Mở công cụ và lớp" : "Thu gọn công cụ và lớp";
+    collapseBtn.setAttribute("aria-label", collapseBtn.title);
+    collapseBtn.setAttribute("aria-expanded", String(!on));
+  }
+  collapseBtn.addEventListener("click", () => {
+    const on = !$("plan-view").classList.contains("tools-collapsed");
+    setToolsCollapsed(on);
+    try {
+      localStorage.setItem(TOOLS_KEY, on ? "1" : "0");
+    } catch { /* chỉ mất ghi nhớ */ }
+  });
+  let savedTools = null;
+  try {
+    savedTools = localStorage.getItem(TOOLS_KEY);
+  } catch { /* mặc định: mở */ }
+  setToolsCollapsed(savedTools === "1");
   const legend = $("plan-legend");
   for (const kind of ["outlet", "light", "switch", "junction_box", "appliance", "isolator", "panel", "earth", "lightning", "other"]) {
     const icon = S("svg", { viewBox: "-2.2 -2.2 4.4 4.4", width: 18, height: 18 });
@@ -232,6 +255,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   );
   const addBtn = $("plan-add-device");
   const mainBtn = $("plan-main-panel");
+  const riserBtn = $("plan-riser");
   const deviceStatus = () => st.drafts.devices && st.drafts.devices.stage_status;
   function updateAddButton() {
     addBtn.disabled = deviceStatus() !== "in_review";
@@ -363,6 +387,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     updateAddButton();
     updateAddPanelButton();
     updateMainButton();
+    updateRiserButton();
     if (rerender && st.data && !st.pending) render(st.cur, true);
     if (onOverlay) onOverlay();
   }
@@ -394,6 +419,11 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
         count ? h("span", { class: "badge" }, String(count)) : null,
       );
       b.addEventListener("click", () => {
+        if (st.place && st.place.riser) { // xem điểm vừa bấm trên tầng khác: giữ nguyên điểm
+          render(i);
+          drawRiserGhost();
+          return renderRiser();
+        }
         const placing = st.place; // đổi tầng khi đang đặt tủ tổng: giữ chế độ đặt, bỏ điểm cũ
         cancelPending();
         render(i);
@@ -559,13 +589,13 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       }
     }
     for (const r of ov.risers) {
-      const m = marker(g.routes, "riser", r.x, r.y, r.locked ? "riser-locked" : "riser-unconfirmed");
+      const m = marker(g.risers, "riser", r.x, r.y, r.locked ? "riser-locked" : "riser-unconfirmed");
       statusRing(m, null, r.locked);
       addEntry("riser:" + r.id, { kind: "riser", item: r.item, locked: r.locked }, m);
       grow(r.x, r.y);
     }
     for (const r of ov.riserCandidates || []) {
-      addEntry("riser:" + r.id, { kind: "riser_candidate", item: r.item, rank: r.rank }, marker(g.routes, "riser", r.x, r.y, "riser-candidate"));
+      addEntry("riser:" + r.id, { kind: "riser_candidate", item: r.item, rank: r.rank }, marker(g.risers, "riser", r.x, r.y, "riser-candidate"));
       grow(r.x, r.y);
     }
     for (const c of ov.circuits) drawCircuit(g.circuits, c);
@@ -705,7 +735,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     if (!ptr) return;
     if (!ptr.moved && st.place) {
       const p = toSvg(e);
-      return checkPlace({ x: p.x, y: -p.y });
+      return (st.place.riser ? checkRiser : checkPlace)({ x: p.x, y: -p.y });
     }
     if (!ptr.moved && st.addMode && !st.pending) {
       const p = toSvg(e);
@@ -762,7 +792,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   // --- Chọn + bảng thông tin -------------------------------------------------------------------
   const roomLabel = (spaceId) => {
     const r = st.rooms.get(spaceId);
-    if (!r) return spaceId || "—";
+    if (!r) return spaceId ? (st.rooms.size ? "Hành lang (IFC không có phòng)" : spaceId) : "—";
     return r.long_name && r.long_name !== r.name ? `${r.name} – ${r.long_name}` : r.name;
   };
   const panelName = (panelId) => {
@@ -1183,10 +1213,11 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
         table([
           ["Trạng thái", candidate ? "Engine gợi ý, chưa chọn" : entry.locked ? "Kỹ sư đã chọn và khóa" : "Engine chọn tạm (điểm tốt nhất), chưa khóa"],
           ["Mã trục", item.riser_id],
-          ["Kiểu", { shaft_space: "hộp kỹ thuật", wall_chase: "rãnh tường" }[item.kind] || item.kind],
+          ["Kiểu", { shaft_space: "hộp kỹ thuật", wall_chase: "rãnh tường", stair_wall: "tường cầu thang", engineer: "kỹ sư đặt" }[item.kind] || item.kind],
           ["Điểm trục", fmtPoint(item.axis_point_m)],
           ["Qua tầng", (item.storey_ids || []).map((id) => st.storeyNames.get(id) || id).join(", ")],
           ["Điểm số (thấp = tốt)", item.score],
+          ...riserCables(st.overlay.routes, st.overlay.panels, item.riser_id).map((c) => [c.label, c.text]),
           ["Số cáp trục sẽ đổi", candidate || !entry.locked ? ops.length : undefined],
         ].filter(([, v]) => v !== undefined)),
         action,
@@ -1487,7 +1518,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       ? editBlock(status) : null;
     mainBtn.disabled = Boolean(block);
     mainBtn.title = block ? block.text : "Bấm nút này rồi bấm sát mặt tường để đặt hoặc dời tủ tổng";
-    if ((mainBtn.hidden || mainBtn.disabled) && st.place) cancelPending();
+    if ((mainBtn.hidden || mainBtn.disabled) && st.place && !st.place.riser) cancelPending();
   }
   const addPanelBtn = $("plan-add-panel");
   function updateAddPanelButton() {
@@ -1611,12 +1642,124 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     return out;
   }
 
+  // --- M24: kỹ sư tự đặt trục đứng ----------------------------------------------------------------
+  function updateRiserButton() {
+    const draft = st.drafts.routing;
+    riserBtn.hidden = st.stage !== "routing" || !draft;
+    riserBtn.textContent = placedRiserOf(st.overlay.risers) ? "Dời trục đứng" : "Đặt trục đứng";
+    riserBtn.disabled = !draft || draft.stage_status !== "in_review";
+    riserBtn.title = riserBtn.disabled && draft
+      ? editBlock(draft.stage_status).text
+      : "Bấm nút này rồi bấm chỗ muốn cho cáp đi lên tầng trên";
+    if ((riserBtn.hidden || riserBtn.disabled) && st.place && st.place.riser) cancelPending();
+  }
+  riserBtn.addEventListener("click", () => {
+    if (st.place) return cancelPending();
+    cancelPending();
+    setAddMode(false);
+    st.hidden.delete("routes"); // phải thấy trục và cáp trục vừa đặt
+    renderLayerChips(st.data.storeys[st.cur], planOverlay(st.data.storeys[st.cur].guid, st.overlay));
+    applyLayerVisibility();
+    st.place = { riser: true, point: null, check: null, ghost: null, seq: 0, busy: false, message: "", error: false };
+    st.pending = { key: st.sel, place: true };
+    svg.classList.add("adding");
+    riserBtn.classList.add("on");
+    renderRiser();
+  });
+
+  function renderRiser() {
+    const pl = st.place;
+    if (!pl || !pl.riser) return;
+    const verdict = pl.check && !pl.busy ? riserVerdict(pl.check) : null;
+    const save = h("button", { type: "button", class: "primary", "data-act": "save-riser" }, "Lưu trục");
+    save.disabled = pl.busy || !verdict || !verdict.ok;
+    save.addEventListener("click", () => saveRiser().catch((error) => {
+      pl.busy = false;
+      pl.message = `Không lưu được: ${error.message}`;
+      pl.error = true;
+      renderRiser();
+    }));
+    const cls = pl.error || (verdict && !verdict.ok) ? "sub error-text" : verdict ? "sub ok-text" : "sub";
+    put(
+      h("h2", {}, placedRiserOf(st.overlay.risers) ? "Dời trục đứng" : "Đặt trục đứng"),
+      h("p", { class: "sub" }, "Bấm chỗ muốn cho cáp đi lên tầng trên. Bấm chỗ khác để thử lại, đổi tầng để xem điểm đó ở tầng kia. Esc để thôi."),
+      h("p", { class: "sub" }, "Chọn chỗ có sàn ở mọi tầng, sát tường. Tránh lối đi và trước cửa."),
+      h("p", { class: cls, role: "status" }, pl.message || (verdict ? verdict.text : "Chưa chọn vị trí.")),
+      ...(verdict ? verdict.warnings.map((w) => h("p", { class: "sub" }, w)) : []),
+      h("div", { class: "actions entity-actions" }, save, h("button", { type: "button", onclick: cancelPending }, "Hủy")),
+      h("p", { class: "sub" }, "Lưu xong, cáp trục đi lại qua trục này và trục được khóa; Chạy lại vẫn giữ. Hoàn tác được."),
+    );
+  }
+
+  function drawRiserGhost() {
+    const pl = st.place;
+    if (!pl) return;
+    if (pl.ghost) pl.ghost.remove();
+    pl.ghost = null;
+    const layer = svg.querySelector(".layer.ghost");
+    const at = (pl.check && pl.check.riser && pl.check.riser.axis_point_m) || pl.point;
+    if (!at || !layer) return;
+    pl.ghost = marker(layer, "riser", at.x, at.y, `ghost main-ghost ${pl.check ? (pl.check.fits ? "fits" : "bad") : ""}`);
+  }
+
+  async function checkRiser(point) {
+    const pl = st.place;
+    if (!pl || pl.saving) return;
+    const seq = ++pl.seq;
+    Object.assign(pl, {
+      point, check: null, busy: true, error: false,
+      message: "Đang kiểm tra và đi thử cáp… Lần đầu với IFC lớn có thể mất vài phút, các lần sau nhanh hơn.",
+    });
+    drawRiserGhost();
+    renderRiser();
+    const draft = st.drafts.routing;
+    try {
+      const out = await api(`/projects/${st.projectId}/stages/routing/riser`, {
+        method: "POST", json: riserRequest(point, draft && draft.version, true),
+      });
+      if (st.place !== pl || seq !== pl.seq) return;
+      pl.check = out.check;
+      pl.message = "";
+    } catch (error) {
+      if (st.place !== pl || seq !== pl.seq) return;
+      pl.message = error.message;
+      pl.error = true;
+    }
+    pl.busy = false;
+    drawRiserGhost();
+    renderRiser();
+  }
+
+  async function saveRiser() {
+    const pl = st.place;
+    if (!pl || !pl.point) return;
+    pl.busy = pl.saving = true;
+    pl.message = "Đang lưu…";
+    renderRiser();
+    const draft = st.drafts.routing;
+    try {
+      await api(`/projects/${st.projectId}/stages/routing/riser`, {
+        method: "POST", json: riserRequest(pl.point, draft && draft.version, false),
+      });
+    } finally {
+      pl.saving = false;
+    }
+    if (st.place === pl) stopPlace();
+    st.pending = null;
+    await reloadOverlays(false);
+    const riser = placedRiserOf(st.overlay.risers);
+    st.sel = riser ? "riser:" + riser.riser_id : null;
+    render(st.cur, true);
+    if (onEdited) await onEdited("routing");
+  }
+
   function stopPlace() {
     if (!st.place) return;
     if (st.place.ghost) st.place.ghost.remove();
     st.place = null;
     svg.classList.remove("adding");
     mainBtn.classList.remove("on");
+    riserBtn.classList.remove("on");
   }
 
   /** Mở form/xác nhận xóa một thiết bị từ bảng Review: chuyển đúng tầng rồi chọn. */
@@ -1676,6 +1819,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       st.stage = stage;
       updateMainButton();
       updateAddPanelButton();
+      updateRiserButton();
     },
     fit: () => st.vb && applyVB(),
   };

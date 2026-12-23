@@ -340,10 +340,10 @@ export const ELECTRIC_LAYERS = [
   "lighting", "ifcelec", "devices", "panels", "routes", "circuits", "containments", "grounding", "lightning",
 ];
 export const DEFAULT_PLAN_MODE = "design";
+/** `design` là mặc định (nội thất xám nhạt); nút "Kiến trúc" bật/tắt `architecture` (nội thất đủ nét, ẩn hệ điện). */
 export const PLAN_MODES = [
-  { key: "architecture", label: "Kiến trúc", hide: ELECTRIC_LAYERS, title: "Nội thất đủ nét, ẩn hệ điện" },
-  { key: "design", label: "Thiết kế điện", hide: [], title: "Nội thất xám nhạt, thiết bị điện nổi bật" },
-  { key: "electrical", label: "Chỉ điện", hide: FURNISHING_LAYERS, title: "Ẩn nội thất" },
+  { key: "architecture", hide: ELECTRIC_LAYERS },
+  { key: "design", hide: [] },
 ];
 
 /** Chế độ hợp lệ; giá trị lạ (localStorage cũ) → mặc định. */
@@ -527,6 +527,55 @@ export function riserLockOps(routes, panels, riserId) {
       op: "set", entity_type: "route", entity_id: r.route_id, path: "riser_id", value: riserId,
       reason: "Kỹ sư chọn và khóa trục đứng trên mặt bằng",
     }));
+}
+
+/** Trục kỹ sư tự đặt trong bản nháp (M24), nhiều nhất một. */
+export function placedRiserOf(risers) {
+  return (risers || []).find((r) => r.kind === "engineer") || null;
+}
+
+/** Thân yêu cầu `POST stages/routing/riser` từ điểm kỹ sư bấm (tọa độ thế giới, mét). */
+export function riserRequest(point, draftVersion, dryRun) {
+  return { x_m: round4(point.x), y_m: round4(point.y), expected_version: draftVersion, dry_run: Boolean(dryRun) };
+}
+
+const oneDecimal = (v) => v.toFixed(1).replace(".", ",");
+
+/** Kết quả kiểm tra điểm đặt trục: đạt (kèm chiều dài cáp mới so với hiện tại, cảnh báo) hoặc lý do không đạt. */
+export function riserVerdict(check) {
+  if (!check.fits) {
+    const message = (check.problem && check.problem.message) || "vị trí không đạt";
+    return { ok: false, text: `Không đặt được: ${message}.`, warnings: [] };
+  }
+  const now = check.current_feeder_length_m;
+  const next = check.feeder_length_m;
+  let text = `Đặt được. Cáp trục dài ${oneDecimal(next)} m`;
+  if (typeof now === "number") {
+    const diff = next - now;
+    text += Math.abs(diff) < 0.05
+      ? ", bằng hiện tại."
+      : `, ${diff < 0 ? "ngắn" : "dài"} hơn hiện tại ${oneDecimal(Math.abs(diff))} m (đang là ${oneDecimal(now)} m).`;
+  } else text += "; hiện chưa có tuyến cáp trục.";
+  if (check.moved_m >= 0.01) text += ` Trục đã dời ${Math.round(check.moved_m * 100)} cm khỏi điểm bấm để tránh tường, dầm hoặc cột.`;
+  return { ok: true, text, warnings: (check.warnings || []).map((w) => `Lưu ý: ${w}.`) };
+}
+
+/** Từng cáp trục qua `riserId`: chiều dài cáp và khoảng cách thẳng giữa hai tủ (chỉ để kỹ sư so, không có ngưỡng). */
+export function riserCables(routes, panels, riserId) {
+  const byId = new Map((panels || []).filter((p) => p.location && p.location.position_m).map((p) => [p.panel_id, p]));
+  return (routes || [])
+    .filter((r) => r.owner_type === "feeder" && r.riser_id === riserId)
+    .map((r) => {
+      const up = byId.get(r.from_panel_id);
+      const down = byId.get((r.stops || [])[0]);
+      if (!up || !down) return null;
+      const [a, b] = [up.location.position_m, down.location.position_m];
+      return {
+        label: `Cáp ${up.name} → ${down.name}`,
+        text: `${oneDecimal(r.length_total_m)} m (hai tủ cách nhau ${oneDecimal(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z))} m đường thẳng)`,
+      };
+    })
+    .filter(Boolean);
 }
 
 const round4 = (v) => Math.round(v * 10000) / 10000;

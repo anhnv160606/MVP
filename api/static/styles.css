@@ -114,6 +114,11 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 /* --- Mặt bằng --- */
 .plan-view { display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
 .plan-toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.plan-tools { display: contents; }
+.plan-tools > button.on { background: rgba(76, 194, 255, 0.14); border-color: var(--accent); color: var(--accent); }
+.plan-collapse { padding: 0 10px; align-self: stretch; color: var(--muted); }
+.plan-collapse:hover { color: var(--accent); }
+.plan-view.tools-collapsed :is(.plan-tools, #plan-layers) { display: none; }
 .seg { display: flex; gap: 4px; flex-wrap: wrap; }
 .seg button { display: inline-flex; gap: 4px; align-items: center; }
 .seg button small { color: var(--muted); font-size: 11px; }

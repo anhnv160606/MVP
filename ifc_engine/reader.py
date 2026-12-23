@@ -630,16 +630,32 @@ class BuildingReader:
     def openings(self, space_id: str) -> list[Opening]:
         space = self.element(space_id, "IfcSpace")
         items = {
-            filling.GlobalId: Opening(
-                element_id=filling.GlobalId,
-                kind="door" if filling.is_a("IfcDoor") else "window",
-                host_wall_id=wall.GlobalId,
-                bbox=box,
-                handle_dir=self._handle_dir(filling),
-            )
+            filling.GlobalId: self._opening(filling, wall, box)
             for filling, wall, box in self._openings_near(space, self.space_walls(space))
         }
         return [items[key] for key in sorted(items)]
+
+    def wall_openings(
+        self, wall_ids: Iterable[str], z_min_m: float, z_max_m: float
+    ) -> list[Opening]:
+        """Mọi cửa trên các tường trong khoảng cao độ, kể cả đoạn tường không giáp ``IfcSpace`` nào."""
+        items = {}
+        for wall_id in wall_ids:
+            wall = self.element(wall_id, "IfcWall")
+            for filling in self.wall_fillings(wall):
+                box = self.bbox(filling)
+                if box is not None and box.max.z > z_min_m and box.min.z < z_max_m:
+                    items[filling.GlobalId] = self._opening(filling, wall, box)
+        return [items[key] for key in sorted(items)]
+
+    def _opening(self, filling: Any, wall: Any, box: BBox3) -> Opening:
+        return Opening(
+            element_id=filling.GlobalId,
+            kind="door" if filling.is_a("IfcDoor") else "window",
+            host_wall_id=wall.GlobalId,
+            bbox=box,
+            handle_dir=self._handle_dir(filling),
+        )
 
     @staticmethod
     def _handle_dir(filling: Any) -> list[float] | None:

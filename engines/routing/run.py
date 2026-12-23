@@ -33,15 +33,21 @@ def assign_risers(
     panels: Sequence[Panel],
     candidates: Sequence[RiserCandidate],
     previous: Sequence[Route] = (),
+    placed: RiserCandidate | None = None,
 ) -> dict[str | None, list[Feeder]]:
-    """Nhóm feeder theo trục sẽ đi (``None`` = không qua trục), tất định."""
+    """Nhóm feeder theo trục sẽ đi (``None`` = không qua trục), tất định.
+
+    ``placed``: trục kỹ sư tự đặt (M24), thay ứng viên đứng đầu cho feeder chưa khóa trục (feeder mới,
+    hoặc lượt trước không đi được nên không có route mang khóa).
+    """
     storey_of = {p.panel_id: p.storey_id for p in panels}
     locked = {
         r.owner_id: r.riser_id
         for r in previous
         if r.owner_type == "feeder" and RISER_LOCK in r.meta.locked_fields
     }
-    best = candidates[0].riser_id if candidates else None
+    first = placed or (candidates[0] if candidates else None)
+    best = first.riser_id if first else None
     groups: dict[str | None, list[Feeder]] = {}
     for feeder in sorted(feeders, key=lambda f: f.feeder_id):
         if feeder.feeder_id in locked:
@@ -50,6 +56,11 @@ def assign_risers(
             riser_id = best if crosses_storeys(feeder, storey_of) else None
         groups.setdefault(riser_id, []).append(feeder)
     return groups
+
+
+def placed_riser(risers: Sequence[RiserCandidate]) -> RiserCandidate | None:
+    """Trục kỹ sư tự đặt trong bản nháp trước (nhiều nhất một)."""
+    return next((r for r in sorted(risers, key=lambda r: r.riser_id) if r.kind == "engineer"), None)
 
 
 def routable_circuits(circuits: Sequence[Circuit]) -> list[Circuit]:

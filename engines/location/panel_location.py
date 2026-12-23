@@ -42,6 +42,7 @@ BOTTOM_HEIGHT = "CAO_DO_DAY_TU_M"
 SCAN_STEP = "BUOC_QUET_VI_TRI_TU_M"
 MIN_PLASTER = "LOP_TRAT_TOI_THIEU_M"
 GEOMETRY_TOL_M = 0.05
+SHAFT_SPACE_TYPE = "hop_ky_thuat"
 FACE_SIDE_SAMPLES = (
     16  # số điểm thăm dò chọn mặt tường nhìn vào phòng (không phải giá trị kỹ thuật)
 )
@@ -72,6 +73,10 @@ class StoreyGeometry:
     missing_space_ids: Sequence[str] = field(default_factory=list)  # phòng không đọc được hình học
     furniture: Sequence[Furniture] = ()  # nội thất có thể che mặt tủ (M20)
     panels: Sequence[Panel] = ()  # tủ đã đặt trên tầng, là vật cản của tủ khác (M20)
+    structure: Sequence[BBox3] = ()  # cột, dầm: không khoét âm và không lắp đè lên được
+    shaft_wall_ids: frozenset[str] = frozenset()  # tường bao hộp kỹ thuật
+    # vùng không có IfcSpace cạnh hộp (hành lang) nằm trong ``spaces``: chỉ nhận tủ sát hộp hoặc đặt tay
+    inferred_space_ids: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -148,6 +153,11 @@ def face_of(wall: WallFace, polygon: Sequence[Vec], samples: int) -> _Face | Non
     return _Face(wall, (wall.start.x, wall.start.y), u, best[1], length)
 
 
+def faces_space(face: _Face, polygon: Sequence[Vec], s: float) -> bool:
+    """Ngay trước mặt tường tại ``s`` có thuộc phòng này không."""
+    return _inside(polygon, *_at(face, s, face.wall.thickness_m / 2 + GEOMETRY_TOL_M))
+
+
 def project_point(face: _Face, x: float, y: float) -> tuple[float, float]:
     """(s dọc tường, khoảng cách pháp tuyến tính từ mặt tường vào phòng)."""
     rx, ry = x - face.origin[0], y - face.origin[1]
@@ -192,9 +202,16 @@ def _parameters(context: PanelDesignContext, mounting: str) -> tuple[float, floa
 
 
 def suggest_location(
-    context: PanelDesignContext, request: SuggestLocationInput, geometry: StoreyGeometry
+    context: PanelDesignContext,
+    request: SuggestLocationInput,
+    geometry: StoreyGeometry,
+    *,
+    beside_shaft: bool = False,
 ) -> tuple[SuggestLocationOutput, list[Issue], list[str]]:
     """Trả ``max_candidates`` vị trí tốt nhất (score nhỏ hơn là tốt hơn), tất định.
+
+    ``beside_shaft``: chỉ xét mặt ngoài tường hộp kỹ thuật, cách lòng hộp không quá một bề rộng tủ, ở
+    loại phòng không bị phạt, kể cả hành lang không có IfcSpace.
 
     Raise ``PlaybookBlocked`` khi thiếu tham số playbook bắt buộc.
     """
@@ -222,6 +239,8 @@ def suggest_location(
     if request.preferred_space_ids:
         preferred = set(request.preferred_space_ids)
         spaces = [s for s in spaces if s.space_id in preferred]
+    if not beside_shaft:
+        spaces = [s for s in spaces if s.space_id not in geometry.inferred_space_ids]
 
     untyped: set[str] = set()
     scans: list[_Scan] = []
@@ -237,6 +256,16 @@ def suggest_location(
         if not rules:
             untyped.add(space.space_type or "unknown")
         penalty = max((r.penalty for r in rules), default=0.0)
+        if beside_shaft:
+            if penalty > 0:
+                continue
+            space_geometry = space_geometry.model_copy(
+                update={
+                    "walls": [
+                        w for w in space_geometry.walls if w.wall_id in geometry.shaft_wall_ids
+                    ]
+                }
+            )
         clearance = max(
             (r.min_door_clearance_m for r in rules if r.min_door_clearance_m is not None),
             default=0.0,
@@ -265,6 +294,9 @@ def suggest_location(
         )
     if not geometry.riser_points_m:
         assumptions.append("Tầng không có hộp kỹ thuật/trục dự kiến: distance_to_riser = 0")
+
+    if beside_shaft:
+        scans = [s for s in scans if _shaft_gap(s, env.width_m, geometry) <= env.width_m]
 
     ranked = []
     for scan in scans:
@@ -308,6 +340,22 @@ def suggest_location(
         candidates=candidates, geometry_revision=context.source_refs.model_revision
     )
     return output, issues, assumptions
+
+
+def _shaft_gap(scan: _Scan, width_m: float, geometry: StoreyGeometry) -> float:
+    """Khoảng cách mặt bằng từ mép tủ tới lòng hộp kỹ thuật gần nhất."""
+    half = width_m / 2
+    ends = [_at(scan.face, scan.s + d, scan.face.wall.thickness_m / 2) for d in (-half, half)]
+    gaps = []
+    for space in geometry.spaces:
+        shape = geometry.geometries.get(space.space_id)
+        if space.space_type != SHAFT_SPACE_TYPE or shape is None:
+            continue
+        ring = [(p.x, p.y) for p in shape.footprint]
+        for a, b in zip(ring, [*ring[1:], *ring[:1]], strict=True):
+            gaps += [_segment_distance(e, a, b) for e in ends]
+            gaps += [_segment_distance(c, ends[0], ends[1]) for c in (a, b)]
+    return min(gaps, default=math.inf)
 
 
 def _scan_space(
@@ -439,10 +487,13 @@ def _collision(
 
     # M20: thân tủ chiếm [n_low, n_high] theo pháp tuyến (0 = mặt tường, dương = vào phòng).
     n_low = -request.envelope_m.depth_m if request.mounting == "recessed" else 0.0
-    for panel in sorted(geometry.panels, key=lambda p: p.panel_id):
-        if panel.panel_id == request.panel_id or panel.location is None:
-            continue
-        box3 = panel_box(panel)
+    solids = [("structure_collision", box) for box in geometry.structure]
+    solids += [
+        ("panel_collision", panel_box(panel))
+        for panel in sorted(geometry.panels, key=lambda p: p.panel_id)
+        if panel.panel_id != request.panel_id and panel.location is not None
+    ]
+    for reason, box3 in solids:
         corners = [
             project_point(face, x, y)
             for x in (box3.min.x, box3.max.x)
@@ -455,7 +506,7 @@ def _collision(
             and min(depth, n_b) - max(n_low, n_a) > 1e-6
             and min(z_high, box3.max.z) - max(z_low, box3.min.z) > 1e-6
         ):
-            return "panel_collision", overlap(a, b)
+            return reason, overlap(a, b)
     for item in geometry.furniture:
         if item.z_max_m <= z_low or item.z_min_m >= z_high:
             continue
@@ -583,6 +634,7 @@ _MESSAGES = {
     "window_collision": "tủ vướng cửa sổ",
     "door_swing": "tủ nằm trong vùng mở cánh cửa",
     "device_collision": "tủ trùng thiết bị điện đã đặt",
+    "structure_collision": "tủ trùng cột hoặc dầm",
     "panel_collision": "tủ trùng tủ điện khác",
     "furniture_collision": "nội thất che mặt tủ",
     "wall_too_short": "tường ngắn hơn bề rộng tủ",

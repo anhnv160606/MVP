@@ -6,7 +6,7 @@ và danh sách thiết bị đã đặt; dựng ``StoreyGeometry`` rồi gọi e
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from contracts.common import Dimensions, ErrorCode, Issue, Point3, Severity, ToolResult
@@ -16,9 +16,11 @@ from contracts.project import Opening, Space, SpaceGeometry
 from engines.circuits.common import PlaybookBlocked
 from engines.devices.furniture import FURNISHING_CLASSES
 from engines.location.panel_location import Furniture, StoreyGeometry, suggest_location
+from engines.routing.graph import InferredArea, inferred_areas
 from ifc_engine.floor_plan import fast_z_range
 from ifc_engine.furniture import read_furniture
 from ifc_engine.reader import SHAFT_SPACE_TYPE, BuildingReader
+from tools.phase3.routing_graph import obstacles
 
 
 def _furniture(reader: BuildingReader, spaces: Sequence[Space]) -> list[Furniture]:
@@ -77,10 +79,12 @@ def storey_geometry(
             continue
         openings[space.space_id] = reader.openings(space.space_id)
     risers = []
+    shaft_walls: set[str] = set()
     for space in spaces:
         geometry = geometries.get(space.space_id)
         if space.space_type != SHAFT_SPACE_TYPE or geometry is None:
             continue
+        shaft_walls |= {w.wall_id for w in geometry.walls}
         points = geometry.footprint
         risers.append(
             Point3(
@@ -89,15 +93,65 @@ def storey_geometry(
                 z=geometry.floor_z_m,
             )
         )
+    furniture = _furniture(reader, spaces)
+    areas = _areas_beside_shaft(reader, storey_id, geometries, shaft_walls) if shaft_walls else []
+    for area in areas:
+        sid, floor = area.space.space_id, risers[0].z
+        geometries[sid] = SpaceGeometry(
+            space_id=sid,
+            footprint=[Point3(x=x, y=y, z=floor) for x, y in area.polygon.exterior.coords[:-1]],
+            floor_z_m=floor,
+            ceiling_z_m=None,
+            slab_above_bottom_z_m=None,
+            walls=area.walls,
+        )
+        openings[sid] = reader.wall_openings(
+            [w.wall_id for w in area.walls], floor, floor + max(w.height_m for w in area.walls)
+        )
     return StoreyGeometry(
-        spaces=spaces,
+        spaces=[*spaces, *(a.space for a in areas)],
         geometries=geometries,
         openings=openings,
         devices=[d for d in devices if d.storey_id == storey_id],
         riser_points_m=risers,
         missing_space_ids=missing,
-        furniture=_furniture(reader, spaces),
+        furniture=furniture,
+        structure=[o.bbox for o in obstacles(reader) if o.bbox is not None],
+        shaft_wall_ids=frozenset(shaft_walls),
+        inferred_space_ids=frozenset(a.space.space_id for a in areas),
     )
+
+
+def _areas_beside_shaft(
+    reader: BuildingReader,
+    storey_id: str,
+    known: Mapping[str, SpaceGeometry],
+    shaft_walls: set[str],
+) -> list[InferredArea]:
+    """Vùng sàn không có IfcSpace (hành lang) giáp tường hộp kỹ thuật; cùng cách suy ra với đồ thị đi
+    tuyến nên cần mọi phòng của tầng và của tầng ngay dưới."""
+    storeys = reader.storeys()
+    index = next(i for i, s in enumerate(storeys) if s.storey_id == storey_id)
+    geometries = dict(known)
+    rows: list[list[Space]] = []
+    for storey in storeys[max(index - 1, 0) : index + 1]:
+        row = []
+        for space in reader.spaces(storey.storey_id):
+            if space.space_id not in geometries:
+                try:
+                    geometries[space.space_id] = reader.space_geometry(space.space_id)
+                except ValueError:
+                    continue
+            row.append(space)
+        rows.append(row)
+    here, below = rows[-1], rows[0] if len(rows) > 1 else []
+    storey = storeys[index]
+    return [
+        area
+        for area in inferred_areas(geometries, storey, here, below, storey.elevation_m)
+        # Vùng bao quanh hộp (có lỗ) không diễn tả được bằng một đường bao phòng: bỏ qua.
+        if not area.polygon.interiors and any(w.wall_id in shaft_walls for w in area.walls)
+    ]
 
 
 class PanelLocationTools:

@@ -9,6 +9,7 @@ duyệt và hash các layer đầu vào. Không ghi gì; Agent chọn trục t�
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from contracts.common import ErrorCode, Issue, Severity, ToolResult
@@ -19,6 +20,7 @@ from contracts.routing import (
     ListRiserInput,
     ListRiserOutput,
     RiserCandidate,
+    RiserCheck,
     Route,
     RouteCircuitsInput,
     RouteCircuitsOutput,
@@ -26,11 +28,11 @@ from contracts.routing import (
     RouteFeedersOutput,
 )
 from engines.circuits.common import PlaybookBlocked
-from engines.routing.graph import GraphCache, RoutingGraph
-from engines.routing.risers import list_riser_candidates
+from engines.routing.graph import GraphCache, RoutingGraph, RoutingModel, build_routing_graph
+from engines.routing.risers import check_riser_point, list_riser_candidates
 from engines.routing.router import route_circuits, route_feeders
 from ifc_engine.reader import BuildingReader
-from tools.phase3.routing_graph import build_graph, routing_model
+from tools.phase3.routing_graph import routing_model
 
 
 def blocked(error: PlaybookBlocked) -> ToolResult[Any]:
@@ -57,7 +59,7 @@ def _status(issues: Sequence[Issue]) -> str:
 class RoutingTools:
     def __init__(
         self,
-        reader: BuildingReader,
+        reader: BuildingReader | None,
         snapshot: PlaybookSnapshot,
         devices: Sequence[PlacedDevice] = (),
         panels: Sequence[Panel] = (),
@@ -66,7 +68,9 @@ class RoutingTools:
         routes: Sequence[Route] = (),
         layer_hashes: Mapping[str, str] | None = None,
         cache: GraphCache | None = None,
+        model: RoutingModel | None = None,
     ):
+        """``model``: mô hình (chưa có trục) dựng sẵn cho đúng nguồn này; có thì không cần ``reader``."""
         self.reader = reader
         self.snapshot = snapshot
         self.devices = list(devices)
@@ -76,6 +80,17 @@ class RoutingTools:
         self.routes = list(routes)
         self.layer_hashes = dict(layer_hashes or {})
         self.cache = cache if cache is not None else GraphCache()
+        self._model = model
+
+    def base_model(self) -> RoutingModel:
+        """Hình học + thiết bị + tủ đã ghim, chưa có trục. Đọc IFC một lần."""
+        if self._model is None:
+            if self.reader is None:
+                raise ValueError("Thiếu BuildingReader để dựng mô hình đi tuyến")
+            self._model = routing_model(
+                self.reader, self.devices, self.panels, (), self.layer_hashes
+            )
+        return self._model
 
     @property
     def _parameters(self) -> list[Any]:
@@ -83,20 +98,22 @@ class RoutingTools:
 
     def graph(self, risers: Sequence[RiserCandidate] = ()) -> RoutingGraph:
         """Đồ thị đi tuyến của working model đã ghim (+ trục đã chọn), cache theo revision."""
-        return build_graph(
-            self.reader,
-            self.snapshot,
-            self.devices,
-            self.panels,
-            list(risers),
-            self.layer_hashes,
+        return build_routing_graph(
+            replace(self.base_model(), risers=list(risers)),
+            self._parameters,
+            self.snapshot.routing_rules,
             self.cache,
         )
 
     def _candidates(self, max_candidates: int | None) -> tuple[list[RiserCandidate], list[Issue]]:
-        model = routing_model(self.reader, self.devices, self.panels, (), self.layer_hashes)
         return list_riser_candidates(
-            model, self._parameters, self.snapshot.routing_rules, max_candidates
+            self.base_model(), self._parameters, self.snapshot.routing_rules, max_candidates
+        )
+
+    def check_riser_point(self, x_m: float, y_m: float) -> RiserCheck:
+        """M24: điểm kỹ sư tự đặt trục. Không phải tool của host AI (không có trong ``tools()``)."""
+        return check_riser_point(
+            self.base_model(), self._parameters, self.snapshot.routing_rules, x_m, y_m
         )
 
     def routing_list_riser_candidates(self, max_candidates: int = 5) -> ToolResult[Any]:

@@ -20,6 +20,7 @@ from tests.unit.workflow.test_routing_run import BEST, FEEDERS, MAIN, OTHER, UPP
 from tools.phase3.routing_drafts import RoutingDraftService
 from workflow.host_tools import HostTools
 from workflow.orchestrator import RunOutcome
+from workflow.pipeline import TOOLSETS
 
 PLAYBOOK = "a" * 64
 ROUTING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "routing_get_draft",
@@ -311,3 +312,9 @@ def test_server_exposes_no_sizing_edit_or_old_routing_builders(world):
     for name in ("routing_get_draft", "sizing_get_draft", "sizing_explain_entity"):
         assert listed[name].annotations.read_only_hint is True
     assert listed["routing_modify_draft"].annotations.read_only_hint is False
+
+
+def test_no_host_tool_can_place_a_riser(world):
+    """M24: tự đặt trục là việc của kỹ sư ở Workbench, không có đường nào qua MCP."""
+    exposed = set(HOST_TOOLS) | set().union(*TOOLSETS.values())
+    assert not [name for name in exposed if "riser" in name]

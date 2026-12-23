@@ -9,7 +9,7 @@ description: Đọc, giải thích và sửa nhỏ tuyến cáp feeder và mạc
 
 1. `routing_get_draft(project_id)`: xem `summary` (số route, tổng chiều dài, issue theo mức) và `validation`.
 2. `NO_ROUTE`: feeder hoặc mạch không có đường. Nêu rõ cho kỹ sư cùng lý do trong issue; không bịa tuyến.
-3. Trục đứng: `routing_get_draft(project_id, section="riser_candidates")` liệt kê ứng viên engine gợi ý (tốt nhất trước). `RISER_UNCONFIRMED` nghĩa là trục engine chọn chỉ là gợi ý: **kỹ sư** chọn và khóa trục trên mặt bằng Workbench. Bạn không đổi `riser_id`; muốn gợi ý trục khác thì nói bằng lời.
+3. Trục đứng: `routing_get_draft(project_id, section="riser_candidates")` liệt kê ứng viên engine gợi ý (tốt nhất trước). `RISER_UNCONFIRMED` nghĩa là trục engine chọn chỉ là gợi ý: **kỹ sư** chọn và khóa một ứng viên, hoặc tự đặt trục bằng nút "Đặt trục đứng", trên mặt bằng Workbench. Trục `kind="engineer"` là trục kỹ sư tự đặt. Bạn không đổi `riser_id`; muốn gợi ý trục khác thì nói bằng lời.
 4. Sửa nhỏ khi kỹ sư yêu cầu: `routing_modify_draft(project_id, expected_version, operations)` với `set` trên route mạch nhánh `stops` (thứ tự thiết bị) hoặc `via_points` (điểm bắt buộc đi qua), hoặc `kind` của containment (`conduit`, `tray`, `trunking`). Mỗi thao tác có `reason`. Backend tính lại đường; không sửa tọa độ đoạn.
    - `LOCK_CONFLICT`: trường kỹ sư đã khóa, không ghi đè. `VERSION_CONFLICT`: đọc lại `routing_get_draft` rồi thử lại.
    - `NO_AGENT_RISER`: bạn vừa định đổi trục; dừng và nhờ kỹ sư.

@@ -7,11 +7,12 @@ Mô hình giả lập một tầng của ``test_route_circuits`` (giá trị tha
 from __future__ import annotations
 
 import pytest
+import shapely
 
 from contracts.common import EntityMeta, ErrorCode, Point3
 from contracts.panels import Feeder
 from contracts.routing import RoutingPayload
-from engines.routing.graph import axis_parallel
+from engines.routing.graph import VoidSpan, axis_parallel
 from engines.routing.router import route_circuits
 from engines.validation.routing import (
     CHECKED_RULES,
@@ -114,6 +115,64 @@ def test_forbidden_zone_and_obstacle():
     hit = validate_routing(p, ctx(obstacles=[box]))
     found = [i for i in hit if i.code == ErrorCode.ROUTE_THROUGH_FORBIDDEN_ZONE.value]
     assert found and all(i.data["element_id"] == "BEAM-1" for i in found)
+
+
+def test_route_crossing_a_void_is_an_error():
+    p = payload()
+    route = next(r for r in p.routes if any(s.start.z == s.end.z for s in r.segments))
+    seg = max(
+        (s for s in route.segments if s.start.z == s.end.z),
+        key=lambda s: s.length_m,
+    )
+    z = seg.start.z
+    around = shapely.LineString([(seg.start.x, seg.start.y), (seg.end.x, seg.end.y)]).buffer(0.05)
+
+    def found(lo: float, hi: float) -> list[str]:
+        void = VoidSpan("room", lo, hi, around)
+        return [
+            i.message
+            for i in validate_routing(p, ctx(voids=[void]))
+            if i.data.get("check") == "void" and i.entity_id == route.route_id
+        ]
+
+    assert any("thông tầng" in message for message in found(z - 1, z + 1))
+    assert found(z + 0.1, z + 1) == []  # tuyến đi dưới khoảng đó
+
+
+def test_exempt_span_covers_only_the_supported_device_segment():
+    """Miễn trừ của đồ thị áp dụng đúng phần đoạn nối thiết bị sát cột, không cho cả tuyến hay vật
+    cản khác."""
+    p = payload()
+    route, segment = next(
+        (r, s) for r in p.routes for s in r.segments if s.zone == "ceiling" and s.length_m > 0.5
+    )
+    a, b = node(segment.start), node(segment.end)
+    axis = next(k for k in range(3) if a[k] != b[k])
+    mid = tuple((x + y) / 2 for x, y in zip(a, b, strict=True))
+    box = (tuple(v - 0.05 for v in mid), tuple(v + 0.05 for v in mid), "COL-1")
+    only = p.model_copy(update={"routes": [route]})
+
+    def hits(*spans, obstacles=(box,)):
+        found = validate_routing(only, ctx(obstacles=list(obstacles), exempt_spans=list(spans)))
+        return {
+            i.data["element_id"]
+            for i in found
+            if i.code == ErrorCode.ROUTE_THROUGH_FORBIDDEN_ZONE.value
+            and i.data["segment_id"] == segment.segment_id
+        }
+
+    assert hits() == {"COL-1"}
+    # router gộp hai cạnh thẳng hàng hai bên thiết bị thành một đoạn: hai cạnh miễn phủ hết cột
+    assert hits((a, mid, "COL-1"), (mid, b, "COL-1")) == set()
+    assert hits((b, a, "COL-1")) == set()
+    # chỉ một nửa được miễn, miễn cho vật cản khác, hoặc cạnh miễn nằm lệch đường → vẫn là lỗi
+    assert hits((a, mid, "COL-1")) == {"COL-1"}
+    assert hits((a, b, "COL-2")) == {"COL-1"}
+    other = (axis + 1) % 3
+    shifted = [tuple(v + (0.02 if k == other else 0.0) for k, v in enumerate(n)) for n in (a, b)]
+    assert hits((shifted[0], shifted[1], "COL-1")) == {"COL-1"}
+    second = (box[0], box[1], "COL-2")
+    assert hits((a, b, "COL-1"), obstacles=(box, second)) == {"COL-2"}
 
 
 def test_coverage_missing_duplicate_and_supply_feeder():

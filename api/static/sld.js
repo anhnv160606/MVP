@@ -97,7 +97,8 @@ export function createSldView({ api, report, getData, onSelect }) {
         rcd_groups: ov.rcd_groups || [],
         roomName: (id) => {
           const r = rooms.get(id);
-          return r ? r.long_name || r.name || id : id;
+          if (!r) return rooms.size ? "Hành lang (IFC không có phòng)" : id;
+          return r.long_name || r.name || id;
         },
       },
     };

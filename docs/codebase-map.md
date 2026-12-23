@@ -285,7 +285,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | `app.py` | `create_app()`: dựng FastAPI, ghép store/orchestrator/router. Điểm vào của `uvicorn` |
 | `routes/project.py` | `POST/GET /projects`, `/readiness`, `POST /projects/{id}/export`, tải IFC |
 | `routes/questionnaire.py` | `.../questionnaire/template`, `submit`, `custom-devices`, `load-context` |
-| `routes/stages.py` | `.../stages/{stage}/run`, `main-panel`, `cancel`, `draft`, `draft/operations|form|undo|redo`, `approve`, `reopen`, `reconcile`, `revisions` |
+| `routes/stages.py` | `.../stages/{stage}/run`, `main-panel`, `riser`, `cancel`, `draft`, `draft/operations|form|undo|redo`, `approve`, `reopen`, `reconcile`, `revisions` |
 | `routes/proposals.py` | Xem / chấp nhận / từ chối đề xuất của AI |
 | `routes/artifacts.py` | Liệt kê, tải, render lại artifact |
 | `frontend.py` | Phục vụ trang tĩnh + endpoint chỉ đọc: `floor-plan`, `device-shapes`, `architecture-ifc`, hình học phòng |

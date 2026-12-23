@@ -14,7 +14,15 @@ from contracts.common import BBox3, Dimensions, EntityMeta, ErrorCode, Point3
 from contracts.panels import Panel, PanelLocation
 from contracts.placement import Orientation, PlacedDevice
 from contracts.playbook import DesignParameter
-from contracts.project import ElementRef, Opening, Space, SpaceGeometry, Storey, WallFace
+from contracts.project import (
+    CeilingZone,
+    ElementRef,
+    Opening,
+    Space,
+    SpaceGeometry,
+    Storey,
+    WallFace,
+)
 from contracts.routing import RiserCandidate
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import (
@@ -24,6 +32,7 @@ from engines.routing.graph import (
     axis_parallel,
     build_routing_graph,
     infer_internal_walls,
+    inferred_areas,
     segment_hits_box,
 )
 
@@ -287,6 +296,21 @@ def test_unmodeled_gap_and_open_boundary_become_routable():
     assert any("không có IfcSpace" in i.message for i in result.issues)
 
 
+def test_panel_in_corridor_without_ifc_space_is_connected():
+    """Tủ sát hộp kỹ thuật ở hành lang mang mã vùng suy ra: nối vào đồ thị theo tọa độ."""
+    base = model()
+    geometries = dict(base.geometries)
+    geometries[C] = geometries[C].model_copy(update={"footprint": rect(5.0, 0, 7, 3), "walls": []})
+    main = base.panels[0]
+    location = main.location.model_copy(
+        update={"space_id": "0" * 22, "position_m": p(4.6, 1.5, 1.5)}
+    )
+    panels = [main.model_copy(update={"location": location})]
+    result = build(replace(base, geometries=geometries, panels=panels))
+    outlet = result.device_nodes["dev-outlet"]
+    assert nx.has_path(result.graph, result.panel_nodes["panel-main"], outlet)
+
+
 def test_route_plane_drops_under_beam_when_ceiling_allows():
     beam = ElementRef(
         element_id=BEAM,
@@ -437,6 +461,38 @@ def test_device_under_window_detours_along_its_wall():
     assert nx.has_path(graph, result.panel_nodes["panel-main"], outlet)
 
 
+def test_device_beside_column_exports_exempt_spans():
+    """Ổ cắm nằm trong khoảng cách an toàn của cột: cạnh nối thiết bị được miễn và đồ thị nêu đúng
+    các cạnh đó để ``routing_validate`` không báo nhầm; cột ở nơi khác không có miễn trừ."""
+    near = ElementRef(
+        element_id=COLUMN,
+        ifc_class="IfcColumn",
+        name="Cột",
+        storey_id=T1,
+        bbox=box((2.9, -0.235, 0.0), (3.1, -0.015, 6.0)),  # mặt cột cách ổ cắm (3; 0) 15 mm
+    )
+    far = ElementRef(
+        element_id="CL2" + "c" * 19,
+        ifc_class="IfcColumn",
+        name="Cột",
+        storey_id=T1,
+        bbox=box((0.5, 0.5, 0.0), (0.8, 0.8, 6.0)),
+    )
+    result = build(model(obstacles=[near, far]))
+    outlet = result.device_nodes["dev-outlet"]
+    boxes = {oid: (lo, hi) for lo, hi, oid in result.obstacles}
+    hit = {
+        (min(a, b), max(a, b), oid)
+        for a, b in result.graph.edges
+        for oid, (lo, hi) in boxes.items()
+        if segment_hits_box(a, b, lo, hi)
+    }
+    assert hit and set(result.exempt_spans) == hit
+    assert {oid for _a, _b, oid in hit} == {COLUMN}
+    assert all(outlet in (a, b) for a, b, _oid in hit)
+    assert build(model(obstacles=[far])).exempt_spans == []
+
+
 def test_double_wall_between_rooms_is_crossed_through_both_walls():
     """M23: mỗi phòng một tường riêng, hai tường song song sát nhau (tường kép) → cạnh xuyên qua cả
     hai, host_ids ghi đủ hai tường."""
@@ -456,3 +512,79 @@ def test_double_wall_between_rooms_is_crossed_through_both_walls():
     a, b, data = crossing[0]
     assert sorted(data["host_ids"]) == sorted([W_AC, own])
     assert a[1] == b[1] and abs(a[0] - b[0]) > 0.2  # xuyên cả bề dày tường kép
+
+
+# --- M24: thông tầng ---------------------------------------------------------------------------
+
+
+def with_void(m: RoutingModel, space_id: str, x0, y0, x1, y1, bottom=5.8) -> RoutingModel:
+    """Phần (x0..x1 × y0..y1) của phòng tầng 1 thông lên tầng 2."""
+    zone = CeilingZone(
+        kind="thong_tang",
+        outline=rect(x0, y0, x1, y1, bottom),
+        area_m2=(x1 - x0) * (y1 - y0),
+        bottom_z_m=bottom,
+        host_id=None,
+    )
+    geometries = dict(m.geometries)
+    geometries[space_id] = geometries[space_id].model_copy(update={"ceiling_zones": [zone]})
+    return replace(m, geometries=geometries)
+
+
+WALL_RULE = {"vung": "wall_horizontal", "cho_phep": True, "he_so_chi_phi": 2}
+
+
+def test_no_edge_crosses_the_void_but_wall_run_is_embedded():
+    m = with_void(model(), A, 0, 0, 2.6, 3)
+    result = build(m, rules=[*RULES, WALL_RULE])
+    graph = result.graph
+    assert result.voids and result.voids[0].space_id == A
+    inside_wall_runs = 0
+    for a, b, data in graph.edges(data=True):
+        assert all(v.crossed_m(a, b) <= 0.001 for v in result.voids)
+        if a[2] == b[2] and max(a[0], b[0]) < 2.6 and max(a[1], b[1]) < 3:
+            assert data["zone"] in ("wall_horizontal", "device_entry", "panel_entry")
+            if data["zone"] == "wall_horizontal":
+                inside_wall_runs += 1
+                assert data["host_ids"]
+    assert inside_wall_runs
+    # tủ ở phòng B vẫn tới được ổ cắm phòng A bằng đường vòng
+    assert nx.has_path(graph, result.panel_nodes["panel-main"], result.device_nodes["dev-outlet"])
+
+
+def test_void_wall_run_needs_playbook_cost():
+    with pytest.raises(PlaybookBlocked) as error:
+        build(with_void(model(), A, 0, 0, 2.6, 3))
+    assert [x.entity_id for x in error.value.missing] == ["wall_horizontal"]
+
+
+def test_void_is_not_floor_of_the_storey_above():
+    base = model()
+    geometries = {k: v for k, v in base.geometries.items() if k != D}
+    d2 = D[:-1] + "2"
+    # tầng 2 chỉ có phòng x=2..4; phần còn lại nằm trên phòng A, B nên được suy ra là có sàn
+    geometries[d2] = base.geometries[D].model_copy(
+        update={
+            "space_id": d2,
+            "footprint": [
+                p(0, 3.1, 3),
+                p(4, 3.1, 3),
+                p(4, 0, 3),
+                p(3, 0, 3),
+                p(3, 2, 3),
+                p(0, 2, 3),
+            ],
+        }  # fmt: skip
+    )
+    spaces = [s if s.space_id != D else s.model_copy(update={"space_id": d2}) for s in base.spaces]
+    m = replace(base, geometries=geometries, spaces=spaces, risers=[])
+    upper = next(s for s in m.storeys if s.storey_id == T2)
+
+    def area(which: RoutingModel) -> float:
+        above = [s for s in which.spaces if s.storey_id == T2]
+        below = [s for s in which.spaces if s.storey_id == T1]
+        found = inferred_areas(which.geometries, upper, above, below, 3.0)
+        return sum(a.polygon.area for a in found)
+
+    assert area(m) > 1.0
+    assert area(with_void(m, A, 0, 0, 3, 3)) == 0

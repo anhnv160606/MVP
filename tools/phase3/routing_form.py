@@ -23,6 +23,7 @@ RISER_KINDS = {
     "shaft_space": "hộp kỹ thuật",
     "wall_chase": "rãnh tường",
     "stair_wall": "tường cầu thang",
+    "engineer": "kỹ sư đặt",
 }
 RUN_KINDS = {"conduit": "Ống luồn dây", "tray": "Máng cáp", "trunking": "Hộp cáp (trunking)"}
 _AXIS_TOL_M = 1e-6

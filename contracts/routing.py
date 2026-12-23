@@ -60,8 +60,8 @@ class Route(Contract):
 
 class RiserCandidate(Contract):
     riser_id: str
-    kind: Literal["shaft_space", "wall_chase", "stair_wall"]
-    space_id: GlobalId | None
+    kind: Literal["shaft_space", "wall_chase", "stair_wall", "engineer"]  # engineer: M24
+    space_id: GlobalId | None  # chỉ có khi trục nằm trong hộp kỹ thuật
     host_id: GlobalId | None
     axis_point_m: Point3  # điểm trên mặt phẳng XY của trục đứng
     storey_ids: list[GlobalId]  # các tầng trục đi qua
@@ -135,6 +135,38 @@ class RoutingRunOutput(Contract):
     containments: int
     length_total_m: float
     validation: ValidationReport
+
+
+class PlaceRiserInput(Contract):
+    """M24: kỹ sư bấm một điểm trên mặt bằng để tự đặt trục đứng."""
+
+    x_m: float  # điểm bấm, tọa độ thế giới
+    y_m: float
+    expected_version: int = Field(ge=1)
+    dry_run: bool = False  # True: chỉ kiểm tra, không lưu
+
+
+class RiserProblem(Contract):
+    reason: Literal["single_storey", "no_floor", "blocked", "no_route"]
+    message: str
+    storey_id: GlobalId | None = None
+
+
+class RiserCheck(Contract):
+    fits: bool
+    riser: RiserCandidate | None = None  # trục sẽ lưu; None khi điểm không dùng được
+    moved_m: float = 0.0  # đã dời khỏi điểm bấm (tránh tường, dầm, cột)
+    problem: RiserProblem | None = None
+    warnings: list[str] = Field(default_factory=list)
+    feeder_length_m: float | None = None  # tổng cáp trục nối các tầng nếu dùng trục này
+    current_feeder_length_m: float | None = None  # trong bản nháp hiện tại; None: chưa có tuyến
+
+
+class PlaceRiserOutput(Contract):
+    check: RiserCheck
+    saved: bool = False
+    plan_id: str | None = None
+    version: int | None = None
 
 
 class RouteCircuitsInput(Contract):

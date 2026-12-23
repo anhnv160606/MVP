@@ -2,6 +2,113 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M20 — Tủ tầng đặt sát hộp kỹ thuật — 2026-12-23
+
+- Người dùng chốt: tủ tầng phải nằm sát hộp, không nằm trong phòng ngủ. `_beside_shaft()` (`engines/panels/locate.py`) tìm chỗ trên mặt ngoài tường hộp trước; không có mới dùng cách cũ.
+- Người dùng chốt ưu tiên lắp âm: tường hộp 110 mm không đủ (cần 125 mm) nên tủ TẦNG 2 của IFC thử nằm âm ở tường 140 mm ngay cạnh hộp. "Cạnh hộp" = mép tủ cách lòng hộp không quá một bề rộng tủ.
+- `storey_geometry()` (`tools/phase2/panel_location.py`) thêm hành lang không có `IfcSpace` giáp hộp (`inferred_areas()`), nên kỹ sư cũng bấm đặt tay được ở đó. Đồ thị đi tuyến nối tủ này theo tọa độ khi mã vùng không khớp.
+- Vị trí tủ (cả đặt tay) giờ xét cột và dầm, báo `structure_collision`; trước đây có thể gợi ý lắp âm trùng cột bê tông. Phương án cũ có tủ trùng cột sẽ bị báo lỗi vị trí. Cửa trên tường hành lang lấy qua `BuildingReader.wall_openings()`.
+- UI: tủ ở đó hiện "Hành lang (IFC không có phòng)".
+- Bấm đặt tay trên tường dài dùng chung với hộp: `check_main_panel()` lấy phòng nằm trước mặt điểm bấm (trước đây có thể ghi nhầm là trong hộp, như TĐT của test8).
+- Giới hạn: nội thất trong hành lang không được xét; vùng bao trọn quanh hộp bị bỏ qua. Chưa chạy integration/e2e.
+- File sửa: các file trên, `engines/location/panel_location.py`, `engines/routing/graph.py`, `api/static/plan.js`, `api/static/sld.js`, `docs/architecture.md`, test engine.
+
+## Playbook — Không đặt tủ trong hộp kỹ thuật — 2026-12-23
+
+- Migration `supabase/migrations/20261223000002_no_panel_in_shaft.sql`: `VTT-HKT` thành `cho_phep = false` (người dùng chốt). Đã áp lên **project test**; project chính chưa áp.
+- Quy tắc chung cho mọi loại tủ và cả tủ kỹ sư đặt tay: đặt trong hộp bị báo `PANEL_LOCATION_INVALID`. Hộp vẫn là điểm trục để chọn chỗ gần nó.
+- Test: `test_panel_location.py::test_panel_stays_outside_shaft_but_close_to_it`.
+- Project đã chạy panels giữ playbook cũ, phải chạy lại. Chưa chạy integration/e2e.
+
+## Playbook — Đường cong cắt loại C cho MCB — 2026-12-23
+
+### Việc đã hoàn thành
+- Migration `supabase/migrations/20261223000001_mcb_trip_curve.sql`: điền `duong_cong = 'C'` cho 36 MCB đang NULL (người dùng chốt loại C, vẫn `Cần xác minh`). Đã áp lên **project test**; project chính chưa áp.
+- Lý do: feeder không có `CircuitRule` và thường không có RCD, MCB không có đường cong → `DISCONNECTION_NOT_ASSURED`.
+- test7 tính trong bộ nhớ: lỗi này hết ở cáp trục (Ik min 1.367 A ≥ 10 × 32 = 320 A), không tuyến nào đổi CB hay cáp.
+
+### Việc còn lại
+- test7 còn `CONTAINMENT_OVERFILL`: trục âm tường luôn chọn `trunking`, catalog không có trunking `embedded_wall` (`engines/routing/containment_paths.py::_Planner.riser`).
+- MCCB, RCBO chưa ghi đường cong. Bản nháp sizing cũ giữ playbook đã ghim, phải chạy lại Tiết diện.
+- Chưa chạy integration/e2e.
+
+### File đã sửa
+`supabase/migrations/20261223000001_mcb_trip_curve.sql`, `docs/architecture.md`.
+
+## M17 — Thu gọn công cụ mặt bằng, bỏ hai chế độ hiển thị (`in_progress`) — 2026-12-23
+
+### Quyết định (người dùng duyệt trước khi làm)
+- Bỏ nút "Thiết kế điện" và "Chỉ điện" (trùng với chip lớp); "Kiến trúc" thành nút bật/tắt.
+- Thêm nút thu gọn công cụ và chip lớp, giữ hàng chọn tầng và "Vừa khung".
+
+### Việc đã hoàn thành
+- `PLAN_MODES` (`api/static/ui.js`) còn `architecture`, `design`; `setToolsCollapsed()` (`api/static/plan.js`) ghi nhớ ở `mvp.plan-tools-collapsed.v1`. Giá trị "electrical" lưu cũ tự về mặc định.
+- Bỏ kiểm tra chế độ `electrical` trong `test_display_modes_and_furniture_layers` vì chế độ này không còn.
+- Đã bấm thử trên trình duyệt với test7 (chỉ đọc).
+
+### Việc còn lại
+- Chưa chạy integration/e2e (cuối đợt).
+- Unit đạt trừ 3 test: hai test hỏng có sẵn (`test_plugin_packages.py`, `test_frontend_ui.py`, xem mục M23) và `test_panels_tools.py::test_get_draft_pages_sections_compactly` (mạch đầu tiên không có `device_ids`; chưa rõ nguyên nhân, thay đổi này không chạm mã Python của server).
+
+### File đã sửa
+`api/static/{index.html,plan.js,ui.js,styles.css}`, `tests/unit/api/test_plan_ui.py`, `docs/{architecture,PRODUCT,browser-checklist}.md`.
+
+## M24 — Kỹ sư tự đặt trục đứng; engine gợi ý trục ở khu không có phòng IFC (`in_progress`) — 2026-12-23
+
+### Quyết định (người dùng duyệt kế hoạch 2026-12-23)
+- Kỹ sư đặt được trục sát tường bao; engine không gợi ý chỗ đó. Trục xa tủ chỉ hiện số, không có ngưỡng. AI qua MCP không đặt được trục.
+- Chỉ unit test và bấm thử; integration/e2e để cuối đợt.
+
+### Việc đã hoàn thành
+- **Engine:** `inferred_areas()` (`engines/routing/graph.py`) tách ra để đồ thị và ứng viên trục dùng chung. `check_riser_point()` (`engines/routing/risers.py`) kiểm tra điểm kỹ sư bấm, dời khỏi tường/dầm/cột, cảnh báo nhà vệ sinh và chỗ không sát tường.
+- **Backend:** `RoutingDraftService.place_riser()`, `RoutingEditor.place_riser()`, `Orchestrator.place_riser()`, `POST /projects/{id}/stages/routing/riser` (`dry_run`). Trục `kind="engineer"` khóa, giữ qua Chạy lại kể cả khi lượt đó không đi được tuyến; hoàn tác được.
+- `RoutingBackend` giữ mô hình đi tuyến của lượt gần nhất: các lần bấm thử sau không mở lại IFC.
+- **Workbench:** nút "Đặt trục đứng"/"Dời trục đứng", so chiều dài cáp, xem điểm ở tầng khác; trục vẽ trên icon thiết bị; bảng trục nêu chiều dài cáp và khoảng cách thẳng hai tủ.
+
+### Kết quả trên test7 (chỉ đọc, không ghi cloud)
+- Đặt trục tại (-9,75; -4,45): cáp trục 41,51 m còn 11,98 m. Mỗi lần kiểm tra dưới 1 giây; lần đầu mở IFC 55 MB khoảng 2 phút.
+- Engine vẫn chỉ có một ứng viên ở test7: hai tủ nằm cạnh tường bao, nơi engine không gợi ý.
+
+### Việc còn lại
+- Chưa chạy integration/e2e. 3 test hỏng có sẵn (xem mục M23 bên dưới) chưa sửa theo yêu cầu người dùng.
+
+### Bổ sung cùng ngày: tuyến và trục tránh thông tầng (người dùng yêu cầu)
+- Lỗi: đồ thị đi tuyến không đọc `ceiling_zones` (M19) nên kẻ dây ngang 16,9 m² thông tầng phòng khách test7, và coi chỗ đó là sàn của TẦNG 2.
+- Sửa: `VoidSpan`, `void_at()`, `_apply_voids()` (`engines/routing/graph.py`); `_Finder` trừ thông tầng; `validate_routing()` báo `ROUTE_THROUGH_FORBIDDEN_ZONE` (`data.check="void"`). `GRAPH_ALGORITHM="m24"`.
+- test7 tính trong bộ nhớ: bản nháp cũ 61 lỗi ở 12 tuyến; chạy lại 22 tuyến, hợp lệ, 0 m băng qua thông tầng; mạch nhánh 685,5 m thành 709,9 m; trục của engine 41,5 m thành 43,8 m; trục (-9,75; -4,45) giữ 11,98 m. Dựng đồ thị 0,5 giây.
+- Bản nháp đã lưu trước đây vẫn mang báo cáo hợp lệ cũ: phải Chạy lại routing trước khi duyệt.
+
+### Bổ sung: hộp kỹ thuật khoét sàn không phải thông tầng (người dùng yêu cầu)
+- Lỗi: lỗ sàn trong hộp kỹ thuật bị `ceiling_zones` ghi là `thong_tang`, nên engine bỏ ứng viên `shaft_space`.
+- Sửa: `shaft_area()` (`engines/routing/graph.py`) được trừ khỏi `void_at()`, `inferred_areas()`, `_voids()` và `_Finder`. `GRAPH_ALGORITHM="m24.1"`.
+- Test: `test_risers.py::test_shaft_with_slab_opening_is_not_a_void` (lỗ ghi ở hộp, hoặc ở phòng bao quanh hộp).
+- File thử `tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc` (chưa commit, 56 MB): bản sao `ctr_tran_gia.ifc` thêm hộp 0,5 × 0,3 m có khoét sàn TẦNG 2. Hộp thành ứng viên số 1, cáp trục 42,2 m, 21 mạch có tuyến. Chưa thử qua Workbench.
+
+### Rủi ro
+- Đèn treo giữa thông tầng sẽ `NO_ROUTE` và chặn duyệt; vùng hở trời (`ho_troi`) chưa xét.
+- Đoạn âm tường ngang quanh thông tầng cần đục tường ở cao độ trần (2,8 m với test7).
+
+### File đã sửa
+`contracts/routing.py`, `engines/routing/{graph,risers,run}.py`, `tools/phase3/{routing_drafts,routing_form,routing_tools}.py`, `workflow/{orchestrator,runtime_routing}.py`, `api/routes/stages.py`, `api/static/{index.html,plan.js,ui.js}`, `docs/{architecture,codebase-map}.md`, `plugin/skills/design-routing/SKILL.md`, `sprint-contract.md`, `feature_list.json` và 4 file test.
+
+## M23 — Sửa báo nhầm `ROUTE_THROUGH_FORBIDDEN_ZONE` ở thiết bị sát cột (vẫn `in_progress`) — 2026-12-23
+
+### Việc đã hoàn thành
+- **Lỗi:** thiết bị nằm trong khoảng cách an toàn của cột (cách mặt cột 15 mm, `KHOANG_CACH_VAT_CAN_M` = 50 mm). Đồ thị miễn cột đó cho cạnh nối thiết bị, còn `validate_routing()` không biết miễn trừ nên báo lỗi và khóa Duyệt (project test7: 4 lỗi, 3 thiết bị, 2 cột 220x220).
+- **Sửa (người dùng chọn 2026-12-23):** `RoutingGraph.exempt_spans` nêu các cạnh được miễn; `_exempted()` (`engines/validation/routing.py`) chỉ bỏ qua khi phần đoạn nằm trong hộp vật cản được cạnh miễn của **đúng** vật cản đó phủ kín. Tuyến xuyên cột ở chỗ khác vẫn là lỗi.
+- `RoutingDraftService.routing_run()`: tuyến không đổi nhưng `valid` khác báo cáo đã lưu thì lưu version mới. Trước đây Chạy lại giữ mãi báo cáo cũ.
+- Kiểm chứng: test mới `test_exempt_span_covers_only_the_supported_device_segment`, `test_device_beside_column_exports_exempt_spans`, `test_rerun_replaces_an_outdated_validation_report`. Unit đạt trừ 2 test hỏng sẵn; e2e đạt trừ 1 test hỏng sẵn. Chạy chỉ đọc trên bản nháp thật của test7: từ 4 lỗi, `valid=False` thành 0 lỗi, `valid=True`.
+
+### Việc còn lại
+- Chưa chạy integration (quyết định người dùng: chạy một lượt cuối đợt).
+- 3 test hỏng có sẵn từ `e308848`, không thuộc thay đổi này: `test_plugin_packages.py` (thiếu `plugin/.mcp.json`), `test_frontend_ui.py` (chữ "Agent" trong `app.js`), `test_frontend_smoke.py` (`/draft/operations` không còn ở `app.js`).
+
+### Rủi ro
+- Lớp phủ trước mặt cột chỉ khoảng 15 mm: ống và đế âm có thể phải đục vào cột. Hệ thống không cảnh báo; engine đặt thiết bị chưa tránh cột.
+
+### File đã sửa
+`engines/routing/graph.py`, `engines/validation/routing.py`, `tools/phase3/routing_drafts.py`, `docs/architecture.md` (§12.3, §12.4), `tests/unit/engines/{test_routing_graph,test_routing_validation}.py`, `tests/unit/workflow/test_routing_run.py`.
+
 ## M11 — Form sửa cho tủ, mạch, tuyến, tiết diện → `in_progress` — 2026-12-22
 
 ### Quyết định (người dùng)

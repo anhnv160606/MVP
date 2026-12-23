@@ -778,6 +778,43 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Người dùng duyệt 2026-12-22: tường chung là tường trong, kỹ sư chọn và khóa trục, tuyến nét đứt, cáp 3D sau sizing; tự làm hết trong lượt (không thể can thiệp). Chưa chạy integration/e2e. Chạy thử chỉ đọc trên ctr_tran_gia.ifc với thiết bị/tủ đã duyệt của project chính (thiết bị gắn trần hạ về trần để mô phỏng chạy lại devices): 19/19 mạch và feeder tầng 2 có tuyến, sizing chọn được 20 tuyến cáp; còn PLAYBOOK_MISSING_DATA (MCB-1P-32A thiếu đường cong, mang_cap thiếu trunking embedded_wall) và feeder từ nguồn chưa có điểm đấu nối. Edge headless trên Workbench chỉ đọc (app thật + chặn ghi, bản nháp tính trong bộ nhớ, ảnh ở out/m23/): mặt bằng TẦNG 1 12 tuyến / TẦNG 2 9 tuyến nét đứt (stroke-dasharray 7px 4px), trục đứng vàng 'chưa khóa' + nút 'Khóa trục này'; 3D có công tắc Cáp 20 tuyến, nhìn từ trên cắt ở TẦNG 1 thấy đủ cáp nhờ cableFlatten()."
+    },
+    {
+      "id": "M24",
+      "title": "Kỹ sư tự đặt trục đứng trên mặt bằng; engine gợi ý trục ở khu không có phòng IFC",
+      "phase": "B",
+      "arch_refs": [
+        "docs/architecture.md §12.3",
+        "docs/architecture.md §12.4",
+        "docs/architecture.md §8.5"
+      ],
+      "depends_on": [
+        "M23"
+      ],
+      "description": "Nút Đặt trục đứng ở stage Đi tuyến: bấm điểm, kiểm tra tầng và dầm/cột, so chiều dài cáp trục, lưu và khóa. Engine tìm ứng viên trục cả ở vùng sàn suy ra (không có IfcSpace). Trục vẽ trên icon thiết bị; bảng trục nêu chiều dài cáp và khoảng cách thẳng hai tủ.",
+      "acceptance_criteria": [
+        "Điểm bấm phải có phòng hoặc vùng suy ra ở mọi tầng có tủ và không vướng dầm/cột; điểm sát tường được dời; cảnh báo khi trong nhà vệ sinh hoặc không sát tường",
+        "dry_run trả chiều dài cáp trục mới và hiện tại, không ghi gì",
+        "Lưu tạo version mới, trục được khóa, chạy lại giữ nguyên kể cả khi không đi được tuyến; hoàn tác được",
+        "Engine gợi ý trục ở vùng không có IfcSpace, không gợi ý sát tường bao",
+        "Trục luôn vẽ trên icon thiết bị; không tool MCP nào đặt được trục",
+        "Tuyến và trục không băng qua thông tầng; sát tường quanh thông tầng thì đi âm tường; bản nháp có tuyến băng qua bị báo lỗi"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/engines/test_risers.py",
+          "tests/unit/engines/test_routing_graph.py",
+          "tests/unit/engines/test_routing_validation.py",
+          "tests/unit/workflow/test_routing_run.py",
+          "tests/unit/api/test_riser_cable_ui.py",
+          "tests/unit/mcp_server/test_routing_tools.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Người dùng duyệt kế hoạch 2026-12-23. Trục xa tủ chỉ hiện số, không có ngưỡng. Người dùng yêu cầu thêm 2026-12-23: tuyến và trục tránh thông tầng. Chưa chạy integration/e2e."
     }
   ]
 }

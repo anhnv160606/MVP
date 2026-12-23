@@ -26,16 +26,17 @@ Ghi kết quả vào cột cuối (Đạt / Không đạt + một dòng mô tả
 | 4 | Mở DevTools, tab Network, tải lại | Không có yêu cầu nào ra ngoài `127.0.0.1:8000` | |
 | 5 | Đổi sang project khác khi 3D đang tải, rồi quay lại project cũ | Không hiện nhầm model; lần mở lại nhanh hơn (cache) | |
 
-## M17: Nội thất 2D, ba chế độ hiển thị
+## M17: Nội thất 2D, nút Kiến trúc, thu gọn công cụ
 
 | # | Làm | Thấy | Kết quả |
 |---|---|---|---|
-| 1 | Mặt bằng `ctr.ifc`, chế độ **Kiến trúc** | Nhận ra giường, bàn ghế, bàn ăn, bếp, chậu rửa, lavabo, bồn cầu, sen tắm, máy giặt; hệ điện ẩn | |
-| 2 | Chuyển **Thiết kế điện**, rồi **Chỉ điện** | Nội thất xám nhạt, thiết bị nổi bật; rồi nội thất ẩn hẳn | |
-| 3 | Sau khi chọn chế độ, bật tắt từng lớp ở dải chip | Lớp bật tắt được, không bị chế độ ghi đè | |
+| 1 | Mặt bằng `ctr.ifc`, bật **Kiến trúc** | Nhận ra giường, bàn ghế, bàn ăn, bếp, chậu rửa, lavabo, bồn cầu, sen tắm, máy giặt; hệ điện ẩn | |
+| 2 | Bấm **Kiến trúc** lần nữa | Về bản vẽ điện: nội thất xám nhạt, thiết bị nổi bật | |
+| 3 | Sau khi bật/tắt Kiến trúc, bật tắt từng lớp ở dải chip | Lớp bật tắt được, không bị chế độ ghi đè | |
 | 4 | Thu nhỏ hết cỡ | Nội thất chỉ còn đường bao, trang không ì | |
 | 5 | Bấm chọn, bật **Kéo thả** dời một thiết bị, **Thêm thiết bị** | Cả ba vẫn chạy như trước | |
 | 6 | Mở `Ifc4_SampleHouse.ifc` | Nội thất có nét | |
+| 7 | Bấm **Thu gọn** cạnh **Vừa khung**, tải lại trang, bấm lại | Chỉ còn hàng chọn tầng, bản vẽ cao hơn; tải lại vẫn thu gọn; mở lại thì lớp đang bật giữ nguyên | |
 
 ## M18: Hình 3D thiết bị điện
 

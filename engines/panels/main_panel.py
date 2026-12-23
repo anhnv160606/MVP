@@ -16,6 +16,7 @@ from engines.location.panel_location import (
     FACE_SIDE_SAMPLES,
     StoreyGeometry,
     face_of,
+    faces_space,
     location_on_face,
     location_problem,
     project_point,
@@ -79,12 +80,22 @@ def check_main_panel(
             outside = max(0.0, -s, s - face.length)
             distance = math.hypot(outside, n)
             if distance <= PICK_RADIUS_M:
+                # Một tường dài thuộc nhiều phòng: lấy phòng thật sự nằm trước mặt điểm bấm.
+                elsewhere = not faces_space(face, polygon, s)
                 options.append(
-                    (round(distance, 4), n < -1e-6, space.space_id, wall.wall_id, s, face)
+                    (
+                        round(distance, 4),
+                        n < -1e-6,
+                        elsewhere,
+                        space.space_id,
+                        wall.wall_id,
+                        s,
+                        face,
+                    )
                 )
     if not options:
         raise NoWallHere("Không có tường nào gần điểm vừa bấm; hãy bấm sát mặt tường trong phòng")
-    _, _, space_id, _, s, face = min(options, key=lambda o: o[:4])
+    *_, space_id, _, s, face = min(options, key=lambda o: o[:5])
     floor = geometry.geometries[space_id].floor_z_m
     location = location_on_face(space_id, face, s, floor + bottom, size, mounting)
     problem = location_problem(

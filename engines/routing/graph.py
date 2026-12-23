@@ -13,10 +13,15 @@ M23 (§12.3): tường có không gian ở cả hai phía là tường trong, b�
 (Revit hay xuất mọi tường là tường ngoài); phần sàn không có IfcSpace (hành lang, cầu thang) được suy
 ra thành vùng đi tuyến; hai phòng chạm nhau không có tường (không gian mở) nối thẳng qua biên;
 mặt phẳng đi ngang hạ xuống dưới đáy dầm (không thấp hơn trần) thay vì xuyên dầm.
+
+M24 (§12.3): khoảng thông tầng (``CeilingZone.kind = "thong_tang"``) không có trần hay sàn để đỡ ống:
+không cạnh nào băng qua, chỉ được đi ngang âm tường (``wall_horizontal``) sát tường quanh nó; phần đó
+cũng không phải sàn của tầng trên. Hộp kỹ thuật có lỗ sàn không phải thông tầng: trục đứng đi trong nó.
 """
 
 from __future__ import annotations
 
+import math
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -33,6 +38,7 @@ from contracts.placement import PlacedDevice
 from contracts.playbook import DesignParameter
 from contracts.project import ElementRef, Opening, Space, SpaceGeometry, Storey, WallFace
 from contracts.routing import RiserCandidate
+from engines.ceiling import through_voids
 from engines.circuits.common import PlaybookBlocked, missing_parameter, num_parameter
 
 CEILING_GAP = "KHOANG_HO_TRAN_M"
@@ -43,6 +49,7 @@ OBSTACLE_CLEARANCE = "KHOANG_CACH_VAT_CAN_M"
 ROUTING_PARAMETERS = (CEILING_GAP, SLAB_GAP, GRID_STEP, WALL_OFFSET, OBSTACLE_CLEARANCE)
 OBSTACLE_CLASSES = ("IfcBeam", "IfcColumn")
 SPACE_RULE_PREFIX = "space:"
+SHAFT_SPACE_TYPE = "hop_ky_thuat"
 
 COORD_DECIMALS = 3  # khóa nút làm tròn 1 mm (dung sai mô hình hóa)
 COORD_EPS_M = 10.0**-COORD_DECIMALS
@@ -53,7 +60,7 @@ AXIS_TOL = 1e-3  # tường coi là song song trục khi lệch ≤ 0,1 % chiề
 UNMODELED_GAP_M = 3.0
 UNMODELED_MIN_WIDTH_M = 0.6  # khe hẹp hơn (dải tường, hộp gen mỏng) không thành vùng đi tuyến
 DETOUR_TRIES = 8  # số đường lưới thử mỗi phía khi thiết bị phải đi vòng vật cản trong tường
-GRAPH_ALGORITHM = "m23"  # đổi khi cách dựng đồ thị đổi → revision đồ thị đổi theo
+GRAPH_ALGORITHM = "m24.1"  # đổi khi cách dựng đồ thị đổi → revision đồ thị đổi theo
 
 Node = tuple[float, float, float]
 Vec = tuple[float, float]
@@ -115,6 +122,28 @@ def parse_routing_rules(rows: Sequence[Mapping[str, Any]]) -> dict[str, ZoneRule
 
 
 @dataclass
+class VoidSpan:
+    """Phần khoảng thông tầng mà tuyến không được đi qua: đã trừ dải sát tường."""
+
+    space_id: str
+    lo_z: float
+    hi_z: float
+    shape: Any  # shapely
+
+    def crossed_m(self, a: Node, b: Node) -> float:
+        """Chiều dài đoạn [a, b] nằm trong khoảng trống."""
+        if a[2] == b[2]:
+            if not self.lo_z < a[2] < self.hi_z:
+                return 0.0
+            line = shapely.LineString([a[:2], b[:2]])
+            return float(shapely.length(shapely.intersection(self.shape, line)))
+        if not self.shape.covers(shapely.Point(a[:2])):
+            return 0.0
+        lo, hi = sorted((a[2], b[2]))
+        return max(min(hi, self.hi_z) - max(lo, self.lo_z), 0.0)
+
+
+@dataclass
 class RoutingGraph:
     revision: str  # routing_graph_revision (Sha256)
     graph: nx.Graph
@@ -127,6 +156,10 @@ class RoutingGraph:
     # routing_validate dùng để bắt ROUTE_THROUGH_FORBIDDEN_ZONE.
     obstacles: list[tuple[Node, Node, str]] = field(default_factory=list)
     forbidden_zones: frozenset[str] = frozenset()
+    # cạnh nối thiết bị sát cột/dầm được miễn đúng vật cản đó: (đầu, cuối, element_id);
+    # routing_validate phải dùng cùng miễn trừ này.
+    exempt_spans: list[tuple[Node, Node, str]] = field(default_factory=list)
+    voids: list[VoidSpan] = field(default_factory=list)  # tuyến không được băng qua (M24)
 
 
 class GraphCache:
@@ -223,6 +256,108 @@ def _footprint(geometry: SpaceGeometry) -> Any:
 
 def _wall_line(wall: WallFace) -> Any:
     return shapely.LineString([(wall.start.x, wall.start.y), (wall.end.x, wall.end.y)])
+
+
+def shaft_area(spaces: Sequence[Space], geometries: Mapping[str, SpaceGeometry]) -> Any:
+    """Mặt bằng các hộp kỹ thuật: lỗ sàn ở đây để đi trục đứng, không phải thông tầng."""
+    return shapely.union_all(
+        [
+            _footprint(geometries[s.space_id])
+            for s in sorted(spaces, key=lambda s: s.space_id)
+            if s.space_type == SHAFT_SPACE_TYPE and s.space_id in geometries
+        ]
+    )
+
+
+def void_at(geometries: Mapping[str, SpaceGeometry], elevation_m: float, shafts: Any) -> Any:
+    """Khoảng thông tầng của các phòng bên dưới xuyên qua sàn ở cao độ này (chỗ không có sàn),
+    trừ hộp kỹ thuật (``shaft_area()``)."""
+    voids = shapely.union_all(
+        [
+            shape
+            for _sid, g in sorted(geometries.items())
+            if g.floor_z_m < elevation_m - GEOMETRY_TOL_M
+            for shape, bottom in through_voids(g)
+            if bottom > elevation_m + GEOMETRY_TOL_M
+        ]
+    )
+    return voids.difference(shafts)
+
+
+@dataclass
+class InferredArea:
+    """Vùng sàn không có IfcSpace, suy ra từ các phòng quanh nó."""
+
+    space: Space
+    polygon: Any
+    walls: list[WallFace]
+
+
+def _covered(geometry: SpaceGeometry) -> bool:
+    return geometry.ceiling_z_m is not None or geometry.slab_above_bottom_z_m is not None
+
+
+def inferred_areas(
+    geometries: Mapping[str, SpaceGeometry],
+    storey: Storey,
+    spaces: Sequence[Space],
+    below: Sequence[Space],
+    z: float,
+) -> list[InferredArea]:
+    """Vùng sàn không có IfcSpace (hành lang, cầu thang, phòng thiếu) của một tầng.
+
+    Vùng = khe giữa các phòng có che phía trên rộng ≤ ``UNMODELED_GAP_M`` (đóng hình thái) ∪ phần
+    bao lồi của các phòng nằm trên phòng của tầng dưới (có sàn); trừ mọi phòng và dải tường.
+    Đồ thị đi tuyến và ứng viên trục đứng (M24) dùng chung.
+    """
+    rooms = [s for s in spaces if _covered(geometries[s.space_id])]
+    if not rooms:
+        return []
+    footprints = {s.space_id: _footprint(geometries[s.space_id]) for s in spaces}
+    union = shapely.union_all([footprints[s.space_id] for s in rooms])
+    half = UNMODELED_GAP_M / 2
+    hull = union.convex_hull
+    area = union.buffer(half, join_style="mitre").buffer(-half, join_style="mitre")
+    area = area.intersection(hull)
+    floor_below = [
+        _footprint(geometries[s.space_id]) for s in below if _covered(geometries[s.space_id])
+    ]
+    if floor_below:
+        area = area.union(hull.intersection(shapely.union_all(floor_below)))
+    shafts = shaft_area([*spaces, *below], geometries)
+    area = area.difference(void_at(geometries, storey.elevation_m, shafts))  # M24: không có sàn
+    walls = sorted(
+        {w.wall_id: w for s in spaces for w in geometries[s.space_id].walls}.values(),
+        key=lambda w: w.wall_id,
+    )
+    strip = max(
+        max((w.thickness_m for w in walls), default=0.0) / 2 + GEOMETRY_TOL_M,
+        UNMODELED_MIN_WIDTH_M / 2,
+    )
+    free = (
+        area.difference(shapely.union_all(list(footprints.values())))
+        .buffer(-strip, join_style="mitre")
+        .buffer(strip, join_style="mitre")
+    )
+    pieces = [p for p in getattr(free, "geoms", [free]) if isinstance(p, Polygon) and p.area > 0]
+    result: list[InferredArea] = []
+    for piece in sorted(pieces, key=lambda p: (_r(p.bounds[0]), _r(p.bounds[1]))):
+        ring = [[_r(x), _r(y)] for x, y in piece.exterior.coords]
+        minx, miny, maxx, maxy = piece.bounds
+        space = Space(
+            space_id=canonical_hash({"unmodeled": storey.storey_id, "ring": ring})[:22],
+            storey_id=storey.storey_id,
+            name="Vùng không có phòng IFC",
+            long_name=None,
+            space_type=None,
+            area_m2=round(piece.area, 3),
+            bbox=BBox3(min=Point3(x=minx, y=miny, z=z), max=Point3(x=maxx, y=maxy, z=z)),
+        )
+        near = [
+            w for w in walls if _wall_line(w).distance(piece) <= w.thickness_m / 2 + GEOMETRY_TOL_M
+        ]
+        result.append(InferredArea(space=space, polygon=piece, walls=near))
+    return result
 
 
 def _wall_axis(wall: WallFace) -> str | None:
@@ -386,6 +521,8 @@ class _Builder:
         self.riser_nodes: dict[str, dict[str, Node]] = {}
         self.extra_walls: dict[str, list[WallFace]] = {}  # tường quanh vùng suy ra
         self._obstacle_boxes: list[tuple[Node, Node, str]] | None = None
+        self._void_spans: list[VoidSpan] | None = None
+        self._void_walls: list[tuple[Any, float, float, WallFace, Any]] = []
 
     # --- tiện ích ---------------------------------------------------------------------
 
@@ -569,82 +706,24 @@ class _Builder:
 
     # --- 2. lưới trong phòng ---------------------------------------------------------
 
-    def _covered(self, space: Space) -> bool:
-        geometry = self.model.geometries[space.space_id]
-        return geometry.ceiling_z_m is not None or geometry.slab_above_bottom_z_m is not None
-
     def _add_unmodeled(
         self, storey: Storey, spaces: Sequence[Space], below: Sequence[Space], z: float
     ) -> None:
-        """Vùng sàn không có IfcSpace (hành lang, cầu thang, phòng thiếu) → lưới đi tuyến suy ra.
-
-        Vùng = khe giữa các phòng có che phía trên rộng ≤ ``UNMODELED_GAP_M`` (đóng hình thái) ∪ phần
-        bao lồi của các phòng nằm trên phòng của tầng dưới (có sàn); trừ mọi phòng và dải tường.
-        """
-        rooms = [s for s in spaces if self._covered(s)]
-        if not rooms:
-            return
-        footprints = {s.space_id: _footprint(self.model.geometries[s.space_id]) for s in spaces}
-        union = shapely.union_all([footprints[s.space_id] for s in rooms])
-        half = UNMODELED_GAP_M / 2
-        hull = union.convex_hull
-        area = (
-            union.buffer(half, join_style="mitre")
-            .buffer(-half, join_style="mitre")
-            .intersection(hull)
-        )
-        floor_below = [
-            _footprint(self.model.geometries[s.space_id]) for s in below if self._covered(s)
-        ]
-        if floor_below:
-            area = area.union(hull.intersection(shapely.union_all(floor_below)))
-        walls = sorted(
-            {
-                w.wall_id: w for s in spaces for w in self.model.geometries[s.space_id].walls
-            }.values(),
-            key=lambda w: w.wall_id,
-        )
-        strip = max(
-            max((w.thickness_m for w in walls), default=0.0) / 2 + GEOMETRY_TOL_M,
-            UNMODELED_MIN_WIDTH_M / 2,
-        )
-        free = (
-            area.difference(shapely.union_all(list(footprints.values())))
-            .buffer(-strip, join_style="mitre")
-            .buffer(strip, join_style="mitre")
-        )
-        pieces = [
-            p for p in getattr(free, "geoms", [free]) if isinstance(p, Polygon) and p.area > 0
-        ]
-        for piece in sorted(pieces, key=lambda p: (_r(p.bounds[0]), _r(p.bounds[1]))):
-            ring = [[_r(x), _r(y)] for x, y in piece.exterior.coords]
-            space_id = canonical_hash({"unmodeled": storey.storey_id, "ring": ring})[:22]
-            near = [
-                w
-                for w in walls
-                if _wall_line(w).distance(piece) <= w.thickness_m / 2 + GEOMETRY_TOL_M
-            ]
-            minx, miny, maxx, maxy = piece.bounds
-            space = Space(
-                space_id=space_id,
-                storey_id=storey.storey_id,
-                name="Vùng không có phòng IFC",
-                long_name=None,
-                space_type=None,
-                area_m2=round(piece.area, 3),
-                bbox=BBox3(min=Point3(x=minx, y=miny, z=z), max=Point3(x=maxx, y=maxy, z=z)),
-            )
-            grid = self._grid(space, storey.storey_id, z, polygon=piece, walls=near)
+        """Vùng ``inferred_areas()`` → lưới đi tuyến suy ra."""
+        for area in inferred_areas(self.model.geometries, storey, spaces, below, z):
+            space = area.space
+            grid = self._grid(space, storey.storey_id, z, polygon=area.polygon, walls=area.walls)
             if grid is None:
                 continue
             grid.inferred = True
-            self.grids[space_id] = grid
-            self.extra_walls[space_id] = near
+            self.grids[space.space_id] = grid
+            self.extra_walls[space.space_id] = area.walls
+            minx, miny, maxx, maxy = area.polygon.bounds
             self._issue(
                 ErrorCode.GEOMETRY_MISSING,
                 Severity.INFO,
-                f"Tầng '{storey.name}': vùng {piece.area:.1f} m² không có IfcSpace (hành lang/cầu "
-                "thang?) được suy ra để đi tuyến.",
+                f"Tầng '{storey.name}': vùng {area.polygon.area:.1f} m² không có IfcSpace (hành "
+                "lang/cầu thang?) được suy ra để đi tuyến.",
                 entity_type="storey",
                 entity_id=storey.storey_id,
                 data={"bbox_xy": [_r(minx), _r(miny), _r(maxx), _r(maxy)]},
@@ -730,10 +809,14 @@ class _Builder:
         if (x, y) in grid.points:
             return True
         options: list[tuple[float, Node]] = []
+        voids = self._voids()
         for gy in grid.by_x.get(x, []):
             options.append((abs(gy - y), (x, gy, grid.z)))
         for gx in grid.by_y.get(y, []):
             options.append((abs(gx - x), (gx, y, grid.z)))
+        options = [
+            o for o in options if not any(v.crossed_m(point, o[1]) > COORD_EPS_M for v in voids)
+        ]
         if not options:
             return False
         _distance, target = min(options)
@@ -972,6 +1055,14 @@ class _Builder:
         for panel in sorted(self.model.panels, key=lambda p: p.panel_id):
             location = panel.location
             grid = self.grids.get(location.space_id) if location is not None else None
+            if grid is None and location is not None:  # tủ ở hành lang không có IfcSpace
+                # tâm mặt trước tủ: tủ lắp âm có mặt sau nằm trong tường, ngoài vùng hành lang
+                yaw, depth = math.radians(location.orientation.yaw_deg), panel.envelope_m.depth_m
+                grid = self._space_at(
+                    panel.storey_id,
+                    location.position_m.x + depth * math.cos(yaw),
+                    location.position_m.y + depth * math.sin(yaw),
+                )
             if location is None or grid is None:
                 self._unreachable("panel", panel.panel_id, "tủ chưa có vị trí trong đồ thị")
                 continue
@@ -1129,7 +1220,8 @@ class _Builder:
                 self._add_node(node, "riser", storey_id, grid.node_space_id)
                 self.nodes[node].setdefault("riser_id", riser.riser_id)
                 self._attach(grid, node, "ceiling", "riser_stub")
-            zone = "shaft" if riser.kind == "shaft_space" else "wall_chase"
+            # chỉ trục nằm trong hộp kỹ thuật mới có space_id
+            zone = "shaft" if riser.space_id is not None else "wall_chase"
             for lower, upper in zip(ordered, ordered[1:], strict=False):
                 self._add_edge(
                     nodes[lower],
@@ -1158,6 +1250,70 @@ class _Builder:
             boxes[element_id] = (lo, hi, element_id)
         return [boxes[k] for k in sorted(boxes)]
 
+    def _voids(self) -> list[VoidSpan]:
+        """M24: khoảng thông tầng trừ dải sát tường (nơi ống đi âm tường được)."""
+        if self._void_spans is not None:
+            return self._void_spans
+        self._void_spans = []
+        storey_of = {s.space_id: s.storey_id for s in self.model.spaces}
+        shafts = shaft_area(self.model.spaces, self.model.geometries)
+        for space_id, geometry in sorted(self.model.geometries.items()):
+            voids = [
+                (rest, bottom)
+                for shape, bottom in through_voids(geometry)
+                if not (rest := shape.difference(shafts)).is_empty
+            ]
+            if not voids:
+                continue
+            walls = {
+                w.wall_id: w
+                for sid, g in sorted(self.model.geometries.items())
+                if storey_of.get(sid) == storey_of.get(space_id)
+                for w in g.walls
+            }
+            strips = [
+                (w, _wall_line(w).buffer(w.thickness_m / 2 + self.values[WALL_OFFSET] + 0.005))
+                for _wid, w in sorted(walls.items())
+            ]
+            beside = shapely.union_all([strip for _w, strip in strips])
+            for shape, bottom in voids:
+                middle = shape.difference(beside).buffer(-2 * COORD_EPS_M, join_style="mitre")
+                if not middle.is_empty:
+                    shapely.prepare(middle)
+                    self._void_spans.append(VoidSpan(space_id, geometry.floor_z_m, bottom, middle))
+                self._void_walls += [
+                    (shape, geometry.floor_z_m, bottom, w, strip)
+                    for w, strip in strips
+                    if strip.intersects(shape)
+                ]
+        return self._void_spans
+
+    def _apply_voids(self) -> None:
+        """Bỏ cạnh băng qua khoảng trống; cạnh ngang sát tường trong thông tầng là đi âm tường."""
+        voids = self._voids()
+        for key in sorted(self.edges):
+            edge = self.edges[key]
+            if any(v.crossed_m(edge.a, edge.b) > COORD_EPS_M for v in voids):
+                del self.edges[key]
+                continue
+            if edge.zone != "ceiling" or edge.a[2] != edge.b[2]:
+                continue
+            middle = shapely.Point((edge.a[0] + edge.b[0]) / 2, (edge.a[1] + edge.b[1]) / 2)
+            wall = next(
+                (
+                    w
+                    for shape, lo, hi, w, strip in self._void_walls
+                    if lo < edge.a[2] < hi and shape.covers(middle) and strip.covers(middle)
+                ),
+                None,
+            )
+            if wall is None:
+                continue
+            if not self._allowed("wall_horizontal"):
+                del self.edges[key]
+                continue
+            edge.zone, edge.host_ids = "wall_horizontal", [wall.wall_id]
+
     def _check_zone_costs(self) -> None:
         missing = sorted(
             {
@@ -1181,6 +1337,7 @@ class _Builder:
             )
 
     def _finish(self) -> RoutingGraph:
+        self._apply_voids()
         self._check_zone_costs()
         obstacles = self._obstacles()
         by_plane: dict[float, list[tuple[Node, Node, str]]] = {}
@@ -1199,6 +1356,8 @@ class _Builder:
         removed = {
             n for n, attrs in self.nodes.items() if attrs["kind"] == "grid" and blocked(n, n)
         }
+        boxes = {oid: (lo, hi) for lo, hi, oid in obstacles}
+        exempt_spans: list[tuple[Node, Node, str]] = []
         graph = nx.Graph(routing_graph_revision=self.revision)
         for node in sorted(self.nodes):
             if node not in removed:
@@ -1207,6 +1366,11 @@ class _Builder:
             edge = self.edges[key]
             if edge.a in removed or edge.b in removed or blocked(edge.a, edge.b, edge.exempt):
                 continue
+            exempt_spans.extend(
+                (edge.a, edge.b, oid)
+                for oid in edge.exempt
+                if segment_hits_box(edge.a, edge.b, *boxes[oid])
+            )
             length = max(abs(edge.a[k] - edge.b[k]) for k in range(3))
             zone_cost = self.rules[edge.zone].cost
             assert zone_cost is not None
@@ -1228,7 +1392,11 @@ class _Builder:
         for entity_type, nodes in (("device", self.device_nodes), ("panel", self.panel_nodes)):
             for entity_id, node in sorted(nodes.items()):
                 if graph.degree(node) == 0:
-                    self._unreachable(entity_type, entity_id, "mọi cạnh nối bị vật cản chặn")
+                    self._unreachable(
+                        entity_type,
+                        entity_id,
+                        "mọi cạnh nối bị vật cản hoặc khoảng thông tầng chặn",
+                    )
         return RoutingGraph(
             revision=self.revision,
             graph=graph,
@@ -1239,6 +1407,8 @@ class _Builder:
             riser_nodes={k: dict(v) for k, v in self.riser_nodes.items()},
             obstacles=obstacles,
             forbidden_zones=frozenset(z for z, rule in self.rules.items() if not rule.allowed),
+            exempt_spans=exempt_spans,
+            voids=self._voids(),
         )
 
     def _space_cost(self, space_types: tuple[str | None, ...]) -> float:

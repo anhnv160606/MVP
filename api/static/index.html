@@ -87,7 +87,9 @@
           <div class="plan-toolbar">
             <div id="storey-tabs" class="seg"></div>
             <span class="spacer"></span>
-            <div id="plan-modes" class="seg" role="group" aria-label="Chế độ hiển thị"></div>
+            <div id="plan-tools" class="plan-tools">
+            <button id="plan-architecture" type="button" aria-pressed="false"
+                    title="Bật: nội thất đủ nét, ẩn hệ điện. Bấm lần nữa để về bản vẽ điện">Kiến trúc</button>
             <label class="switch" title="Kéo thiết bị/tủ để dời vị trí, kéo tuyến mạch nhánh để thêm điểm đi qua">
               <input type="checkbox" id="edit-mode" /><span class="slider"></span>Kéo thả
             </label>
@@ -97,7 +99,11 @@
                     title="Bấm nút này rồi bấm sát mặt tường để đặt hoặc dời tủ tổng">Đặt tủ tổng</button>
             <button id="plan-add-panel" type="button" hidden
                     title="Mở form rồi bấm sát mặt tường để đặt tủ tầng">Thêm tủ</button>
+            <button id="plan-riser" type="button" hidden
+                    title="Bấm nút này rồi bấm chỗ muốn cho cáp đi lên tầng trên">Đặt trục đứng</button>
+            </div>
             <button id="plan-fit" type="button">Vừa khung</button>
+            <button id="plan-collapse" type="button" class="plan-collapse" aria-controls="plan-tools plan-layers"></button>
           </div>
           <div id="plan-layers" class="chips"></div>
           <div id="plan-stage" class="plan-stage">
