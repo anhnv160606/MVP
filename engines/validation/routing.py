@@ -28,7 +28,7 @@ from typing import Any
 from contracts.common import ErrorCode, Issue, Point3, Severity
 from contracts.panels import Circuit, Feeder
 from contracts.routing import Route, RouteSegment, RoutingPayload
-from engines.routing.graph import COORD_EPS_M, Node, segment_hits_box
+from engines.routing.graph import COORD_EPS_M, Node, VoidSpan, segment_hits_box
 from engines.routing.router import shared_containments
 from engines.validation.panels import _issue, has_errors, path_value
 
@@ -70,6 +70,7 @@ class RoutingCheckContext:
     forbidden_zones: frozenset[str] = frozenset()
     # cạnh nối thiết bị sát cột/dầm mà đồ thị miễn cho đúng vật cản đó (RoutingGraph.exempt_spans)
     exempt_spans: Sequence[tuple[Node, Node, str]] = ()
+    voids: Sequence[VoidSpan] = ()  # khoảng thông tầng (RoutingGraph.voids, M24)
 
 
 def _n(p: Point3) -> Node:
@@ -264,6 +265,21 @@ def _forbidden(route: Route, ctx: RoutingCheckContext) -> list[Issue]:
                 )
             )
         a, b = _n(s.start), _n(s.end)
+        for void in ctx.voids:
+            crossed = void.crossed_m(a, b)
+            if crossed > 2 * TOL_M:
+                issues.append(
+                    _issue(
+                        ErrorCode.ROUTE_THROUGH_FORBIDDEN_ZONE,
+                        f"Đoạn {s.segment_id} của {_name(route)} băng qua khoảng thông tầng "
+                        f"{crossed:.2f} m",
+                        "route",
+                        route.route_id,
+                        segment_id=s.segment_id,
+                        space_id=void.space_id,
+                        check="void",
+                    )
+                )
         for lo, hi, element_id in ctx.obstacles:
             if segment_hits_box(a, b, lo, hi) and not _exempted(
                 a, b, lo, hi, ctx.exempt_spans, element_id

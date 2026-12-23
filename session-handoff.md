@@ -2,6 +2,38 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## M24 — Kỹ sư tự đặt trục đứng; engine gợi ý trục ở khu không có phòng IFC (`in_progress`) — 2026-12-23
+
+### Quyết định (người dùng duyệt kế hoạch 2026-12-23)
+- Kỹ sư đặt được trục sát tường bao; engine không gợi ý chỗ đó. Trục xa tủ chỉ hiện số, không có ngưỡng. AI qua MCP không đặt được trục.
+- Chỉ unit test và bấm thử; integration/e2e để cuối đợt.
+
+### Việc đã hoàn thành
+- **Engine:** `inferred_areas()` (`engines/routing/graph.py`) tách ra để đồ thị và ứng viên trục dùng chung. `check_riser_point()` (`engines/routing/risers.py`) kiểm tra điểm kỹ sư bấm, dời khỏi tường/dầm/cột, cảnh báo nhà vệ sinh và chỗ không sát tường.
+- **Backend:** `RoutingDraftService.place_riser()`, `RoutingEditor.place_riser()`, `Orchestrator.place_riser()`, `POST /projects/{id}/stages/routing/riser` (`dry_run`). Trục `kind="engineer"` khóa, giữ qua Chạy lại kể cả khi lượt đó không đi được tuyến; hoàn tác được.
+- `RoutingBackend` giữ mô hình đi tuyến của lượt gần nhất: các lần bấm thử sau không mở lại IFC.
+- **Workbench:** nút "Đặt trục đứng"/"Dời trục đứng", so chiều dài cáp, xem điểm ở tầng khác; trục vẽ trên icon thiết bị; bảng trục nêu chiều dài cáp và khoảng cách thẳng hai tủ.
+
+### Kết quả trên test7 (chỉ đọc, không ghi cloud)
+- Đặt trục tại (-9,75; -4,45): cáp trục 41,51 m còn 11,98 m. Mỗi lần kiểm tra dưới 1 giây; lần đầu mở IFC 55 MB khoảng 2 phút.
+- Engine vẫn chỉ có một ứng viên ở test7: hai tủ nằm cạnh tường bao, nơi engine không gợi ý.
+
+### Việc còn lại
+- Chưa chạy integration/e2e. 3 test hỏng có sẵn (xem mục M23 bên dưới) chưa sửa theo yêu cầu người dùng.
+
+### Bổ sung cùng ngày: tuyến và trục tránh thông tầng (người dùng yêu cầu)
+- Lỗi: đồ thị đi tuyến không đọc `ceiling_zones` (M19) nên kẻ dây ngang 16,9 m² thông tầng phòng khách test7, và coi chỗ đó là sàn của TẦNG 2.
+- Sửa: `VoidSpan`, `void_at()`, `_apply_voids()` (`engines/routing/graph.py`); `_Finder` trừ thông tầng; `validate_routing()` báo `ROUTE_THROUGH_FORBIDDEN_ZONE` (`data.check="void"`). `GRAPH_ALGORITHM="m24"`.
+- test7 tính trong bộ nhớ: bản nháp cũ 61 lỗi ở 12 tuyến; chạy lại 22 tuyến, hợp lệ, 0 m băng qua thông tầng; mạch nhánh 685,5 m thành 709,9 m; trục của engine 41,5 m thành 43,8 m; trục (-9,75; -4,45) giữ 11,98 m. Dựng đồ thị 0,5 giây.
+- Bản nháp đã lưu trước đây vẫn mang báo cáo hợp lệ cũ: phải Chạy lại routing trước khi duyệt.
+
+### Rủi ro
+- Đèn treo giữa thông tầng sẽ `NO_ROUTE` và chặn duyệt; vùng hở trời (`ho_troi`) chưa xét.
+- Đoạn âm tường ngang quanh thông tầng cần đục tường ở cao độ trần (2,8 m với test7).
+
+### File đã sửa
+`contracts/routing.py`, `engines/routing/{graph,risers,run}.py`, `tools/phase3/{routing_drafts,routing_form,routing_tools}.py`, `workflow/{orchestrator,runtime_routing}.py`, `api/routes/stages.py`, `api/static/{index.html,plan.js,ui.js}`, `docs/{architecture,codebase-map}.md`, `plugin/skills/design-routing/SKILL.md`, `sprint-contract.md`, `feature_list.json` và 4 file test.
+
 ## M23 — Sửa báo nhầm `ROUTE_THROUGH_FORBIDDEN_ZONE` ở thiết bị sát cột (vẫn `in_progress`) — 2026-12-23
 
 ### Việc đã hoàn thành

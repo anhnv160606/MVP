@@ -7,11 +7,12 @@ Mô hình giả lập một tầng của ``test_route_circuits`` (giá trị tha
 from __future__ import annotations
 
 import pytest
+import shapely
 
 from contracts.common import EntityMeta, ErrorCode, Point3
 from contracts.panels import Feeder
 from contracts.routing import RoutingPayload
-from engines.routing.graph import axis_parallel
+from engines.routing.graph import VoidSpan, axis_parallel
 from engines.routing.router import route_circuits
 from engines.validation.routing import (
     CHECKED_RULES,
@@ -114,6 +115,28 @@ def test_forbidden_zone_and_obstacle():
     hit = validate_routing(p, ctx(obstacles=[box]))
     found = [i for i in hit if i.code == ErrorCode.ROUTE_THROUGH_FORBIDDEN_ZONE.value]
     assert found and all(i.data["element_id"] == "BEAM-1" for i in found)
+
+
+def test_route_crossing_a_void_is_an_error():
+    p = payload()
+    route = next(r for r in p.routes if any(s.start.z == s.end.z for s in r.segments))
+    seg = max(
+        (s for s in route.segments if s.start.z == s.end.z),
+        key=lambda s: s.length_m,
+    )
+    z = seg.start.z
+    around = shapely.LineString([(seg.start.x, seg.start.y), (seg.end.x, seg.end.y)]).buffer(0.05)
+
+    def found(lo: float, hi: float) -> list[str]:
+        void = VoidSpan("room", lo, hi, around)
+        return [
+            i.message
+            for i in validate_routing(p, ctx(voids=[void]))
+            if i.data.get("check") == "void" and i.entity_id == route.route_id
+        ]
+
+    assert any("thông tầng" in message for message in found(z - 1, z + 1))
+    assert found(z + 0.1, z + 1) == []  # tuyến đi dưới khoảng đó
 
 
 def test_exempt_span_covers_only_the_supported_device_segment():

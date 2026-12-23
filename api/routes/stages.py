@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from contracts.common import ModifyDraftInput, Stage
 from contracts.editing import RestoreDraftInput
 from contracts.panels import PanelTreeMode, PlaceMainPanelInput
+from contracts.routing import PlaceRiserInput
 
 
 class RunRequest(BaseModel):
@@ -101,6 +102,14 @@ def create_stage_router() -> APIRouter:
             raise HTTPException(422, "Chỉ stage panels có tủ tổng")
         request.app.state.projects.get_state(project_id)
         return await orchestrator(request).place_main_panel(project_id, payload)
+
+    @router.post("/riser")
+    async def riser(project_id: str, stage: Stage, payload: PlaceRiserInput, request: Request):
+        """Kỹ sư tự đặt trục đứng (M24); ``dry_run`` chỉ kiểm tra điểm vừa bấm."""
+        if stage != Stage.ROUTING:
+            raise HTTPException(422, "Chỉ stage routing có trục đứng")
+        request.app.state.projects.get_state(project_id)
+        return await orchestrator(request).place_riser(project_id, payload)
 
     @router.post("/cancel")
     async def cancel(project_id: str, stage: Stage, request: Request):

@@ -27,6 +27,7 @@ from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage, Validati
 from contracts.editing import DraftHistory
 from contracts.events import PipelineEvent
 from contracts.panels import PlaceMainPanelInput, PlaceMainPanelOutput
+from contracts.routing import PlaceRiserInput, PlaceRiserOutput
 from database.errors import StoreConflict, VersionConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
@@ -707,6 +708,28 @@ class Orchestrator:
                         project_id, stage, StageStatus.IN_REVIEW, expected=current
                     )
                 self._sync_phase(project_id, last_error=None)
+            return result
+
+    async def place_riser(self, project_id: str, request: PlaceRiserInput) -> PlaceRiserOutput:
+        """M24: kỹ sư tự đặt trục đứng trên bản nháp routing đang chờ duyệt."""
+        stage = Stage.ROUTING
+        place = getattr(self.editors.get(stage), "place_riser", None)
+        if place is None:
+            raise TransitionError("Chưa có editor đặt trục đứng", reason="no_editor")
+        async with self._lock(project_id):
+            latest = self.revisions.latest(project_id, stage)
+            if latest is None:
+                raise KeyError(f"{stage}: chưa có draft")
+            check_transition(
+                Action.MODIFY_DRAFT,
+                stage,
+                self._states(project_id),
+                plan_id=str(latest["plan_id"]),
+                version=request.expected_version,
+            )
+            result: PlaceRiserOutput = await asyncio.to_thread(place, project_id, request)
+            if result.saved:
+                self._sync_phase(project_id)
             return result
 
     def edit_form(

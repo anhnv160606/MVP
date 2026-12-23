@@ -11,17 +11,24 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from contracts.common import Dimensions, ErrorCode, SourceRefs
+from api.errors import install_error_handlers
+from api.routes.stages import create_stage_router
+from contracts.common import Dimensions, ErrorCode, SourceRefs, Stage
 from contracts.panels import Circuit, Feeder, Panel, PanelLocation
 from contracts.placement import Orientation
-from contracts.routing import RiserCandidate
+from contracts.routing import PlaceRiserInput, PlaceRiserOutput, RiserCandidate, RiserCheck
+from database.errors import VersionConflict
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import build_routing_graph
 from engines.routing.run import assign_risers, locked_orders, routable_circuits
 from tests.unit.engines.test_route_circuits import all_params
 from tests.unit.engines.test_routing_graph import META, RULES, T1, T2, D, model, p
 from tests.unit.tools.test_panel_drafts import FakeRevisions
+from tests.unit.workflow.test_pipeline_transitions import approve_through, env  # noqa: F401
+from tools.phase3 import routing_drafts as drafts
 from tools.phase3.routing_drafts import RoutingDraftService
 from tools.phase3.routing_tools import RoutingTools
 from workflow.pipeline import TransitionError
@@ -131,6 +138,9 @@ class ModelTools(RoutingTools):
         return build_routing_graph(
             replace(self.model, risers=list(risers)), PARAMS, RULES, self.cache
         )
+
+    def base_model(self):
+        return self.model
 
     def _candidates(self, max_candidates):
         return list(self.candidates), []
@@ -382,3 +392,153 @@ def test_candidates_are_saved_and_engine_riser_warns_until_engineer_locks():
     feeder = next(r for r in again.routes if r.owner_id == "f-t2")
     assert feeder.riser_id == "riser-other" and "riser_id" in feeder.meta.locked_fields
     assert not any(code == ErrorCode.RISER_UNCONFIRMED.value for code, _ in codes(svc))
+
+
+# --- M24: kỹ sư tự đặt trục đứng -----------------------------------------------------------------
+
+
+def place(svc, x: float, y: float, dry_run=False, version=None):
+    return svc.place_riser(
+        PlaceRiserInput(
+            x_m=x,
+            y_m=y,
+            expected_version=version or int(svc.latest()["version"]),
+            dry_run=dry_run,
+        )
+    )
+
+
+def test_place_riser_checks_then_saves_locked_and_survives_rerun():
+    svc = service()
+    svc.routing_run()
+    before = latest(svc)
+    tried = place(svc, 1.0, 5.0, dry_run=True)
+    old = next(r for r in before.routes if r.owner_id == "f-t2")
+    assert tried.check.fits and not tried.saved
+    assert tried.check.current_feeder_length_m == old.length_total_m
+    assert svc.latest()["version"] == 1  # thử không ghi gì
+
+    saved = place(svc, 1.0, 5.0)
+    assert saved.saved and saved.version == 2
+    plan = latest(svc)
+    [placed] = plan.risers
+    assert placed.kind == "engineer"
+    route = next(r for r in plan.routes if r.owner_id == "f-t2")
+    assert route.riser_id == placed.riser_id and route.meta.origin == "engineer"
+    assert route.meta.locked_fields == ["riser_id"]
+    assert route.length_total_m == tried.check.feeder_length_m
+    assert svc.latest()["validation"]["valid"] and svc.latest()["created_by"] == "engineer"
+    assert {r.owner_id: r for r in plan.routes}["c-mix"] == (
+        {r.owner_id: r for r in before.routes}["c-mix"]
+    )
+    assert plan.riser_candidates == before.riser_candidates
+
+    svc.routing_run()
+    again = latest(svc)
+    assert [r.riser_id for r in again.risers] == [placed.riser_id]
+    assert ErrorCode.RISER_UNCONFIRMED.value not in [c for c, _ in codes(svc)]
+
+
+def test_place_riser_works_when_engine_found_no_candidate():
+    svc = service(candidates=())
+    svc.routing_run()
+    assert not svc.latest()["validation"]["valid"]  # f-t2 không có tuyến
+    result = place(svc, 1.0, 5.0)
+    assert result.saved and result.check.current_feeder_length_m is None
+    assert svc.latest()["validation"]["valid"]
+    assert any(r.owner_id == "f-t2" and r.riser_id for r in latest(svc).routes)
+
+
+def test_place_riser_refuses_bad_point_and_stale_version():
+    svc = service()
+    svc.routing_run()
+    assert place(svc, 100.0, 100.0, dry_run=True).check.problem.reason == "no_floor"
+    with pytest.raises(ValueError, match="Không đặt được trục"):
+        place(svc, 100.0, 100.0)
+    with pytest.raises(VersionConflict):
+        place(svc, 1.0, 5.0, version=9)
+    assert svc.latest()["version"] == 1
+
+
+def test_placed_riser_is_kept_when_a_rerun_cannot_route_through_it(monkeypatch):
+    svc = service()
+    svc.routing_run()
+    place(svc, 1.0, 5.0)
+    [placed] = latest(svc).risers
+    real = drafts.route_feeders
+
+    def fail(graph, riser, feeders, params):  # noqa: ANN001, ANN202
+        return ([], [], []) if riser is not None else real(graph, riser, feeders, params)
+
+    monkeypatch.setattr(drafts, "route_feeders", fail)
+    svc.routing_run()
+    assert [r.riser_id for r in latest(svc).risers] == [placed.riser_id]
+    assert not svc.latest()["validation"]["valid"]
+    monkeypatch.undo()
+    svc.routing_run()  # đi lại được: vẫn dùng trục kỹ sư, vẫn khóa
+    route = next(r for r in latest(svc).routes if r.owner_id == "f-t2")
+    assert route.riser_id == placed.riser_id and "riser_id" in route.meta.locked_fields
+
+
+def test_choosing_a_candidate_replaces_the_placed_riser():
+    svc = service()
+    svc.routing_run()
+    place(svc, 1.0, 5.0)
+    route = next(r for r in latest(svc).routes if r.owner_id == "f-t2")
+    op = {
+        "op": "set",
+        "entity_type": "route",
+        "entity_id": route.route_id,
+        "path": "riser_id",
+        "value": "riser-best",
+        "reason": "đổi",
+    }
+    svc.modify(2, [op], "engineer")
+    assert [r.riser_id for r in latest(svc).risers] == ["riser-best"]
+
+
+class RiserEditor:
+    def __init__(self, svc):
+        self.svc = svc
+
+    def place_riser(self, project_id, request):  # noqa: ANN001, ANN201
+        return self.svc.place_riser(request)
+
+
+def test_orchestrator_places_riser_only_while_routing_is_in_review(env):  # noqa: F811
+    approve_through(env, Stage.PANELS)
+    svc = service(revisions=env.revisions)
+    svc.project_id = env.pid
+    env.orch.editors[Stage.ROUTING] = RiserEditor(svc)
+    request = PlaceRiserInput(x_m=1.0, y_m=5.0, expected_version=1)
+    with pytest.raises(KeyError):
+        asyncio.run(env.orch.place_riser(env.pid, request))
+    svc.routing_run()
+    env.revisions.set_stage_status(env.pid, Stage.ROUTING, "approved", expected="not_started")
+    with pytest.raises(TransitionError):
+        asyncio.run(env.orch.place_riser(env.pid, request))
+    env.revisions.set_stage_status(env.pid, Stage.ROUTING, "in_review", expected="approved")
+    result = asyncio.run(env.orch.place_riser(env.pid, request))
+    assert result.saved and svc.latest()["version"] == 2
+    placed = latest(svc).risers[0].riser_id
+    asyncio.run(env.orch.restore_draft(env.pid, Stage.ROUTING, 2, "undo"))
+    assert [r.kind for r in latest(svc).risers] == ["wall_chase"]
+    asyncio.run(env.orch.restore_draft(env.pid, Stage.ROUTING, 3, "redo"))
+    assert latest(svc).risers[0].riser_id == placed
+
+
+def test_riser_endpoint_is_for_routing_only():
+    class FakeOrchestrator:
+        async def place_riser(self, project_id, request):  # noqa: ANN001, ANN202
+            return PlaceRiserOutput(check=RiserCheck(fits=True), saved=not request.dry_run)
+
+    app = FastAPI()
+    app.include_router(create_stage_router())
+    install_error_handlers(app)
+    app.state.orchestrator = FakeOrchestrator()
+    app.state.projects = SimpleNamespace(get_state=lambda project_id: {})
+    client = TestClient(app)
+    body = {"x_m": 1.0, "y_m": 5.0, "expected_version": 1, "dry_run": True}
+    ok = client.post("/projects/p/stages/routing/riser", json=body)
+    assert ok.status_code == 200 and ok.json()["saved"] is False
+    assert client.post("/projects/p/stages/panels/riser", json=body).status_code == 422

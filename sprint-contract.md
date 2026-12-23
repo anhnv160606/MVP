@@ -6,7 +6,7 @@
 | Mục | Giá trị |
 |---|---|
 | Trạng thái | Đề xuất ngày 2026-12-16; D1–D4 và ngưỡng điểm quyết định 1 người dùng xác nhận ngày 2026-12-22 |
-| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), M22 (người dùng duyệt kế hoạch 2026-12-21), M23 (người dùng duyệt hướng sửa 2026-12-22), rồi M01 → M02 → M03; M04 rồi các mốc kế tiếp theo kế hoạch (người dùng yêu cầu 2026-12-22, trong lúc chờ điểm quyết định 1); M06–M10 code trong đêm 2026-12-22, test để sau (người dùng yêu cầu 2026-12-22: "code hoàn thiện nốt M6 đến M10", "cứ xong phần code, test để sau cũng được"); M11 (người dùng duyệt kế hoạch 2026-12-22, thực hiện trước M07) |
+| Feature | M12 → M15 (người dùng duyệt kế hoạch 2026-12-16), M16, M17, M18 (người dùng duyệt kế hoạch 2026-12-17), M19, M20 (người dùng duyệt kế hoạch 2026-12-18), M21 (người dùng duyệt kế hoạch 2026-12-19), M22 (người dùng duyệt kế hoạch 2026-12-21), M23 (người dùng duyệt hướng sửa 2026-12-22), M24 (người dùng duyệt kế hoạch 2026-12-23), rồi M01 → M02 → M03; M04 rồi các mốc kế tiếp theo kế hoạch (người dùng yêu cầu 2026-12-22, trong lúc chờ điểm quyết định 1); M06–M10 code trong đêm 2026-12-22, test để sau (người dùng yêu cầu 2026-12-22: "code hoàn thiện nốt M6 đến M10", "cứ xong phần code, test để sau cũng được"); M11 (người dùng duyệt kế hoạch 2026-12-22, thực hiện trước M07) |
 | Tài liệu gốc | `docs/mcp-architecture.md`, `docs/implementation-plan.md` |
 
 ## Mục tiêu
@@ -31,6 +31,7 @@ Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết 
 | M21 | Workbench: tab Sơ đồ SLD bấm được từng phần tử, lớp Phân mạch trên mặt bằng (chỉ xem) |
 | M22 | Đi tuyến chạy bằng engine: kỹ sư bấm Chạy, engine chọn trục, đi tuyến, lưu một bản nháp (không LLM) |
 | M23 | Đi tuyến trên IFC Revit thật (tường chung, vùng không có IfcSpace, dưới dầm, đi vòng cửa sổ/cột, tường kép); engine gợi ý trục, kỹ sư chọn và khóa; tuyến nét đứt trên mặt bằng; cáp trong 3D |
+| M24 | Kỹ sư tự đặt trục đứng trên mặt bằng (kiểm tra, so chiều dài cáp, khóa); engine gợi ý trục cả ở khu không có IfcSpace |
 | M11 | Form sửa đầy đủ cho tủ, mạch, tuyến, tiết diện ở Workbench; chỗ sửa được khóa, hoàn tác được |
 | M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 
@@ -43,7 +44,7 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 - ~~ChatGPT, tunnel, đóng gói, MCP App (M08, M09)~~: người dùng đưa vào phạm vi ngày 2026-12-22.
 - M16: sửa thiết bị trong 3D, tuyến cáp 3D, cắt đứng hoặc cắt xiên, đo đạc.
 - M17: thiết bị điện 3D, xuất IFC/Revit, đổi trình xem 3D.
-- M19: đi dây tránh thông tầng, đèn hắt tường và đèn thả cho thông tầng.
+- M19: ~~đi dây tránh thông tầng~~ (làm ở M24, người dùng yêu cầu 2026-12-23), đèn hắt tường và đèn thả cho thông tầng.
 - M18: hình của máy (`appliance`) và đồ gia dụng, mặt bằng 2D, tuyến cáp 3D, family Revit.
 - M20: ATS, máy phát, tải ưu tiên, chọn CB/cáp/vỏ tủ (sizing), đi tuyến, form sửa tủ và mạch đầy đủ (M11).
 - M21: sửa từ SLD, chọn CB/cáp, tuyến cáp thật.

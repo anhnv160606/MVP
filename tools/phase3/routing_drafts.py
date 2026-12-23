@@ -44,7 +44,11 @@ from contracts.common import (
 from contracts.routing import (
     ROUTING_DRAFT_SECTIONS,
     ContainmentRun,
+    PlaceRiserInput,
+    PlaceRiserOutput,
     RiserCandidate,
+    RiserCheck,
+    RiserProblem,
     Route,
     RoutingPayload,
     RoutingRunOutput,
@@ -58,6 +62,7 @@ from engines.routing.run import (
     assign_risers,
     crosses_storeys,
     locked_orders,
+    placed_riser,
     routable_circuits,
 )
 from engines.validation.routing import (
@@ -121,6 +126,7 @@ class RoutingDraftService:
             obstacles=graph.obstacles,
             forbidden_zones=graph.forbidden_zones,
             exempt_spans=graph.exempt_spans,
+            voids=graph.voids,
         )
 
     def parse(self, payload: Mapping[str, Any]) -> RoutingPayload:
@@ -174,7 +180,8 @@ class RoutingDraftService:
                 else:
                     locked = (
                         meta.locked_fields
-                        if actor == "engineer"
+                        # engine: route mới chỉ mang khóa của trục kỹ sư đặt (M24)
+                        if actor == "engineer" or (actor == "system" and before is None)
                         else (before.meta.locked_fields if before is not None else [])
                     )
                     origin = meta.origin if actor == "system" else _origin(actor)
@@ -344,7 +351,8 @@ class RoutingDraftService:
         before = list(previous.routes) if previous else []
         candidates, riser_issues = tools._candidates(None)
         known = {c.riser_id: c for c in [*(previous.risers if previous else []), *candidates]}
-        groups = assign_risers(tools.feeders, tools.panels, candidates, before)
+        placed = placed_riser(previous.risers if previous else [])
+        groups = assign_risers(tools.feeders, tools.panels, candidates, before, placed)
         routes: list[Route] = []
         runs: list[ContainmentRun] = []
         issues: list[Issue] = []
@@ -360,8 +368,17 @@ class RoutingDraftService:
             routes += got
             runs += got_runs
             issues += got_issues
-            if riser is not None and any(r.riser_id == riser.riser_id for r in got):
+            if riser is not None and (
+                any(r.riser_id == riser.riser_id for r in got) or riser is placed
+            ):  # trục kỹ sư đặt được giữ cả khi lượt này không đi được tuyến qua nó
                 risers[riser.riser_id] = riser
+        if placed is not None and placed.riser_id in risers:
+            routes = [
+                r.model_copy(update={"meta": self._riser_locked(r.meta)})
+                if r.riser_id == placed.riser_id
+                else r
+                for r in routes
+            ]
         circuits = routable_circuits(tools.circuits)
         got, got_runs, got_issues = route_circuits(
             tools.graph(()), circuits, tools.devices, params, locked_orders(circuits, before)
@@ -386,6 +403,15 @@ class RoutingDraftService:
             riser_candidates=candidates,
         )
         return payload, issues
+
+    @staticmethod
+    def _riser_locked(meta: EntityMeta) -> EntityMeta:
+        return meta.model_copy(
+            update={
+                "origin": "engineer",
+                "locked_fields": sorted({*meta.locked_fields, RISER_LOCK}),
+            }
+        )
 
     @staticmethod
     def _unconfirmed_risers(routes: list[Route]) -> list[Issue]:
@@ -592,6 +618,104 @@ class RoutingDraftService:
             diff=saved.diff,
         )
         return output, notes
+
+    # --- M24: kỹ sư tự đặt trục đứng --------------------------------------------------------------
+
+    def place_riser(self, request: PlaceRiserInput) -> PlaceRiserOutput:
+        """Kiểm tra điểm kỹ sư bấm, đi lại cáp trục qua đó và (trừ ``dry_run``) lưu version mới.
+
+        Mọi feeder nối hai tầng dùng trục này và khóa ``riser_id``, kể cả feeder lượt trước không có
+        tuyến. Điểm không đạt, hoặc còn feeder không đi được, thì không lưu.
+        """
+        latest = self.latest()
+        previous = self.payload_of(latest)
+        if latest is None or previous is None or int(latest["version"]) != request.expected_version:
+            raise VersionConflict(
+                "Draft đã thay đổi; đọc lại trước khi sửa",
+                {"current_version": latest["version"] if latest else None},
+            )
+        storey_of = {p.panel_id: p.storey_id for p in self.tools.panels}
+        crossing = [f for f in self.tools.feeders if crosses_storeys(f, storey_of)]
+        owners = {f.feeder_id for f in crossing}
+        old = [r for r in previous.routes if r.owner_type == "feeder" and r.owner_id in owners]
+        check = self.tools.check_riser_point(request.x_m, request.y_m)
+        check = check.model_copy(
+            update={
+                "current_feeder_length_m": round(sum(r.length_total_m for r in old), 3)
+                if old
+                else None
+            }
+        )
+        riser = check.riser
+        if riser is None:
+            return self._riser_result(check, request)
+        got, got_runs, issues = route_feeders(
+            self.tools.graph([riser]),
+            riser,
+            crossing,
+            list(self.tools.snapshot.parameters.values()),
+        )
+        failed = [i for i in issues if i.severity == Severity.ERROR]
+        if failed or not got:
+            message = "; ".join(i.message for i in failed) or "không có cáp trục nào nối hai tầng"
+            problem = RiserProblem(reason="no_route", message=message)
+            check = check.model_copy(update={"fits": False, "riser": None, "problem": problem})
+            return self._riser_result(check, request)
+        check = check.model_copy(
+            update={"feeder_length_m": round(sum(r.length_total_m for r in got), 3)}
+        )
+        if request.dry_run:
+            return PlaceRiserOutput(check=check)
+
+        meta = {r.owner_id: r.meta for r in old}
+        got = [
+            r.model_copy(
+                update={
+                    "meta": self._riser_locked(
+                        r.meta.model_copy(
+                            update={
+                                "locked_fields": meta[r.owner_id].locked_fields
+                                if r.owner_id in meta
+                                else []
+                            }
+                        )
+                    )
+                }
+            )
+            for r in got
+        ]
+        replaced = {r.route_id for r in old}
+        kept = [
+            c for c in previous.containments if not c.route_ids or not set(c.route_ids) <= replaced
+        ]
+        payload = previous.model_copy(
+            update={
+                "routing_graph_revision": self.tools.graph([riser]).revision,
+                "risers": [riser],
+                "routes": [r for r in previous.routes if r.route_id not in replaced] + got,
+                "containments": kept + self._keep_locked_kinds(got_runs, previous),
+            }
+        )
+        stamped = self.stamp(payload, previous, request.expected_version + 1, "engineer")
+        alive = {c.containment_id for c in stamped.containments}
+        baseline = previous.model_copy(
+            update={
+                "routes": [r for r in previous.routes if r.route_id not in replaced],
+                "containments": [c for c in previous.containments if c.containment_id in alive],
+            }
+        )
+        request_id = f"modify:riser:{request.expected_version}:{riser.riser_id}"
+        saved = self._save(stamped, previous, latest, request_id, "engineer", baseline=baseline)
+        return PlaceRiserOutput(
+            check=check, saved=True, plan_id=saved.plan_id, version=saved.version
+        )
+
+    @staticmethod
+    def _riser_result(check: RiserCheck, request: PlaceRiserInput) -> PlaceRiserOutput:
+        """Điểm không đạt: ``dry_run`` trả lý do, lưu thì từ chối."""
+        if not request.dry_run and check.problem is not None:
+            raise ValueError(f"Không đặt được trục ở đây: {check.problem.message}")
+        return PlaceRiserOutput(check=check)
 
     def _apply(
         self,

@@ -121,3 +121,59 @@ def test_top_view_cut_lowers_only_cables_of_the_cut_storey(result):
     assert flat[0][1]["y"] == pytest.approx(1.15)
     assert flat[1][2] == pytest.approx([0.05, 6.1 - 1.15 + 0.05, 0.05])
     assert flat[2][1]["y"] == pytest.approx(1.15)
+
+
+RISER_RUNNER = """
+import { pathToFileURL } from "node:url";
+const ui = await import(pathToFileURL(process.argv[2] + "/ui.js").href);
+const at = (x, y, z) => ({ location: { position_m: { x, y, z } } });
+const panels = [{ panel_id: "p1", name: "TĐT", ...at(0, 0, 0) }, { panel_id: "p2", name: "TĐ2", ...at(3, 0, 4) }];
+const routes = [{ owner_type: "feeder", from_panel_id: "p1", stops: ["p2"], riser_id: "R1", length_total_m: 41.52 }];
+const ok = { fits: true, moved_m: 0.12, warnings: ["TẦNG 2: trục nằm trong nhà vệ sinh"], feeder_length_m: 11.5, current_feeder_length_m: 41.5 };
+console.log(JSON.stringify({
+  request: ui.riserRequest({ x: 1.234567, y: -2 }, 3, true),
+  ok: ui.riserVerdict(ok),
+  longer: ui.riserVerdict({ ...ok, moved_m: 0, warnings: [], feeder_length_m: 50 }).text,
+  first: ui.riserVerdict({ ...ok, moved_m: 0, current_feeder_length_m: null }).text,
+  bad: ui.riserVerdict({ fits: false, problem: { reason: "blocked", message: "vướng tường, dầm hoặc cột ở ít nhất một tầng" } }),
+  cables: ui.riserCables(routes, panels, "R1"),
+  none: ui.riserCables(routes, panels, "R2"),
+  placed: [ui.placedRiserOf([{ riser_id: "a", kind: "wall_chase" }]), ui.placedRiserOf([{ riser_id: "b", kind: "engineer" }]).riser_id],
+}));
+"""
+
+
+def test_place_riser_request_verdict_and_cable_facts():
+    if NODE is None:
+        pytest.skip("cần Node.js để chạy logic JS")
+    run = subprocess.run(
+        [NODE, "--input-type=module", "-", str(STATIC)],
+        input=RISER_RUNNER,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    out = json.loads(run.stdout)
+    assert out["request"] == {"x_m": 1.2346, "y_m": -2, "expected_version": 3, "dry_run": True}
+    assert out["ok"]["ok"] and "11,5 m, ngắn hơn hiện tại 30,0 m" in out["ok"]["text"]
+    assert "dời 12 cm" in out["ok"]["text"]
+    assert out["ok"]["warnings"] == ["Lưu ý: TẦNG 2: trục nằm trong nhà vệ sinh."]
+    assert "dài hơn hiện tại 8,5 m" in out["longer"] and "chưa có tuyến" in out["first"]
+    assert out["bad"] == {
+        "ok": False,
+        "text": "Không đặt được: vướng tường, dầm hoặc cột ở ít nhất một tầng.",
+        "warnings": [],
+    }
+    assert out["cables"] == [
+        {"label": "Cáp TĐT → TĐ2", "text": "41,5 m (hai tủ cách nhau 5,0 m đường thẳng)"}
+    ]
+    assert out["none"] == [] and out["placed"] == [None, "b"]
+
+
+def test_risers_are_drawn_above_devices_and_button_exists():
+    plan = (STATIC / "plan.js").read_text(encoding="utf-8")
+    order = plan[plan.index("const DRAW_ORDER") : plan.index("const CHANGE_LABELS")]
+    assert order.index('"devices"') < order.index('"risers"') < order.index('"ghost"')
+    assert 'marker(g.routes, "riser"' not in plan
+    assert 'id="plan-riser"' in (STATIC / "index.html").read_text(encoding="utf-8")

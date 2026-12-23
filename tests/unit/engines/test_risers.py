@@ -12,10 +12,10 @@ from contracts.common import Dimensions, ErrorCode
 from contracts.panels import Feeder, Panel, PanelLocation
 from contracts.placement import Orientation
 from contracts.playbook import DesignParameter
-from contracts.project import ElementRef, Space, SpaceGeometry, Storey
+from contracts.project import CeilingZone, ElementRef, Space, SpaceGeometry, Storey
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import RoutingModel, axis_parallel, build_routing_graph
-from engines.routing.risers import list_riser_candidates, riser_zone
+from engines.routing.risers import check_riser_point, list_riser_candidates, riser_zone
 from engines.routing.router import (
     riser_containment_id,
     route_feeders,
@@ -359,3 +359,103 @@ def test_wall_candidate_axis_moves_out_of_beam_footprint():
     graph = graph_with(moved, model(obstacles=[beam]))
     nodes = graph.riser_nodes[moved.riser_id]
     assert graph.graph.has_edge(nodes[T1], nodes[T2])  # đoạn đứng không bị dầm chặn
+
+
+# --- M24 ---------------------------------------------------------------------------------------
+
+
+def check(x: float, y: float, m: RoutingModel | None = None):
+    return check_riser_point(m or model(), all_params(), RULES, x, y)
+
+
+def without_space(m: RoutingModel, *space_ids: str) -> RoutingModel:
+    m.spaces = [s for s in m.spaces if s.space_id not in space_ids]
+    m.geometries = {k: v for k, v in m.geometries.items() if k not in space_ids}
+    return m
+
+
+def test_candidate_found_beside_wall_when_upper_room_has_no_ifcspace():
+    """Phòng R1 tầng trên thiếu IfcSpace nhưng có sàn (phòng tầng dưới): tường WM vẫn là ứng viên,
+    dù IFC ghi nhầm là tường ngoài."""
+    m = without_space(model(), sid("R1", T2))
+    for space_id, geometry in list(m.geometries.items()):
+        walls = [
+            w.model_copy(update={"is_external": True}) if w.wall_id == wid("WM", T2) else w
+            for w in geometry.walls
+        ]
+        m.geometries[space_id] = geometry.model_copy(update={"walls": walls})
+    found, _ = candidates(m)
+    hosts = {c.host_id for c in found}
+    assert wid("WM", T1) in hosts
+    assert check(3.0, 2.0, m).fits  # trong vùng suy ra của tầng trên
+
+
+def test_no_candidate_beside_external_wall_but_engineer_may_place_there():
+    found, _ = candidates()
+    assert wid("WE", T1) not in {c.host_id for c in found}
+    result = check(6.95, 2.0)
+    assert result.fits and result.riser is not None
+    assert result.riser.kind == "engineer" and result.riser.host_id == wid("WE", T1)
+    assert result.riser.storey_ids == [T1, T2] and result.warnings == []
+
+
+def test_engineer_point_in_wall_is_moved_beside_it_and_routes():
+    result = check(4.05, 2.0)  # giữa tường WM
+    assert result.fits and result.riser is not None and 0 < result.moved_m <= 0.6
+    x = result.riser.axis_point_m.x
+    assert x < 4.0 or x > 4.1
+    graph = graph_with(result.riser)
+    routes, _runs, issues = route_feeders(
+        graph, result.riser, [feeder("f-a", MAIN.panel_id, T2A.panel_id)], all_params()
+    )
+    assert issues == [] and routes[0].riser_id == result.riser.riser_id and continuous(routes[0])
+
+
+def test_engineer_point_in_shaft_uses_shaft_zone():
+    result = check(0.5, 4.5)
+    assert result.riser is not None and result.riser.space_id == sid("S", T1)
+    nodes = (graph := graph_with(result.riser)).riser_nodes[result.riser.riser_id]
+    assert graph.graph.edges[nodes[T1], nodes[T2]]["zone"] == "shaft"
+
+
+def test_engineer_point_rejected_without_floor_beam_or_second_storey():
+    outside = check(8.8, 2.0)
+    assert not outside.fits and outside.riser is None
+    assert outside.problem is not None and outside.problem.reason == "no_floor"
+    assert outside.problem.storey_id == T1
+    slab_beam = ElementRef(
+        element_id="BMbig" + "b" * 17,
+        ifc_class="IfcBeam",
+        name="Dầm",
+        storey_id=T1,
+        bbox=box((-1, -1, 2.8), (13, 7, 3.0)),
+    )
+    blocked = check(2.0, 2.0, model(obstacles=[slab_beam]))
+    assert blocked.problem is not None and blocked.problem.reason == "blocked"
+    single = check(2.0, 2.0, model(panels=[MAIN, SUB1]))
+    assert single.problem is not None and single.problem.reason == "single_storey"
+
+
+def test_engineer_point_warns_in_toilet_and_away_from_walls():
+    m = model()
+    m.spaces = [
+        s.model_copy(update={"space_type": "nha_ve_sinh"}) if s.space_id == sid("R1", T2) else s
+        for s in m.spaces
+    ]
+    result = check(2.0, 2.0, m)
+    assert result.fits and len(result.warnings) == 2
+    assert "nhà vệ sinh" in result.warnings[0] and "hộp che" in result.warnings[1]
+
+
+def test_engineer_point_and_candidates_avoid_the_void():
+    """R1 tầng 1 thông lên tầng 2: phòng R1 tầng 2 dù có vẽ trong IFC cũng không có sàn ở đó."""
+    m = model()
+    r1 = sid("R1", T1)
+    zone = CeilingZone(
+        kind="thong_tang", outline=rect(0, 0, 4, 4, 5.7), area_m2=16.0, bottom_z_m=5.7, host_id=None
+    )
+    m.geometries[r1] = m.geometries[r1].model_copy(update={"ceiling_zones": [zone]})
+    result = check(2.0, 2.0, m)
+    assert not result.fits and result.problem is not None
+    assert result.problem.reason == "no_floor" and "thông tầng" in result.problem.message
+    assert all(c.axis_point_m.x > 4 or c.axis_point_m.y > 4 for c in candidates(m)[0])

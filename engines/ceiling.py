@@ -22,6 +22,15 @@ def void_shape(geometry: SpaceGeometry) -> BaseGeometry:
     return unary_union([_polygon(z) for z in geometry.ceiling_zones if z.kind != "tran"])
 
 
+def through_voids(geometry: SpaceGeometry) -> list[tuple[Polygon, float]]:
+    """Từng vùng thông tầng của phòng và cao độ mặt che thật của nó (sàn/mái của tầng cao hơn)."""
+    return [
+        (_polygon(z), z.bottom_z_m)
+        for z in geometry.ceiling_zones
+        if z.kind == "thong_tang" and z.bottom_z_m is not None
+    ]
+
+
 def void_area_m2(geometry: SpaceGeometry) -> float:
     return sum(z.area_m2 for z in geometry.ceiling_zones if z.kind != "tran")
 

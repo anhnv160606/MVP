@@ -13,19 +13,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from collections.abc import Mapping
 from typing import Any
 
 from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage
 from contracts.panels import PanelPlanPayload
 from contracts.placement import PlacementPayload
-from contracts.routing import RoutingPayload
+from contracts.routing import PlaceRiserInput, PlaceRiserOutput, RoutingPayload
 from engines.circuits.common import PlaybookBlocked
-from engines.routing.graph import GraphCache
+from engines.routing.graph import GraphCache, RoutingModel
 from ifc_engine.reader import BuildingReader
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase3.routing_drafts import SCHEMA_VERSION, RoutingDraftService
 from tools.phase3.routing_form import RoutingForms
+from tools.phase3.routing_graph import routing_model
 from tools.phase3.routing_tools import RoutingTools
 from tools.registry import ToolRegistry
 from workflow.pipeline import TransitionError
@@ -45,12 +47,25 @@ def _ref(stage: Stage, row: Mapping[str, Any]) -> RevisionRef:
     )
 
 
+def _blocked(error: PlaybookBlocked) -> TransitionError:
+    return TransitionError(
+        "Playbook thiếu dữ liệu: "
+        + "; ".join(f"{m.entity_id} ({m.reason})" for m in error.missing),
+        code=ErrorCode.PLAYBOOK_MISSING_DATA,
+        missing=[m.model_dump(mode="json") for m in error.missing],
+    )
+
+
 class RoutingBackend:
     """Dịch vụ stage ``routing`` dùng chung store/provider của ``PlacementBackend``."""
 
     def __init__(self, base: PlacementBackend, cache: GraphCache | None = None):
         self.base = base
         self.cache = cache if cache is not None else GraphCache()
+        # M24: mô hình của lượt gần nhất. Kỹ sư bấm thử nhiều điểm liên tiếp trên cùng nguồn thì không
+        # mở lại IFC; chỉ giữ một mục để đỡ tốn bộ nhớ.
+        self._model: tuple[tuple[str, ...], RoutingModel] | None = None
+        self._model_lock = threading.Lock()
 
     def approved_rows(self, project_id: str) -> dict[Stage, dict[str, Any]]:
         rows: dict[Stage, dict[str, Any]] = {}
@@ -89,9 +104,6 @@ class RoutingBackend:
         if self.base.playbook is None or not state.get("playbook_revision"):
             raise ValueError("Chưa ghim playbook_revision cho lượt chạy routing")
         snapshot = self.base.playbook.load(state["playbook_revision"])
-        reader = BuildingReader(
-            state["architecture_path"], state["model_revision"], snapshot.object_rules
-        )
         devices = PlacementPayload.model_validate(rows[Stage.DEVICES]["payload"]).devices
         plan = PanelPlanPayload.model_validate(rows[Stage.PANELS]["payload"])
         latest = self.base.revisions.latest(project_id, Stage.ROUTING)
@@ -100,19 +112,38 @@ class RoutingBackend:
             if latest and latest.get("schema_version") == SCHEMA_VERSION
             else []
         )
+        layer_hashes = {
+            "devices": rows[Stage.DEVICES]["payload_hash"],
+            "panels": rows[Stage.PANELS]["payload_hash"],
+        }
+        key = (
+            state["model_revision"],
+            state["playbook_revision"],
+            layer_hashes["devices"],
+            layer_hashes["panels"],
+        )
+        with self._model_lock:
+            if self._model is None or self._model[0] != key:
+                self._model = None
+                reader = BuildingReader(
+                    state["architecture_path"], state["model_revision"], snapshot.object_rules
+                )
+                self._model = (
+                    key,
+                    routing_model(reader, devices, plan.panels, (), layer_hashes),
+                )
+            model = self._model[1]
         tools = RoutingTools(
-            reader,
+            None,
             snapshot,
             devices=devices,
             panels=plan.panels,
             feeders=plan.feeders,
             circuits=plan.circuits,
             routes=routes,
-            layer_hashes={
-                "devices": rows[Stage.DEVICES]["payload_hash"],
-                "panels": rows[Stage.PANELS]["payload_hash"],
-            },
+            layer_hashes=layer_hashes,
             cache=self.cache,
+            model=model,
         )
         refs = SourceRefs(
             project_id=project_id,
@@ -162,12 +193,7 @@ class RoutingRunner:
         try:
             result = await asyncio.to_thread(service.routing_run)
         except PlaybookBlocked as error:
-            raise TransitionError(
-                "Playbook thiếu dữ liệu: "
-                + "; ".join(f"{m.entity_id} ({m.reason})" for m in error.missing),
-                code=ErrorCode.PLAYBOOK_MISSING_DATA,
-                missing=[m.model_dump(mode="json") for m in error.missing],
-            ) from error
+            raise _blocked(error) from error
         data = result.data
         assert data is not None
         text = (
@@ -196,6 +222,19 @@ class RoutingEditor:
             operations = self._forms(revision, rows).operations(list(operations))
         output, notes = service.modify(version, operations, actor)
         return {**output.model_dump(mode="json"), "assumptions": notes}
+
+    def place_riser(self, project_id: str, request: PlaceRiserInput) -> PlaceRiserOutput:
+        """M24: kiểm tra điểm kỹ sư bấm và (trừ ``dry_run``) lưu trục vào draft, đúng nguồn đã ghim."""
+        backend = self.backend
+        revision = backend.base.revisions.latest(project_id, Stage.ROUTING)
+        if revision is None:
+            raise KeyError("routing: chưa có draft")
+        rows = backend.pinned_rows(project_id, revision["source_refs"])
+        _tools, service = backend.build(backend.base.state_for_revision(project_id, revision), rows)
+        try:
+            return service.place_riser(request)
+        except PlaybookBlocked as error:
+            raise _blocked(error) from error
 
     @staticmethod
     def _forms(
