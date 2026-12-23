@@ -2629,7 +2629,7 @@ Thuật toán ở [§13.2](#132-chọn-in-và-tiết-diện-34).
 
 Chi tiết F024 (`engines/sizing/cable.py`, `protection.py`; tool `tools/phase3/sizing_tools.py::SizingTools`):
 
-- Loại thiết bị: mạch thuộc nhóm RCD `per_circuit_rcbo` → `rcbo`; còn lại `mcb` rồi `mccb`. Số cực: 1 pha → 1 hoặc 2; 3 pha → 3 hoặc 4. Mục catalog không ghi đường cong được coi là có đường cong mặc định của `CircuitRule`; mục thiếu `so_mo_dun` bị loại.
+- Loại thiết bị: mạch thuộc nhóm RCD `per_circuit_rcbo` → `rcbo`; còn lại `mcb` rồi `mccb`. Số cực: 1 pha → 1 hoặc 2; 3 pha → 3 hoặc 4. Mục catalog không ghi đường cong được coi là có đường cong mặc định của `CircuitRule` (feeder không có `CircuitRule` nên cần đường cong ghi trong catalog; MCB ghi loại C từ migration `20261223000001`); mục thiếu `so_mo_dun` bị loại.
 - Cáp: cùng vật liệu của dòng Iz, cùng cách điện của `InstallationCondition.insulation`, 1 lõi hoặc ≥ số lõi mang tải, đủ `duong_kinh_ngoai_mm`, `r20_ohm_km`, `he_so_k` (`x_ohm_km` NULL → `LAMBDA_MAC_DINH_OHM_M`). Hòa tiết diện → Iz bảng lớn hơn, rồi `catalog_id`.
 - Không có dòng Iz cho (cách điện, lõi mang tải, phương pháp) hoặc không có cáp catalog đủ số liệu → `PLAYBOOK_MISSING_DATA`; thiếu `CircuitRule` → `PLAYBOOK_MISSING_DATA`; MCCB thiếu `i2_a` → `PLAYBOOK_MISSING_DATA`; không có In/tiết diện đủ lớn hoặc thiếu Ib → `OVERLOAD_COORDINATION_FAILED`; tuyến chưa có route → `NO_ROUTE` (warning). Tuyến lỗi không có `LineSizing`.
 - `sizing_id`, `protective_device_id` = UUID5 theo `(owner_type, owner_id)`.

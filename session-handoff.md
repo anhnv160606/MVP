@@ -2,6 +2,21 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Playbook — Đường cong cắt loại C cho MCB — 2026-12-23
+
+### Việc đã hoàn thành
+- Migration `supabase/migrations/20261223000001_mcb_trip_curve.sql`: điền `duong_cong = 'C'` cho 36 MCB đang NULL (người dùng chốt loại C, vẫn `Cần xác minh`). Đã áp lên **project test**; project chính chưa áp.
+- Lý do: feeder không có `CircuitRule` và thường không có RCD, MCB không có đường cong → `DISCONNECTION_NOT_ASSURED`.
+- test7 tính trong bộ nhớ: lỗi này hết ở cáp trục (Ik min 1.367 A ≥ 10 × 32 = 320 A), không tuyến nào đổi CB hay cáp.
+
+### Việc còn lại
+- test7 còn `CONTAINMENT_OVERFILL`: trục âm tường luôn chọn `trunking`, catalog không có trunking `embedded_wall` (`engines/routing/containment_paths.py::_Planner.riser`).
+- MCCB, RCBO chưa ghi đường cong. Bản nháp sizing cũ giữ playbook đã ghim, phải chạy lại Tiết diện.
+- Chưa chạy integration/e2e.
+
+### File đã sửa
+`supabase/migrations/20261223000001_mcb_trip_curve.sql`, `docs/architecture.md`.
+
 ## M17 — Thu gọn công cụ mặt bằng, bỏ hai chế độ hiển thị (`in_progress`) — 2026-12-23
 
 ### Quyết định (người dùng duyệt trước khi làm)
