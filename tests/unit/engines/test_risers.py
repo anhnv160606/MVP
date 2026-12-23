@@ -6,6 +6,8 @@ Mô hình giả lập 2 tầng chồng thẳng; tham số/quy tắc tuyến ch�
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from contracts.common import Dimensions, ErrorCode
@@ -459,3 +461,26 @@ def test_engineer_point_and_candidates_avoid_the_void():
     assert not result.fits and result.problem is not None
     assert result.problem.reason == "no_floor" and "thông tầng" in result.problem.message
     assert all(c.axis_point_m.x > 4 or c.axis_point_m.y > 4 for c in candidates(m)[0])
+
+
+@pytest.mark.parametrize("owner", ["shaft", "room"])
+def test_shaft_with_slab_opening_is_not_a_void(owner):
+    """Lỗ sàn trong hộp kỹ thuật: ghi ở chính hộp, hoặc ở phòng bao quanh hộp."""
+    m = model()
+    r1 = [sid("R1", T1), sid("R1", T2)]
+    hole = CeilingZone(
+        kind="thong_tang", outline=rect(0, 0, 4, 4, 5.7), area_m2=16.0, bottom_z_m=5.7, host_id=None
+    )
+    m.spaces = [
+        s.model_copy(update={"space_type": "hop_ky_thuat"}) if s.space_id in r1 else s
+        for s in m.spaces
+    ]
+    key = r1[0] if owner == "shaft" else sid("R2", T1)
+    m.geometries[key] = m.geometries[key].model_copy(update={"ceiling_zones": [hole]})
+    found = next(c for c in candidates(m)[0] if c.kind == "shaft_space")
+    result = check(found.axis_point_m.x, found.axis_point_m.y, m)
+    assert result.fits and result.riser is not None
+    graph = build_routing_graph(replace(m, risers=[found]), all_params(), RULES)
+    nodes = graph.riser_nodes[found.riser_id]
+    assert graph.voids == []
+    assert graph.graph.edges[nodes[T1], nodes[T2]]["zone"] == "shaft"

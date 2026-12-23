@@ -42,6 +42,7 @@ from engines.routing.graph import (
     COORD_EPS_M,
     GEOMETRY_TOL_M,
     OBSTACLE_CLEARANCE,
+    SHAFT_SPACE_TYPE,
     WALL_OFFSET,
     RoutingModel,
     ZoneRule,
@@ -49,12 +50,12 @@ from engines.routing.graph import (
     inferred_areas,
     parse_routing_rules,
     routing_parameters,
+    shaft_area,
     void_at,
 )
 
 RISER_NAMESPACE = uuid.UUID("3c9e7a1d-5b2f-5d48-8e6a-1f4b7c2d9e05")
 # Nhãn chuẩn hóa (space_type_label) của loại không gian trong quy_tac_doi_tuong (§9.3)
-SHAFT_SPACE_TYPE = "hop_ky_thuat"
 STAIR_SPACE_TYPE = "cau_thang"
 WC_SPACE_TYPE = "nha_ve_sinh"
 RISER_ZONE = {"shaft_space": "shaft", "stair_wall": "wall_chase", "wall_chase": "wall_chase"}
@@ -127,7 +128,10 @@ class _Finder:
         self.storeys = sorted(model.storeys, key=lambda s: (s.elevation_m, s.storey_id))
         self.elevation = {s.storey_id: s.elevation_m for s in self.storeys}
         # M24: chỗ thông tầng không có sàn, kể cả khi IFC vẽ phòng phủ lên
-        self.voids = {s.storey_id: void_at(model.geometries, s.elevation_m) for s in self.storeys}
+        shafts = shaft_area(model.spaces, model.geometries)
+        self.voids = {
+            s.storey_id: void_at(model.geometries, s.elevation_m, shafts) for s in self.storeys
+        }
         self.rooms: dict[str, list[_Room]] = {}
         modeled: dict[str, list[Space]] = {}
         for space in sorted(model.spaces, key=lambda s: s.space_id):

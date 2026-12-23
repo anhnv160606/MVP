@@ -45,6 +45,12 @@ Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/se
 ### Việc còn lại
 - Chưa chạy integration (quyết định người dùng: chạy một lượt cuối đợt).
 - 3 test hỏng có sẵn từ `e308848`, không thuộc thay đổi này: `test_plugin_packages.py` (thiếu `plugin/.mcp.json`), `test_frontend_ui.py` (chữ "Agent" trong `app.js`), `test_frontend_smoke.py` (`/draft/operations` không còn ở `app.js`).
+### Bổ sung: hộp kỹ thuật khoét sàn không phải thông tầng (người dùng yêu cầu)
+- Lỗi: lỗ sàn trong hộp kỹ thuật bị `ceiling_zones` ghi là `thong_tang`, nên engine bỏ ứng viên `shaft_space`.
+- Sửa: `shaft_area()` (`engines/routing/graph.py`) được trừ khỏi `void_at()`, `inferred_areas()`, `_voids()` và `_Finder`. `GRAPH_ALGORITHM="m24.1"`.
+- Test: `test_risers.py::test_shaft_with_slab_opening_is_not_a_void` (lỗ ghi ở hộp, hoặc ở phòng bao quanh hộp).
+- File thử `tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc` (chưa commit, 56 MB): bản sao `ctr_tran_gia.ifc` thêm hộp 0,5 × 0,3 m có khoét sàn TẦNG 2. Hộp thành ứng viên số 1, cáp trục 42,2 m, 21 mạch có tuyến. Chưa thử qua Workbench.
+
 
 ### Rủi ro
 - Lớp phủ trước mặt cột chỉ khoảng 15 mm: ống và đế âm có thể phải đục vào cột. Hệ thống không cảnh báo; engine đặt thiết bị chưa tránh cột.

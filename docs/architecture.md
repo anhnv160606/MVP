@@ -2355,6 +2355,7 @@ class RoutingPayload(Contract):
 - `inferred_areas()` và ứng viên trục trừ phần thông tầng: không có sàn thì không có vùng đi tuyến hay trục.
 - `routing_validate` dùng cùng `RoutingGraph.voids`: đoạn băng qua → `ROUTE_THROUGH_FORBIDDEN_ZONE` với `data.check = "void"`.
 - Thiết bị treo giữa thông tầng (đèn thả) → không nối được, `NO_ROUTE`. Vùng `ho_troi` chưa xét.
+- Lỗ sàn trong hộp kỹ thuật (`space_type = "hop_ky_thuat"`) không phải thông tầng: `shaft_area()` được trừ khỏi mọi vùng trên, nên trục đứng đi trong hộp được.
 
 **M24:** vùng sàn không có `IfcSpace` do `inferred_areas()` (`engines/routing/graph.py`, đồ thị dùng chung) suy ra cũng tính là chỗ trục đi qua được. Tường IFC ghi là tường ngoài nhưng giữa tường có phòng hoặc vùng suy ra ở cả hai phía thì vẫn là ứng viên. Engine không gợi ý trục sát tường bao thật.
 

@@ -16,7 +16,7 @@ mặt phẳng đi ngang hạ xuống dưới đáy dầm (không thấp hơn tr�
 
 M24 (§12.3): khoảng thông tầng (``CeilingZone.kind = "thong_tang"``) không có trần hay sàn để đỡ ống:
 không cạnh nào băng qua, chỉ được đi ngang âm tường (``wall_horizontal``) sát tường quanh nó; phần đó
-cũng không phải sàn của tầng trên.
+cũng không phải sàn của tầng trên. Hộp kỹ thuật có lỗ sàn không phải thông tầng: trục đứng đi trong nó.
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ OBSTACLE_CLEARANCE = "KHOANG_CACH_VAT_CAN_M"
 ROUTING_PARAMETERS = (CEILING_GAP, SLAB_GAP, GRID_STEP, WALL_OFFSET, OBSTACLE_CLEARANCE)
 OBSTACLE_CLASSES = ("IfcBeam", "IfcColumn")
 SPACE_RULE_PREFIX = "space:"
+SHAFT_SPACE_TYPE = "hop_ky_thuat"
 
 COORD_DECIMALS = 3  # khóa nút làm tròn 1 mm (dung sai mô hình hóa)
 COORD_EPS_M = 10.0**-COORD_DECIMALS
@@ -58,7 +59,7 @@ AXIS_TOL = 1e-3  # tường coi là song song trục khi lệch ≤ 0,1 % chiề
 UNMODELED_GAP_M = 3.0
 UNMODELED_MIN_WIDTH_M = 0.6  # khe hẹp hơn (dải tường, hộp gen mỏng) không thành vùng đi tuyến
 DETOUR_TRIES = 8  # số đường lưới thử mỗi phía khi thiết bị phải đi vòng vật cản trong tường
-GRAPH_ALGORITHM = "m24"  # đổi khi cách dựng đồ thị đổi → revision đồ thị đổi theo
+GRAPH_ALGORITHM = "m24.1"  # đổi khi cách dựng đồ thị đổi → revision đồ thị đổi theo
 
 Node = tuple[float, float, float]
 Vec = tuple[float, float]
@@ -256,9 +257,21 @@ def _wall_line(wall: WallFace) -> Any:
     return shapely.LineString([(wall.start.x, wall.start.y), (wall.end.x, wall.end.y)])
 
 
-def void_at(geometries: Mapping[str, SpaceGeometry], elevation_m: float) -> Any:
-    """Khoảng thông tầng của các phòng bên dưới xuyên qua sàn ở cao độ này (chỗ không có sàn)."""
+def shaft_area(spaces: Sequence[Space], geometries: Mapping[str, SpaceGeometry]) -> Any:
+    """Mặt bằng các hộp kỹ thuật: lỗ sàn ở đây để đi trục đứng, không phải thông tầng."""
     return shapely.union_all(
+        [
+            _footprint(geometries[s.space_id])
+            for s in sorted(spaces, key=lambda s: s.space_id)
+            if s.space_type == SHAFT_SPACE_TYPE and s.space_id in geometries
+        ]
+    )
+
+
+def void_at(geometries: Mapping[str, SpaceGeometry], elevation_m: float, shafts: Any) -> Any:
+    """Khoảng thông tầng của các phòng bên dưới xuyên qua sàn ở cao độ này (chỗ không có sàn),
+    trừ hộp kỹ thuật (``shaft_area()``)."""
+    voids = shapely.union_all(
         [
             shape
             for _sid, g in sorted(geometries.items())
@@ -267,6 +280,7 @@ def void_at(geometries: Mapping[str, SpaceGeometry], elevation_m: float) -> Any:
             if bottom > elevation_m + GEOMETRY_TOL_M
         ]
     )
+    return voids.difference(shafts)
 
 
 @dataclass
@@ -309,7 +323,8 @@ def inferred_areas(
     ]
     if floor_below:
         area = area.union(hull.intersection(shapely.union_all(floor_below)))
-    area = area.difference(void_at(geometries, storey.elevation_m))  # M24: không có sàn
+    shafts = shaft_area([*spaces, *below], geometries)
+    area = area.difference(void_at(geometries, storey.elevation_m, shafts))  # M24: không có sàn
     walls = sorted(
         {w.wall_id: w for s in spaces for w in geometries[s.space_id].walls}.values(),
         key=lambda w: w.wall_id,
@@ -1232,8 +1247,13 @@ class _Builder:
             return self._void_spans
         self._void_spans = []
         storey_of = {s.space_id: s.storey_id for s in self.model.spaces}
+        shafts = shaft_area(self.model.spaces, self.model.geometries)
         for space_id, geometry in sorted(self.model.geometries.items()):
-            voids = through_voids(geometry)
+            voids = [
+                (rest, bottom)
+                for shape, bottom in through_voids(geometry)
+                if not (rest := shape.difference(shafts)).is_empty
+            ]
             if not voids:
                 continue
             walls = {
