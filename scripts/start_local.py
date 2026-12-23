@@ -42,6 +42,7 @@ def main() -> int:
         "workbench": [
             sys.executable, "-m", "uvicorn", "api.app:create_app", "--factory",
             "--host", "127.0.0.1", "--port", port, "--workers", "1",
+            *(["--loop", "asyncio:SelectorEventLoop"] if sys.platform == "win32" else []),
         ],
         "mcp": [sys.executable, "-m", "mcp_server", "serve"],
     }  # fmt: skip

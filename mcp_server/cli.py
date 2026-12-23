@@ -37,6 +37,12 @@ __all__ = ["bridge", "is_loopback", "main", "serve", "stdio"]
 # --- serve -----------------------------------------------------------------------------------
 
 
+# Windows: ProactorEventLoop (mặc định của uvicorn) đóng hẳn socket đang nghe khi client cắt kết nối
+# lúc accept (OSError WinError 64 "Accept failed on a socket"): server còn sống nhưng không nhận kết
+# nối nào nữa. Gặp ở lượt thử 2026-12-23 khi host hết giờ chờ stage_start. Selector loop không bị.
+SERVER_LOOP = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+
+
 def serve(settings: Settings) -> int:
     import uvicorn
 
@@ -55,7 +61,9 @@ def serve(settings: Settings) -> int:
         f" (công khai: {settings.mcp_public_url})" if settings.mcp_public_url else "",
         ", cần Bearer token" if token_of(settings) else "",
     )
-    uvicorn.run(app, host=settings.mcp_host, port=settings.mcp_port, log_config=None)
+    uvicorn.run(
+        app, host=settings.mcp_host, port=settings.mcp_port, log_config=None, loop=SERVER_LOOP
+    )
     return 0
 
 
