@@ -9,6 +9,7 @@ Nhánh `feat/dxf-import`, làm theo `docs/dxf-build-prompt.md`, không có ngư�
 - **Mốc M03–M25 trước khi làm** (IFC mẫu mới): unit 1249 đạt, 11 lỗi. Chín lỗi có sẵn, không do đợt này: `test_frontend_ui::test_pages_have_no_old_agent_loop…`, 4 × `test_legacy_cleanup::test_each_old_stage_prompt_has_a_skill`, `mcp_server/test_skills`, `test_plugin_packages`, 2 × `test_skills_match_tools` (thư mục `plugin/skills` chỉ còn `design-devices`).
 - **Giá trị kỳ vọng đổi do IFC mẫu mới**: `test_ctr_living_room_void` trần 3,13 → 2,8 m (trần thạch cao thêm vào); `test_no_ceiling_device_floats_in_the_void` có thêm ghi chú thông tầng của HỘP KỸ THUẬT tầng 1 (IfcSpace và lỗ sàn thêm vào).
 - **M26**: `contracts/building_draft.py`, `dxf_engine/{layers,reading,defaults}.py`; `ezdxf` là dependency chính thức. `read_plans()` tách mặt bằng theo lưới trục gần tiêu đề nhất, gốc là giao trục 1–A. Tự quyết: mái ghi hai chiều cao tường chắn (600, 1200) thì đề xuất số đầu; mỗi mặt bằng bắt buộc có lưới trục có tên.
+- **M27**: `recognize()` (`dxf_engine/{walls,openings,rooms,recognize}.py`), khoảng 4 s cho file tổng hợp. Mặt tường ≤ 10 mm, 19/19 cửa, 13/13 phòng. Tự quyết: hai WC có vách ngăn bên trong được ghép vùng theo dòng "S = … m²" ghi trên bản vẽ (kèm cảnh báo `ROOM_JOINED`), vì IFC gốc coi mỗi WC là một phòng; khe tường < 40 mm được lấp. Phép so mặt tường bỏ 30 mm sát góc và lớp trát 15 mm phủ cột.
 <!-- m26-m30 -->
 
 ## Bản vẽ DXF mẫu cho tính năng DXF → IFC4 — 2026-12-26

@@ -67,6 +67,7 @@ class DraftWall(Contract):
     thickness_m: Positive
     height: Measure
     low: bool = False  # tường lửng: thấp hơn mặt cắt
+    external: bool = False
 
 
 class DraftColumn(Contract):
