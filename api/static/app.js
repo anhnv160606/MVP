@@ -31,6 +31,7 @@ import { renderSurvey } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
 import { createViewer3d } from "./viewer3d.js";
 import { createSldView } from "./sld.js";
+import { createDxfImport } from "./dxf.js";
 
 const PAGE = 50;
 const HIDDEN_SECTIONS = new Set(["removed_ids", "agent_removed_ids", "rationale", "engine_notes"]);
@@ -167,6 +168,16 @@ $("create-form").addEventListener("submit", async (event) => {
     report(error);
   }
 });
+
+// M29: chưa có IFC thì dựng từ mặt bằng DXF; xong mở luôn tab 3D
+const dxfImport = createDxfImport({
+  api,
+  onCreated: async (projectId) => {
+    await selectProject(projectId);
+    showView("view-3d");
+  },
+});
+$("btn-dxf").addEventListener("click", dxfImport.open);
 
 async function selectProject(projectId) {
   if (state.link && state.link.project !== projectId) state.link = null;

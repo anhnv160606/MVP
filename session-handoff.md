@@ -12,6 +12,8 @@ Nhánh `feat/dxf-import`, làm theo `docs/dxf-build-prompt.md`, không có ngư�
 - **M27**: `recognize()` (`dxf_engine/{walls,openings,rooms,recognize}.py`), khoảng 4 s cho file tổng hợp. Mặt tường ≤ 10 mm, 19/19 cửa, 13/13 phòng. Tự quyết: hai WC có vách ngăn bên trong được ghép vùng theo dòng "S = … m²" ghi trên bản vẽ (kèm cảnh báo `ROOM_JOINED`), vì IFC gốc coi mỗi WC là một phòng; khe tường < 40 mm được lấp. Phép so mặt tường bỏ 30 mm sát góc và lớp trát 15 mm phủ cột.
 - **M28**: `write_building()` (`ifc_engine/building_writer.py`), lệnh `scripts/dxf_to_ifc.py`; file 178 KB, dựng dưới 1 s, hai lần cho cùng SHA-256. Đọc lại bằng `BuildingReader` đạt ngưỡng tường, cửa, phòng.
 - **Bốn engine đặt thiết bị trên IFC của M28** (playbook trong test, chưa có nội thất): 0,5 s, 78 thiết bị (37 đèn, 31 ổ cắm, 10 công tắc), `placement_validate` hợp lệ, không phòng ở nào thiếu thiết bị. Còn ghi chú: HỘP KỸ THUẬT thiếu ổ và công tắc (đúng bản chất), thông tầng 16,9 m² phòng khách chưa chiếu sáng, 4 công tắc không nằm bên tay nắm.
+- **M29**: `POST /dxf/analyze` (không ghi gì), `POST /projects/from-dxf` (`api/routes/dxf.py`, `tools/phase0/dxf_import.py`, `dxf_engine/heights.py`); màn hình `api/static/dxf.js`; migration `20261226000000_dxf_sources.sql` thêm `source_dxf`, `dxf_confirmation`. Tự quyết: trình duyệt gửi `request_id`, id project suy từ đó nên bấm lại không tạo trùng; chiều cao nhập theo cao độ tầng đầu và chiều cao từng tầng, cao độ tầng trên tự cộng dồn.
+- **Kiểm bằng Edge headless** (backend giả) với file mẫu tổng hợp: tải lên, 3 giá trị giả định khóa nút tạo, xác nhận, bấm tạo hai lần → một project, mở tab 3D và mặt bằng đúng. Chưa bấm tay trên máy người dùng.
 <!-- m26-m30 -->
 
 ## Bản vẽ DXF mẫu cho tính năng DXF → IFC4 — 2026-12-26

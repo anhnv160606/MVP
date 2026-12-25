@@ -132,6 +132,16 @@ def test_unnamed_regions_are_warned(draft):
     assert len(hall) == 2 and all(i.at for i in hall)
 
 
+def test_void_is_taken_out_of_the_surrounding_region(draft):
+    """Hành lang tầng 2 bao quanh thông tầng phòng khách: chỉ còn phần có sàn."""
+    [corridor] = [r for r in draft.storeys[1].rooms if not r.name]
+    [slab] = draft.storeys[1].slabs
+    floor = Polygon(slab.outline, slab.holes)
+    region_ = Polygon(corridor.outline, corridor.holes)
+    assert region_.area == pytest.approx(15.66, abs=0.1)
+    assert region_.difference(floor.buffer(1e-3)).area < 0.01
+
+
 def test_separate_files_give_the_same_draft(draft):
     other = recognize(files(*SEPARATE))[0]
 

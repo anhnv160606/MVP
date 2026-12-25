@@ -502,3 +502,38 @@ button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, 0.16); }
 .link-btn:hover { text-decoration: underline; }
 .device-links { font-size: 12.5px; }
 .kv-h { margin: 10px 0 2px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+
+/* --- M29: tạo project từ DXF --- */
+.dxf-dialog { width: min(1400px, 96vw); height: 92vh; padding: 0; color: var(--text); background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; }
+.dxf-dialog[open] { display: flex; flex-direction: column; }
+.dxf-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+.dxf-dialog > header, .dxf-dialog > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.dxf-dialog > footer { justify-content: flex-end; border-bottom: 0; border-top: 1px solid var(--line); }
+.dxf-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 400px minmax(0, 1fr); }
+.dxf-side { display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: auto; border-right: 1px solid var(--line); }
+.dxf-side h3 { margin: 10px 0 4px; font-size: 13px; }
+.dxf-side h4 { margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
+.dxf-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px; }
+.dxf-issues { margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.dxf-issues li { padding: 4px 8px; margin-bottom: 3px; border-left: 3px solid var(--amber); background: var(--panel-2); cursor: pointer; }
+.dxf-issues li.error { border-color: var(--red); }
+.dxf-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 68px 18px; align-items: center; gap: 8px; padding: 2px 4px; font-size: 12.5px; }
+.dxf-layers .dxf-row, .dxf-rooms .dxf-row { grid-template-columns: minmax(0, 1fr) 190px; }
+.dxf-row > span { overflow-wrap: anywhere; }
+.dxf-row input:not([type="checkbox"]), .dxf-row select { width: 100%; min-width: 0; }
+.dxf-row.waiting { background: rgba(217, 154, 32, 0.14); border-radius: 5px; }
+.dxf-row .src { color: var(--muted); }
+.dxf-row .src.assumed { color: var(--amber); }
+.dxf-row .src.engineer { color: var(--accent); }
+.dxf-plan { flex: 1; min-height: 0; width: 100%; background: #0d1218; border: 1px solid var(--line); border-radius: 8px; cursor: grab; touch-action: none; }
+.dxf-plan path { fill: none; vector-effect: non-scaling-stroke; stroke-width: 1; }
+.dxf-plan .origin { stroke: #6b7b8a; stroke-width: 0.6; }
+.dxf-plan .room { fill: rgba(47, 163, 107, 0.16); fill-rule: evenodd; }
+.dxf-plan .room.blank { fill: rgba(217, 154, 32, 0.22); }
+.dxf-plan .wall { fill: rgba(76, 194, 255, 0.35); stroke: var(--accent); }
+.dxf-plan .low { fill: rgba(139, 92, 246, 0.35); stroke: var(--purple); }
+.dxf-plan .column { fill: rgba(229, 72, 77, 0.5); stroke: var(--red); }
+.dxf-plan .opening { stroke: var(--sel); stroke-width: 2; }
+.dxf-plan .room-name { fill: var(--text); font-size: 0.24px; text-anchor: middle; }
+.dxf-plan .mark { fill: none; stroke: var(--amber); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.dxf-plan .mark.error { stroke: var(--red); }

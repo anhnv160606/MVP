@@ -28,6 +28,7 @@ from dxf_engine.rooms import AREA_TOL, Region, assign_names, join_by_area, regio
 from dxf_engine.walls import Strip, closed_slits, polygons, region, snapped, strips
 
 _WIDTH_TOL_M = 0.02
+_SHAFT_MAX_M2 = 1.0  # vùng nhỏ hơn mức này trùng lỗ sàn là hộp kỹ thuật, không phải thông tầng
 
 
 class _Warn(Protocol):
@@ -183,7 +184,7 @@ def _draft_rooms(
             )  # fmt: skip
         shape: BaseGeometry = r.polygon
         for v in voids:  # thông tầng trừ khỏi phòng; hộp kỹ thuật vốn là lỗ sàn thì giữ nguyên
-            if v.intersection(r.polygon).area < 0.5 * r.polygon.area:
+            if r.polygon.area > _SHAFT_MAX_M2:
                 shape = shape.difference(v)
         parts = [g for g in polygons(shape) if g.area >= 0.1]
         if not parts:

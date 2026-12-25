@@ -24,6 +24,24 @@ def _rejected(result) -> JSONResponse:
     )
 
 
+def load_architecture(request: Request, project_id: str, source: Path, original_name: str):
+    """``ifc_upload_architecture`` cho project đã có → trạng thái project kèm kết quả upload."""
+    backend = request.app.state.backend
+    playbook = getattr(backend, "playbook", None)
+    rules = playbook.snapshot(project_id).object_rules if playbook is not None else []
+    result = ifc_upload_architecture(
+        IfcUploadInput(project_id=project_id, local_path=str(source), original_name=original_name),
+        client=backend.client,
+        projects=backend.projects,
+        object_rules=rules,
+    )
+    if result.status == "error":
+        return _rejected(result)
+    mark_ifc_loaded(backend.client, project_id)
+    view = request.app.state.orchestrator.state_view(project_id)
+    return {**view, "upload": result.model_dump(mode="json")["data"]}
+
+
 def create_project_router() -> APIRouter:
     router = APIRouter(tags=["projects"])
 
@@ -46,24 +64,9 @@ def create_project_router() -> APIRouter:
             if rejected is not None:
                 return _rejected(rejected)
             project = create_project(backend.client, name)
-            project_id = project["id"]
-            playbook = getattr(backend, "playbook", None)
-            rules = playbook.snapshot(project_id).object_rules if playbook is not None else []
-            result = ifc_upload_architecture(
-                IfcUploadInput(
-                    project_id=project_id,
-                    local_path=str(source),
-                    original_name=file.filename or "architecture.ifc",
-                ),
-                client=backend.client,
-                projects=backend.projects,
-                object_rules=rules,
+            return load_architecture(
+                request, project["id"], source, file.filename or "architecture.ifc"
             )
-            if result.status == "error":
-                return _rejected(result)
-            mark_ifc_loaded(backend.client, project_id)
-            view = request.app.state.orchestrator.state_view(project_id)
-            return {**view, "upload": result.model_dump(mode="json")["data"]}
 
     @router.get("/projects")
     def list_projects(request: Request):

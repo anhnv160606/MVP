@@ -130,3 +130,27 @@ class BuildingDraft(Contract):
     @property
     def blocked(self) -> bool:
         return any(i.severity == "error" for i in self.issues)
+
+
+class DraftValue(Contract):
+    """Một dòng trong bảng chiều cao: giá trị kèm nguồn; ``assumed`` phải được xác nhận."""
+
+    key: str
+    storey_key: Identifier
+    label: str
+    value_m: float
+    source: ValueSource
+
+
+class DxfConfirmation(Contract):
+    """Phần kỹ sư đã xác nhận, lưu cùng DXF gốc để dựng lại được."""
+
+    layer_roles: dict[str, LayerRole] = Field(default_factory=dict)
+    values: dict[str, float] = Field(default_factory=dict)  # khóa ``DraftValue`` → mét
+    room_names: dict[Identifier, str] = Field(default_factory=dict)  # vùng không tên → tên phòng
+
+
+class DxfAnalysis(Contract):
+    draft: BuildingDraft
+    values: list[DraftValue]
+    background: dict[Identifier, list[tuple[str, list[XY]]]]  # tầng → (layer, nét gốc)

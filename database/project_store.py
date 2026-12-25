@@ -3,8 +3,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from postgrest.exceptions import APIError
+
 from database.errors import raise_for_conflict
 from supabase import Client
+
+
+def ensure_project(client: Client, project_id: str, name: str) -> dict[str, Any]:
+    """Tạo project với id cho trước; đã có thì trả project cũ (gửi lại cùng yêu cầu)."""
+
+    def existing() -> list[dict[str, Any]]:
+        return client.table("projects").select("*").eq("id", project_id).limit(1).execute().data
+
+    if rows := existing():
+        return rows[0]
+    try:
+        return client.table("projects").insert({"id": project_id, "name": name}).execute().data[0]
+    except APIError:
+        if rows := existing():  # hai yêu cầu cùng lúc: bên kia vừa tạo xong
+            return rows[0]
+        raise
 
 
 def create_project(client: Client, name: str) -> dict[str, Any]:
