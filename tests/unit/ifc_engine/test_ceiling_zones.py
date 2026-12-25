@@ -86,12 +86,12 @@ def ctr():
 
 
 def test_ctr_living_room_void(ctr):
-    """PHÒNG KHÁCH: sàn tầng 2 chỉ che một dải, phần còn lại mở lên sàn mái."""
+    """PHÒNG KHÁCH: sàn tầng 2 (trần thạch cao 2,8 m) che một dải, còn lại mở lên sàn mái."""
     rooms = {s.long_name: s for s in ctr.spaces() if s.bbox.min.z < 1}
     living = ctr.space_geometry(rooms["PHÒNG KHÁCH"].space_id)
-    assert kinds(living.ceiling_zones) == [("tran", 3.13, 6.0), ("thong_tang", 6.48, 16.9)]
+    assert kinds(living.ceiling_zones) == [("tran", 2.8, 6.0), ("thong_tang", 6.48, 16.9)]
     assert living.ceiling_at(-7.0, -2.5).kind == "thong_tang"
-    assert living.ceiling_z_at(-7.0, -4.7) == pytest.approx(3.13)
+    assert living.ceiling_z_at(-7.0, -4.7) == pytest.approx(2.8)
     kitchen = ctr.space_geometry(rooms["BẾP + ĂN"].space_id)
     assert [z.kind for z in kitchen.ceiling_zones] == ["tran"]
 

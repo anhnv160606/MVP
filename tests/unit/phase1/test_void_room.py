@@ -41,8 +41,14 @@ def test_no_ceiling_device_floats_in_the_void(tools, living):
         assert zone.kind == "tran" and lamp.host_id == zone.host_id
         assert lamp.position.z == pytest.approx(zone.bottom_z_m, abs=1e-3)
     notes = [n for n in result.notes if n.code == ErrorCode.LIGHTING_VOID_UNLIT]
-    assert [n.space_id for n in notes] == [living]
-    assert "16.9 m² thông tầng" in notes[0].message
+    # HỘP KỸ THUẬT tầng 1 cũng thông lên tầng 2 qua lỗ sàn
+    shaft = next(
+        s.space_id
+        for s in tools.service.spaces()
+        if s.long_name == "HỘP KỸ THUẬT" and s.bbox.min.z < 1
+    )
+    assert {n.space_id for n in notes} == {living, shaft}
+    assert "16.9 m² thông tầng" in next(n.message for n in notes if n.space_id == living)
     report = tools.service.placement_validate(result.proposals).data
     assert "ceiling" not in {i.data.get("check") for i in report.issues}
 
