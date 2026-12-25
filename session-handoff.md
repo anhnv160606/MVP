@@ -18,7 +18,18 @@ Nhánh `feat/dxf-import`, làm theo `docs/dxf-build-prompt.md`, không có ngư�
 - **E2e** `tests/e2e/test_dxf_flow.py`: DXF → thiết bị → tủ (mỗi tầng một tủ) → đi tuyến, mạch nào cũng có tuyến, trục ở hộp kỹ thuật.
 - **Hạn chế có sẵn của engine đi tuyến, chưa sửa vì ngoài phạm vi:** kiểu tủ `auto` cho nhà 2 tầng ra **một** tủ; `assign_risers()` chỉ gán trục cho feeder nối hai tủ khác tầng, nên mạch tầng 2 báo `NO_ROUTE` (5 mạch ở nhà mẫu).
 - **Hạn chế khác:** đặt tên cho hành lang tầng 2 (hình chữ L quanh thông tầng) thì engine đèn đặt một đèn lệch 8 mm qua mép thông tầng, làm 2 mạch thiếu tuyến. Để trống tên thì không gặp.
-<!-- m26-m30 -->
+- **Lượt đầy đủ trên code cuối** (sau đó chỉ sửa tài liệu và `feature_list.json`), so với lượt nền:
+
+| Mức | Nền | Cuối |
+|---|---|---|
+| Unit | 1249 đạt, 11 lỗi | 1319 đạt, 9 lỗi (2 lỗi do đổi IFC mẫu đã sửa kỳ vọng) |
+| Integration `--run-cloud` | 101 đạt, 8 lỗi, 1 bỏ qua | 103 đạt, 7 lỗi, 1 bỏ qua |
+| E2e | 4 đạt, 1 lỗi | 5 đạt, 1 lỗi |
+
+- **Không lỗi mới.** Bảy lỗi integration có sẵn: `test_stage_run_events_draft_and_approve`, `test_ctr_building_summary_over_http_records_k2_time`, `test_assumed_values_are_flagged`, `test_ctr_without_ceilings_falls_back…`, `test_route_circuits_orders_switch_and_groups_tray`, `test_list_riser_candidates_on_ctr_reports_no_candidate`, `test_route_feeders_share_riser_containment…`; bốn lỗi phase3 cuối cũng lỗi với `ctr.ifc` cũ nên không do đổi IFC. E2e: `test_frontend_smoke`. `test_export_build_writes_valid_model_and_csv_idempotently` lỗi ở lượt nền nhưng đạt ở lượt cuối, chưa rõ vì sao.
+- **Trạng thái:** M26–M30 giữ `in_progress` vì các lỗi có sẵn làm ba mức test chưa đạt (AGENTS.md §4). Migration mới chỉ áp lên project test; **project chính chưa có**, cần áp trước khi dùng DXF ở đó.
+- **Việc còn lại:** mở file bằng AutoCAD thật và bấm thử màn hình; quyết định sửa `assign_risers()` cho nhà một tủ; dọn các test lỗi có sẵn. M31 chưa làm.
+- **File chính:** `contracts/building_draft.py`, `dxf_engine/`, `ifc_engine/building_writer.py`, `tools/phase0/dxf_import.py`, `database/project_store.py`, `api/{app.py,routes/dxf.py,routes/project.py}`, `api/static/{dxf.js,app.js,index.html,styles.css}`, `supabase/migrations/20261226000000_dxf_sources.sql`, `scripts/`, `docs/architecture.md` §9, test đi kèm. Code làm trong git worktree tạm rồi ghép fast-forward, vì lượt nền chạy ở thư mục chính.
 
 ## Bản vẽ DXF mẫu cho tính năng DXF → IFC4 — 2026-12-26
 

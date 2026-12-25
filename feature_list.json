@@ -886,8 +886,8 @@
         "e2e": []
       },
       "status": "in_progress",
-      "evidence": "",
-      "notes": ""
+      "evidence": "read_plans() trong dxf_engine/reading.py và guess_role() trong dxf_engine/layers.py đọc ba file riêng hoặc file tổng hợp cho cùng kết quả (tests/unit/dxf_engine/test_read.py::test_separate_and_combined_files_read_the_same); trục và cao độ 0; 3,3; 6,6 m khớp expected.json (test_axes_and_levels_match_ifc). Trường hợp biên: file không phải DXF, sai đơn vị, thiếu cao độ, tầng không chồng được (test_not_a_dxf_file, test_units, test_missing_levels_are_marked_as_assumed, test_stacking_errors).",
+      "notes": "Mọi test của mục này đạt trong lượt đầy đủ ngày 2026-12-26. Chưa đặt pass vì AGENTS.md §4 đòi ba mức test đạt, mà bộ test chung còn lỗi có sẵn trước đợt này: 9 unit, 7 integration, 1 e2e (danh sách ở session-handoff.md)."
     },
     {
       "id": "M27",
@@ -918,8 +918,8 @@
         "e2e": []
       },
       "status": "in_progress",
-      "evidence": "",
-      "notes": ""
+      "evidence": "recognize() trong dxf_engine/recognize.py trả BuildingDraft (contracts/building_draft.py): mặt tường lệch ≤ 10 mm, 19/19 cửa, 13/13 phòng lệch ≤ 3 % (tests/unit/dxf_engine/test_recognize.py::test_wall_faces, test_openings, test_rooms). So mặt tường bỏ qua 30 mm ở góc và lớp trát 15 mm trên cột. Trường hợp biên: thiếu nét A-RANH-PHONG báo lỗi, không tự chia (test_missing_separator_is_an_error_not_a_guess).",
+      "notes": "Mọi test của mục này đạt trong lượt đầy đủ ngày 2026-12-26. Chưa đặt pass vì AGENTS.md §4 đòi ba mức test đạt, mà bộ test chung còn lỗi có sẵn trước đợt này: 9 unit, 7 integration, 1 e2e (danh sách ở session-handoff.md)."
     },
     {
       "id": "M28",
@@ -949,8 +949,8 @@
         "e2e": []
       },
       "status": "in_progress",
-      "evidence": "",
-      "notes": ""
+      "evidence": "write_building() trong ifc_engine/building_writer.py ghi IFC4 qua check_ifc_file() và validate_model() (tests/unit/ifc_engine/test_building_writer.py::test_file_passes_upload_check_and_validation); BuildingReader đọc lại đạt ngưỡng tường, cửa, phòng; bốn engine đặt thiết bị chạy hết (test_device_engines_finish_every_room). Trường hợp biên: dựng hai lần cùng byte (test_same_input_gives_same_bytes), bản còn lỗi bị từ chối (test_blocked_or_nameless_drafts_are_refused).",
+      "notes": "Mọi test của mục này đạt trong lượt đầy đủ ngày 2026-12-26. Chưa đặt pass vì AGENTS.md §4 đòi ba mức test đạt, mà bộ test chung còn lỗi có sẵn trước đợt này: 9 unit, 7 integration, 1 e2e (danh sách ở session-handoff.md)."
     },
     {
       "id": "M29",
@@ -982,8 +982,8 @@
         "e2e": []
       },
       "status": "in_progress",
-      "evidence": "",
-      "notes": ""
+      "evidence": "POST /dxf/analyze và POST /projects/from-dxf (api/routes/dxf.py) gọi dxf_analyze(), dxf_build(), store_dxf_sources() (tools/phase0/dxf_import.py); màn hình api/static/dxf.js. Trên Supabase project test: một project, ba dòng project_files (architecture, source_dxf, dxf_confirmation), gửi lại không tạo trùng (tests/integration/phase0/test_dxf_project.py::test_dxf_becomes_a_project_once_and_keeps_its_sources). Trường hợp biên: giả định chưa xác nhận trả 422 (tests/unit/api/test_dxf_routes.py::test_create_needs_every_assumption_confirmed), analyze không ghi gì (test_analyze_writes_nothing_and_marks_assumptions). Đã chạy bằng Edge headless với file mẫu.",
+      "notes": "Mọi test của mục này đạt trong lượt đầy đủ ngày 2026-12-26. Chưa đặt pass vì AGENTS.md §4 đòi ba mức test đạt, mà bộ test chung còn lỗi có sẵn trước đợt này: 9 unit, 7 integration, 1 e2e (danh sách ở session-handoff.md)."
     },
     {
       "id": "M30",
@@ -1015,8 +1015,8 @@
         ]
       },
       "status": "in_progress",
-      "evidence": "",
-      "notes": ""
+      "evidence": "flights(), beam_depths(), furniture_name() trong dxf_engine/details.py và _Writer._details() trong ifc_engine/building_writer.py dựng 2 IfcStair, 32 IfcBeam, 31 đồ đạc giữ tên, IfcCovering khi có chiều cao; ceiling_zones() trả thong_tang ở phòng khách, không đèn nào ở đó (tests/unit/ifc_engine/test_building_writer.py::test_living_room_void_is_thong_tang_and_has_no_light). Từ DXF tới bản nháp routing hợp lệ, trục shaft_space (tests/e2e/test_dxf_flow.py::test_dxf_runs_through_devices_panels_and_routing). Trường hợp biên: thang không rõ chiều không dựng (tests/unit/dxf_engine/test_details.py::test_flight_without_label_or_direction_is_not_guessed).",
+      "notes": "Mọi test của mục này đạt trong lượt đầy đủ ngày 2026-12-26. Chưa đặt pass vì AGENTS.md §4 đòi ba mức test đạt, mà bộ test chung còn lỗi có sẵn trước đợt này: 9 unit, 7 integration, 1 e2e (danh sách ở session-handoff.md). E2e chọn mỗi tầng một tủ; với kiểu tủ auto (một tủ cho 2 tầng) mạch tầng 2 chưa có tuyến do hạn chế có sẵn của assign_risers()."
     }
   ]
 }

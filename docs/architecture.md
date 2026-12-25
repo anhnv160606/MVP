@@ -1110,6 +1110,13 @@ class QueryCatalogOutput(Contract):
 
 Sửa bảng hỏi sau này = `reopen(questionnaire)` → mọi stage sau `STALE`.
 
+**Chưa có IFC: dựng từ mặt bằng DXF (M26–M30).** Chi tiết và quyết định ở `docs/dxf-import-plan.md`.
+
+1. `POST /dxf/analyze` (multipart `files`, form `confirmation`): `dxf_engine.recognize()` trả `DxfAnalysis` (`contracts/building_draft.py`) gồm phần nhận ra, lỗi/cảnh báo, bảng chiều cao kèm nguồn và nét gốc. Không ghi gì.
+2. Kỹ sư khớp layer, đặt tên vùng, xác nhận mọi giá trị `assumed` trên `api/static/dxf.js`. Dòng trần là tùy chọn: để trống thì không dựng trần.
+3. `POST /projects/from-dxf` (thêm `name`, `request_id`): `apply_confirmation()` → `ifc_engine/building_writer.py::write_building()` → `ifc_upload_architecture` như file IFC thường. Id project suy từ `request_id` nên gửi lại không tạo trùng; cùng `request_id` mà khác nội dung → 409. File gốc và phần xác nhận lưu ở `project_files` (`source_dxf`, `dxf_confirmation`).
+4. Còn lỗi nặng, giả định chưa xác nhận hoặc giá trị sai → 422, chưa ghi gì. Cùng DXF và cùng xác nhận cho cùng SHA-256.
+
 ### 9.2 Tool hệ thống
 
 #### `project_create` — system (API)
