@@ -18,6 +18,7 @@ from contracts.building_draft import (
     XY,
     BuildingDraft,
     DraftOpening,
+    DraftStair,
     DraftStorey,
     DraftWall,
 )
@@ -31,6 +32,7 @@ from ifc_engine.writers.common import (
 )
 
 _LEAF_M = 0.05  # bề dày cánh cửa, khung cửa sổ trong khối đại diện
+_CEILING_M = 0.01  # bề dày tấm trần đại diện
 _CUT_MARGIN_M = 0.02  # lỗ khoét dày hơn tường một chút để cắt sạch
 _OPERATION = {
     "left": "SINGLE_SWING_LEFT",
@@ -147,6 +149,7 @@ class _Writer:
             )  # fmt: skip
             item.PredefinedType = "ROOF" if s.roof else "FLOOR"
             elements.append(item)
+        elements += self._details(s, base)
         self.file.create_entity(
             "IfcRelContainedInSpatialStructure",
             GlobalId=self.layer.gid(s.storey_key, "contains"),
@@ -166,6 +169,54 @@ class _Writer:
         self._aggregate(s.storey_key, level, spaces)
 
     # --- phần tử ------------------------------------------------------------------------------
+
+    def _details(self, s: DraftStorey, base: float) -> list[Any]:
+        """Thang, dầm, trần, nội thất, thiết bị vệ sinh."""
+        out = [self._stair(stair, base) for stair in s.stairs]
+        for beam in s.beams:
+            depth = beam.depth.value_m
+            top = base + s.height.value_m
+            item = self._prism(
+                "IfcBeam",
+                beam.beam_key,
+                f"Dầm {depth * 1000:.0f}",
+                beam.outline,
+                [],
+                top - depth,
+                depth,
+            )
+            item.PredefinedType = "BEAM"
+            out.append(item)
+        for room in s.rooms:
+            if room.name and room.ceiling:
+                item = self._prism(
+                    "IfcCovering", f"{room.room_key}-tran", f"Trần {room.name}", room.outline,
+                    room.holes, base + room.ceiling.value_m, _CEILING_M,
+                )  # fmt: skip
+                item.PredefinedType = "CEILING"
+                out.append(item)
+        for f in s.furniture:
+            ifc_class = "IfcFurniture" if f.kind == "furniture" else "IfcSanitaryTerminal"
+            out.append(
+                self._prism(
+                    ifc_class, f.furniture_key, f.name, f.outline, [], base, f.height.value_m
+                )
+            )
+        return out
+
+    def _stair(self, stair: DraftStair, base: float) -> Any:
+        """Mỗi bậc một khối dày bằng chiều cao bậc."""
+        solids = [
+            self._solid(t.outline, [], stair.rise_m, t.top_m - stair.rise_m) for t in stair.treads
+        ]
+        return self.file.create_entity(
+            "IfcStair",
+            GlobalId=self.layer.gid(stair.stair_key),
+            Name=f"Thang {len(stair.treads)} bậc",
+            ObjectPlacement=self._place((0.0, 0.0, base)),
+            Representation=body_shape(self.layer, solids, "SweptSolid"),
+            PredefinedType="STRAIGHT_RUN_STAIR",
+        )
 
     def _wall(self, wall: DraftWall, openings: list[DraftOpening], base: float) -> list[Any]:
         length = math.dist(wall.start, wall.end)
@@ -266,7 +317,9 @@ class _Writer:
         ring = [(0.0, -h), (width, -h), (width, h), (0.0, h)]
         return body_shape(self.layer, [self._solid(ring, [], height)], "SweptSolid")
 
-    def _solid(self, outline: Sequence[XY], holes: Sequence[Sequence[XY]], height: float) -> Any:
+    def _solid(
+        self, outline: Sequence[XY], holes: Sequence[Sequence[XY]], height: float, z: float = 0.0
+    ) -> Any:
         outer = self._ring(outline)
         if holes:
             profile = self.file.create_entity(
@@ -282,7 +335,7 @@ class _Writer:
         return self.file.create_entity(
             "IfcExtrudedAreaSolid",
             SweptArea=profile,
-            Position=self._frame((0.0, 0.0, 0.0)),
+            Position=self._frame((0.0, 0.0, z)),
             ExtrudedDirection=direction(self.file, (0, 0, 1)),
             Depth=height,
         )

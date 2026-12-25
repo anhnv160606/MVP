@@ -21,6 +21,7 @@ const m = await import(pathToFileURL(process.argv[2]).href);
 const values = [
   { key: "s1.height", storey_key: "s1", label: "Chiều cao tầng", value_m: 3.3, source: "assumed" },
   { key: "s1.slab", storey_key: "s1", label: "Dày sàn", value_m: 0.12, source: "drawing" },
+  { key: "s1-r1.ceiling", storey_key: "s1", label: "Trần", value_m: null, source: null },
 ];
 const analysis = { values, draft: { issues: [] } };
 const blocked = { values, draft: { issues: [{ severity: "error" }, { severity: "warning" }] } };
@@ -66,11 +67,12 @@ def test_every_layer_role_has_a_label(result):
 
 
 def test_assumed_values_wait_for_confirmation(result):
-    height, slab = result["fresh"]
+    height, slab, ceiling = result["fresh"]
+    assert not ceiling["waiting"] and ceiling["mm"] is None
     assert height["waiting"] and height["shown"] == "assumed" and height["mm"] == 3300
     assert not slab["waiting"]
     assert not result["kept"][0]["waiting"] and result["kept"][0]["shown"] == "assumed"
-    assert [r["shown"] for r in result["typed"]] == ["engineer", "engineer"]
+    assert [r["shown"] for r in result["typed"]] == ["engineer", "engineer", None]
     assert result["sent"] == {
         "layer_roles": {"X": "wall"},
         "values": {"s1.height": 3.6},

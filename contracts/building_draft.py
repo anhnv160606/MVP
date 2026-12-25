@@ -98,6 +98,35 @@ class DraftRoom(Contract):
     outline: list[XY] = Field(min_length=3)
     holes: list[list[XY]] = Field(default_factory=list)
     area_m2: NonNeg
+    ceiling: Measure | None = None  # đáy trần so với sàn; None: không có trần
+
+
+class DraftTread(Contract):
+    outline: list[XY] = Field(min_length=3)
+    top_m: float  # mặt bậc so với sàn của tầng
+
+
+class DraftStair(Contract):
+    stair_key: Identifier
+    rise_m: Positive
+    treads: list[DraftTread] = Field(min_length=1)
+
+
+class DraftBeam(Contract):
+    """Dầm đỡ sàn tầng trên: mặt trên trùng mặt sàn tầng trên."""
+
+    beam_key: Identifier
+    outline: list[XY] = Field(min_length=3)
+    depth: Measure
+
+
+class DraftFurniture(Contract):
+    furniture_key: Identifier
+    kind: Literal["furniture", "sanitary"]
+    group: Literal["bed", "table", "counter", "wardrobe", "other"]  # nhóm chiều cao đề xuất
+    name: str
+    outline: list[XY] = Field(min_length=3)
+    height: Measure
 
 
 class DraftSlab(Contract):
@@ -118,6 +147,9 @@ class DraftStorey(Contract):
     openings: list[DraftOpening] = Field(default_factory=list)
     rooms: list[DraftRoom] = Field(default_factory=list)
     slabs: list[DraftSlab] = Field(default_factory=list)
+    stairs: list[DraftStair] = Field(default_factory=list)
+    beams: list[DraftBeam] = Field(default_factory=list)
+    furniture: list[DraftFurniture] = Field(default_factory=list)
 
 
 class BuildingDraft(Contract):
@@ -133,13 +165,16 @@ class BuildingDraft(Contract):
 
 
 class DraftValue(Contract):
-    """Một dòng trong bảng chiều cao: giá trị kèm nguồn; ``assumed`` phải được xác nhận."""
+    """Một dòng trong bảng chiều cao: giá trị kèm nguồn; ``assumed`` phải được xác nhận.
+
+    ``value_m = None``: không bắt buộc (trần), kỹ sư nhập nếu có.
+    """
 
     key: str
     storey_key: Identifier
     label: str
-    value_m: float
-    source: ValueSource
+    value_m: float | None
+    source: ValueSource | None
 
 
 class DxfConfirmation(Contract):

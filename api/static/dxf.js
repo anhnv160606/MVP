@@ -29,11 +29,12 @@ const SVG = "http://www.w3.org/2000/svg";
 export function valueRows(values, edits) {
   return values.map((v) => {
     const edited = Object.hasOwn(edits, v.key);
-    const mm = edited ? edits[v.key] : v.value_m * 1000;
-    const kept = edited && Math.abs(mm - v.value_m * 1000) < 0.05;
+    const read = v.value_m === null ? null : v.value_m * 1000; // null: không bắt buộc (trần)
+    const mm = edited ? edits[v.key] : read;
+    const kept = edited && read !== null && Math.abs(mm - read) < 0.05;
     return {
       ...v,
-      mm: Math.round(mm * 10) / 10,
+      mm: mm === null ? null : Math.round(mm * 10) / 10,
       shown: edited && !kept ? "engineer" : v.source,
       confirmed: edited,
       waiting: v.source === "assumed" && !edited,
@@ -168,7 +169,7 @@ export function createDxfImport({ api, onCreated }) {
         el("p", {
           className: "sub",
           textContent:
-            "Xám: nét gốc. Xanh: tường. Tím: tường lửng. Đỏ: cột. Vàng: cửa. Nền xanh: phòng; nền cam: vùng chưa có tên.",
+            "Xám: nét gốc. Xanh: tường. Tím: tường lửng. Đỏ: cột. Vàng: cửa. Xanh lá: thang. Nét đứt: dầm. Hồng: nội thất. Nền xanh: phòng; nền cam: vùng chưa có tên.",
         }),
       ),
     ),
@@ -330,7 +331,8 @@ export function createDxfImport({ api, onCreated }) {
   }
 
   function valueRow(r) {
-    const input = el("input", { type: "number", step: "any", value: r.mm, ariaLabel: r.label });
+    const input = el("input", { type: "number", step: "any", value: r.mm ?? "", ariaLabel: r.label });
+    if (r.mm === null) input.placeholder = "không có";
     const set = (mm) => {
       if (Number.isFinite(mm)) model.edits[r.key] = mm;
       else delete model.edits[r.key];
@@ -343,7 +345,7 @@ export function createDxfImport({ api, onCreated }) {
       { className: `dxf-row${r.waiting ? " waiting" : ""}` },
       el("span", { textContent: r.label }),
       input,
-      el("small", { className: `src ${r.shown}`, textContent: SOURCE_LABELS[r.shown] }),
+      el("small", { className: `src ${r.shown}`, textContent: SOURCE_LABELS[r.shown] || "" }),
     );
     if (r.source === "assumed") {
       const box = el("input", { type: "checkbox", checked: r.confirmed, title: "Xác nhận giá trị này" });
@@ -403,6 +405,9 @@ export function createDxfImport({ api, onCreated }) {
     const area = (item) => [item.outline, ...(item.holes || [])].map((r) => path(r, true)).join("");
     for (const r of s.rooms) add(r.name || model.names[r.room_key] ? "room" : "room blank", area(r));
     add("origin", model.analysis.background[s.storey_key].map(([, points]) => path(points)).join(""));
+    add("furniture", s.furniture.map((f) => path(f.outline, true)).join(""));
+    add("beam", s.beams.map((b) => path(b.outline, true)).join(""));
+    add("stair", s.stairs.flatMap((t) => t.treads.map((b) => path(b.outline, true))).join(""));
     add("wall", s.walls.filter((w) => !w.low).map((w) => path(wallCorners(w), true)).join(""));
     add("low", s.walls.filter((w) => w.low).map((w) => path(wallCorners(w), true)).join(""));
     add("column", s.columns.map((c) => path(c.outline, true)).join(""));

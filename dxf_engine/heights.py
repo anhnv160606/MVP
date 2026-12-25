@@ -6,6 +6,8 @@ import math
 
 from contracts.building_draft import (
     BuildingDraft,
+    DraftBeam,
+    DraftRoom,
     DraftStorey,
     DraftValue,
     DxfConfirmation,
@@ -15,6 +17,13 @@ from dxf_engine.reading import DxfError
 
 _SAME_M = 1e-6
 _MAX_M = 100.0
+_GROUPS = {
+    "bed": "Giường",
+    "table": "Bàn, tủ đầu giường",
+    "counter": "Bàn bếp, chậu rửa",
+    "wardrobe": "Tủ",
+    "other": "Đồ đạc khác",
+}
 
 
 def value_table(draft: BuildingDraft) -> list[DraftValue]:
@@ -25,6 +34,13 @@ def value_table(draft: BuildingDraft) -> list[DraftValue]:
                 DraftValue(
                     key=key, storey_key=s.storey_key, label=label,
                     value_m=measure.value_m, source=measure.source,
+                )
+            )  # fmt: skip
+        for r in _ceiling_rooms(s):
+            rows.append(
+                DraftValue(
+                    key=f"{r.room_key}.ceiling", storey_key=s.storey_key, label=f"Trần {r.name or 'vùng chưa có tên'} {r.area_m2:.1f} m²",
+                    value_m=None, source=None,
                 )
             )  # fmt: skip
     return rows
@@ -54,7 +70,22 @@ def _entries(s: DraftStorey, *, first: bool) -> list[tuple[str, str, Measure, li
         out.append((f"{key_}.height", f"{name}: cao", same[0].height, [o.height for o in same]))
         if kind == "window":
             out.append((f"{key_}.sill", f"{name}: bệ", same[0].sill, [o.sill for o in same]))
+    depths: dict[tuple[float, str], list[DraftBeam]] = {}
+    for beam in s.beams:
+        depths.setdefault((beam.depth.value_m, beam.depth.source), []).append(beam)
+    for (_, source), beams in depths.items():
+        label = "Dầm: cao" if source == "drawing" else f"{len(beams)} dầm không ghi tiết diện: cao"
+        out.append((f"{beams[0].beam_key}.depth", label, beams[0].depth, [b.depth for b in beams]))
+    for group, label in _GROUPS.items():
+        same_kind = [f.height for f in s.furniture if f.group == group]
+        if same_kind:
+            out.append((f"{s.storey_key}.{group}", f"{label}: cao", same_kind[0], same_kind))
     return out
+
+
+def _ceiling_rooms(s: DraftStorey) -> list[DraftRoom]:
+    """Vùng có thể có trần; hộp kỹ thuật (dưới 1 m²) thì không."""
+    return [r for r in s.rooms if r.area_m2 >= 1]
 
 
 def apply_confirmation(draft: BuildingDraft, confirmation: DxfConfirmation) -> BuildingDraft:
@@ -79,6 +110,15 @@ def apply_confirmation(draft: BuildingDraft, confirmation: DxfConfirmation) -> B
             for target in targets:
                 if target.source != "drawing" or abs(target.value_m - value) > _SAME_M:
                     target.value_m, target.source = value, "engineer"
+        for r in _ceiling_rooms(s):
+            if (key := f"{r.room_key}.ceiling") in values:
+                value = round(values.pop(key), 4)
+                if not math.isfinite(value) or not 0 < value < s.height.value_m:
+                    raise DxfError(
+                        "VALUE_INVALID",
+                        f"{s.name} – trần {r.name or r.room_key} phải thấp hơn chiều cao tầng.",
+                    )
+                r.ceiling = Measure(value_m=value, source="engineer")
     if values:
         raise DxfError("VALUE_UNKNOWN", f"Không có dòng chiều cao: {', '.join(sorted(values))}.")
     if waiting:

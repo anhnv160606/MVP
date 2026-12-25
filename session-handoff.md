@@ -14,6 +14,10 @@ Nhánh `feat/dxf-import`, làm theo `docs/dxf-build-prompt.md`, không có ngư�
 - **Bốn engine đặt thiết bị trên IFC của M28** (playbook trong test, chưa có nội thất): 0,5 s, 78 thiết bị (37 đèn, 31 ổ cắm, 10 công tắc), `placement_validate` hợp lệ, không phòng ở nào thiếu thiết bị. Còn ghi chú: HỘP KỸ THUẬT thiếu ổ và công tắc (đúng bản chất), thông tầng 16,9 m² phòng khách chưa chiếu sáng, 4 công tắc không nằm bên tay nắm.
 - **M29**: `POST /dxf/analyze` (không ghi gì), `POST /projects/from-dxf` (`api/routes/dxf.py`, `tools/phase0/dxf_import.py`, `dxf_engine/heights.py`); màn hình `api/static/dxf.js`; migration `20261226000000_dxf_sources.sql` thêm `source_dxf`, `dxf_confirmation`. Tự quyết: trình duyệt gửi `request_id`, id project suy từ đó nên bấm lại không tạo trùng; chiều cao nhập theo cao độ tầng đầu và chiều cao từng tầng, cao độ tầng trên tự cộng dồn.
 - **Kiểm bằng Edge headless** (backend giả) với file mẫu tổng hợp: tải lên, 3 giá trị giả định khóa nút tạo, xác nhận, bấm tạo hai lần → một project, mở tab 3D và mặt bằng đúng. Chưa bấm tay trên máy người dùng.
+- **M30**: thang, dầm, nội thất, thiết bị vệ sinh, trần (`dxf_engine/details.py`, `heights.py`, `ifc_engine/building_writer.py`): 2 thang, 32 dầm, 31 đồ đạc giữ tên; `thong_tang` 16,9 m² ở phòng khách và không đèn nào nằm dưới. Bảng chiều cao có 16 giá trị giả định (dầm không ghi tiết diện, đồ đạc theo nhóm); trần là dòng tùy chọn, để trống thì không dựng.
+- **E2e** `tests/e2e/test_dxf_flow.py`: DXF → thiết bị → tủ (mỗi tầng một tủ) → đi tuyến, mạch nào cũng có tuyến, trục ở hộp kỹ thuật.
+- **Hạn chế có sẵn của engine đi tuyến, chưa sửa vì ngoài phạm vi:** kiểu tủ `auto` cho nhà 2 tầng ra **một** tủ; `assign_risers()` chỉ gán trục cho feeder nối hai tủ khác tầng, nên mạch tầng 2 báo `NO_ROUTE` (5 mạch ở nhà mẫu).
+- **Hạn chế khác:** đặt tên cho hành lang tầng 2 (hình chữ L quanh thông tầng) thì engine đèn đặt một đèn lệch 8 mm qua mép thông tầng, làm 2 mạch thiếu tuyến. Để trống tên thì không gặp.
 <!-- m26-m30 -->
 
 ## Bản vẽ DXF mẫu cho tính năng DXF → IFC4 — 2026-12-26

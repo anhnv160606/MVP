@@ -12,16 +12,27 @@ from shapely.ops import unary_union
 from contracts.building_draft import (
     XY,
     BuildingDraft,
+    DraftBeam,
     DraftColumn,
+    DraftFurniture,
     DraftIssue,
     DraftOpening,
     DraftRoom,
     DraftSlab,
+    DraftStair,
     DraftStorey,
+    DraftTread,
     DraftWall,
     Measure,
 )
 from dxf_engine import defaults
+from dxf_engine.details import (
+    beam_depths,
+    flights,
+    footprint,
+    furniture_group,
+    furniture_name,
+)
 from dxf_engine.openings import Found, door_table, from_arc, from_block
 from dxf_engine.reading import Plan, Reading, read_plans
 from dxf_engine.rooms import AREA_TOL, Region, assign_names, join_by_area, regions
@@ -29,6 +40,8 @@ from dxf_engine.walls import Strip, closed_slits, polygons, region, snapped, str
 
 _WIDTH_TOL_M = 0.02
 _SHAFT_MAX_M2 = 1.0  # vùng nhỏ hơn mức này trùng lỗ sàn là hộp kỹ thuật, không phải thông tầng
+
+_FURNITURE_KINDS: tuple[Literal["furniture", "sanitary"], ...] = ("furniture", "sanitary")
 
 
 class _Warn(Protocol):
@@ -119,6 +132,9 @@ def _storey(reading: Reading, plan: Plan, issues: list[DraftIssue]) -> DraftStor
         openings=_draft_openings(plan, openings, draft_walls, warn),
         rooms=_draft_rooms(plan, found, voids, warn),
         slabs=_slabs(plan, reading, solid, voids),
+        stairs=_stairs(plan, reading, warn),
+        beams=_beams(plan, reading),
+        furniture=_furniture(plan, reading),
     )  # fmt: skip
 
 
@@ -232,6 +248,61 @@ def _slabs(
         for n, g in enumerate(sorted(polygons(outline), key=_order))
         if g.area > 0.1
     ]
+
+
+def _stairs(plan: Plan, reading: Reading, warn: _Warn) -> list[DraftStair]:
+    def treads(role: Literal["stair", "stair_hidden"]) -> list[Polygon]:
+        return [g for i in reading.lines(plan, role) for g in _closed(i.points, i.closed)]
+
+    height = plan.height.value_m if plan.height else defaults.STOREY_HEIGHT_M
+    notes = reading.texts(plan, "note", "stair")
+    found, unclear = flights(
+        treads("stair"), treads("stair_hidden"), notes, reading.lines(plan, "note", "stair"), height
+    )
+    if unclear:
+        warn("STAIR_DIRECTION_UNKNOWN", f"{unclear} thang không rõ chiều đi lên nên không dựng.")
+    found.sort(key=lambda f: _order(f.treads[0][0]))
+    return [
+        DraftStair(
+            stair_key=f"{plan.key}-t{n + 1}",
+            rise_m=_r(f.rise),
+            treads=[DraftTread(outline=_ring(g), top_m=_r(top)) for g, top in f.treads],
+        )
+        for n, f in enumerate(found)
+    ]
+
+
+def _beams(plan: Plan, reading: Reading) -> list[DraftBeam]:
+    if plan.roof:  # không có sàn phía trên để đỡ
+        return []
+    shapes = [g for i in reading.lines(plan, "beam") for g in _closed(i.points, i.closed)]
+    shapes.sort(key=_order)
+    depths = beam_depths(shapes, reading.texts(plan, "beam"))
+    return [
+        DraftBeam(beam_key=f"{plan.key}-d{n + 1}", outline=_ring(g), depth=depth)
+        for n, (g, depth) in enumerate(zip(shapes, depths, strict=True))
+    ]
+
+
+def _furniture(plan: Plan, reading: Reading) -> list[DraftFurniture]:
+    found = [
+        (shape, furniture_name(b), kind)
+        for kind in _FURNITURE_KINDS
+        for b in reading.blocks(plan, kind)
+        if (shape := footprint(b)) is not None
+    ]
+    found.sort(key=lambda i: (_order(i[0]), i[1]))
+    out = []
+    for n, (shape, name, kind) in enumerate(found):
+        group = furniture_group(name)
+        height = Measure(value_m=defaults.FURNITURE_HEIGHT_M[group], source="assumed")
+        out.append(
+            DraftFurniture(
+                furniture_key=f"{plan.key}-f{n + 1}", kind=kind, group=group, name=name,
+                outline=_ring(shape), height=height,
+            )
+        )  # fmt: skip
+    return out
 
 
 def _external(strip: Strip, enclosed: BaseGeometry) -> bool:

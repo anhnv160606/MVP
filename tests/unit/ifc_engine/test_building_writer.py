@@ -10,10 +10,14 @@ import pytest
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
+from contracts.building_draft import DxfConfirmation
 from contracts.common import ErrorCode
 from database.playbook_store import build_snapshot
+from dxf_engine.heights import apply_confirmation, value_table
 from dxf_engine.recognize import recognize
+from engines.devices.furniture import classify
 from ifc_engine.building_writer import write_building
+from ifc_engine.furniture import read_furniture
 from ifc_engine.reader import BuildingReader
 from ifc_engine.validator import validate_model
 from tests.support.playbook_fixture import one_run_tables
@@ -182,3 +186,56 @@ def test_device_engines_finish_every_room(built):
         assert {(name, "light"), (name, "outlet"), (name, "switch")} <= placed
     unplaced = {n.space_id for n in result.notes if n.code == ErrorCode.REQUIREMENT_UNPLACED}
     assert {names[i] for i in unplaced} <= {"HỘP KỸ THUẬT"}
+
+
+def test_details_are_written_with_names(reader):
+    counts = {c: len(reader.model.by_type(c)) for c in ("IfcStair", "IfcBeam", "IfcCovering")}
+    assert counts == {"IfcStair": 2, "IfcBeam": 32, "IfcCovering": 0}
+    snapshot = build_snapshot(one_run_tables())
+    items = read_furniture(reader, reader.spaces())
+    rules = classify(items, snapshot.furniture_rules)
+    kinds = {rule.rule_id for rule in rules.values()}
+    assert kinds >= {
+        "NT-GIUONG",
+        "NT-BEP-NAU",
+        "NT-LAVABO",
+        "NT-KE-TIVI",
+        "NT-TU-LANH",
+        "NT-BAN-THO",
+    }
+    names = {s.space_id: s.long_name for s in reader.spaces()}
+    beds = [
+        i for i in items if rules.get(i.element_id) and rules[i.element_id].rule_id == "NT-GIUONG"
+    ]
+    assert len(beds) == 3 and all("NGỦ" in names[i.space_id] for i in beds)
+
+
+def test_living_room_void_is_thong_tang_and_has_no_light(built):
+    snapshot = build_snapshot(one_run_tables())
+    reader = BuildingReader(built, "m" * 64, snapshot.object_rules)
+    living = next(s for s in reader.spaces() if s.long_name == "PHÒNG KHÁCH")
+    zones = reader.space_geometry(living.space_id).ceiling_zones
+    [void] = [z for z in zones if z.kind == "thong_tang"]
+    assert void.area_m2 == pytest.approx(16.9, abs=0.1)
+    result = EngineRun(RoomTools(make_service(reader, snapshot=snapshot))).run()
+    lights = [
+        p.position
+        for p in result.proposals
+        if p.device_type == "light" and p.space_id == living.space_id
+    ]
+    assert lights and not any(void.contains(p.x, p.y) for p in lights)
+
+
+def test_ceiling_is_written_at_the_confirmed_height(draft, tmp_path):
+    values = {v.key: v.value_m for v in value_table(draft) if v.value_m is not None}
+    bedroom = next(r for r in draft.storeys[0].rooms if r.name == "P. NGỦ 01")
+    values[f"{bedroom.room_key}.ceiling"] = 2.8
+    path = write_building(
+        apply_confirmation(draft, DxfConfirmation(values=values)), tmp_path / "tran.ifc", "Trần"
+    )
+    reader = BuildingReader(path, "0" * 64)
+    [cover] = reader.model.by_type("IfcCovering")
+    assert cover.PredefinedType == "CEILING"
+    space = next(s for s in reader.spaces() if s.long_name == "P. NGỦ 01" and s.bbox.min.z < 1)
+    zones = reader.space_geometry(space.space_id).ceiling_zones
+    assert [z.bottom_z_m for z in zones] == [pytest.approx(2.8, abs=1e-3)]

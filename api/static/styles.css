@@ -537,3 +537,6 @@ button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, 0.16); }
 .dxf-plan .room-name { fill: var(--text); font-size: 0.24px; text-anchor: middle; }
 .dxf-plan .mark { fill: none; stroke: var(--amber); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .dxf-plan .mark.error { stroke: var(--red); }
+.dxf-plan .stair { stroke: #4ade80; }
+.dxf-plan .beam { stroke: var(--muted); stroke-dasharray: 5 4; }
+.dxf-plan .furniture { stroke: #f472b6; }
