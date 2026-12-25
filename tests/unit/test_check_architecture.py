@@ -35,7 +35,14 @@ def test_llm_sdk_is_forbidden_everywhere(checker, sdk):
 
 @pytest.mark.parametrize(
     ("package", "target"),
-    [("workflow", "api"), ("tools", "workflow"), ("api", "mcp_server"), ("mcp_server", "database")],
+    [
+        ("workflow", "api"),
+        ("tools", "workflow"),
+        ("api", "mcp_server"),
+        ("mcp_server", "database"),
+        ("dxf_engine", "ifc_engine"),
+        ("database", "dxf_engine"),
+    ],
 )
 def test_layer_boundaries(checker, package, target):
     assert rules(checker, package, f"import {target}.x\n") == {

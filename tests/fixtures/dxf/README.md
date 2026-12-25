@@ -8,8 +8,9 @@ Sinh từ `../ctr_tran_gia_hop_ky_thuat.ifc`; file IFC đó là **đáp án** đ
 | `01_mat_bang_tang_1.dxf` | Tầng 1 (+0,000) và sân (−0,450) |
 | `02_mat_bang_tang_2.dxf` | Tầng 2 (+3,300) |
 | `03_mat_bang_mai.dxf` | Mái (+6,600) |
+| `expected.json` | Số liệu đối chiếu rút từ IFC gốc (trục, tường, cửa, phòng; mét so với giao trục 1–A) cho unit test |
 
-Tạo lại: `uv run --with ezdxf python scripts/ifc_to_dxf_sample.py tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc tests/fixtures/dxf`
+Tạo lại: `uv run python scripts/ifc_to_dxf_sample.py tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc tests/fixtures/dxf`
 
 ## Quy ước
 
@@ -17,6 +18,7 @@ Tạo lại: `uv run --with ezdxf python scripts/ifc_to_dxf_sample.py tests/fixt
 - Mặt cắt cao 1,2 m trên sàn (mái: 0,5 m).
 - `A-TUONG`: đường bao kín, vòng trong là lỗ; đã khoét ô cửa. `A-TUONG-THAP`: tường thấp hơn mặt cắt. `A-COT`: cột.
 - `A-CUA-DI`, `A-CUA-SO`: block có thuộc tính `MA`, `RONG`, `CAO`, `CAO_BE` (chỉ `MA` hiện trên bản vẽ). Cửa bản lề phải là block lật (`xscale = -1`).
+- `A-RANH-PHONG`: nét ngăn phòng ở chỗ mở (phần biên phòng không nằm trên tường, tường lửng, cột, cửa).
 - `A-THANG` / `A-THANG-KHUAT`: bậc dưới / trên mặt cắt. `A-THONG-TANG`: lỗ sàn, hộp kỹ thuật. `S-DAM`: dầm phía trên. `A-SAN`: mép sàn, nền, ngưỡng cửa.
 - `A-NOI-THAT`, `A-TB-VE-SINH`, `A-CAY-XANH`: block `NT_*`. `A-TEN-PHONG`, `A-KICH-THUOC`, `A-TRUC`, `A-GHI-CHU`: chữ, kích thước, trục, ghi chú.
 

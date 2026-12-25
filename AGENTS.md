@@ -49,8 +49,9 @@ Script `scripts/check-architecture.sh` kiểm tra tự động các quy tắc n�
 | `contracts/` | `pydantic`, thư viện chuẩn | Mọi package khác của dự án |
 | `engines/` | `contracts/`, thư viện tính toán (`networkx`, `shapely`, `math`) | `database/`, `tools/`, `workflow/`, `mcp_server/`, `api/`, `supabase`; mọi I/O mạng hoặc file |
 | `ifc_engine/` | `contracts/`, `ifcopenshell` | `database/`, `tools/`, `workflow/`, `mcp_server/`, `api/` |
+| `dxf_engine/` | `contracts/`, `ezdxf`, `shapely` | Mọi package khác của dự án; `ifcopenshell`, `supabase`; mọi I/O mạng |
 | `sld/`, `exports/` | `contracts/` | như `ifc_engine/` |
-| `tools/` | `contracts/`, `engines/`, `ifc_engine/`, `database/`, `sld/`, `exports/` | `workflow/`, `mcp_server/`, `api/`, `fastapi`, `mcp` |
+| `tools/` | `contracts/`, `engines/`, `ifc_engine/`, `dxf_engine/`, `database/`, `sld/`, `exports/` | `workflow/`, `mcp_server/`, `api/`, `fastapi`, `mcp` |
 | `database/` | `contracts/`, `supabase`, `config/` | `engines/`, `ifc_engine/`, `tools/`, `sld/`, `exports/`, `workflow/`, `mcp_server/`, `api/` |
 | `workflow/` | mọi tầng trừ `mcp_server/`, `api/` | `mcp_server/`, `api/`, `fastapi`, `mcp` |
 | `mcp_server/` | `workflow/`, `tools/`, `contracts/`, `config/`, SDK `mcp` | `engines/`, `ifc_engine/`, `sld/`, `exports/`, `database/`, `api/`, `fastapi`, `supabase`, `ifcopenshell` |
@@ -183,7 +184,7 @@ Không xóa các mục cũ trong `session-handoff.md`. Các phiên trước 2026
 bash init.sh                          # cài dependency (uv sync), kiểm tra .env, khởi tạo sạch
 uv run ruff check .                   # lint
 uv run ruff format --check .          # kiểm tra format
-uv run mypy contracts engines sld exports   # type check (thêm mcp_server từ M01)
+uv run mypy contracts engines dxf_engine sld exports   # type check (thêm mcp_server từ M01)
 uv run pytest tests/unit              # mức 1
 uv run pytest tests/integration --run-cloud   # mức 2 (Supabase project test, mục 4.1)
 bash scripts/test-db.sh reset         # đặt lại project test và áp mọi migration

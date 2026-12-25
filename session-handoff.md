@@ -2,6 +2,15 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Dựng IFC4 từ DXF, M26 → M30 — 2026-12-26
+
+Nhánh `feat/dxf-import`, làm theo `docs/dxf-build-prompt.md`, không có người trực.
+
+- **Mốc M03–M25 trước khi làm** (IFC mẫu mới): unit 1249 đạt, 11 lỗi. Chín lỗi có sẵn, không do đợt này: `test_frontend_ui::test_pages_have_no_old_agent_loop…`, 4 × `test_legacy_cleanup::test_each_old_stage_prompt_has_a_skill`, `mcp_server/test_skills`, `test_plugin_packages`, 2 × `test_skills_match_tools` (thư mục `plugin/skills` chỉ còn `design-devices`).
+- **Giá trị kỳ vọng đổi do IFC mẫu mới**: `test_ctr_living_room_void` trần 3,13 → 2,8 m (trần thạch cao thêm vào); `test_no_ceiling_device_floats_in_the_void` có thêm ghi chú thông tầng của HỘP KỸ THUẬT tầng 1 (IfcSpace và lỗ sàn thêm vào).
+- **M26**: `contracts/building_draft.py`, `dxf_engine/{layers,reading,defaults}.py`; `ezdxf` là dependency chính thức. `read_plans()` tách mặt bằng theo lưới trục gần tiêu đề nhất, gốc là giao trục 1–A. Tự quyết: mái ghi hai chiều cao tường chắn (600, 1200) thì đề xuất số đầu; mỗi mặt bằng bắt buộc có lưới trục có tên.
+<!-- m26-m30 -->
+
 ## Bản vẽ DXF mẫu cho tính năng DXF → IFC4 — 2026-12-26
 
 - Người dùng muốn thêm tính năng dựng IFC4 từ mặt bằng DXF; phiên này chỉ tạo file mẫu, chưa code tính năng, chưa thêm dependency.

@@ -1,8 +1,8 @@
 """Xuất mặt bằng 2D kiểu AutoCAD (DXF R2010, mm) từ IFC kiến trúc, làm file mẫu cho DXF → IFC4.
 
-Công cụ tạo dữ liệu mẫu, không chạy trong server. ``ezdxf`` chưa là dependency của dự án:
+Công cụ tạo dữ liệu mẫu, không chạy trong server:
 
-    uv run --with ezdxf python scripts/ifc_to_dxf_sample.py <file.ifc> <thư mục ra>
+    uv run python scripts/ifc_to_dxf_sample.py <file.ifc> <thư mục ra>
 
 Phần tử được chọn theo **cao độ** chứ không theo tầng gán trong IFC (Revit gán tường tầng 1 vào "SÂN").
 Gốc tọa độ bản vẽ là giao hai trục đầu tiên (1–A); độ dời so với IFC được in ra khi chạy.
@@ -11,6 +11,7 @@ Gốc tọa độ bản vẽ là giao hai trục đầu tiên (1–A); độ d�
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import pickle
 import re
@@ -28,7 +29,7 @@ import ifcopenshell.util.unit as U
 import numpy as np
 from ezdxf.enums import TextEntityAlignment as Align
 from shapely.geometry import LineString, MultiPolygon, Polygon, box
-from shapely.ops import unary_union
+from shapely.ops import linemerge, unary_union
 from shapely.strtree import STRtree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -73,6 +74,7 @@ LAYERS = {
     "A-TB-VE-SINH": (140, "CONTINUOUS", 13),
     "A-CAY-XANH": (82, "CONTINUOUS", 9),
     "A-TEN-PHONG": (7, "CONTINUOUS", 25),
+    "A-RANH-PHONG": (6, "DASHED", 18),
     "A-GHI-CHU": (7, "CONTINUOUS", 18),
     "A-KICH-THUOC": (3, "CONTINUOUS", 13),
     "A-KHUNG-TEN": (7, "CONTINUOUS", 35),
@@ -461,13 +463,14 @@ class Drawing:
         for o in openings:
             o.sill = max(0.0, round(o.z0 - elev, 3))
 
-        walls, tiles = [], []
+        walls, tiles, low_walls = [], [], []
         for i in m.items["IfcWall"]:
             is_tile = "Gạch ốp" in (i.element.Name or "")
             if i.z0 < cut < i.z1:
                 (tiles if is_tile else walls).extend(i.section(cut))
             elif not is_tile and low <= i.z0 and elev - TOL_M <= i.z1 <= cut:
                 self.poly(clean(i.footprint()), "A-TUONG-THAP")
+                low_walls.extend(i.footprint())
         # Cửa có bệ cao hơn mặt cắt vẫn thể hiện ô cửa trên tường, như thói quen bản vẽ 2D.
         wall = clean(walls).difference(unary_union([o.rect.buffer(1e-4) for o in openings]))
         wall = unary_union([g for g in polys(wall) if g.area > 0.002])
@@ -480,6 +483,9 @@ class Drawing:
                 self.counts["column"] += 1
         for o in openings:
             self.opening(o)
+        columns = [p for i in m.items["IfcColumn"] if i.z0 < cut < i.z1 for p in i.section(cut)]
+        solid = unary_union([wall, *low_walls, *columns, *(o.rect for o in openings)])
+        self.room_boundaries([i for i in m.items["IfcSpace"] if elev - TOL_M <= i.z0 < cut], solid)
 
         extent = [wall]
         # Sàn, nền ngoài nhà, thông tầng.
@@ -542,6 +548,25 @@ class Drawing:
         bounds = unary_union(extent).bounds
         self.axes_and_dims(bounds, openings)
         return self.titles(name, elev, nxt, bounds, openings, roof)
+
+    def room_boundaries(self, spaces: list[Item], solid: Any) -> None:
+        """Nét ngăn ở chỗ mở: phần biên IfcSpace không nằm trên tường, tường lửng, cột, ô cửa."""
+        near, drawn = solid.buffer(0.03), []
+        for i in spaces:
+            for g in polys(clean(i.footprint())):
+                rest = g.exterior.difference(near)
+                rest = linemerge(rest) if rest.geom_type == "MultiLineString" else rest
+                for part in getattr(rest, "geoms", [rest]):
+                    if part.length < 0.1 or (
+                        drawn and part.within(unary_union(drawn).buffer(0.05))
+                    ):
+                        continue
+                    drawn.append(part)
+                    c = [np.array(p[:2]) for p in part.coords]
+                    # kéo hai đầu chạm vào mặt tường (biên đã bị cắt lùi 30 mm)
+                    c[0] = c[0] + (c[0] - c[1]) / np.linalg.norm(c[0] - c[1]) * 0.05
+                    c[-1] = c[-1] + (c[-1] - c[-2]) / np.linalg.norm(c[-1] - c[-2]) * 0.05
+                    self.line(c, "A-RANH-PHONG")
 
     def void(self, hole: Polygon) -> None:
         self.poly(hole, "A-THONG-TANG")
@@ -778,6 +803,58 @@ class Drawing:
         )  # fmt: skip
 
 
+def expected(m: Model, levels: list[int], origin: tuple[float, float]) -> dict[str, Any]:
+    """Số liệu đối chiếu rút từ IFC gốc (mét, so với giao trục 1–A) cho unit test phần DXF."""
+
+    def pt(p: Any) -> list[float]:
+        return [round(float(p[0]) - origin[0], 4), round(float(p[1]) - origin[1], 4)]
+
+    def rings(geom: Any) -> list[list[list[list[float]]]]:
+        return [
+            [[pt(c) for c in r.coords[:-1]] for r in (g.exterior, *g.interiors)]
+            for g in polys(geom)
+        ]
+
+    storeys = []
+    for i in levels:
+        name, elev = m.storeys[i]
+        nxt = m.storeys[i + 1][1] if i + 1 < len(m.storeys) else math.inf
+        cut = elev + (ROOF_CUT_M if i == levels[-1] else CUT_M)
+        openings = [o for o in m.openings if elev - TOL_M <= o.z0 < nxt - 0.5]
+        walls = clean(
+            [p for w in m.items["IfcWall"] if w.z0 < cut < w.z1
+             and "Gạch ốp" not in (w.element.Name or "") for p in w.section(cut)]
+        )  # fmt: skip
+        storeys.append({
+            "name": name,
+            "elevation_m": round(elev, 4),
+            "walls": rings(walls),
+            "columns": rings(clean([p for c in m.items["IfcColumn"] if c.z0 < cut < c.z1
+                                    for p in c.section(cut)])),
+            "openings": [
+                {"global_id": it.element.GlobalId, "kind": o.kind, "tag": o.tag,
+                 "width_m": round(o.width, 4), "height_m": round(o.height, 4),
+                 "sill_m": max(0.0, round(o.z0 - elev, 4)), "rect": [pt(c) for c in o.rect.exterior.coords[:-1]],
+                 "opens_to": pt(o.world(o.width / 2, o.y1 + 0.3)),
+                 "hinge": None if o.kind == "window" else "double" if o.double
+                 else "right" if o.hinge_right else "left"}
+                for it, o in zip([*m.items["IfcDoor"], *m.items["IfcWindow"]], m.openings, strict=True)
+                if any(o is x for x in openings)
+            ],
+            "rooms": [
+                {"global_id": s.element.GlobalId,
+                 "name": (s.element.LongName or s.element.Name or "").upper(),
+                 "area_m2": round(clean(s.footprint()).area, 4), "outline": rings(clean(s.footprint()))}
+                for s in m.items["IfcSpace"] if elev - TOL_M <= s.z0 < cut
+            ],
+        })  # fmt: skip
+    axes = {
+        tag: round((a[0] - origin[0]) if abs(a[0] - b[0]) < 1e-6 else (a[1] - origin[1]), 4)
+        for tag, a, b in m.axes
+    }
+    return {"origin_ifc_m": [round(v, 6) for v in origin], "axes": axes, "storeys": storeys}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("ifc", type=Path)
@@ -817,6 +894,9 @@ def main() -> None:
     low = (bounds[0], bounds[1] - 20 * (len(levels) - 1))
     combined.shift_mm = 0.0
     save(combined, "00_mat_bang_tong_hop.dxf", (*low, *first[2:]))
+    (args.out / "expected.json").write_text(
+        json.dumps(expected(model, levels, combined.origin), ensure_ascii=False), encoding="utf-8"
+    )
     print("gốc bản vẽ (0,0) = IFC", [round(v, 6) for v in combined.origin], "m")
 
 

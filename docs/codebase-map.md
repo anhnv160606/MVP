@@ -171,6 +171,8 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 
 ---
 
+`dxf_engine/` (mặt bằng DXF → `BuildingDraft`, xem `docs/dxf-import-plan.md` §4) chỉ phụ thuộc `contracts/`, `ezdxf`, `shapely`.
+
 ## 7. `ifc_engine/` — đọc/ghi IFC (23 file)
 
 | File | Vai trò |
