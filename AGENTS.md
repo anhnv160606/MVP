@@ -114,7 +114,7 @@ Ràng buộc bắt buộc:
 - Toàn bộ `tests/integration --run-cloud` chạy **một lần ở cuối đợt**, trên code cuối cùng, trước khi đặt `pass` cho các feature trong đợt. Không feature nào được `pass` nếu chưa qua lượt đầy đủ đó.
 - IFC mẫu chỉ upload lên project test **một lần mỗi lượt chạy**, bằng fixture `scope="session"` trong `tests/integration/conftest.py` (`ctr_cloud_project`, `sample_cloud_project`), qua đúng đường upload thật (`POST /projects`). Không tách test upload file lớn ra sau một cờ riêng.
 - Test **chỉ đọc** dùng chung các project đó; test **ghi** tạo project riêng. Test đo "lần đọc đầu" dùng `workspace_dir` riêng (cache lạnh), không upload lại.
-- Dữ liệu dựng tốn kém mà chỉ đọc (reader `ctr.ifc`, cảnh thử đi tuyến) dùng chung theo package (`tests/integration/phase3/conftest.py`), không dựng lại cho từng test.
+- Dữ liệu dựng tốn kém mà chỉ đọc (reader `ctr_tran_gia_hop_ky_thuat.ifc`, cảnh thử đi tuyến) dùng chung theo package (`tests/integration/phase3/conftest.py`), không dựng lại cho từng test.
 
 ---
 

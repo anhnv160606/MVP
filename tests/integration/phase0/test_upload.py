@@ -101,14 +101,14 @@ def test_upload_same_file_twice_same_revision(cloud_client, cloud_project):
     ]
 
 
-LARGE_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "ctr.ifc"
+LARGE_FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "ctr_tran_gia_hop_ky_thuat.ifc"
 FREE_PLAN_OBJECT_LIMIT_BYTES = 50 * 1000 * 1000
 
 
 def test_upload_large_ifc_is_stored_gzip_under_object_limit(api, cloud_client, ctr_cloud_project):
     """IFC 55.9 MB > giới hạn object 50 MB của gói Free: Storage lưu gzip, API trả nội dung gốc.
 
-    Upload ``ctr.ifc`` một lần mỗi lượt qua ``POST /projects`` (fixture session
+    Upload ``ctr_tran_gia_hop_ky_thuat.ifc`` một lần mỗi lượt qua ``POST /projects`` (fixture session
     ``ctr_cloud_project``, quyết định người dùng 2026-12-22); test kiểm kết quả của lần upload đó.
     ``GET /ifc`` chạy trên app khác với workspace trống nên phải tải lại từ Storage.
     """

@@ -51,7 +51,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
     "live: requires the main Supabase project; run only with explicit permission",
-    "ifc: real ctr.ifc integration",
+    "ifc: real ctr_tran_gia_hop_ky_thuat.ifc integration",
     "cloud: chạm Supabase project test riêng; chạy với --run-cloud (AGENTS.md §4.1)",
 ]
 # supabase-py truyền timeout/verify/proxy cho postgrest, storage3, functions → DeprecationWarning lặp

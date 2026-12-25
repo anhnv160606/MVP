@@ -3,7 +3,7 @@
 Dành cho người dùng, kiểm các tiêu chí không tự động kiểm được của M07, M16, M17, M18, M21.
 Ghi kết quả vào cột cuối (Đạt / Không đạt + một dòng mô tả), rồi báo lại cho Agent.
 
-**Chuẩn bị (1 phút):** chạy Workbench (`uv run uvicorn api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1`, mở `http://127.0.0.1:8000`) và MCP (`uv run electrical-mcp serve`). Chọn project đã có `ctr.ifc` với bản nháp devices và panels. Nếu có, chọn thêm một project `Ifc4_SampleHouse.ifc`.
+**Chuẩn bị (1 phút):** chạy Workbench (`uv run uvicorn api.app:create_app --factory --host 127.0.0.1 --port 8000 --workers 1`, mở `http://127.0.0.1:8000`) và MCP (`uv run electrical-mcp serve`). Chọn project đã có `ctr_tran_gia_hop_ky_thuat.ifc` với bản nháp devices và panels. Nếu có, chọn thêm một project `Ifc4_SampleHouse.ifc`.
 
 ## M07: Workbench cho luồng MCP
 
@@ -30,7 +30,7 @@ Ghi kết quả vào cột cuối (Đạt / Không đạt + một dòng mô tả
 
 | # | Làm | Thấy | Kết quả |
 |---|---|---|---|
-| 1 | Mặt bằng `ctr.ifc`, bật **Kiến trúc** | Nhận ra giường, bàn ghế, bàn ăn, bếp, chậu rửa, lavabo, bồn cầu, sen tắm, máy giặt; hệ điện ẩn | |
+| 1 | Mặt bằng `ctr_tran_gia_hop_ky_thuat.ifc`, bật **Kiến trúc** | Nhận ra giường, bàn ghế, bàn ăn, bếp, chậu rửa, lavabo, bồn cầu, sen tắm, máy giặt; hệ điện ẩn | |
 | 2 | Bấm **Kiến trúc** lần nữa | Về bản vẽ điện: nội thất xám nhạt, thiết bị nổi bật | |
 | 3 | Sau khi bật/tắt Kiến trúc, bật tắt từng lớp ở dải chip | Lớp bật tắt được, không bị chế độ ghi đè | |
 | 4 | Thu nhỏ hết cỡ | Nội thất chỉ còn đường bao, trang không ì | |

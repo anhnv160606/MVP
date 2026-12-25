@@ -1,6 +1,6 @@
-"""Fixture chỉ đọc dùng chung cho package phase3 trên ``ctr.ifc`` (quyết định người dùng 2026-12-22).
+"""Fixture chỉ đọc dùng chung cho package phase3 trên ``ctr_tran_gia_hop_ky_thuat.ifc`` (quyết định người dùng 2026-12-22).
 
-Trước đây mỗi test đọc lại ``ctr.ifc`` (56 MB) và dựng lại đồ thị dò của cảnh thử. Nay đọc playbook,
+Trước đây mỗi test đọc lại ``ctr_tran_gia_hop_ky_thuat.ifc`` (56 MB) và dựng lại đồ thị dò của cảnh thử. Nay đọc playbook,
 ``BuildingReader`` và hai cảnh thử **một lần cho cả package** (``scope="package"``: giải phóng khi rời
 phase3, máy ít RAM). Test không sửa các đối tượng này (``RoutingTools`` sao chép list đầu vào; thay
 tham số bằng ``model_copy``). Test ghi (``test_routing_stage``) vẫn có ``cloud_project`` riêng.

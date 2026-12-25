@@ -60,6 +60,6 @@ Câu chat mẫu:
 
 ## 5. Lưu ý
 
-- `stage_start` trên IFC lớn (ví dụ `ctr.ifc`, 56 MB) mất vài phút. Nếu host báo hết giờ, bảo nó gọi lại `stage_start`: phiên đã mở sẽ trả lại ngay.
+- `stage_start` trên IFC lớn (ví dụ `ctr_tran_gia_hop_ky_thuat.ifc`, 56 MB) mất vài phút. Nếu host báo hết giờ, bảo nó gọi lại `stage_start`: phiên đã mở sẽ trả lại ngay.
 - Hệ nối đất TT cần quy tắc RCD trong playbook, nếu không sizing báo `DISCONNECTION_NOT_ASSURED`.
 - Dữ liệu ghi vào Supabase của `.env`. Thử trên project test nếu không muốn đụng dữ liệu thật.

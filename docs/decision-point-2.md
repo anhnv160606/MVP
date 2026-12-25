@@ -10,7 +10,7 @@ Ai làm: người dùng đóng vai kỹ sư và dùng host AI thật. Agent ch�
 |---|---|---|
 | Nhà 3 tầng (`tests/fixtures/…` hoặc file thật của người dùng) | Claude Desktop | 1 |
 | Nhà 3 tầng | Claude Code hoặc ChatGPT | 1 |
-| Nhà 5 tầng (`ctr.ifc` hoặc file thật) | Claude Desktop | 1 |
+| Nhà 5 tầng (`ctr_tran_gia_hop_ky_thuat.ifc` hoặc file thật) | Claude Desktop | 1 |
 | Nhà 5 tầng | Claude Code hoặc ChatGPT | 1 |
 
 Ít nhất mỗi IFC một host. Mỗi lượt tạo project mới, mỗi lượt một chat mới.

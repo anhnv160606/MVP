@@ -360,7 +360,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | `e2e/` | Chỉ còn `test_frontend_smoke.py`. E2E nhiều stage cũ đã xóa, chờ viết lại ở M03–M06 | mức 3 |
 | `fakes/fake_supabase.py` | Supabase giả trong RAM cho unit/e2e |
 | `support/` | `cloud_guard.py` (chặn chạm project chính), fixture playbook từng stage, helper API |
-| `fixtures/` | IFC mẫu: `Ifc4_SampleHouse.ifc`, `ctr.ifc` |
+| `fixtures/` | IFC mẫu: `Ifc4_SampleHouse.ifc`, `ctr_tran_gia_hop_ky_thuat.ifc` |
 | `acceptance/revit.md` | Kịch bản kiểm thủ công trên Revit |
 | `conftest.py` | Cờ `--run-cloud`, marker `cloud`/`live` |
 

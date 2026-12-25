@@ -1,4 +1,4 @@
-"""M19 — engine chiếu sáng và form kỹ sư trên ``ctr.ifc`` (PHÒNG KHÁCH có thông tầng)."""
+"""M19 — engine chiếu sáng và form kỹ sư trên ``ctr_tran_gia_hop_ky_thuat.ifc`` (PHÒNG KHÁCH có thông tầng)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from tools.phase1.device_form import DeviceForms
 from tools.phase1.engine_run import EngineRun
 from tools.phase1.room_tools import RoomTools
 
-CTR = Path(__file__).resolve().parents[2] / "fixtures" / "ctr.ifc"
+CTR = Path(__file__).resolve().parents[2] / "fixtures" / "ctr_tran_gia_hop_ky_thuat.ifc"
 
 
 @pytest.fixture(scope="module")

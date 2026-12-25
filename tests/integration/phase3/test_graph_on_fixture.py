@@ -29,7 +29,7 @@ from tools.phase3.routing_graph import build_graph, routing_model
 pytestmark = pytest.mark.cloud
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
-SAMPLE, CTR = FIXTURES / "Ifc4_SampleHouse.ifc", FIXTURES / "ctr.ifc"
+SAMPLE, CTR = FIXTURES / "Ifc4_SampleHouse.ifc", FIXTURES / "ctr_tran_gia_hop_ky_thuat.ifc"
 TEST_RULES = [
     {"vung": zone, "cho_phep": True, "he_so_chi_phi": cost}
     for zone, cost in (

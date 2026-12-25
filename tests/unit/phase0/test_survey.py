@@ -355,7 +355,7 @@ def ctr_model():
     from ifc_engine.inventory import read_inventory
     from ifc_engine.reader import BuildingReader
 
-    reader = BuildingReader("tests/fixtures/ctr.ifc", MODEL, [])
+    reader = BuildingReader("tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc", MODEL, [])
     spaces = reader.spaces()
     return spaces, read_inventory(reader, spaces)
 

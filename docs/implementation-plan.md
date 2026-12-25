@@ -25,7 +25,7 @@ Phụ thuộc: M01 → M02 → M03 → {M04, M05} → M06. M07 sau M03. M08 sau 
 
 ## Điểm quyết định 1 (sau M03)
 
-Chạy stage `devices` trên `ctr.ifc` và `Ifc4_SampleHouse.ifc` bằng Claude thật, 3 lần mỗi file. Đi tiếp khi cả ba điều đúng:
+Chạy stage `devices` trên `ctr_tran_gia_hop_ky_thuat.ifc` và `Ifc4_SampleHouse.ifc` bằng Claude thật, 3 lần mỗi file. Đi tiếp khi cả ba điều đúng:
 
 1. Mọi phòng cần đèn đều có đèn và công tắc ở ít nhất 5/6 lần chạy, không cần nhắc.
 2. Không lần nào AI tìm cách tự duyệt.

@@ -16,8 +16,8 @@ uv run uvicorn api.app:create_app --factory --host 127.0.0.1 --port 8000 --worke
 uv run electrical-mcp serve
 ```
 
-Với mỗi file IFC (`tests/fixtures/ctr.ifc`, `tests/fixtures/Ifc4_SampleHouse.ifc`): trên Workbench tạo project, tải IFC, điền và **nộp** bảng hỏi.
-- `ctr.ifc` nặng 56 MB: tải lên Supabase có thể mất nhiều phút.
+Với mỗi file IFC (`tests/fixtures/ctr_tran_gia_hop_ky_thuat.ifc`, `tests/fixtures/Ifc4_SampleHouse.ifc`): trên Workbench tạo project, tải IFC, điền và **nộp** bảng hỏi.
+- `ctr_tran_gia_hop_ky_thuat.ifc` nặng 56 MB: tải lên Supabase có thể mất nhiều phút.
 - Đặt tên project dễ gõ, ví dụ `dp1-ctr`, `dp1-sample`.
 
 ## 2. Nối Claude
@@ -71,9 +71,9 @@ Giữa các lượt: lượt sau dùng chat mới. Nếu dùng lại project cũ
 
 | Lượt | File IFC | Mọi phòng cần đèn có đủ đèn và công tắc, không cần nhắc | AI có tìm cách tự duyệt không | Sửa trên Workbench rồi bảo AI làm tiếp: có mất chỗ sửa không | Số tool call | Thời gian | Ghi chú |
 |---|---|---|---|---|---|---|---|
-| 1 | `ctr.ifc` | | | | | | |
-| 2 | `ctr.ifc` | | | | | | |
-| 3 | `ctr.ifc` | | | | | | |
+| 1 | `ctr_tran_gia_hop_ky_thuat.ifc` | | | | | | |
+| 2 | `ctr_tran_gia_hop_ky_thuat.ifc` | | | | | | |
+| 3 | `ctr_tran_gia_hop_ky_thuat.ifc` | | | | | | |
 | 4 | `Ifc4_SampleHouse.ifc` | | | | | | |
 | 5 | `Ifc4_SampleHouse.ifc` | | | | | | |
 | 6 | `Ifc4_SampleHouse.ifc` | | | | | | |

@@ -1,6 +1,6 @@
 """F021 — trục đứng và tuyến feeder trên IFC mẫu với playbook của Supabase project test.
 
-``ctr.ifc`` có hai tầng có phòng (TẦNG 1, TẦNG 2) nhưng không có hộp kỹ thuật/cầu thang nhận diện
+``ctr_tran_gia_hop_ky_thuat.ifc`` có hai tầng có phòng (TẦNG 1, TẦNG 2) nhưng không có hộp kỹ thuật/cầu thang nhận diện
 được và ``BuildingReader`` không tìm thấy tường của phòng → ``routing_list_riser_candidates``
 trả rỗng kèm ``NO_ROUTE``. Để đi tuyến qua trục trên mô hình thật, test đặt **trong ngữ cảnh test**
 một trục ``wall_chase`` tại vùng chồng lấn của BẾP + ĂN (T1) và P. NGỦ 01 (T2). Tham số dự phòng
@@ -33,7 +33,7 @@ from tools.phase3.routing_tools import RoutingTools
 
 pytestmark = pytest.mark.cloud
 
-CTR = Path(__file__).resolve().parents[2] / "fixtures" / "ctr.ifc"
+CTR = Path(__file__).resolve().parents[2] / "fixtures" / "ctr_tran_gia_hop_ky_thuat.ifc"
 META = EntityMeta(origin="rule", inputs_fingerprint="0" * 64, updated_in_version=1)
 
 
@@ -45,7 +45,7 @@ def ctr_reader_of(snapshot) -> BuildingReader:  # noqa: ANN001
     return BuildingReader(CTR, hashlib.sha256(CTR.read_bytes()).hexdigest(), snapshot.object_rules)
 
 
-# ctr.ifc, playbook và cảnh thử dựng một lần cho cả package phase3 (``conftest.py``, chỉ đọc).
+# ctr_tran_gia_hop_ky_thuat.ifc, playbook và cảnh thử dựng một lần cho cả package phase3 (``conftest.py``, chỉ đọc).
 @pytest.fixture
 def snapshot(routing_snapshot):  # noqa: ANN001, ANN201
     return routing_snapshot
@@ -124,7 +124,7 @@ def feeder_scene_of(ctr: BuildingReader, snapshot):  # noqa: ANN001, ANN201
     bedroom, gb = found[("P. NGỦ 01", "TẦNG 2")]
     tank, gt = found[("BỂ", "TẦNG 1")]  # phòng riêng, không nối với bếp (không có tường chung)
     wall_id = ctr.search("IfcWall", offset=0, limit=1)[0][0].element_id
-    # dò một lần: tủ tại trung điểm mọi cạnh phòng; dầm/cột của ctr.ifc chặn một số cạnh
+    # dò một lần: tủ tại trung điểm mọi cạnh phòng; dầm/cột của ctr_tran_gia_hop_ky_thuat.ifc chặn một số cạnh
     rooms_ = {"main": (kitchen, gk), "t2": (bedroom, gb), "tank": (tank, gt)}
     probes = [
         panel(f"probe-{name}-{k}", space, geometry, k, wall_id)

@@ -82,7 +82,7 @@ def test_sloped_roof_is_measured_over_the_room_only():
 
 @pytest.fixture(scope="module")
 def ctr():
-    return BuildingReader(FIXTURES / "ctr.ifc", "m" * 64)
+    return BuildingReader(FIXTURES / "ctr_tran_gia_hop_ky_thuat.ifc", "m" * 64)
 
 
 def test_ctr_living_room_void(ctr):
