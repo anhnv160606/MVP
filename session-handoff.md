@@ -10,6 +10,8 @@ Nhánh `feat/dxf-import`, làm theo `docs/dxf-build-prompt.md`, không có ngư�
 - **Giá trị kỳ vọng đổi do IFC mẫu mới**: `test_ctr_living_room_void` trần 3,13 → 2,8 m (trần thạch cao thêm vào); `test_no_ceiling_device_floats_in_the_void` có thêm ghi chú thông tầng của HỘP KỸ THUẬT tầng 1 (IfcSpace và lỗ sàn thêm vào).
 - **M26**: `contracts/building_draft.py`, `dxf_engine/{layers,reading,defaults}.py`; `ezdxf` là dependency chính thức. `read_plans()` tách mặt bằng theo lưới trục gần tiêu đề nhất, gốc là giao trục 1–A. Tự quyết: mái ghi hai chiều cao tường chắn (600, 1200) thì đề xuất số đầu; mỗi mặt bằng bắt buộc có lưới trục có tên.
 - **M27**: `recognize()` (`dxf_engine/{walls,openings,rooms,recognize}.py`), khoảng 4 s cho file tổng hợp. Mặt tường ≤ 10 mm, 19/19 cửa, 13/13 phòng. Tự quyết: hai WC có vách ngăn bên trong được ghép vùng theo dòng "S = … m²" ghi trên bản vẽ (kèm cảnh báo `ROOM_JOINED`), vì IFC gốc coi mỗi WC là một phòng; khe tường < 40 mm được lấp. Phép so mặt tường bỏ 30 mm sát góc và lớp trát 15 mm phủ cột.
+- **M28**: `write_building()` (`ifc_engine/building_writer.py`), lệnh `scripts/dxf_to_ifc.py`; file 178 KB, dựng dưới 1 s, hai lần cho cùng SHA-256. Đọc lại bằng `BuildingReader` đạt ngưỡng tường, cửa, phòng.
+- **Bốn engine đặt thiết bị trên IFC của M28** (playbook trong test, chưa có nội thất): 0,5 s, 78 thiết bị (37 đèn, 31 ổ cắm, 10 công tắc), `placement_validate` hợp lệ, không phòng ở nào thiếu thiết bị. Còn ghi chú: HỘP KỸ THUẬT thiếu ổ và công tắc (đúng bản chất), thông tầng 16,9 m² phòng khách chưa chiếu sáng, 4 công tắc không nằm bên tay nắm.
 <!-- m26-m30 -->
 
 ## Bản vẽ DXF mẫu cho tính năng DXF → IFC4 — 2026-12-26
