@@ -2,6 +2,14 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Bản vẽ DXF mẫu cho tính năng DXF → IFC4 — 2026-12-26
+
+- Người dùng muốn thêm tính năng dựng IFC4 từ mặt bằng DXF; phiên này chỉ tạo file mẫu, chưa code tính năng, chưa thêm dependency.
+- `scripts/ifc_to_dxf_sample.py` xuất `tests/fixtures/dxf/*.dxf` từ `ctr_tran_gia_hop_ky_thuat.ifc`; quy ước và giới hạn ở `tests/fixtures/dxf/README.md`. `ezdxf` chỉ dùng qua `uv run --with ezdxf`.
+- Kiểm tra: tường tầng 1 và mái trùng mặt cắt IFC (lệch ≤ 0,0005 m²), tầng 2 lệch 0,15 m² do chủ ý vẽ ô cửa W5; 19/19 cửa khớp vị trí, rộng, cao, bệ. Chưa mở bằng AutoCAD thật, chưa có test tự động.
+- Người dùng duyệt `docs/dxf-import-plan.md` ngày 2026-12-26 (quyết định ở mục 10), đã khai báo M26–M30. Việc còn lại: lượt test đầy đủ M03–M25, rồi code M26 → M30.
+- File: script, thư mục mẫu, mục này.
+
 ## M25 (bổ sung) — `ifc_get_placement_context` rút gọn, đọc khi chờ duyệt — 2026-12-23
 
 ### Việc đã hoàn thành

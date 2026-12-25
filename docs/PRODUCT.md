@@ -23,7 +23,7 @@ Trong tài liệu này "AI" là host thương mại gọi tool qua MCP; hệ th�
 
 Trò chuyện trong Claude/ChatGPT; xem, sửa và **duyệt trong Workbench** (`docs/mcp-architecture.md` §3).
 
-1. Tạo project, tải IFC4 kiến trúc lên Workbench.
+1. Tạo project, tải IFC4 kiến trúc lên Workbench. Chỉ có mặt bằng 2D thì tải DXF, kiểm tra và bổ sung chiều cao, hệ thống dựng IFC4 (M26–M30, đang làm).
 2. Trả lời bảng hỏi (nhu cầu thiết bị theo phòng, điều hòa, nóng lạnh, bơm…, **nguồn cấp 1 pha/3 pha**): AI hỏi trong chat và điền nháp, kỹ sư kiểm tra rồi nộp.
 3. **Phase 1:** AI đặt thiết bị → kỹ sư xem, sửa, duyệt.
 4. **Phase 2:** AI chia tải vào tủ, phân mạch, cân pha, nhóm chống dòng rò, chọn vị trí tủ → xem **SLD sơ bộ** → sửa, duyệt.
@@ -44,6 +44,7 @@ Mã `PR-xx` dùng để truy vết từ `feature_list.json` và test.
 | PR-02 | Hệ thống tóm tắt công trình: số tầng, cao độ, danh sách phòng theo loại, có trần hay không, hộp kỹ thuật. |
 | PR-03 | Bảng hỏi sinh theo nhóm phòng; cho phép thêm thiết bị tùy chỉnh (tên, công suất, số pha, có cần mạch riêng). |
 | PR-04 | Bảng hỏi bắt buộc hỏi nguồn cấp (1 pha / 3 pha; hệ nối đất nếu biết). |
+| PR-05 | Tạo project từ mặt bằng DXF: máy nhận tường, cửa, phòng; kỹ sư kiểm tra trên hình đè lên bản gốc, xác nhận hoặc tự nhập chiều cao; hệ thống dựng IFC4 rồi đi theo PR-01 (quyết định người dùng 2026-12-26, `docs/dxf-import-plan.md`). |
 
 ### 4.2 Phase 1 — Đặt thiết bị
 
@@ -137,7 +138,7 @@ Mã `PR-xx` dùng để truy vết từ `feature_list.json` và test.
 
 ## 6. Ngoài phạm vi MVP
 
-Trạm biến áp riêng, máy phát, ATS, điện mặt trời; điện nhẹ; chống sét và nối đất chi tiết; phối hợp va chạm với hệ MEP khác; nhiều người dùng, đăng nhập, deploy cloud; sửa thiết kế trong trình xem 3D, chỉnh hình học trên giao diện; bản vẽ 2D (DWG/PDF); dự toán giá.
+Trạm biến áp riêng, máy phát, ATS, điện mặt trời; điện nhẹ; chống sét và nối đất chi tiết; phối hợp va chạm với hệ MEP khác; nhiều người dùng, đăng nhập, deploy cloud; sửa thiết kế trong trình xem 3D, chỉnh hình học trên giao diện; xuất bản vẽ 2D (DWG/PDF); đọc DWG, PDF hay ảnh quét; dự toán giá.
 
 ## 7. Tiêu chí thành công của MVP
 

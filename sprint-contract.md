@@ -33,6 +33,7 @@ Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết 
 | M23 | Đi tuyến trên IFC Revit thật (tường chung, vùng không có IfcSpace, dưới dầm, đi vòng cửa sổ/cột, tường kép); engine gợi ý trục, kỹ sư chọn và khóa; tuyến nét đứt trên mặt bằng; cáp trong 3D |
 | M24 | Kỹ sư tự đặt trục đứng trên mặt bằng (kiểm tra, so chiều dài cáp, khóa); engine gợi ý trục cả ở khu không có IfcSpace |
 | M25 | Host AI sửa được mọi phần tử như kỹ sư qua MCP; khóa của kỹ sư vẫn chặn; chỗ host sửa tự khóa và ghi nguồn |
+| M26 → M30 | Dựng IFC4 từ mặt bằng DXF: đọc và khớp layer, nhận tường/cửa/phòng, dựng IFC4, màn hình Workbench, thang/thông tầng/dầm/trần/nội thất (người dùng duyệt kế hoạch 2026-12-26) |
 | M11 | Form sửa đầy đủ cho tủ, mạch, tuyến, tiết diện ở Workbench; chỗ sửa được khóa, hoàn tác được |
 | M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 
@@ -51,7 +52,8 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 - M21: sửa từ SLD, chọn CB/cáp, tuyến cáp thật.
 - M22: phần MCP (thu hẹp `TOOLSETS[routing]`, viết lại skill `design-routing`), chọn trục bằng tay trên mặt bằng trước khi chạy, tự chạy routing sau khi duyệt panels.
 - M23: điện nhẹ, nối đất, chống sét (người dùng: làm sau); tuyến feeder từ điểm đấu nối nguồn (chưa có vị trí điểm đấu nối); bổ sung dữ liệu playbook trên project chính.
-- Đổi giao diện Workbench, ngoài M11, M16, M17, M18, M20, M21 và tham số link cần cho `review_url`.
+- M26–M30: bản vẽ thật và bản vẽ lộn xộn (M31, hoãn), DWG, tool MCP cho bước dựng từ DXF, vẽ tường trên Workbench.
+- Đổi giao diện Workbench, ngoài M11, M16, M17, M18, M20, M21, M29 và tham số link cần cho `review_url`.
 - Áp migration lên Supabase project chính.
 
 ## Cần người dùng

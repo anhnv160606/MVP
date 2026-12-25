@@ -98,7 +98,8 @@ Agent (LLM) đề xuất. Engine rule-based tính toán. Kỹ sư duyệt từng
 | Đi tuyến 3D thật trên hình học IFC | Phối hợp va chạm với hệ MEP khác (nước, HVAC) |
 | Chạy local, một người dùng | Đăng nhập, phân quyền, nhiều người dùng, deploy cloud |
 | Frontend tối giản: tiến trình, SLD, duyệt/sửa; mặt bằng 2D theo tầng (xem + kéo thả vị trí thiết bị/tủ, điểm đi qua tuyến — quyết định người dùng 2026-12-07, §16.2); trình xem 3D chỉ xem, mặt cắt theo cao độ (quyết định người dùng 2026-12-17, §16.2) | Sửa thiết kế trong trình xem 3D, vẽ/sửa hình học kiến trúc trên giao diện |
-| Xuất IFC4, SVG, CSV | Bản vẽ 2D (DWG/PDF), dự toán giá |
+| Xuất IFC4, SVG, CSV | Xuất bản vẽ 2D (DWG/PDF), dự toán giá |
+| Đầu vào IFC4, hoặc mặt bằng DXF dựng thành IFC4 (quyết định người dùng 2026-12-26, `docs/dxf-import-plan.md`) | Đọc DWG, PDF, ảnh quét; vẽ tường trên Workbench |
 
 ### 1.3 Nguyên tắc kiến trúc
 

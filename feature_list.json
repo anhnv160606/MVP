@@ -2,7 +2,7 @@
   "schema_note": "Trạng thái: not_started | in_progress | pass | fail | blocked. Chỉ đặt pass khi đủ 3 mức kiểm chứng (AGENTS.md mục 4) và evidence đạt chuẩn (mục 6). Kiểm tra: uv run python scripts/validate_feature_list.py. Feature F000–F051 của hướng cũ: docs/archive/feature_list-agent.json.",
   "project": "MCP server và skill thiết kế hệ thống điện từ IFC kiến trúc",
   "architecture": "docs/mcp-architecture.md",
-  "updated_at": "2026-12-21",
+  "updated_at": "2026-12-26",
   "features": [
     {
       "id": "M00",
@@ -858,6 +858,165 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Người dùng yêu cầu 2026-12-23, chốt: vẫn tôn trọng khóa của kỹ sư; chỗ host sửa tự khóa và ghi nguồn. Chưa chạy integration. Bổ sung 2026-12-23 (người dùng yêu cầu): ifc_get_placement_context có compact=true (chỉ tường, cửa, nội thất) và đọc được khi devices in_review, không cần phiên; placement_get_draft cũng vậy."
+    },
+    {
+      "id": "M26",
+      "title": "Đọc DXF, khớp layer, tách và chồng tầng",
+      "phase": "F",
+      "arch_refs": [
+        "docs/dxf-import-plan.md §4",
+        "docs/dxf-import-plan.md §10",
+        "docs/dxf-import-plan.md §11"
+      ],
+      "depends_on": [],
+      "description": "Contract BuildingDraft (mỗi giá trị ghi nguồn), tầng dxf_engine/, đọc DXF bằng ezdxf, đoán layer, tách mặt bằng theo tiêu đề, chồng tầng theo giao trục, đọc cao độ. File mẫu thêm A-RANH-PHONG và expected.json.",
+      "acceptance_criteria": [
+        "Đọc đúng 3 mặt bằng mẫu từ ba file riêng và từ file tổng hợp, hai cách cho cùng kết quả",
+        "Trục, gốc và cao độ 0; 3,3; 6,6 m khớp expected.json",
+        "Khớp layer đoán được sửa bằng tham số đầu vào",
+        "File không phải DXF, sai đơn vị, thiếu layer tường → lỗi tiếng Việt rõ lý do",
+        "check_architecture.py và bảng AGENTS.md §3 có luật cho dxf_engine"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/dxf_engine/test_read.py",
+          "tests/unit/test_check_architecture.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M27",
+      "title": "Nhận tường, cột, cửa, phòng từ DXF",
+      "phase": "F",
+      "arch_refs": [
+        "docs/dxf-import-plan.md §4",
+        "docs/dxf-import-plan.md §5",
+        "docs/dxf-import-plan.md §7",
+        "docs/dxf-import-plan.md §11"
+      ],
+      "depends_on": [
+        "M26"
+      ],
+      "description": "Tách tường thành đoạn thẳng có trục và bề dày, nối qua ô cửa; nhận cột, cửa đi, cửa sổ, tường lửng; dựng phòng từ vùng kín và nét A-RANH-PHONG.",
+      "acceptance_criteria": [
+        "Mặt tường lệch ≤ 10 mm",
+        "19/19 cửa, vị trí và kích thước lệch ≤ 10 mm, đúng phía bản lề theo DXF",
+        "13/13 phòng đúng tên, diện tích lệch ≤ 3 %",
+        "Bỏ nét A-RANH-PHONG → vùng hai tên báo lỗi, không tự chia",
+        "Vùng không tên và cửa không nằm trên tường có cảnh báo"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/dxf_engine/test_recognize.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M28",
+      "title": "Dựng IFC4 từ BuildingDraft",
+      "phase": "F",
+      "arch_refs": [
+        "docs/dxf-import-plan.md §2",
+        "docs/dxf-import-plan.md §4",
+        "docs/dxf-import-plan.md §7",
+        "docs/dxf-import-plan.md §11"
+      ],
+      "depends_on": [
+        "M27"
+      ],
+      "description": "ifc_engine/building_writer.py dựng tầng, tường có Axis, cửa có lỗ khoét, phòng, sàn, cột; lệnh chạy từ DXF ra IFC4.",
+      "acceptance_criteria": [
+        "IFC qua check_ifc_file() và validate_model() không lỗi hệ thống",
+        "BuildingReader đọc lại đạt ngưỡng tường, cửa, phòng của mục 7",
+        "Dựng hai lần cho cùng SHA-256",
+        "Bốn engine đặt thiết bị chạy hết các phòng; kết quả ghi vào session-handoff.md"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/ifc_engine/test_building_writer.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M29",
+      "title": "Tạo project từ DXF trên Workbench",
+      "phase": "F",
+      "arch_refs": [
+        "docs/dxf-import-plan.md §3",
+        "docs/dxf-import-plan.md §4",
+        "docs/dxf-import-plan.md §10"
+      ],
+      "depends_on": [
+        "M28"
+      ],
+      "description": "API POST /dxf/analyze và POST /projects/from-dxf; màn hình tải, khớp layer, xem đè, nhập chiều cao; lưu DXF gốc và phần đã xác nhận cùng project.",
+      "acceptance_criteria": [
+        "Từ tải DXF tới project mới không cần dòng lệnh",
+        "Chiều cao thiếu có giá trị đề xuất ghi là giả định; kỹ sư xác nhận hoặc nhập số khác; chưa xác nhận thì không tạo được",
+        "Lỗi nặng chặn nút tạo; analyze không ghi database",
+        "Gửi lại cùng yêu cầu không tạo file trùng",
+        "Upload IFC4 cũ không đổi hành vi"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/api/test_dxf_routes.py"
+        ],
+        "integration": [
+          "tests/integration/phase0/test_dxf_project.py"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M30",
+      "title": "Thang, thông tầng, dầm, trần, nội thất từ DXF",
+      "phase": "F",
+      "arch_refs": [
+        "docs/dxf-import-plan.md §2",
+        "docs/dxf-import-plan.md §7",
+        "docs/dxf-import-plan.md §11"
+      ],
+      "depends_on": [
+        "M29"
+      ],
+      "description": "Nhận và dựng IfcStair, lỗ sàn, hộp kỹ thuật, IfcBeam, IfcCovering CEILING, IfcFurniture và IfcSanitaryTerminal có tên.",
+      "acceptance_criteria": [
+        "ceiling_zones() trả thong_tang ở lỗ sàn phòng khách; đèn không rơi vào đó",
+        "Hộp kỹ thuật được nhận và engine gợi ý trục trong hộp",
+        "Nội thất giữ tên để engine ổ cắm nhận loại",
+        "Đặt thiết bị, tủ, đi tuyến chạy hết trên IFC dựng từ file mẫu"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/dxf_engine/test_details.py",
+          "tests/unit/ifc_engine/test_building_writer.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "tests/e2e/test_dxf_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
     }
   ]
 }
