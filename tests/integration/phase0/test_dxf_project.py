@@ -22,7 +22,9 @@ def test_dxf_becomes_a_project_once_and_keeps_its_sources(api, cloud_client, clo
     [(name, data)] = files(COMBINED)
     parts = [("files", (name, data, "application/octet-stream"))]
     analysis = client.post("/dxf/analyze", files=parts).json()
-    answer = {"values": {v["key"]: v["value_m"] for v in analysis["values"]}}
+    # dòng trần để trống (null) là tùy chọn, không gửi
+    values = {v["key"]: v["value_m"] for v in analysis["values"] if v["value_m"] is not None}
+    answer = {"values": values}
     form = {
         "name": f"pytest-{cloud_run_id}-dxf",
         "request_id": str(uuid.uuid4()),
