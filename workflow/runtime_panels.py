@@ -38,7 +38,7 @@ from engines.panels.plan import BuiltPlan, build_panel_plan
 from engines.panels.pool import main_panel
 from engines.reconcile.changeset import device_changeset
 from engines.reconcile.merge import reconcile_panels
-from ifc_engine.reader import BuildingReader
+from ifc_engine.cached_reader import CachedReader
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase1.placement_apply import _file_id
@@ -75,8 +75,7 @@ class PanelBackend:
     def __init__(self, base: PlacementBackend, contexts: ContextStore | None = None):
         self.base = base
         self.contexts = contexts or ContextStore(base.client)
-        # Đọc hình một tầng IFC Revit mất khoảng một phút nên giữ lại theo (model, playbook).
-        self._readers: OrderedDict[tuple[str, str], BuildingReader] = OrderedDict()
+        # Hình học kiến trúc nằm ở cache chung của backend (M34); ở đây chỉ giữ bản đã gắn thiết bị.
         self._geometry: OrderedDict[tuple[str, ...], StoreyGeometry] = OrderedDict()
         self._ifc_lock = threading.RLock()
 
@@ -115,20 +114,14 @@ class PanelBackend:
             raise ValueError("Chưa ghim playbook_revision cho lượt chạy panels")
         return self.base.playbook.load(state["playbook_revision"])
 
-    def reader(self, state: dict[str, Any], snapshot: PlaybookSnapshot) -> BuildingReader:
-        key = (str(state["model_revision"]), str(state["playbook_revision"]))
-        with self._ifc_lock:
-            if key not in self._readers:
-                self._readers[key] = BuildingReader(
-                    state["architecture_path"], state["model_revision"], snapshot.object_rules
-                )
-            return _recent(self._readers, key, CACHED_MODELS)
+    def reader(self, state: dict[str, Any], snapshot: PlaybookSnapshot) -> CachedReader:
+        return self.base.architecture.reader(state, snapshot)
 
     def geometry(
         self,
         state: dict[str, Any],
         context: PanelDesignContext,
-        reader: BuildingReader,
+        reader: CachedReader,
         devices: list[PlacedDevice],
     ) -> Callable[[str], StoreyGeometry]:
         ref = next(r for r in context.source_refs.upstream if r.stage == Stage.DEVICES)
@@ -143,6 +136,7 @@ class PanelBackend:
             with self._ifc_lock:
                 if key not in self._geometry:
                     self._geometry[key] = storey_geometry(reader, storey_id, devices)
+                    reader.flush()
                 return _recent(self._geometry, key, CACHED_MODELS * 5)
 
         return load
@@ -215,7 +209,7 @@ class PanelBackend:
 
     def service(
         self, state: dict[str, Any], context: PanelDesignContext
-    ) -> tuple[PanelDraftService, BuildingReader, list[PlacedDevice], PlaybookSnapshot]:
+    ) -> tuple[PanelDraftService, CachedReader, list[PlacedDevice], PlaybookSnapshot]:
         project_id = state["project_id"]
         snapshot = self.snapshot(state)
         reader = self.reader(state, snapshot)
@@ -511,6 +505,7 @@ class PanelsEditor:
                 reader, request.storey_id, request.x_m, request.y_m, MAIN_CHECK_RADIUS_M
             )
             geometry = storey_geometry(reader, request.storey_id, devices, near)
+            reader.flush()
         others = [p for p in previous.panels if p.role != "main"] if previous else []
         geometry = replace(geometry, panels=[p for p in others if p.storey_id == request.storey_id])
         try:

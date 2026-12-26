@@ -1131,9 +1131,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Code và test xong 2026-12-26; chờ lượt integration đầy đủ cuối đợt 1. Cache hình học: ifc_engine/cached_reader.py, workflow/architecture_cache.py; làm nóng ở tiến trình con. IFC 56 MB: 125 s -> <0,01 s (RAM), 0,02 s (file)."
     },
     {
       "id": "M35",

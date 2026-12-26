@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 from collections.abc import Mapping
 from typing import Any
 
@@ -22,8 +21,7 @@ from contracts.panels import PanelPlanPayload
 from contracts.placement import PlacementPayload
 from contracts.routing import PlaceRiserInput, PlaceRiserOutput, RoutingPayload
 from engines.circuits.common import PlaybookBlocked
-from engines.routing.graph import GraphCache, RoutingModel
-from ifc_engine.reader import BuildingReader
+from engines.routing.graph import GraphCache
 from tools.common.playbook_tools import register_playbook_tools
 from tools.phase3.routing_drafts import SCHEMA_VERSION, Actor, RoutingDraftService
 from tools.phase3.routing_form import RoutingForms
@@ -62,10 +60,6 @@ class RoutingBackend:
     def __init__(self, base: PlacementBackend, cache: GraphCache | None = None):
         self.base = base
         self.cache = cache if cache is not None else GraphCache()
-        # M24: mô hình của lượt gần nhất. Kỹ sư bấm thử nhiều điểm liên tiếp trên cùng nguồn thì không
-        # mở lại IFC; chỉ giữ một mục để đỡ tốn bộ nhớ.
-        self._model: tuple[tuple[str, ...], RoutingModel] | None = None
-        self._model_lock = threading.Lock()
 
     def current_rows(self, project_id: str) -> dict[Stage, dict[str, Any]]:
         rows: dict[Stage, dict[str, Any]] = {}
@@ -117,23 +111,11 @@ class RoutingBackend:
             "devices": rows[Stage.DEVICES]["payload_hash"],
             "panels": rows[Stage.PANELS]["payload_hash"],
         }
-        key = (
-            state["model_revision"],
-            state["playbook_revision"],
-            layer_hashes["devices"],
-            layer_hashes["panels"],
-        )
-        with self._model_lock:
-            if self._model is None or self._model[0] != key:
-                self._model = None
-                reader = BuildingReader(
-                    state["architecture_path"], state["model_revision"], snapshot.object_rules
-                )
-                self._model = (
-                    key,
-                    routing_model(reader, devices, plan.panels, (), layer_hashes),
-                )
-            model = self._model[1]
+        reader = self.base.architecture.reader(
+            state, snapshot
+        )  # M34: đổi devices/panels không mở lại IFC
+        model = routing_model(reader, devices, plan.panels, (), layer_hashes)
+        reader.flush()
         tools = RoutingTools(
             None,
             snapshot,

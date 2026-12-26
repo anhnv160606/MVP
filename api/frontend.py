@@ -1,17 +1,20 @@
 """Frontend tối giản (§16.2) phục vụ tĩnh từ ``api/static/`` + endpoint hiển thị chỉ đọc."""
 
 import json
+import logging
 import threading
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, BackgroundTasks, FastAPI, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from database.readiness import check_backend
 from ifc_engine.floor_plan import extract_floor_plan
 from ifc_engine.reader import IfcReader
+
+log = logging.getLogger(__name__)
 
 WEB_ROOT = Path(__file__).resolve().parent / "static"
 FLOOR_PLAN_VERSION = 4  # tăng khi đổi cấu trúc đầu ra để bỏ cache cũ
@@ -58,6 +61,18 @@ def load_floor_plan(architecture_path: str, model_revision: str) -> tuple[dict, 
             json.loads(plan_file.read_text(encoding="utf-8")),
             json.loads(props_file.read_text(encoding="utf-8")),
         )
+
+
+def warm_geometry(backend: Any, state: dict[str, Any]) -> None:
+    """Chỉ là tăng tốc: lỗi thì ghi log, stage tự đọc IFC khi cần."""
+    architecture, playbook = (getattr(backend, name, None) for name in ("architecture", "playbook"))
+    if architecture is None or playbook is None:
+        return
+    try:
+        snapshot = playbook.snapshot(state["project_id"])
+        architecture.warm({**state, "playbook_revision": snapshot.playbook_revision}, snapshot)
+    except Exception:  # noqa: BLE001
+        log.warning("geometry warm-up failed", exc_info=True)
 
 
 def attach_frontend(app: FastAPI, *, preview_only: bool = False):
@@ -111,10 +126,14 @@ def attach_frontend(app: FastAPI, *, preview_only: bool = False):
             return request.app.state.orchestrator.device_shapes(project_id)
 
         @router.get("/projects/{project_id}/floor-plan")
-        def floor_plan(project_id: str, request: Request) -> dict[str, Any]:
+        def floor_plan(
+            project_id: str, request: Request, background: BackgroundTasks
+        ) -> dict[str, Any]:
             """Mặt bằng 2D theo tầng của IFC kiến trúc (chỉ đọc): kiến trúc + thiết bị điện có sẵn."""
             state = request.app.state.backend.runtime_state(project_id)
             plan, _ = load_floor_plan(state["architecture_path"], state["model_revision"])
+            # M34: mở bản vẽ là lúc đọc trước hình học cho panels/routing (IFC lớn mất hai phút).
+            background.add_task(warm_geometry, request.app.state.backend, state)
             return {**plan, "model_revision": state["model_revision"]}
 
         @router.get("/projects/{project_id}/floor-plan/properties/{global_id}")

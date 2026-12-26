@@ -44,6 +44,7 @@ from tools.phase1.playbook_tools import PlaybookPhase1Tools
 from tools.phase1.room_tools import RoomTools
 from tools.phase2.panel_shapes import panel_shapes
 from tools.registry import ToolRegistry
+from workflow.architecture_cache import ArchitectureCache
 from workflow.pipeline import TransitionError
 
 log = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ class PlacementBackend:
         self.events = events or (EventStore(client) if client is not None else None)
         self.playbook = playbook or (PlaybookRepository(client) if client is not None else None)
         self.proposals = proposals or (ProposalStore(client) if client is not None else None)
+        self.architecture = ArchitectureCache(settings.workspace_dir)  # M34: panels + routing
 
     def add_pipeline_tools(self, registry: ToolRegistry, project_id: str, stage: Stage) -> None:
         """Tool chung §8.6 (``pipeline_get_status``, ``pipeline_propose_change``) cho mọi stage."""

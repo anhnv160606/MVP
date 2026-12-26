@@ -6,7 +6,7 @@ Tầng ``ifc_engine`` chỉ phụ thuộc ``contracts`` và ``ifcopenshell`` (kh
 import math
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from hashlib import file_digest
 from pathlib import Path
@@ -220,6 +220,14 @@ def space_type_label(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", plain.casefold()).strip("_")
 
 
+def space_rules_of(rules: Iterable[ObjectRule]) -> list[ObjectRule]:
+    """Quy tắc nhận diện không gian trong ``object_rules``, theo thứ tự xét."""
+    return sorted(
+        (r for r in rules if r.terminal_class_id is None and r.common_spaces),
+        key=lambda r: r.rule_id,
+    )
+
+
 class BuildingReader:
     """Đọc một file IFC (một revision) và trả contract §9.3, tọa độ thế giới đơn vị mét.
 
@@ -234,10 +242,7 @@ class BuildingReader:
         self.model = ifcopenshell.open(str(self.path))
         self.model_revision = model_revision
         self.scale = ifcopenshell.util.unit.calculate_unit_scale(self.model)
-        self.space_rules = sorted(
-            (r for r in space_rules if r.terminal_class_id is None and r.common_spaces),
-            key=lambda r: r.rule_id,
-        )
+        self.space_rules = space_rules_of(space_rules)
         self._settings = ifcopenshell.geom.settings()
         self._settings.set("use-world-coords", True)
         self._shapes: dict[str, Any] = {}
@@ -246,6 +251,10 @@ class BuildingReader:
         self._floor_levels: list[float] | None = None
 
     # --- tiện ích ---------------------------------------------------------------------
+
+    def cached(self, name: str, key: Iterable[Any], kind: Any, compute: Callable[[], Any]) -> Any:
+        """Điểm nối cho ``CachedReader`` (M34): nhớ kết quả ``compute()`` kiểu ``kind``. Ở đây không nhớ."""
+        return compute()
 
     def element(self, global_id: str, ifc_class: str) -> Any:
         try:

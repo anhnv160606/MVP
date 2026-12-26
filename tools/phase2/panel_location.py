@@ -25,6 +25,15 @@ from tools.phase3.routing_graph import obstacles
 
 def _furniture(reader: BuildingReader, spaces: Sequence[Space]) -> list[Furniture]:
     """Nội thất của các phòng, kèm khoảng cao độ lấy thẳng từ lưới (kernel mất hàng phút với họ Revit)."""
+    return reader.cached(
+        "panel_furniture",
+        [s.space_id for s in spaces],
+        list[Furniture],
+        lambda: _read_furniture(reader, spaces),
+    )
+
+
+def _read_furniture(reader: BuildingReader, spaces: Sequence[Space]) -> list[Furniture]:
     found = []
     for item in read_furniture(reader, spaces, lambda cls, *_: cls in FURNISHING_CLASSES):
         element = reader.element(item.element_id, item.ifc_class)

@@ -30,7 +30,6 @@ from contracts.sizing import SizingPayload
 from database.artifact_store import ArtifactStore
 from database.project_store import get_file_record
 from database.revision_rows import revision_to_row
-from ifc_engine.reader import BuildingReader
 from tools.phase1.placement_apply import _file_id
 from tools.phase2.panel_sld import SLD_FINAL_KIND, PanelSldRenderer
 from tools.phase3.export_build import ExportInputs, export_build, export_id_for, export_plan_id
@@ -130,9 +129,7 @@ class ProjectExporter:
             plan_id = str(latest["plan_id"]) if latest is not None else export_plan_id(project_id)
             version = int(latest["version"]) + 1 if latest is not None else 1
             created_at = datetime.now(UTC).isoformat()
-        reader = BuildingReader(
-            state["architecture_path"], state["model_revision"], snapshot.object_rules
-        )
+        reader = base.architecture.reader(state, snapshot)
         manifest, issues = export_build(
             ExportInputs(
                 project_id=project_id,
