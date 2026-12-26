@@ -23,6 +23,7 @@ TurnStatus = Literal[
 ConversationStatus = Literal["idle", "running", "interrupted"]
 AgentEventType = Literal[
     "text_delta",
+    "retrying",  # gọi model lỗi, sẽ gọi lại: bỏ phần chữ đã phát của lần hỏng
     "message",
     "tool_start",
     "tool_progress",

@@ -94,15 +94,30 @@ class _StoreRecorder(Recorder):
 
 
 class _StoreTrace:
+    """Vết xếp hàng và được ghi ở luồng nền theo đúng thứ tự: ghi DB trên event loop thì cả Workbench đứng chờ."""
+
     def __init__(self, store: ConversationLog, project_id: str, run_id: str):
         self.store, self.project_id, self.run_id = store, project_id, run_id
         self.seq = 0
+        self._waiting: asyncio.Queue[tuple[int, dict[str, Any]] | None] = asyncio.Queue()
+        self._writer = asyncio.create_task(self._write())
 
     def step(self, kind: str, content: dict[str, Any]) -> None:
         if kind == "outcome":
             return  # đã nằm trong agent_runs
-        self.store.trace(self.project_id, self.run_id, self.seq, {"kind": kind, **content})
+        self._waiting.put_nowait((self.seq, {"kind": kind, **content}))
         self.seq += 1
+
+    async def _write(self) -> None:
+        while (item := await self._waiting.get()) is not None:
+            try:
+                await asyncio.to_thread(self.store.trace, self.project_id, self.run_id, *item)
+            except Exception as error:  # noqa: BLE001 — vết không được làm hỏng lượt chạy
+                log.warning("agent trace failed", extra={"error_type": type(error).__name__})
+
+    async def close(self) -> None:
+        self._waiting.put_nowait(None)
+        await self._writer
 
 
 class AgentRunner:
@@ -180,16 +195,22 @@ class AgentRunner:
     async def _work(self, started: Conversation, run_id: str, cancel: asyncio.Event) -> None:
         project_id = started.project_id
         recorder = _StoreRecorder(self.store, project_id, run_id, self.publish)
-        beat = asyncio.create_task(self._beat(run_id, cancel))
+        lost = asyncio.Event()
+        beat = asyncio.create_task(self._beat(run_id, cancel, lost))
+        steps = _StoreTrace(self.store, project_id, run_id)
         budget = TokenBudget(started.token_limit, started.used_tokens)
         outcome: TurnOutcome | None = None
         try:
             history = await asyncio.to_thread(self.store.messages, started.conversation_id)
             turn = Turn(
-                project_id, [m.message for m in history], budget, _previous_opening(history), cancel
+                project_id,
+                [m.message for m in history],
+                budget,
+                _previous_opening(history),
+                cancel,
+                lost,
             )
-            trace = Trace(_StoreTrace(self.store, project_id, run_id), self.loop.scrubber)
-            outcome = await self.loop.run(turn, recorder, trace)
+            outcome = await self.loop.run(turn, recorder, Trace(steps, self.loop.scrubber))
         except asyncio.CancelledError:
             outcome = self._broken("interrupted", SHUTDOWN_TEXT, budget)
             raise
@@ -208,6 +229,7 @@ class AgentRunner:
             await asyncio.gather(beat, return_exceptions=True)
             if outcome is not None:
                 await self._finish(project_id, run_id, outcome)
+            await steps.close()
 
     @staticmethod
     def _broken(status: Any, text: str, budget: TokenBudget) -> TurnOutcome:
@@ -229,13 +251,14 @@ class AgentRunner:
             },
         )
 
-    async def _beat(self, run_id: str, cancel: asyncio.Event) -> None:
+    async def _beat(self, run_id: str, cancel: asyncio.Event, lost: asyncio.Event) -> None:
         while True:
             await asyncio.sleep(self._beat_s)
             try:
                 found = await asyncio.to_thread(self.store.touch, run_id, self._lease_s)
             except Exception as error:  # noqa: BLE001 — mạng chập chờn: thử lại ở nhịp sau
                 if getattr(error, "code", None) == ErrorCode.AGENT_TURN_LOST:
+                    lost.set()
                     cancel.set()
                     return
                 log.warning("agent lease not renewed", extra={"error_type": type(error).__name__})

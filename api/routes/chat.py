@@ -20,13 +20,16 @@ MAX_TOKEN_LIMIT = 5_000_000
 
 # Chữ của sự kiện do server viết, không nhận từ trình duyệt, và không bao giờ là lời kỹ sư để trích.
 EVENTS: dict[str, str] = {
-    "agreed": "Kỹ sư đã bấm Đồng ý, đi tiếp. Engine đã chạy xong các giai đoạn cần chạy. Xem giai đoạn hiện "
-    "tại rồi báo kết quả cho kỹ sư.",
+    "agreed": "Kỹ sư đã bấm Đồng ý, đi tiếp. Engine đã dừng: có thể đã chạy xong giai đoạn hiện tại, cũng có "
+    "thể gặp lỗi hoặc còn thiếu đầu vào (last_error, blockers). Xem tình trạng rồi báo kết quả cho kỹ sư.",
     "questionnaire_submitted": "Kỹ sư đã nộp bảng hỏi. Bắt đầu giai đoạn thiết bị.",
 }
 
 # Kỹ sư chỉ cần thấy mình vừa bấm gì, không cần câu dặn agent.
 SHOWN_EVENTS: dict[str, str] = {
+    # câu của các hội thoại lưu trước M51
+    "Kỹ sư đã bấm Đồng ý, đi tiếp. Engine đã chạy xong các giai đoạn cần chạy. Xem giai đoạn hiện "
+    "tại rồi báo kết quả cho kỹ sư.": "Bạn đã bấm Đồng ý, đi tiếp",
     EVENTS["agreed"]: "Bạn đã bấm Đồng ý, đi tiếp",
     EVENTS["questionnaire_submitted"]: "Bạn đã nộp bảng hỏi",
     RESUME_TEXT: "Bạn đã bấm Tiếp tục",

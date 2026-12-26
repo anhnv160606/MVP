@@ -81,6 +81,9 @@ class ErrorCode(StrEnum):
     AGENT_BUSY = "AGENT_BUSY"  # project đang có một lượt agent chạy (M45)
     AGENT_TURN_LOST = "AGENT_TURN_LOST"  # lượt hết hạn giữ chỗ, tiến trình khác đã tiếp quản
     LLM_QUOTA_EXHAUSTED = "LLM_QUOTA_EXHAUSTED"  # nhà cung cấp báo hết hạn mức
+    LLM_RATE_LIMITED = (
+        "LLM_RATE_LIMITED"  # gọi quá nhanh hoặc quá nhiều token mỗi phút: chờ rồi thử lại
+    )
     LLM_AUTH_FAILED = "LLM_AUTH_FAILED"
     LLM_BAD_REQUEST = "LLM_BAD_REQUEST"
     LLM_UNAVAILABLE = "LLM_UNAVAILABLE"

@@ -131,6 +131,9 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
       live.items.push({ at: now, role: "assistant", text: payload.text });
       live.text = "";
       return render();
+    } else if (type === "retrying") {
+      live.text = ""; // lần gọi hỏng, model sẽ trả lời lại từ đầu
+      say(`Chưa gọi được model, thử lại sau ${payload.wait_s} giây.`);
     } else if (type === "tool_start") live.tools.set(payload.call_id, { label: toolText(payload.name, payload.stage), elapsed: 0 });
     else if (type === "tool_progress") {
       const tool = live.tools.get(payload.call_id);

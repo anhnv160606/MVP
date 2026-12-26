@@ -1016,7 +1016,7 @@ Từ M37, engine và editor ghi vào lớp revision tạm rồi `design_save_bat
 | `AGENT_BUSY` | error | Project đang có một lượt agent chạy (M45) |
 | `AGENT_TURN_LOST` | error | Lượt đã hết hạn giữ chỗ nên không được ghi tiếp (M45) |
 | `AGENT_BUDGET_EXCEEDED` | error | Hội thoại chạm trần token (M44) |
-| `LLM_QUOTA_EXHAUSTED`, `LLM_AUTH_FAILED`, `LLM_BAD_REQUEST`, `LLM_UNAVAILABLE` | error | Lỗi gọi model (M44); không kèm lời của nhà cung cấp |
+| `LLM_QUOTA_EXHAUSTED`, `LLM_RATE_LIMITED` *(M51)*, `LLM_AUTH_FAILED`, `LLM_BAD_REQUEST`, `LLM_UNAVAILABLE` | error | Lỗi gọi model (M44); không kèm lời của nhà cung cấp |
 | `STALE_SOURCE` | error | Nguồn ghim (model/questionnaire/playbook/upstream) đã thay đổi |
 | `LOCK_CONFLICT` | error | Sửa trường bị khóa hoặc khóa mâu thuẫn upstream |
 | `IFC_SCHEMA_UNSUPPORTED` | error | File không phải IFC4 |

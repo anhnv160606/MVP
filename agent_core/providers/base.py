@@ -35,7 +35,7 @@ class UsageReport:
 
 @dataclass(frozen=True)
 class Finished:
-    reason: str  # stop | tool_calls | length
+    reason: str  # stop | tool_calls | length | content_filter
 
 
 ChatEvent = TextDelta | ToolCallReady | UsageReport | Finished
@@ -44,9 +44,17 @@ ChatEvent = TextDelta | ToolCallReady | UsageReport | Finished
 class ProviderError(Exception):
     """Lỗi gọi model. ``str()`` không bao giờ chứa lời của nhà cung cấp (có thể lộ khóa hay nội dung)."""
 
-    def __init__(self, code: ErrorCode, *, retryable: bool = False, status: int | None = None):
+    def __init__(
+        self,
+        code: ErrorCode,
+        *,
+        retryable: bool = False,
+        status: int | None = None,
+        retry_after_s: float | None = None,  # nhà cung cấp bảo chờ bao lâu
+    ):
         super().__init__(f"{code}" + (f" (HTTP {status})" if status else ""))
         self.code, self.retryable, self.status = code, retryable, status
+        self.retry_after_s = retry_after_s
 
 
 class ChatProvider(Protocol):

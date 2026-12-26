@@ -98,8 +98,10 @@ def test_openai_stream_is_translated():
     [
         (401, {"code": "invalid_api_key"}, ErrorCode.LLM_AUTH_FAILED, False),
         (403, {"code": "AllocationQuota.FreeTierOnly"}, ErrorCode.LLM_QUOTA_EXHAUSTED, False),
-        (429, {"code": "insufficient_quota"}, ErrorCode.LLM_QUOTA_EXHAUSTED, False),
-        (429, {"code": "rate_limit"}, ErrorCode.LLM_UNAVAILABLE, True),
+        (400, {"code": "Arrearage"}, ErrorCode.LLM_QUOTA_EXHAUSTED, False),
+        (429, {"code": "insufficient_quota"}, ErrorCode.LLM_RATE_LIMITED, True),
+        (429, {"code": "Throttling.AllocationQuota"}, ErrorCode.LLM_RATE_LIMITED, True),
+        (429, {"code": "rate_limit"}, ErrorCode.LLM_RATE_LIMITED, True),
         (400, {"code": "bad"}, ErrorCode.LLM_BAD_REQUEST, False),
         (503, {}, ErrorCode.LLM_UNAVAILABLE, True),
     ],
@@ -118,6 +120,44 @@ def test_lost_connection_can_be_retried():
 
     with pytest.raises(ProviderError) as caught:
         answer(handler)
+    assert caught.value.code == ErrorCode.LLM_UNAVAILABLE and caught.value.retryable
+
+
+def test_the_wait_the_provider_asks_for_is_kept():
+    error = {"error": {"message": "x", "code": "limit_requests"}}
+    with pytest.raises(ProviderError) as caught:
+        answer(lambda _r: httpx.Response(429, json=error, headers={"retry-after": "7"}))
+    assert caught.value.retry_after_s == 7
+
+
+class Stream(httpx.AsyncByteStream):
+    """Dòng trả lời bị đứt: phát ``rows`` rồi ném lỗi, hoặc kết thúc êm mà không có [DONE]."""
+
+    def __init__(self, rows, error=None):
+        self.rows, self.error = rows, error
+
+    async def __aiter__(self):
+        for row in self.rows:
+            yield f"data: {json.dumps(row)}\n\n".encode()
+        if self.error is not None:
+            raise self.error
+
+
+@pytest.mark.parametrize(
+    ("delta", "error"),
+    [
+        ({"content": "Phòng khách có"}, httpx.ReadTimeout("chậm")),
+        ({"content": "Phòng khách có"}, httpx.RemoteProtocolError("đứt")),
+        ({"content": "Phòng khách có"}, None),
+        ({"tool_calls": [{"index": 0, "id": "c", "function": {"name": "stage_start"}}]}, None),
+    ],
+)
+def test_stream_that_breaks_off_is_an_error_not_an_answer(delta, error):
+    headers = {"content-type": "text/event-stream"}
+    with pytest.raises(ProviderError) as caught:
+        answer(
+            lambda _r: httpx.Response(200, headers=headers, stream=Stream([chunk(delta)], error))
+        )
     assert caught.value.code == ErrorCode.LLM_UNAVAILABLE and caught.value.retryable
 
 

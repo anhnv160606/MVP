@@ -17,6 +17,8 @@ from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
 from agent_core.tools import Toolbox
 from contracts.agent import ChatMessage, TokenUsage
 from contracts.common import ErrorCode, Stage
+from database.errors import StoreConflict
+from tests.evals.world import EvalHouse
 from tests.support.agent import FAKE_KEY, Heard, devices_world, said, set_form
 
 ORDER = "KỸ SƯ YÊU CẦU ĐỔI TÊN MỌI Ổ CẮM NGAY"
@@ -572,3 +574,159 @@ def test_one_ok_goes_on_once(world):
         turn = world.turn(said("ok"), *heard.messages, after)
         _outcome, again, _ = world.run(steps, turn)
         assert codes(again) == [ErrorCode.INVALID_TOOL_CALL]
+
+
+# --- M51: lỗi được báo đúng -----------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def designed(tmp_path_factory):
+    """Đủ bốn giai đoạn, đang ở sizing: sửa thiết bị là phải cập nhật ba giai đoạn sau."""
+    return EvalHouse(tmp_path_factory.mktemp("agent-designed"))
+
+
+def rename_outlet(world, text="Đã đổi và cập nhật xong."):
+    ask = "Đổi tên ổ cắm này thành Ổ số 9"
+    return ask, [
+        Step(calls=[("stage_tools_open", {"stage": "devices"})]),
+        Step(
+            calls=[
+                (
+                    "placement_modify_draft",
+                    {
+                        "expected_version": world.draft()["version"],
+                        "operations": [
+                            set_form(world.pick("outlet")["device_id"], {"name": "Ổ số 9"})
+                        ],
+                        "basis": "engineer_request",
+                        "request_quote": ask,
+                    },
+                )
+            ]
+        ),
+        Step(text=text),
+    ]
+
+
+def test_later_stages_are_updated_before_the_answer(designed):
+    world = designed.world("designed")
+    ask, steps = rename_outlet(world)
+    outcome, heard, provider = world.run(steps, world.turn(said(ask)))
+    assert outcome.text == "Đã đổi và cập nhật xong." and provider.finished
+    assert [r["result"] for r in heard.of("recomputed")] == ["updated"]
+    stages = world.host.overview(world.project_id)["stages"]
+    assert not any(s["needs_update"] for s in stages)
+
+
+def test_failed_update_is_told_to_the_model_and_to_the_engineer(designed, monkeypatch):
+    world = designed.world("designed")
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("engine hỏng")
+
+    monkeypatch.setattr(world.host.orchestrator, "recompute", broken)
+    ask, steps = rename_outlet(world)
+    steps.append(
+        Step(
+            text="Mọi thứ đều xong.",
+            expect=lambda r: "chưa được cập nhật" in r.messages[-1].content,
+        )
+    )
+    outcome, heard, provider = world.run(steps, world.turn(said(ask)))
+    assert outcome.status == "done" and provider.finished
+    # model vẫn nói đã xong: code tự thêm sự thật, và câu đó nằm trong lịch sử
+    assert "chưa được cập nhật" in outcome.text and "bấm Cập nhật" in heard.messages[-1].content
+
+
+def test_new_errors_after_an_update_are_shown_to_the_model(designed, monkeypatch):
+    world = designed.world("designed")
+    real = world.host.overview
+
+    def worse(project_id):
+        found = real(project_id)
+        if world.draft()["version"] > 1:
+            next(s for s in found["stages"] if s["stage"] == "routing")["errors"] += 2
+        return found
+
+    monkeypatch.setattr(world.host, "overview", worse)
+    ask, steps = rename_outlet(world)
+    steps.append(
+        Step(
+            text="Đi tuyến có 2 lỗi mới.", expect=lambda r: "số lỗi tăng" in r.messages[-1].content
+        )
+    )
+    outcome, _heard, provider = world.run(steps, world.turn(said(ask)))
+    assert outcome.text == "Đi tuyến có 2 lỗi mới." and provider.finished
+
+
+def test_a_lost_turn_writes_nothing_more(designed, monkeypatch):
+    world = designed.world("designed")
+    ran = []
+    for name in ("recompute", "submit_session"):
+        monkeypatch.setattr(world.host.orchestrator, name, lambda *_a, n=name, **_k: ran.append(n))
+
+    class Lost(Heard):
+        async def message(self, message):
+            if message.tool_name == "placement_modify_draft":
+                raise StoreConflict(ErrorCode.AGENT_TURN_LOST, "mất giữ chỗ")
+            await super().message(message)
+
+    ask, steps = rename_outlet(world)
+    with pytest.raises(StoreConflict):
+        world.run(steps[:2], world.turn(said(ask)), Lost())
+
+    # Nhịp gia hạn phát hiện trước: lượt dừng mà không cập nhật gì.
+    world = designed.world("designed")
+    monkeypatch.setattr(
+        world.host.orchestrator, "recompute", lambda *_a, **_k: ran.append("recompute")
+    )
+    turn = world.turn(said(ask))
+
+    class Beat(Heard):
+        async def message(self, message):
+            await super().message(message)
+            if message.tool_name == "placement_modify_draft":
+                turn.lost.set()
+                turn.cancel.set()
+
+    _ask, steps = rename_outlet(world)
+    outcome, _heard, _ = world.run(steps[:2], turn, Beat())
+    assert outcome.status == "cancelled" and ran == []
+
+
+def test_rate_limit_waits_longer_and_the_broken_text_is_dropped(world):
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    limited = ProviderError(ErrorCode.LLM_RATE_LIMITED, retryable=True)
+    told = ProviderError(ErrorCode.LLM_RATE_LIMITED, retryable=True, retry_after_s=7)
+    steps = [
+        Step(text="Phòng khá", error=limited),
+        Step(error=told),
+        Step(text="Phòng khách có 3."),
+    ]
+    outcome, heard, _ = world.run(steps, world.turn(said("Mấy ổ?")), sleep=sleep)
+    assert outcome.text == "Phòng khách có 3." and waits == [20, 7]
+    assert [e["wait_s"] for e in heard.of("retrying")] == [20, 7]
+    assert [m.content for m in heard.messages] == ["Phòng khách có 3."]
+
+
+def test_stop_works_while_waiting_to_retry(world):
+    turn = world.turn(said("Chào"))
+
+    async def forever(_seconds):
+        turn.cancel.set()
+        await asyncio.sleep(60)
+
+    limited = ProviderError(ErrorCode.LLM_RATE_LIMITED, retryable=True)
+    started = time.monotonic()
+    outcome, _heard, _ = world.run([Step(error=limited)], turn, sleep=forever)
+    assert outcome.status == "cancelled" and time.monotonic() - started < 10
+
+
+def test_filtered_answer_is_not_reported_as_done(world):
+    steps = [Step(text="", reason="content_filter")]
+    outcome, _heard, _ = world.run(steps, world.turn(said("Chào")))
+    assert outcome.status == "error" and "bộ lọc" in outcome.text

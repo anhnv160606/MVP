@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_core.budget import TokenBudget
-from agent_core.context import REVIEW_TEXT, compact, is_nudge, situation, system_prompt
+from agent_core.context import NUDGE, REVIEW_TEXT, compact, is_nudge, situation, system_prompt
 from agent_core.providers.base import (
     ChatProvider,
     ChatRequest,
@@ -46,6 +46,8 @@ MAX_SAME_ERROR = 3
 MAX_CALLS_PER_ROUND = 8
 MAX_ATTEMPTS = 3  # một lần gọi model, kể cả lần đầu
 RETRY_DELAY_S = 2.0
+RATE_DELAY_S = 20.0  # giới hạn theo phút: hai lần chờ cộng lại đủ một phút
+MAX_RATE_DELAY_S = 60.0
 PROGRESS_EVERY_S = 15.0
 CHANGES_READ = 20
 RESUME_TEXT = "Kỹ sư bấm Tiếp tục. Lượt trước dừng giữa chừng: đọc lại tình trạng rồi làm nốt việc kỹ sư đã yêu cầu."
@@ -59,6 +61,7 @@ STAGE_TEXT = {
 
 # Model chạm max_output_tokens: chữ hoặc tham số tool dừng giữa chừng.
 CUT_TEXT = "Câu trả lời trên bị cắt vì quá dài. Bấm Tiếp tục để tôi làm nốt."
+FILTERED_TEXT = "Nhà cung cấp model chặn câu trả lời này theo bộ lọc nội dung của họ. Bạn thử nói lại theo cách khác."
 CUT_CALL_TEXT = (
     "Lời gọi bị cắt giữa chừng vì quá dài nên không chạy. Gọi lại với ít thao tác hơn, "
     "chia thành nhiều lần."
@@ -67,6 +70,8 @@ CUT_CALL_TEXT = (
 MESSAGES: dict[str, str] = {
     ErrorCode.LLM_QUOTA_EXHAUSTED: "Nhà cung cấp model báo đã hết hạn mức. Bản nháp vẫn còn nguyên; bạn vẫn sửa, "
     "tính lại và duyệt được trên Workbench.",
+    ErrorCode.LLM_RATE_LIMITED: "Nhà cung cấp model báo gọi quá nhanh hoặc vượt hạn mức, chờ rồi thử lại vẫn "
+    "vậy. Đợi khoảng một phút rồi bấm Tiếp tục; vẫn lỗi thì xem hạn mức ở trang quản lý của nhà cung cấp.",
     ErrorCode.LLM_AUTH_FAILED: "Nhà cung cấp model từ chối khóa. Kiểm tra LLM_API_KEY và LLM_BASE_URL trong .env rồi "
     "khởi động lại Workbench.",
     ErrorCode.LLM_BAD_REQUEST: "Nhà cung cấp model không nhận yêu cầu này. Kiểm tra LLM_MODEL trong .env, hoặc bắt "
@@ -94,6 +99,7 @@ class Turn:
         None  # thời điểm mở lượt trước: nêu thay đổi kỹ sư làm từ đó, kể cả trong lúc lượt chạy
     )
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    lost: asyncio.Event = field(default_factory=asyncio.Event)  # mất giữ chỗ: không ghi gì nữa
 
 
 class _Stop(Exception):
@@ -163,6 +169,29 @@ def _spoken(history: Sequence[ChatMessage]) -> tuple[ChatMessage | None, bool]:
     return history[start], went_on
 
 
+def _errors(overview: dict[str, Any]) -> dict[str, int]:
+    return {
+        str(s["stage"]): int(s["errors"] or 0)
+        for s in overview.get("stages") or []
+        if s["version"] is not None
+    }
+
+
+def _trouble(result: dict[str, Any]) -> str:
+    why = str(result.get("message") or "").strip()
+    return (
+        "Các giai đoạn sau chưa được cập nhật theo thay đổi vừa rồi"
+        + (f" ({why.rstrip('.')})" if why else "")
+        + ". Bản nháp đã sửa vẫn còn; bấm Cập nhật trên Workbench để thử lại."
+    )
+
+
+def _retry_delay(error: ProviderError, attempt: int) -> float:
+    if error.code != ErrorCode.LLM_RATE_LIMITED:
+        return RETRY_DELAY_S * attempt
+    return min(error.retry_after_s or RATE_DELAY_S * attempt, MAX_RATE_DELAY_S)
+
+
 def _complete(call: ToolCall) -> bool:
     """Tham số đã nhận đủ: object JSON chỉ đọc được khi có dấu đóng cuối cùng."""
     try:
@@ -182,9 +211,10 @@ class _Run:
         self.rounds = self.calls = 0
         self.stage = "questionnaire"
         self.context = ""
-        self.outdated = (
-            False  # có ghi hoặc xung đột version: tình trạng phải đọc lại trước vòng sau
-        )
+        # có ghi hoặc xung đột version: tình trạng phải đọc lại trước vòng sau
+        self.outdated = False
+        self.errors: dict[str, int] = {}  # số lỗi từng giai đoạn ở lần kiểm gần nhất
+        self.trouble = ""  # cập nhật cuối lượt không xong: phải nói với kỹ sư
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
         self.must_review = _needs_review(turn.history)
@@ -196,10 +226,17 @@ class _Run:
             text = await self._converse()
             outcome = self._outcome("done", text)
         except _Stop as stop:
-            outcome = self._outcome(stop.status, stop.text, stop.code)
-            await self._record(ChatMessage(role="assistant", content=stop.text))
-        finally:
-            await self._settle()
+            # kỹ sư muốn dừng: để nút Cập nhật cho kỹ sư
+            await self._settle(recompute=stop.status != "cancelled")
+            text = f"{stop.text} {self.trouble}".strip()
+            outcome = self._outcome(stop.status, text, stop.code)
+            await self._record(ChatMessage(role="assistant", content=text))
+        except BaseException as error:
+            # Server tắt hoặc lỗi chương trình: chỉ đóng phiên. Mất giữ chỗ: tiến trình khác đang làm tiếp
+            # hội thoại này nên không ghi gì nữa.
+            if getattr(error, "code", None) != ErrorCode.AGENT_TURN_LOST:
+                await self._settle(recompute=False)
+            raise
         await self._emit("finished", **outcome.model_dump(mode="json"))
         self.trace.step("outcome", outcome=outcome)
         return outcome
@@ -228,6 +265,7 @@ class _Run:
         # lượt trước bị ngắt khi phiên còn mở: lượt này nhận lại, cuối lượt sẽ nộp
         opened = set(overview.get("open_sessions") or [])
         self.toolbox.open_sessions |= unclosed_sessions(self.messages) & opened
+        self.errors = _errors(overview)
 
     async def _refresh(self) -> dict[str, Any]:
         """Đọc lại tình trạng: version, giai đoạn đang làm và việc kỹ sư vừa sửa."""
@@ -286,21 +324,31 @@ class _Run:
                 )
             self.rounds += 1
             reply = await self._ask(request)
+            if reply.reason == "content_filter":
+                raise _Stop("error", self._progress(FILTERED_TEXT), ErrorCode.LLM_BAD_REQUEST)
             await self._record(
                 ChatMessage(role="assistant", content=reply.text, tool_calls=reply.calls)
             )
             if not reply.calls:
+                # Cập nhật các giai đoạn sau trước khi coi câu trả lời là xong, để model kịp nói đúng kết quả.
+                found = await self._settle()
                 missing = await self._review_missing()
-                if not missing or self.reminded:
-                    text = reply.text
-                    if missing:
-                        text += "\n\n" + await self._own_up()
-                    if reply.cut:
-                        raise _Stop("limit", self._progress(CUT_TEXT))
-                    return text
-                self.reminded = True
-                await self._record(ChatMessage(role="user", origin="event", content=REVIEW_TEXT))
-                continue
+                if not self.reminded and (found or missing):
+                    self.reminded = True
+                    parts = ([f"{NUDGE} {found}"] if found else []) + [REVIEW_TEXT] * missing
+                    await self._record(
+                        ChatMessage(role="user", origin="event", content="\n".join(parts))
+                    )
+                    continue
+                text = reply.text
+                if missing:
+                    text += "\n\n" + await self._own_up()
+                if self.trouble and not reply.cut:
+                    await self._record(ChatMessage(role="assistant", content=self.trouble))
+                    text += "\n\n" + self.trouble
+                if reply.cut:
+                    raise _Stop("limit", self._progress(CUT_TEXT))
+                return text
             await self._run_calls(reply.calls, cut=reply.cut)
 
     async def _review_missing(self) -> bool:
@@ -369,10 +417,27 @@ class _Run:
             if error is None:
                 return reply
             log.warning("llm call failed", extra={"error_code": str(error.code)})
-            if not error.retryable or reply.text or attempt == MAX_ATTEMPTS:
+            if not error.retryable or attempt == MAX_ATTEMPTS:
+                if reply.text:
+                    await self._record(ChatMessage(role="assistant", content=reply.text + " […]"))
                 raise _Stop("error", self._progress(MESSAGES[error.code]), error.code)
-            await self.loop._sleep(RETRY_DELAY_S * attempt)
+            wait_s = _retry_delay(error, attempt)
+            await self._emit("retrying", code=str(error.code), wait_s=round(wait_s))
+            await self._pause(wait_s)
         raise AssertionError("unreachable")  # pragma: no cover
+
+    async def _pause(self, seconds: float) -> None:
+        """Chờ rồi gọi lại; nút Dừng có tác dụng ngay cả khi đang chờ."""
+        waiting = asyncio.ensure_future(self.loop._sleep(seconds))
+        stopping = asyncio.create_task(self.turn.cancel.wait())
+        try:
+            await asyncio.wait({waiting, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in (waiting, stopping):
+                task.cancel()
+            await asyncio.gather(waiting, stopping, return_exceptions=True)
+        if self.turn.cancel.is_set():
+            raise _Stop("cancelled", self._progress("Đã dừng theo yêu cầu."))
 
     async def _stream(self, request: ChatRequest, reply: _Reply) -> bool:
         """Đọc dòng trả lời; ``True`` khi kỹ sư bấm Dừng giữa chừng."""
@@ -519,18 +584,26 @@ class _Run:
 
     # --- cuối lượt ----------------------------------------------------------------------------
 
-    async def _settle(self) -> None:
-        """Nộp phiên còn mở và cập nhật giai đoạn cũ. Lỗi ở đây không được che kết quả của lượt."""
-        if self.toolbox is None or not (self.toolbox.changed or self.toolbox.open_sessions):
-            return
+    async def _settle(self, *, recompute: bool = True) -> str:
+        """Nộp phiên còn mở, cập nhật giai đoạn cũ. Trả điều model phải nói với kỹ sư, rỗng khi ổn.
+
+        Không xong thì ``self.trouble`` giữ lời báo: code tự nói, không trông vào model."""
+        toolbox = self.toolbox
+        if toolbox is None or not (toolbox.changed or toolbox.open_sessions):
+            return self.trouble
+        if self.turn.lost.is_set():
+            return ""
+        self.outdated = True
+        self.trouble = ""
         try:
-            await asyncio.to_thread(self.toolbox.close_sessions)
-            if self.turn.cancel.is_set():
-                return  # kỹ sư muốn dừng: để nút Cập nhật cho kỹ sư
-            result = await asyncio.to_thread(self.toolbox.recompute)
-        except Exception as error:  # noqa: BLE001
+            await asyncio.to_thread(toolbox.close_sessions)
+            if not recompute or self.turn.cancel.is_set():
+                return ""
+            result = await asyncio.to_thread(toolbox.recompute)
+        except Exception as error:  # noqa: BLE001 — lỗi ở đây không được che kết quả của lượt
             log.warning("agent settle failed", extra={"error_type": type(error).__name__})
-            return
+            result = {"result": "failed"}
+        toolbox.changed = False
         if result is not None:
             await self._emit(
                 "recomputed",
@@ -538,6 +611,30 @@ class _Run:
                 message=result.get("message"),
                 changes=result.get("changes"),
             )
+            if result.get("result") not in ("updated", "current"):
+                self.trouble = _trouble(result)
+                return self.trouble
+        return await self._more_errors()
+
+    async def _more_errors(self) -> str:
+        """Việc sửa trong lượt làm giai đoạn nào nhiều lỗi hơn. Giai đoạn mới chạy lần đầu thì không tính."""
+        try:
+            now = _errors(await self._refresh())
+        except Exception as error:  # noqa: BLE001
+            log.warning("agent status not read", extra={"error_type": type(error).__name__})
+            return ""
+        worse = [
+            f"{STAGE_TEXT.get(s, s)} từ {self.errors[s]} lên {n}"
+            for s, n in now.items()
+            if s in self.errors and n > self.errors[s]
+        ]
+        self.errors = now
+        if not worse:
+            return ""
+        return (
+            f"Sau khi cập nhật, số lỗi tăng: {', '.join(worse)}. Đọc lỗi mới, rồi báo kỹ sư hoặc sửa "
+            "nếu thuộc quyền của bạn."
+        )
 
     async def _record(self, message: ChatMessage) -> None:
         self.messages.append(message)

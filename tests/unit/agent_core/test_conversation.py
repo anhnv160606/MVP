@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 
 import pytest
 
@@ -207,6 +209,28 @@ def test_edits_made_while_the_agent_was_busy_are_told_next_time(world, client):
     request = asyncio.run(scenario())
     note = next(m for m in request.messages if m.content.startswith("[Dữ liệu hệ thống"))
     assert "Sửa lúc bận" in note.content
+
+
+def test_trace_is_written_off_the_event_loop_and_in_order(world, client, monkeypatch):
+    threads = []
+
+    async def scenario():
+        steps = [Step(calls=[("design_changes", {})]), Step(text="Xong.")]
+        agent, _provider, _events = runner(world, client, steps)
+        real = agent.store.trace
+
+        def slow(*args):
+            threads.append(threading.current_thread() is threading.main_thread())
+            time.sleep(0.02)
+            real(*args)
+
+        monkeypatch.setattr(agent.store, "trace", slow)
+        await agent.send(world.project_id, said("Xem"))
+        await agent.wait(world.project_id)
+
+    asyncio.run(scenario())
+    assert threads == [False] * 3
+    assert [s["seq"] for s in client.tables["agent_steps"]] == [0, 1, 2]
 
 
 def test_shutdown_marks_the_turn_and_its_session_is_picked_up_again(world, client):

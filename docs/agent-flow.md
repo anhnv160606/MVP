@@ -481,6 +481,14 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Một tin nhắn chỉ cho `stage_continue` **một lần** **(tự quyết)**. Muốn đi hết nhiều giai đoạn thì kỹ sư vẫn đồng ý từng giai đoạn.
 - Mã tin nhắn do lõi đặt qua `engineer_message` (`workflow/host_tools.py`), không phải tham số tool. Host MCP không có mã này và vẫn không kiểm được, như §5.3.
 
+**M51, lỗi.**
+
+- Model trả lời xong mà còn việc cập nhật thì code nộp phiên, tính lại **trước** khi coi lượt là xong. Cập nhật hỏng, hoặc số lỗi một giai đoạn tăng, thì model được nhắc một lần để báo lại (chung với lời nhắc rà của §7). Hỏng mà model không sửa được thì code tự thêm câu "chưa được cập nhật" vào hội thoại.
+- `429` là `LLM_RATE_LIMITED`: chờ theo `Retry-After`, không có thì 20 s rồi 40 s. Trên Alibaba, `Throttling.AllocationQuota` và `insufficient_quota` ở mã 429 thường là giới hạn token mỗi phút, không phải hết hạn mức. Hết hạn mức thật là 403 `AllocationQuota.FreeTierOnly` hoặc `Arrearage`. Nút Dừng có tác dụng khi đang chờ.
+- Dòng trả lời đứt giữa chừng (lỗi `httpx`, hoặc không có `finish_reason`) là lỗi mạng: bỏ phần chữ dở, phát sự kiện `retrying`, gọi lại. `agent_core/providers/` vì vậy import `httpx`, thư viện mạng của SDK `openai`.
+- Mất giữ chỗ (`Turn.lost` hoặc `AGENT_TURN_LOST`): không nộp phiên, không tính lại. Server tắt hoặc lỗi chương trình: chỉ nộp phiên.
+- Vết ghi qua hàng đợi ở luồng nền, đúng thứ tự.
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.
