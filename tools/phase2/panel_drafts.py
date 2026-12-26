@@ -860,9 +860,13 @@ class PanelDraftService:
         expected_version: int,
         operations: Sequence[DraftOperation | Mapping[str, Any]],
         actor: Actor,
+        replace: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> tuple[ModifyDraftOutput, list[str]]:
+        """Áp thao tác thành version mới; dòng, pha, nhóm RCD chỉ tính lại cho tủ bị ảnh hưởng.
+
+        ``replace``: hoàn tác (M37), section → id → phần tử đặt lại nguyên cả khóa (``None`` = bỏ)."""
         ops = [DraftOperation.model_validate(op) for op in operations]
-        if not ops:
+        if not ops and not replace:
             raise ValueError("Cần ít nhất một thao tác")
         latest = self.latest()
         previous = self.payload_of(latest)
@@ -881,6 +885,12 @@ class PanelDraftService:
         }
         for op in ops:
             self._apply(op, data, actor, version)
+        for section, items in (replace or {}).items():
+            for key, value in items.items():
+                if value is None:
+                    data[section].pop(key, None)
+                else:
+                    data[section][key] = value
 
         payload = PanelPlanPayload.model_validate(
             previous.model_dump(mode="json")
@@ -907,6 +917,7 @@ class PanelDraftService:
                     "base": expected_version,
                     "actor": actor,
                     "ops": [o.model_dump(mode="json") for o in ops],
+                    **({"replace": replace} if replace else {}),
                 }
             )[:40]
         )

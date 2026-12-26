@@ -92,7 +92,7 @@ Sửa phase trước mà nội dung phase sau không đổi (ví dụ đổi tê
 - Mọi lần ghi có `expected_version`. RPC giữ `runtime_lock` theo project nên an toàn cả khi Workbench và MCP là hai tiến trình.
 - **Kỹ sư không bao giờ phải chờ agent.** Agent thua thì nhận `VERSION_CONFLICT`, đọc lại rồi quyết định có còn cần sửa không.
 - Đang tính lại mà nguồn đổi: lượt lưu thấy bộ ghim không còn hiện tại thì bỏ kết quả và tính lại từ version mới, tối đa hai lần; sau đó để nguyên "cần cập nhật" và báo.
-- Mỗi phase lưu riêng, theo thứ tự xuôi. Đứt giữa chừng thì phase chưa tới vẫn là "cần cập nhật", không có trạng thái sai lệch.
+- Cả lượt tính lại lưu một lần bằng `design_save_batch`: hoặc mọi phase cùng có version mới, hoặc không phase nào. Một phase lỗi thì lưu các phase trước nó, phase lỗi và các phase sau vẫn là "cần cập nhật".
 - Phase đang `running` thì không sửa được chính nó, các phase khác vẫn sửa được.
 - Đầu mỗi lượt chat, agent nhận danh sách thay đổi kỹ sư đã làm từ lượt trước (§5.2).
 
@@ -273,7 +273,17 @@ class ChangeSet(Contract):
 ```
 
 - Bảng `design_change_sets` chỉ thêm, không sửa, không xóa. RPC `design_save_batch` lưu mọi phase bị sửa và dòng thay đổi trong một transaction.
-- **Hoàn tác** tạo version mới. Thực thể nào vẫn còn đúng giá trị sau của đợt đó thì trả về giá trị trước; thực thể đã bị sửa tiếp thì giữ và báo. Áp dụng cho cả sửa của agent (nay `draft_history` chỉ hoàn tác được sửa của kỹ sư).
+- **Hoàn tác** tạo version mới. Thực thể nào vẫn còn đúng giá trị sau của đợt đó thì trả về giá trị trước; thực thể đã bị sửa tiếp thì giữ và báo. Áp dụng cho cả sửa của agent (nút Undo/Redo cũ của `draft_history` vẫn chỉ đi theo sửa của kỹ sư).
+
+**Đã làm (M37).** Tên trong code: `DesignChangeSet`, `DesignChange`, `ValueChange` ở `contracts/changes.py`, vì `ChangeSet` và `EntityChange` đã dùng cho việc khác.
+
+- **Đường ghi.** Engine và editor ghi vào lớp revision tạm trong RAM (`database/revision_overlay.py`), rồi `ChangeRecorder` (`workflow/changes.py`) lưu cả đợt. Mọi lần sửa của kỹ sư và agent đều có danh sách thay đổi, kể cả trong phiên MCP. SLD vẽ sau khi đợt đã lưu. M41 dùng lại lớp này để tính thử.
+- **Danh sách** (`workflow/change_list.py`) nêu trường kỹ sư đọc được, kèm tải và dòng của mạch, feeder. Ống/máng gom lại cho cả nhà nên id sinh lại; chỉ nêu cái đổi loại hoặc đổi cỡ.
+- **Tính lại** (`workflow/recompute.py`, `POST /projects/{id}/recompute`) chạy ngoài khóa project nên kỹ sư vẫn sửa được. Lúc lưu, RPC so bốn version, model và bảng hỏi với lúc bắt đầu.
+- **Hoàn tác** (`POST /projects/{id}/changes/{change_set_id}/undo`): bản nháp chưa đổi thì trả nguyên nội dung cũ, kể cả khóa. Trước đó bộ bản nháp đang khớp thì các phase sau được tính lại trong cùng transaction; đang "cần cập nhật" thì để kỹ sư tự bấm. Không hoàn tác được riêng một lượt tính lại; phải hoàn tác lần sửa gây ra nó.
+- **Đồng ý, đi tiếp** ghi mốc xong thì tính lại và chạy phase kế ở nền. Thiếu đầu vào (chưa đặt tủ tổng) thì dừng, không tính là lỗi.
+- **Chưa ghi danh sách:** lượt chạy engine cả phase (`/run`, `/reconcile`) vẫn lưu thẳng; so hai version để biết đã đổi gì.
+- Phase devices "cần cập nhật" vì bảng hỏi hay playbook đổi thì phải chạy lại devices trước; nút "Cập nhật" báo rõ việc này.
 
 ### 5.3 Quyền sửa và khóa
 

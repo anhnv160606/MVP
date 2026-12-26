@@ -9,6 +9,7 @@ import json
 import uuid
 from typing import Any
 
+from contracts.common import Stage
 from tests.support.stage_api import operate, project_state, wait_idle
 from tests.unit.dxf_engine.conftest import files
 
@@ -135,8 +136,8 @@ def check_move_outlet(api: Any, backend: Any, pid: str) -> None:
             break
     assert moved is not None, "không dời được ổ cắm nào"
     circuit = circuit_of[moved]
-    for stage in STAGES[1:]:
-        start(api, pid, stage, "reconcile")
+    updated = recompute(api, pid)
+    assert set(updated["change_set"]["versions"]) == set(STAGES[1:])
     after = {s: backend.revisions.latest(pid, s)["payload"] for s in STAGES}
 
     where = [{p["panel_id"]: p["location"] for p in x["panels"]["panels"]} for x in (before, after)]
@@ -158,6 +159,168 @@ def check_move_outlet(api: Any, backend: Any, pid: str) -> None:
             assert lines[0][owner][choice] == lines[1][owner][choice], (owner, choice)
     for stage in STAGES[2:]:  # kiểm tra toàn hệ thống chạy lại cho bản mới
         assert backend.revisions.latest(pid, stage)["validation"]["checked_rules"]
+    check_change_list(api, pid, moved, circuit, after)
+    check_undo_move(api, backend, pid, before)
+
+
+def recompute(api: Any, pid: str) -> dict[str, Any]:
+    response = api.post(f"/projects/{pid}/recompute")
+    assert response.status_code == 200, response.text
+    result: dict[str, Any] = response.json()
+    assert result["status"] == "updated", result
+    assert result["state"]["bundle"]["consistent"], result["state"]["bundle"]
+    return result
+
+
+def change_sets(api: Any, pid: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = api.get(f"/projects/{pid}/changes").json()["items"]
+    return items
+
+
+def check_change_list(
+    api: Any, pid: str, moved: str, circuit: str, after: dict[str, dict[str, Any]]
+) -> None:
+    """M37: đợt sửa nêu đúng thiết bị; đợt tính lại chỉ nêu tuyến, cáp, CB của mạch đó, có lý do."""
+    computed, edit = change_sets(api, pid)[:2]
+    assert (computed["actor"], computed["basis"]) == ("system", "recompute")
+    assert edit["actor"] == "engineer" and set(edit["versions"]) == {"devices"}
+    [direct] = [c for c in edit["changes"] if c["cause"] == "direct"]
+    assert direct["entity_id"] == moved and direct["reason"] == "Kỹ sư dời ổ cắm"
+    assert "position_m" in {f["path"] for f in direct["fields"]}
+    owner = {r["route_id"]: r["owner_id"] for r in after["routing"]["routes"]}
+    owner |= {x["sizing_id"]: x["owner_id"] for x in after["sizing"]["lines"]}
+    routes = [c for c in computed["changes"] if c["entity_type"] == "route"]
+    lines = [c for c in computed["changes"] if c["entity_type"] == "line"]
+    assert {owner[c["entity_id"]] for c in routes} == {circuit}
+    assert {owner[c["entity_id"]] for c in lines} <= {circuit}
+    for change in computed["changes"]:
+        assert change["cause"] != "direct" and change["reason"] and change["label"], change
+    name = next(c["name"] for c in after["panels"]["circuits"] if c["circuit_id"] == circuit)
+    assert routes[0]["label"] == f"Tuyến {name}"
+
+
+def check_undo_move(api: Any, backend: Any, pid: str, before: dict[str, dict[str, Any]]) -> None:
+    """Hoàn tác lần dời: thiết bị về chỗ cũ, các stage sau được tính lại trong cùng đợt."""
+    edit = change_sets(api, pid)[1]
+    undone = api.post(f"/projects/{pid}/changes/{edit['change_set_id']}/undo")
+    assert undone.status_code == 200, undone.text
+    body = undone.json()
+    assert body["kept"] == [] and body["change_set"]["undo_of"] == edit["change_set_id"]
+    assert set(body["change_set"]["versions"]) == set(STAGES)
+    assert body["state"]["bundle"]["consistent"]
+    now = {s: backend.revisions.latest(pid, s)["payload"] for s in STAGES}
+    assert now["devices"] == before["devices"]
+    lengths = [
+        {r["owner_id"]: r["length_total_m"] for r in p["routing"]["routes"]} for p in (before, now)
+    ]
+    assert lengths[0] == lengths[1]
+    chosen = [
+        {x["owner_id"]: (x["cable"], x["protection"]) for x in p["sizing"]["lines"]}
+        for p in (before, now)
+    ]
+    assert chosen[0] == chosen[1]
+    again = api.post(f"/projects/{pid}/changes/{edit['change_set_id']}/undo")
+    assert (
+        again.status_code == 409 and again.json()["error"]["details"]["reason"] == "already_undone"
+    )
+
+
+def agent_edit(api: Any, backend: Any, pid: str, stage: str, op: dict[str, Any]) -> str:
+    """Agent sửa bản nháp hiện tại; trả id của đợt thay đổi."""
+    latest = backend.revisions.latest(pid, stage)
+    op = {"op": "set", "reason": "Agent chỉnh", **op}
+    api.app.state.orchestrator.edit_now(
+        pid, Stage(stage), str(latest["plan_id"]), int(latest["version"]), [op], "agent"
+    )
+    found = change_sets(api, pid)[0]
+    assert found["actor"] == "agent" and set(found["versions"]) == {stage}
+    return str(found["change_set_id"])
+
+
+def engineer_edit(api: Any, backend: Any, pid: str, stage: str, op: dict[str, Any]) -> None:
+    latest = backend.revisions.latest(pid, stage)
+    op = {"op": "set", "reason": "Kỹ sư chỉnh", **op}
+    response = operate(api, pid, stage, int(latest["version"]), [op])
+    assert response.status_code == 200, response.text
+
+
+def check_undo_after_later_edits(api: Any, backend: Any, pid: str) -> None:
+    """Agent sửa một phần tử, kỹ sư sửa phần tử khác cùng stage rồi hoàn tác lần của agent: chỉ phần
+    của agent trở lại, qua đúng dịch vụ thật của panels, routing và sizing."""
+
+    def undo(change_set_id: str) -> dict[str, Any]:
+        response = api.post(f"/projects/{pid}/changes/{change_set_id}/undo")
+        assert response.status_code == 200, response.text
+        result: dict[str, Any] = response.json()
+        assert result["kept"] == []
+        return result
+
+    def entities(stage: str, section: str, key: str) -> dict[str, dict[str, Any]]:
+        payload = backend.revisions.latest(pid, stage)["payload"]
+        return {str(e[key]): e for e in payload[section]}
+
+    # sizing: agent chọn cáp lớn hơn cho một tuyến, kỹ sư chọn cho tuyến khác
+    old = entities("sizing", "lines", "sizing_id")
+    form = api.app.state.orchestrator.edit_form
+    picks: list[tuple[str, str]] = []
+    for key, line in old.items():
+        fields = form(pid, Stage.SIZING, key, {}, "line")["fields"]
+        cable = next(f for f in fields if f["key"].startswith("cable"))
+        values = [o["value"] for o in cable["options"] if o["value"]]
+        at = values.index(line["cable"]["catalog_id"])
+        if at + 1 < len(values):
+            picks.append((key, values[at + 1]))
+    (mine, bigger), (theirs, other) = picks[:2]
+    target = {"entity_type": "line", "path": "cable.catalog_id"}
+    done = agent_edit(api, backend, pid, "sizing", {**target, "entity_id": mine, "value": bigger})
+    engineer_edit(api, backend, pid, "sizing", {**target, "entity_id": theirs, "value": other})
+    edited = entities("sizing", "lines", "sizing_id")
+    assert edited[mine]["cable"]["catalog_id"] == bigger
+    undo(done)
+    now = entities("sizing", "lines", "sizing_id")
+    assert now[mine]["cable"] == old[mine]["cable"]
+    assert now[mine]["meta"]["locked_fields"] == old[mine]["meta"]["locked_fields"]
+    assert now[theirs]["cable"]["catalog_id"] == other
+
+    # routing: agent đảo thứ tự thiết bị của một mạch, kỹ sư đảo mạch khác
+    old = entities("routing", "routes", "route_id")
+    many = [r for r in old.values() if r["owner_type"] == "circuit" and len(r["stops"]) > 1][:2]
+    first, second = many
+    flip = {"entity_type": "route", "path": "stops"}
+    done = agent_edit(
+        api,
+        backend,
+        pid,
+        "routing",
+        {**flip, "entity_id": first["route_id"], "value": first["stops"][::-1]},
+    )
+    engineer_edit(
+        api,
+        backend,
+        pid,
+        "routing",
+        {**flip, "entity_id": second["route_id"], "value": second["stops"][::-1]},
+    )
+    undo(done)
+    now = entities("routing", "routes", "route_id")
+    assert now[first["route_id"]]["stops"] == first["stops"]
+    assert now[first["route_id"]]["length_total_m"] == first["length_total_m"]
+    assert now[second["route_id"]]["stops"] == second["stops"][::-1]
+
+    # panels: agent và kỹ sư đổi tên hai mạch khác nhau
+    old = entities("panels", "circuits", "circuit_id")
+    a, b = [c for c in old.values() if c["kind"] != "spare"][:2]
+    rename = {"entity_type": "circuit", "path": "name"}
+    done = agent_edit(
+        api, backend, pid, "panels", {**rename, "entity_id": a["circuit_id"], "value": "Tên agent"}
+    )
+    engineer_edit(
+        api, backend, pid, "panels", {**rename, "entity_id": b["circuit_id"], "value": "Tên kỹ sư"}
+    )
+    undo(done)
+    now = entities("panels", "circuits", "circuit_id")
+    assert (now[a["circuit_id"]]["name"], now[b["circuit_id"]]["name"]) == (a["name"], "Tên kỹ sư")
+    recompute(api, pid)
 
 
 def path_of(segments: list[dict[str, Any]]) -> list[Any]:
@@ -245,6 +408,7 @@ def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
 
     check_power_change(api, backend, pid)
     check_move_outlet(api, backend, pid)
+    check_undo_after_later_edits(api, backend, pid)
 
     # M33: bộ khớp; "Đồng ý, đi tiếp" chỉ ghi mốc, sai version thì từ chối.
     state = project_state(api, pid)

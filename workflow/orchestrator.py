@@ -23,11 +23,13 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 from config.logging import log_context
+from contracts.changes import ChangeActor, UndoOutput
 from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage, ValidationReport
 from contracts.editing import DraftHistory
 from contracts.events import PipelineEvent
 from contracts.panels import PlaceMainPanelInput, PlaceMainPanelOutput
 from contracts.routing import PlaceRiserInput, PlaceRiserOutput
+from database.change_store import ChangeSetStore
 from database.errors import StoreConflict, VersionConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
@@ -35,6 +37,7 @@ from database.proposal_store import ProposalStore
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore, StageStateRecord
 from database.stage_session_store import StageSession, StageSessionStore
+from workflow.changes import ChangeRecorder, touched_by
 from workflow.draft_history import draft_history, payload_diff
 from workflow.pipeline import (
     DESIGN_STAGES,
@@ -48,6 +51,7 @@ from workflow.pipeline import (
     derive_phase,
     source_status,
 )
+from workflow.recompute import Recomputer
 
 log = logging.getLogger(__name__)
 
@@ -154,6 +158,10 @@ class Orchestrator:
         self.playbook_source = playbook_source
         # Phiên stage do host điều khiển (M02, docs/mcp-architecture.md §4); None: không hỗ trợ.
         self.sessions = sessions
+        # M37: mọi lần sửa và lượt tính lại lưu cả đợt kèm danh sách thay đổi.
+        self.changes = ChangeSetStore(revisions.client)
+        self.recorder = ChangeRecorder(revisions, self.changes, self._redraw)
+        self.recomputer = Recomputer(self)
         self.locks: dict[str, asyncio.Lock] = {}
         self.running: dict[str, asyncio.Task[RunOutcome]] = {}
         self._cancel_requested: set[str] = set()
@@ -771,7 +779,7 @@ class Orchestrator:
         version: int,
         operations: Sequence[Mapping[str, Any]],
         *,
-        actor: str = "engineer",
+        actor: ChangeActor = "engineer",
     ) -> dict[str, Any]:
         async with self._lock(project_id):
             check_transition(
@@ -785,23 +793,86 @@ class Orchestrator:
             if editor is None:
                 raise TransitionError(f"Chưa có editor cho stage {stage}", reason="no_editor")
             result = await asyncio.to_thread(
-                editor.modify, project_id, stage, plan_id, version, operations, actor
+                self.edit_now, project_id, stage, plan_id, version, operations, actor
             )
-            self._draft_edited(project_id, stage)
+            self._drafts_edited(project_id, [stage])
             return result
 
-    def _draft_edited(self, project_id: str, stage: Stage) -> None:
-        """Bản nháp có version mới do sửa tay: stage đã duyệt hoặc lỗi trở lại "có bản nháp"; stage
-        ghim nguồn cũ và các stage sau thành ``stale`` (``_refresh_sources``)."""
-        state = self.revisions.stage_state(project_id, stage)
-        if state.status in (StageStatus.APPROVED, StageStatus.FAILED) and state.has_pending_draft:
-            self.revisions.set_stage_status(
-                project_id, stage, StageStatus.IN_REVIEW, expected=state.status
-            )
-        self._sync_phase(project_id)
+    def edit_now(
+        self,
+        project_id: str,
+        stage: Stage,
+        plan_id: str,
+        version: int,
+        operations: Sequence[Mapping[str, Any]],
+        actor: ChangeActor,
+    ) -> dict[str, Any]:
+        """Sửa và lưu kèm danh sách thay đổi, không kiểm trạng thái stage. Dùng thẳng khi agent sửa
+        trong phiên của chính nó (stage đang ``running``)."""
+        editor = self.editors[stage]
+        return self.recorder.edit(
+            project_id,
+            stage,
+            lambda: editor.modify(project_id, stage, plan_id, version, operations, actor),
+            actor=actor,
+            touched=touched_by(operations),
+        )
+
+    def place_riser_now(self, project_id: str, request: PlaceRiserInput, actor: ChangeActor) -> Any:
+        editor: Any = self.editors[Stage.ROUTING]
+        return self.recorder.edit(
+            project_id,
+            Stage.ROUTING,
+            lambda: editor.place_riser(project_id, request, actor),
+            actor=actor,
+            touched={},  # chỉ trục là đặt tay; tuyến qua trục là tính lại theo
+        )
+
+    def _drafts_edited(self, project_id: str, stages: Sequence[Stage], **patch: Any) -> None:
+        """Bản nháp có version mới: stage đã duyệt hoặc lỗi trở lại "có bản nháp"; stage ghim nguồn cũ
+        và các stage sau thành ``stale``, stage đã khớp lại thì hết (``_refresh_sources``)."""
+        states = self._states(project_id)
+        for stage in stages:
+            state = states[stage]
+            if (
+                state.status in (StageStatus.APPROVED, StageStatus.FAILED)
+                and state.has_pending_draft
+            ):
+                self.revisions.set_stage_status(
+                    project_id, stage, StageStatus.IN_REVIEW, expected=state.status
+                )
+        self._sync_phase(project_id, **patch)
+
+    def _redraw(self, project_id: str, stage: Stage, plan_id: str, version: int) -> None:
+        """SLD gắn theo version: vẽ lại sau khi version đã nằm trong DB. Lỗi không làm mất revision (§8.4)."""
+        restored = getattr(self.editors.get(stage), "restored", None)
+        if restored is None:
+            return
+        try:
+            restored(project_id, plan_id, version)
+        except Exception:  # noqa: BLE001
+            log.exception("artifact after save failed", extra={"stage": str(stage)})
+
+    # --- tính lại, hoàn tác theo đợt (M37) ---------------------------------------------------
+
+    async def recompute(self, project_id: str) -> dict[str, Any]:
+        return await self.recomputer.recompute(project_id)
+
+    async def undo_changes(self, project_id: str, change_set_id: str) -> UndoOutput:
+        return await self.recomputer.undo(project_id, change_set_id)
+
+    def start_proceed(self, project_id: str, stage: Stage) -> bool:
+        """Việc nền sau ``agree``. Đang có lượt chạy khác thì thôi."""
+        current = self.background.get(project_id)
+        if current is not None and not current.done():
+            return False
+        self.background[project_id] = asyncio.create_task(
+            self.recomputer.proceed(project_id, stage)
+        )
+        return True
 
     async def place_main_panel(
-        self, project_id: str, request: PlaceMainPanelInput, *, actor: str = "engineer"
+        self, project_id: str, request: PlaceMainPanelInput, *, actor: ChangeActor = "engineer"
     ) -> PlaceMainPanelOutput:
         """M20, M25: kỹ sư hoặc host AI đặt hoặc dời tủ tổng. ``dry_run`` chỉ kiểm tra. Bản còn ghim
         thiết bị cũ vẫn là ``STALE`` để không duyệt được."""
@@ -813,7 +884,9 @@ class Orchestrator:
             states = self._states(project_id)
             check_transition(Action.PLACE_MAIN_PANEL, stage, states)
             result: PlaceMainPanelOutput = await asyncio.to_thread(
-                place, project_id, request, actor
+                lambda: self.recorder.edit(
+                    project_id, stage, lambda: place(project_id, request, actor), actor=actor
+                )
             )
             if result.saved:
                 current = states[stage].status
@@ -825,7 +898,7 @@ class Orchestrator:
             return result
 
     async def place_riser(
-        self, project_id: str, request: PlaceRiserInput, *, actor: str = "engineer"
+        self, project_id: str, request: PlaceRiserInput, *, actor: ChangeActor = "engineer"
     ) -> PlaceRiserOutput:
         """M24, M25: kỹ sư hoặc host AI đặt trục đứng trên bản nháp routing hiện tại."""
         stage = Stage.ROUTING
@@ -843,9 +916,11 @@ class Orchestrator:
                 plan_id=str(latest["plan_id"]),
                 version=request.expected_version,
             )
-            result: PlaceRiserOutput = await asyncio.to_thread(place, project_id, request, actor)
+            result: PlaceRiserOutput = await asyncio.to_thread(
+                self.place_riser_now, project_id, request, actor
+            )
             if result.saved:
-                self._draft_edited(project_id, stage)
+                self._drafts_edited(project_id, [stage])
             return result
 
     def edit_form(
@@ -916,15 +991,18 @@ class Orchestrator:
                     payload_hash=source["payload_hash"],
                 ),
             )
-            saved = self.revisions.save(project_id, stage, row, expected_version)["row"]
-            self._draft_edited(project_id, stage)
+            saved = (
+                await asyncio.to_thread(
+                    lambda: self.recorder.edit(
+                        project_id,
+                        stage,
+                        lambda: self.revisions.save(project_id, stage, row, expected_version),
+                        actor="engineer",
+                    )
+                )
+            )["row"]
+            self._drafts_edited(project_id, [stage])
             version = int(saved["version"])
-            restored = getattr(self.editors.get(stage), "restored", None)
-            if restored is not None:
-                try:  # artifact phụ lỗi không làm mất revision (§8.4)
-                    await asyncio.to_thread(restored, project_id, str(saved["plan_id"]), version)
-                except Exception:  # noqa: BLE001
-                    log.exception("artifact after %s failed", direction)
             log.info(
                 "draft restored",
                 extra={"project_id": project_id, "stage": str(stage), "version": version},

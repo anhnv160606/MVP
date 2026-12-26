@@ -17,6 +17,7 @@ sửa qua ``modify(..., actor="engineer")`` (API, trường sửa bị khóa).
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
@@ -726,9 +727,13 @@ class RoutingDraftService:
         expected_version: int,
         operations: Sequence[DraftOperation | Mapping[str, Any]],
         actor: Actor,
+        replace: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> tuple[ModifyDraftOutput, list[str]]:
+        """Áp thao tác thành version mới; chỉ đi lại tuyến vừa sửa (M36).
+
+        ``replace``: hoàn tác (M37), section → id → phần tử đặt lại nguyên cả khóa (``None`` = bỏ)."""
         ops = [DraftOperation.model_validate(op) for op in operations]
-        if not ops:
+        if not ops and not replace:
             raise ValueError("Cần ít nhất một thao tác")
         latest = self.latest()
         previous = self.payload_of(latest)
@@ -746,8 +751,9 @@ class RoutingDraftService:
         kinds: dict[str, str] = {}
         for op in ops:
             self._apply(op, routes, runs, risers, actor, rerouted, kinds)
+        self._put_back(replace or {}, routes, runs, risers, rerouted, kinds)
         # Kỹ sư được đổi trường chính mình đã khóa (M11): không so khóa trên thực thể vừa sửa.
-        touched = {k for k, v in {**routes, **runs}.items() if _json_state(v) != before[k]}
+        touched = {k for k, v in {**routes, **runs}.items() if _json_state(v) != before.get(k)}
 
         notes: list[str] = []
         graph: RoutingGraph | None = None
@@ -803,7 +809,11 @@ class RoutingDraftService:
             gone = {c.containment_id for c in lost}
             baseline = previous.model_copy(
                 update={
-                    "routes": [r for r in previous.routes if r.route_id not in touched],
+                    "routes": [
+                        r
+                        for r in previous.routes
+                        if r.route_id not in touched and r.route_id in routes
+                    ],
                     "containments": [
                         c for c in previous.containments if c.containment_id not in touched | gone
                     ],
@@ -817,6 +827,7 @@ class RoutingDraftService:
                     "base": expected_version,
                     "actor": actor,
                     "ops": [o.model_dump(mode="json") for o in ops],
+                    **({"replace": replace} if replace else {}),
                 }
             )[:40]
         )
@@ -828,6 +839,32 @@ class RoutingDraftService:
             diff=saved.diff,
         )
         return output, notes
+
+    @staticmethod
+    def _put_back(
+        replace: Mapping[str, Mapping[str, Any]],
+        routes: dict[str, dict[str, Any]],
+        runs: dict[str, dict[str, Any]],
+        risers: dict[str, RiserCandidate],
+        rerouted: set[OwnerKey],
+        kinds: dict[str, str],
+    ) -> None:
+        """Hoàn tác: đặt lại trục, stops, điểm đi qua của tuyến rồi đi lại đúng các tuyến đó."""
+        for key, value in replace.get("risers", {}).items():
+            if value is None:
+                risers.pop(key, None)
+            else:
+                risers[key] = RiserCandidate.model_validate(value)
+        for key, value in replace.get("routes", {}).items():
+            if value is None:
+                routes.pop(key, None)
+            else:
+                routes[key] = copy.deepcopy(value)
+                rerouted.add((value["owner_type"], value["owner_id"]))
+        for key, value in replace.get("containments", {}).items():
+            if value is not None and key in runs:
+                runs[key] = copy.deepcopy(value)
+                kinds[key] = str(value["kind"])
 
     # --- M24, M25: đặt trục đứng bằng tay --------------------------------------------------------------
 

@@ -25,6 +25,7 @@ from contracts.sizing import SizingPayload
 from contracts.sld import RenderSldInput, RenderSldOutput, SldPage
 from database.artifact_store import ArtifactStore
 from database.project_store import create_file_record, set_file_status
+from database.revision_overlay import active_overlay
 from database.revision_store import RevisionStore
 from sld.renderer import render_final_sld, render_preliminary_sld
 
@@ -101,6 +102,8 @@ class PanelSldRenderer:
     # --- nội bộ --------------------------------------------------------------------------
 
     def render(self, plan_id: str, version: int) -> list[ArtifactRef]:
+        if active_overlay(self.project_id) is not None:
+            return []  # version chưa có trong DB: vẽ sau khi cả đợt được lưu (M37)
         try:
             pages = self._pages(plan_id, version)
         except Exception as error:  # noqa: BLE001 — artifact lỗi không làm mất revision

@@ -435,7 +435,7 @@ class PanelsEditor:
     def __init__(self, backend: PanelBackend):
         self.backend = backend
 
-    def modify(self, project_id, stage, plan_id, version, operations, actor):  # noqa: ANN001, ANN201
+    def modify(self, project_id, stage, plan_id, version, operations, actor, replace=None):  # noqa: ANN001, ANN201
         backend = self.backend
         revision = backend.base.revisions.get(project_id, Stage.PANELS, version)
         if revision is None or str(revision["plan_id"]) != str(plan_id):
@@ -449,7 +449,7 @@ class PanelsEditor:
                 operations = PanelForms(service, devices).operations(list(operations))
             except PlaybookBlocked as error:
                 raise _blocked(error) from error
-        output, notes = service.modify(version, operations, actor)
+        output, notes = service.modify(version, operations, actor, replace)
         return {**output.model_dump(mode="json"), "assumptions": notes}
 
     def form(

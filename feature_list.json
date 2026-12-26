@@ -1225,9 +1225,9 @@
           "luồng dời ổ cắm"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Code, unit và test RPC trên project test xong 2026-12-26 (tests/integration/database/test_change_sets_cloud.py, luồng dời ổ cắm ở tests/support/free_flow.py); chờ lượt integration đầy đủ cuối đợt 1."
     },
     {
       "id": "M38",

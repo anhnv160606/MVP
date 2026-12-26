@@ -368,7 +368,7 @@ class DevicesEditor:
             threading.Thread(target=self._warm, args=(service, lock), daemon=True).start()
         return result.model_dump(mode="json")
 
-    def modify(self, project_id, stage, plan_id, version, operations, actor):  # noqa: ANN001, ANN201
+    def modify(self, project_id, stage, plan_id, version, operations, actor, replace=None):  # noqa: ANN001, ANN201
         backend = self.backend
         revision = backend.revisions.get(project_id, Stage.DEVICES, version)
         if revision is None or str(revision["plan_id"]) != str(plan_id):
@@ -377,7 +377,7 @@ class DevicesEditor:
         with lock:
             # F047: form thêm/sửa; F046: kéo ổ cắm bắt vào tường. Host AI đi cùng đường (M25).
             operations = DeviceForms(RoomTools(service)).operations(list(operations))
-            return service.modify(version, operations, actor).model_dump(mode="json")
+            return service.modify(version, operations, actor, replace).model_dump(mode="json")
 
     def shapes(self, project_id: str) -> dict[str, Any]:
         """Hình thiết bị và tủ của draft mới nhất cho tab 3D (§6.5, chỉ đọc)."""

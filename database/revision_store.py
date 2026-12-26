@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import JsonValue
 
 from contracts.common import ErrorCode, Stage
 from database.errors import StoreConflict, VersionConflict, raise_for_conflict
+from database.revision_overlay import active_overlay, refuse_in_overlay
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +76,9 @@ class RevisionStore:
         expected_version: int | None,
     ) -> dict[str, Any]:
         """Lưu revision mới (idempotent theo ``request_id``). Trả ``{status, row}``."""
+        layer = active_overlay(project_id)
+        if layer is not None:
+            return layer.save(Stage(stage), row, expected_version, self.latest(project_id, stage))
         result = self._rpc(
             "design_save_revision",
             {
@@ -92,6 +96,9 @@ class RevisionStore:
         return result
 
     def get(self, project_id: str, stage: Stage, version: int) -> dict[str, Any] | None:
+        layer = active_overlay(project_id)
+        if layer is not None and (found := layer.get(Stage(stage), version)) is not None:
+            return found
         rows = (
             self.client.table("design_revisions")
             .select("*")
@@ -142,7 +149,7 @@ class RevisionStore:
 
     def edit_log(self, project_id: str, stage: Stage) -> list[dict[str, Any]]:
         """Dòng tối thiểu để suy ra Undo/Redo (F047): version, người tạo, request_id."""
-        return (
+        rows = (
             self.client.table("design_revisions")
             .select("version,created_by,request_id")
             .eq("project_id", project_id)
@@ -152,8 +159,13 @@ class RevisionStore:
             .data
             or []
         )
+        layer = active_overlay(project_id)
+        return rows if layer is None else [*rows, *layer.rows.get(Stage(stage), [])]
 
     def latest(self, project_id: str, stage: Stage) -> dict[str, Any] | None:
+        layer = active_overlay(project_id)
+        if layer is not None and (found := layer.latest(Stage(stage))) is not None:
+            return found
         rows = (
             self.client.table("design_revisions")
             .select("*")
@@ -183,6 +195,9 @@ class RevisionStore:
             .data
             or []
         )
+        layer = active_overlay(project_id)
+        if layer is not None:
+            rows = [*rows, *(r for found in layer.rows.values() for r in found)]
         return {
             Stage(row["stage"]): dict(row)
             for row in rows
@@ -197,6 +212,11 @@ class RevisionStore:
         used = {(row.get("source_refs") or {}).get("playbook_revision") for row in heads.values()}
         if len(used) <= 1:
             return next(iter(used), None)
+        layer = active_overlay(project_id)
+        if layer is not None:
+            for item in reversed(layer.items):
+                if item["row"]["created_by"] == "system":
+                    return (item["row"]["source_refs"] or {}).get("playbook_revision")
         rows = (
             self.client.table("design_revisions")
             .select("source_refs,created_at")
@@ -212,6 +232,7 @@ class RevisionStore:
     def approve(
         self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str
     ) -> dict[str, Any]:
+        refuse_in_overlay(project_id, "Duyệt revision")
         return self._rpc(
             "design_approve_revision",
             {
@@ -232,6 +253,7 @@ class RevisionStore:
         version: int,
         files: Iterable[Mapping[str, JsonValue]] = (),
     ) -> dict[str, Any]:
+        refuse_in_overlay(project_id, "Ghi nhận apply")
         return self._rpc(
             "stage_mark_applied",
             {
@@ -247,6 +269,7 @@ class RevisionStore:
     def reopen(
         self, project_id: str, stage: Stage, from_version: int | None, reason: str
     ) -> dict[str, Any]:
+        refuse_in_overlay(project_id, "Mở lại stage")
         return self._rpc(
             "stage_reopen",
             {
@@ -268,6 +291,7 @@ class RevisionStore:
         agreed: tuple[Stage, int] | None = None,
     ) -> None:
         """RPC ``stage_advance`` (M33): đổi phase đang làm, kèm mốc "Đồng ý, đi tiếp" nếu có."""
+        refuse_in_overlay(project_id, "Đi tiếp")
         self._rpc(
             "stage_advance",
             {
@@ -287,6 +311,13 @@ class RevisionStore:
         for row in rows or []:
             record = StageStateRecord.from_row(row)
             states[record.stage] = record
+        layer = active_overlay(project_id)
+        for stage in layer.stages if layer is not None else []:
+            head = layer.latest(stage) if layer is not None else None
+            if head is not None:
+                states[stage] = replace(
+                    states[stage], draft_plan_id=head["plan_id"], draft_version=head["version"]
+                )
         return states
 
     def stage_state(self, project_id: str, stage: Stage) -> StageStateRecord:
@@ -302,6 +333,7 @@ class RevisionStore:
         stale_reason: dict[str, Any] | None = _UNSET,
     ) -> StageStateRecord:
         """Đổi ``status`` nếu trạng thái hiện tại thuộc ``expected``; ngược lại ``VERSION_CONFLICT``."""
+        refuse_in_overlay(project_id, "Đổi trạng thái stage")
         if status not in STAGE_STATUSES:
             raise StoreConflict(ErrorCode.INVALID_TOOL_CALL, f"status không hợp lệ: {status}")
         expected_set = [expected] if isinstance(expected, str) else sorted(set(expected))

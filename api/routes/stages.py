@@ -203,8 +203,11 @@ def create_stage_router() -> APIRouter:
 
     @router.post("/agree")
     async def agree(project_id: str, stage: Stage, payload: AgreeRequest, request: Request):
-        """ "Đồng ý, đi tiếp" (docs/agent-flow.md §2.2): không khóa gì, không phải duyệt cuối."""
-        return await orchestrator(request).agree(project_id, stage, payload.version)
+        """ "Đồng ý, đi tiếp" (docs/agent-flow.md §2.2): không khóa gì, không phải duyệt cuối. Phần cần
+        cập nhật và stage kế chưa có bản nháp chạy nền."""
+        view = await orchestrator(request).agree(project_id, stage, payload.version)
+        orchestrator(request).start_proceed(project_id, Stage(view["current_stage"]))
+        return view
 
     @router.post("/approve")
     async def approve(

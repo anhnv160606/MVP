@@ -241,7 +241,7 @@ class RoutingEditor:
     def __init__(self, backend: RoutingBackend):
         self.backend = backend
 
-    def modify(self, project_id, stage, plan_id, version, operations, actor):  # noqa: ANN001, ANN201
+    def modify(self, project_id, stage, plan_id, version, operations, actor, replace=None):  # noqa: ANN001, ANN201
         backend = self.backend
         revision = backend.base.revisions.get(project_id, Stage.ROUTING, version)
         if revision is None or str(revision["plan_id"]) != str(plan_id):
@@ -251,7 +251,7 @@ class RoutingEditor:
         _tools, service = backend.build(state, rows)
         # M11: form sửa tuyến → thao tác chuẩn. Host AI đi cùng đường (M25).
         operations = self._forms(revision, rows).operations(list(operations))
-        output, notes = service.modify(version, operations, actor)
+        output, notes = service.modify(version, operations, actor, replace)
         return {**output.model_dump(mode="json"), "assumptions": notes}
 
     def place_riser(

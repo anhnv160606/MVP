@@ -554,6 +554,70 @@ class FakeSupabase:
         state.update(draft_plan_id=saved["plan_id"], draft_version=saved["version"])
         return {"status": "created", "row": saved}
 
+    def _rpc_design_save_batch(self, p_project_id, p_base, p_items, p_change_set):
+        if not p_change_set.get("id"):
+            return conflict("INVALID_TOOL_CALL", reason="missing_change_set_id")
+        if not p_items:
+            return conflict("INVALID_TOOL_CALL", reason="empty_batch")
+        found = self._rows("design_change_sets", id=p_change_set["id"])
+        if found:
+            if str(found[0]["project_id"]) != str(p_project_id):
+                return conflict("INVALID_TOOL_CALL", reason="change_set_id_reused")
+            return {"status": "existing", "change_set": copy.deepcopy(found[0]), "rows": []}
+        project = (self._rows("project_state", project_id=p_project_id) or [{}])[0]
+        for key, stage in (
+            ("model_revision", "model"),
+            ("questionnaire_revision", "questionnaire"),
+        ):
+            if key in p_base and p_base[key] != project.get(key):
+                return conflict("VERSION_CONFLICT", reason="source_changed", stage=stage)
+        for stage, version in (p_base.get("versions") or {}).items():
+            current = (self._stage(p_project_id, stage) or {}).get("draft_version") or 0
+            if current != (version or 0):
+                return conflict(
+                    "VERSION_CONFLICT",
+                    reason="source_changed",
+                    stage=stage,
+                    current_version=current,
+                )
+        undone = p_change_set.get("undo_of")
+        if undone is not None:
+            if not self._rows("design_change_sets", id=undone, project_id=p_project_id):
+                return conflict("INVALID_TOOL_CALL", reason="unknown_change_set")
+            if self._rows("design_change_sets", undo_of=undone):
+                return conflict("INVALID_TRANSITION", reason="already_undone")
+        if undone is not None or p_change_set["basis"] == "recompute":
+            for item in p_items:
+                state = self._stage(p_project_id, item["stage"])
+                if state is not None and state["status"] in {"running", "applying"}:
+                    return conflict("INVALID_TRANSITION", reason="stage_busy", stage=item["stage"])
+        before = copy.deepcopy(self.tables)
+        saved = []
+        for item in p_items:
+            result = self._rpc_design_save_revision(
+                p_project_id, item["stage"], item["row"], item["expected_version"]
+            )
+            if result.get("status") == "existing":
+                result = conflict(
+                    "VERSION_CONFLICT", reason="request_id_reused", stage=item["stage"]
+                )
+            if "conflict" in result:
+                self.tables = before
+                return result
+            row = result["row"]
+            saved.append({k: row[k] for k in ("stage", "plan_id", "version")})
+        change_set = self.insert_row(
+            "design_change_sets",
+            {
+                "seq": next(self._ids),
+                "project_id": p_project_id,
+                "undo_of": None,
+                "request_message_id": None,
+                **p_change_set,
+            },
+        )
+        return {"status": "created", "change_set": change_set, "rows": saved}
+
     def _rpc_design_approve_revision(self, p_project_id, p_stage, p_plan_id, p_version, p_reviewer):
         state = self._stage(p_project_id, p_stage)
         targets = self._rows(

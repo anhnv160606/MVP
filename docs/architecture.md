@@ -306,6 +306,7 @@ erDiagram
     projects ||--o{ project_custom_devices : has
     projects ||--o{ design_contexts : pins
     projects ||--o{ design_revisions : has
+    projects ||--o{ design_change_sets : has
     design_revisions ||--o{ artifacts : produces
     projects ||--o{ change_proposals : has
     projects ||--o{ pipeline_events : logs
@@ -358,6 +359,17 @@ stage_sessions(
   baseline_draft_version bigint null,       -- draft_version trước khi engine chạy
   opened_at timestamptz, closed_at timestamptz null)
   -- unique (project_id, stage) where closed_at is null: một phiên mở mỗi stage
+
+-- M37: danh sách thay đổi mỗi đợt ghi (docs/agent-flow.md §5.2); chỉ thêm, ghi chỉ qua design_save_batch
+design_change_sets(
+  id uuid pk, seq bigint identity, project_id uuid,
+  actor text,                               -- engineer | agent | system
+  basis text,                               -- own_initiative | engineer_request | proposal | recompute
+  request_message_id text null,
+  versions jsonb,                           -- {stage: {before, after}}
+  changes jsonb,                            -- [DesignChange] (contracts/changes.py)
+  undo_of uuid null, created_at timestamptz)
+  -- unique (undo_of): mỗi đợt chỉ hoàn tác được một lần
 
 -- Đổi tên từ phase1_*; project_id đổi sang uuid + FK
 questionnaire_revisions(project_id uuid, revision bigint, snapshot jsonb, created_at, pk(project_id, revision))
@@ -430,6 +442,7 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 |---|---|
 | `project_state_save(p_project_id, p_expected_revision, p_patch)` | Cập nhật `project_state` nếu `state_revision` khớp; trả state mới hoặc `{conflict}`. |
 | `design_save_revision(p_project_id, p_stage, p_row, p_expected_version)` | Kiểm tra version kế tiếp, idempotent theo `request_id` (cùng `request_id` + cùng hash → trả lại bản cũ; khác hash → conflict), chèn revision, đánh dấu revision `pending_review` trước đó là `superseded`, cập nhật `stage_states.draft_*`. |
+| `design_save_batch(p_project_id, p_base, p_items, p_change_set)` | **M37** (migration `20261228000000_design_change_sets.sql`). Lưu nhiều revision (gọi `design_save_revision` theo thứ tự) và một dòng `design_change_sets` trong một transaction; một phần tử bị từ chối thì bỏ cả đợt. `p_base` (version mỗi stage, model, bảng hỏi) đã đổi → `VERSION_CONFLICT` (`source_changed`). Tính lại hoặc hoàn tác khi stage đang chạy → `INVALID_TRANSITION` (`stage_busy`). Gọi lại cùng `id` → trả đợt đã lưu. |
 | `stage_advance(p_project_id, p_stage, p_version, p_current_stage)` | **M33** (migration `20261227000000_agreed_version.sql`). "Đồng ý, đi tiếp": `p_version` phải là `draft_version` hiện tại (`VERSION_CONFLICT`), ghi `stage_states.agreed_version` và `project_state.current_stage`. `p_version` null: chỉ đổi `current_stage`. Không đổi `status`, không khóa gì. |
 | `design_approve_revision(p_project_id, p_stage, p_plan_id, p_version, p_reviewer)` | Kiểm tra draft mới nhất + validation + source refs, chuyển `approved`, cập nhật `stage_states.approved_*`, status `applying`. |
 | `stage_mark_applied(p_project_id, p_stage, p_plan_id, p_version, p_files)` | Ghi `applied_at`, gắn artifact/layer, status `approved`. |
@@ -977,7 +990,7 @@ class ArtifactRef(Contract):
     download_url: str | None = None  # URL nội bộ của API local, không phải signed URL Supabase
 ```
 
-Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (3) tính `diff`, (4) gọi RPC `design_save_revision`, (5) sinh artifact phụ (SLD) **sau** khi revision đã lưu; artifact lỗi không làm mất revision (`status="failed"`, có thể `retry`).
+Từ M37, engine và editor ghi vào lớp revision tạm rồi `design_save_batch` lưu cả đợt; `/run` và `/reconcile` vẫn gọi thẳng `design_save_revision`. Lưu draft luôn: (1) chạy validation của stage, (2) tính `payload_hash`, (3) tính `diff`, (4) gọi RPC `design_save_revision`, (5) sinh artifact phụ (SLD) **sau** khi revision đã lưu; artifact lỗi không làm mất revision (`status="failed"`, có thể `retry`).
 
 ### 8.5 Danh mục mã lỗi / issue
 
@@ -3513,6 +3526,9 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | POST | `/projects/{id}/stages/{stage}/draft/operations` `ModifyDraftInput` | Sửa |
 | POST | `/projects/{id}/stages/{stage}/draft/form` `{entity_type?, entity_id?, values}` | Form thêm/sửa phần tử (§8.3.1, chỉ đọc) |
 | POST | `/projects/{id}/stages/{stage}/draft/undo` \| `/draft/redo` `{expected_version}` | Hoàn tác / làm lại (§8.3.2) |
+| GET | `/projects/{id}/changes?limit` | Các đợt thay đổi, mới nhất trước (M37) |
+| POST | `/projects/{id}/recompute` | "Cập nhật": tính lại mọi stage đang cần cập nhật, chỉ phần bị ảnh hưởng (M37) |
+| POST | `/projects/{id}/changes/{change_set_id}/undo` | Hoàn tác một đợt sửa của kỹ sư hoặc agent (M37) |
 | POST | `/projects/{id}/stages/{stage}/approve` `{plan_id, version}` | Duyệt |
 | POST | `/projects/{id}/stages/{stage}/reopen` `{from_version?, reason}` | Rollback |
 | POST | `/projects/{id}/stages/{stage}/reconcile` `{mode: "partial"\|"full"}` | Đối soát stage stale |

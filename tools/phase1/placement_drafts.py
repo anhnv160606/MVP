@@ -1072,9 +1072,13 @@ class PlacementService:
         expected_version: int,
         operations: Sequence[DraftOperation | Mapping[str, Any]],
         actor: Actor,
+        replace: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> ModifyDraftOutput:
+        """Áp thao tác thành version mới.
+
+        ``replace``: hoàn tác (M37), section → id → phần tử đặt lại nguyên cả khóa (``None`` = bỏ)."""
         ops = [DraftOperation.model_validate(op) for op in operations]
-        if not ops:
+        if not ops and not replace:
             raise ValueError("Cần ít nhất một thao tác")
         latest = self.latest()
         if latest is None or int(latest["version"]) != expected_version:
@@ -1169,6 +1173,16 @@ class PlacementService:
                 )
             else:
                 raise ValueError(f"Thao tác {op.op} không áp dụng cho thiết bị")
+        for key, value in (replace or {}).get("devices", {}).items():
+            if value is None:
+                devices.pop(key, None)
+                self._drop_control_refs(devices, key, version)
+                continue
+            device = PlacedDevice.model_validate(value)
+            meta = device.meta.model_copy(update={"updated_in_version": version})
+            devices[key] = device.model_copy(update={"meta": meta})
+            removed.discard(device.proposed_id)
+            agent_removed.discard(device.proposed_id)
         request_id = (
             "modify:"
             + canonical_hash(
@@ -1176,6 +1190,7 @@ class PlacementService:
                     "base": expected_version,
                     "actor": actor,
                     "ops": [o.model_dump(mode="json") for o in ops],
+                    **({"replace": replace} if replace else {}),
                 }
             )[:40]
         )

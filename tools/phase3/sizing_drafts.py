@@ -52,9 +52,11 @@ from contracts.locks import (
 from contracts.reconcile import ReconcileReport
 from contracts.sizing import (
     SIZING_DRAFT_SECTIONS,
+    ContainmentSizing,
     ExplainEntityInput,
     ExplainEntityOutput,
     LineSizing,
+    PanelSelection,
     SizingPayload,
     SizingRunInput,
     SizingRunOutput,
@@ -560,9 +562,13 @@ class SizingDraftService:
         expected_version: int,
         operations: Sequence[DraftOperation | Mapping[str, Any]],
         actor: Actor,
+        replace: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> tuple[ModifyDraftOutput, list[str]]:
+        """Áp thao tác thành version mới; tính lại tuyến vừa sửa, kiểm tra cả hệ thống.
+
+        ``replace``: hoàn tác (M37), section → id → phần tử đặt lại nguyên cả khóa (``None`` = bỏ)."""
         ops = [DraftOperation.model_validate(op) for op in operations]
-        if not ops:
+        if not ops and not replace:
             raise ValueError("Cần ít nhất một thao tác")
         latest = self.latest()
         previous = self.payload_of(latest)
@@ -580,6 +586,18 @@ class SizingDraftService:
         notes: list[str] = []
         for op in ops:
             self._apply(op, sections, actor, touched, notes)
+        models = {
+            "lines": LineSizing,
+            "panel_selections": PanelSelection,
+            "containment_sizings": ContainmentSizing,
+        }
+        for section, items in (replace or {}).items():
+            for key, value in items.items():
+                if value is not None and key in sections[section]:
+                    entity: Any = models[section].model_validate(value)
+                    sections[section][key] = entity
+                    if section == "lines":
+                        touched.add(entity.owner_id)
         working = previous.model_copy(
             update={name: list(items.values()) for name, items in sections.items()}
         )
@@ -589,7 +607,11 @@ class SizingDraftService:
         request_id = self._request_id(
             "modify",
             expected_version,
-            {"actor": actor, "ops": [o.model_dump(mode="json") for o in ops]},
+            {
+                "actor": actor,
+                "ops": [o.model_dump(mode="json") for o in ops],
+                **({"replace": replace} if replace else {}),
+            },
         )
         saved = self._save(payload, previous, latest, request_id, actor)
         output = ModifyDraftOutput(

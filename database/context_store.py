@@ -9,6 +9,7 @@ from pydantic import JsonValue
 
 from contracts.common import SourceRefs, Stage
 from database.errors import raise_for_conflict
+from database.revision_overlay import active_overlay
 
 
 class ContextStore:
@@ -24,6 +25,17 @@ class ContextStore:
         source_refs: SourceRefs,
     ) -> dict[str, Any]:
         """Ghim context mới làm ``is_current`` (idempotent theo ``context_id`` + nội dung)."""
+        layer = active_overlay(project_id)
+        if layer is not None:
+            row = {
+                "project_id": project_id,
+                "stage": str(stage),
+                "context_id": context_id,
+                "snapshot": dict(snapshot),
+                "source_refs": source_refs.model_dump(mode="json"),
+            }
+            layer.contexts[Stage(stage), context_id] = row
+            return {"status": "created", "row": row}
         return raise_for_conflict(
             self.client.rpc(
                 "context_register",
@@ -44,6 +56,9 @@ class ContextStore:
 
     def get(self, project_id: str, stage: Stage, context_id: str) -> dict[str, Any] | None:
         """Context đã ghim theo ``context_id`` (draft cũ tham chiếu context không còn current)."""
+        layer = active_overlay(project_id)
+        if layer is not None and (found := layer.contexts.get((Stage(stage), context_id))):
+            return found
         rows = (
             self.client.table("design_contexts")
             .select("*")

@@ -948,7 +948,7 @@ class HostTools:
             plan_id = str(latest["plan_id"])
             try:
                 if in_session:
-                    output = self.orchestrator.editors[stage].modify(
+                    output = self.orchestrator.edit_now(
                         project_id, stage, plan_id, expected_version, ops, "agent"
                     )
                 else:
@@ -1160,8 +1160,7 @@ class HostTools:
                 x_m=x_m, y_m=y_m, expected_version=expected_version, dry_run=dry_run
             )
             if in_session:
-                editor: Any = self.orchestrator.editors[Stage.ROUTING]
-                output = editor.place_riser(project_id, request, "agent")
+                output = self.orchestrator.place_riser_now(project_id, request, "agent")
             else:
                 output = self._run(
                     self.orchestrator.place_riser(project_id, request, actor="agent")

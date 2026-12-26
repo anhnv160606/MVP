@@ -10,6 +10,7 @@ from api.events import EventBus
 from api.frontend import attach_frontend
 from api.host_guard import HostOriginGuard
 from api.routes.artifacts import create_artifact_router
+from api.routes.changes import create_change_router
 from api.routes.dxf import create_dxf_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
@@ -144,6 +145,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.include_router(create_project_router())
     app.include_router(create_dxf_router())
     app.include_router(create_stage_router())
+    app.include_router(create_change_router())
     app.include_router(create_artifact_router())
     app.include_router(create_proposal_router())
     app.include_router(create_websocket_router())
