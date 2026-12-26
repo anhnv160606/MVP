@@ -122,6 +122,11 @@ def rename_outlet(api: Any, backend: Any, pid: str, name: str) -> None:
     assert edited.status_code == 200, edited.text
 
 
+def really_moved(before: dict[str, float], after: Any) -> bool:
+    """Điểm bấm bắt vào tường nên có thể rơi về chỗ cũ, chỉ lệch do làm tròn: không tính là dời."""
+    return isinstance(after, dict) and any(abs(after[k] - before[k]) > 0.05 for k in ("x", "y"))
+
+
 def check_move_outlet(api: Any, backend: Any, pid: str) -> None:
     """M36: đang ở sizing, dời một ổ cắm → chỉ tuyến, cáp, CB của mạch đó được đổi."""
     before = {s: backend.revisions.latest(pid, s)["payload"] for s in STAGES}
@@ -149,7 +154,7 @@ def check_move_outlet(api: Any, backend: Any, pid: str) -> None:
             now = next(
                 d for d in latest["payload"]["devices"] if d["device_id"] == device["device_id"]
             )
-            if now["position_m"] != at:
+            if really_moved(at, now["position_m"]):
                 moved = device["device_id"]
                 break
         if moved:
@@ -408,8 +413,12 @@ def check_dry_run(api: Any, backend: Any, pid: str) -> None:
             plan = [StageOperations.model_validate({"stage": "devices", "operations": [op]})]
             with no_writes(backend.client):
                 tried = call(lambda plan=plan: dry.dry_run(pid, plan))
-            # điểm bấm bắt vào tường nên có thể rơi đúng chỗ cũ: chỉ lấy lần dời thật
-            moved = any(f.path == "position_m" for c in tried.changes for f in c.fields)
+            moved = any(
+                f.path == "position_m" and really_moved(at, f.after)
+                for c in tried.changes
+                if c.entity_id == device["device_id"]
+                for f in c.fields
+            )
             if tried.feasible and moved and any(m.entity_id for m in tried.metrics):
                 chosen = device
                 break
@@ -441,12 +450,21 @@ def check_dry_run(api: Any, backend: Any, pid: str) -> None:
     assert project_state(api, pid)["bundle"]["consistent"]
 
     # Trường vừa áp dụng là khóa của kỹ sư: phương án dời tiếp bị từ chối, không ghi gì.
-    back = {"x_m": chosen["position_m"]["x"], "y_m": chosen["position_m"]["y"]}
-    op = plan[0].operations[0].model_copy(update={"value": back})
-    plan = [StageOperations(stage=Stage.DEVICES, operations=[op])]
-    with no_writes(backend.client):
-        refused = call(lambda: dry.dry_run(pid, plan))
-    assert not refused.feasible and refused.new_issues[0].code == "LOCK_CONFLICT", refused
+    # Ổ cạnh cột không về lại chỗ cũ bằng cách bấm được (bám tường ra đúng chỗ đang đứng, không có gì đổi):
+    # thử thêm vài điểm, điểm nào thật sự dời cũng phải bị khóa chặn.
+    at, codes = chosen["position_m"], []
+    for dx, dy in ((0.0, 0.0), (-0.6, 0.0), (0.6, 0.0), (0.0, -0.6), (0.0, 0.6)):
+        spot = {"x_m": round(at["x"] + dx, 3), "y_m": round(at["y"] + dy, 3)}
+        op = plan[0].operations[0].model_copy(update={"value": spot})
+        with no_writes(backend.client):
+            refused = call(
+                lambda op=op: dry.dry_run(
+                    pid, [StageOperations(stage=Stage.DEVICES, operations=[op])]
+                )
+            )
+        assert not refused.feasible, refused
+        codes.append(refused.new_issues[0].code)
+    assert "LOCK_CONFLICT" in codes and set(codes) <= {"LOCK_CONFLICT", "INVALID_TOOL_CALL"}, codes
     undone = api.post(f"/projects/{pid}/changes/{applied.change_set.change_set_id}/undo")
     assert undone.status_code == 200, undone.text
 

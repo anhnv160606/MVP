@@ -2,6 +2,38 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Phần B: T01, M32 → M48 — 2026-12-26
+
+- **Đã làm** (nhánh `feat/agent-flow`, mỗi feature một commit, chưa push): không khóa giữa các giai đoạn, "cần cập nhật" và tính lại từng phần, danh sách thay đổi và hoàn tác, duyệt cuối một lần, tính thử và đề xuất, lõi agent có chat trong Workbench, tự rà, bộ 22 tình huống tiếng Việt. Chi tiết từng feature: `notes` trong `feature_list.json` và các mục "Đã làm" của `docs/agent-flow.md`.
+- **Trạng thái:** mọi feature giữ `in_progress`, **chưa feature nào `pass`**. Lý do: lượt integration đầy đủ còn 1 lỗi do dữ liệu (xem dưới), và M48 chưa gọi model thật.
+- **Kết quả test:** unit 1599 đạt; e2e 16 đạt; integration `--run-cloud` 131 đạt, 1 lỗi (`test_assumed_values_are_flagged`), 1 bỏ qua (có sẵn, `test_graph_on_fixture.py`). Ruff, format, mypy, kiểm tra kiến trúc, `feature_list.json` đạt. Lượt integration trước đó có thêm một lỗi HTTP 520 từ Storage của Supabase, chạy lại thì đạt. Kịch bản e2e chính từng lỗi thỉnh thoảng do bài thử chọn ổ cắm cạnh cột; đã sửa, chạy lặp 6 lần đều đạt.
+- **Cần người dùng quyết định**
+  1. Dòng `CD-TIVI-TREO` (bảng `thiet_bi_cap_dien`) bị xóa trực tiếp trên project test nên `test_assumed_values_are_flagged` lỗi. Cố ý hay không? Agent chưa chèn lại.
+  2. Gọi Qwen thật cho M48: cần khóa trong `.env`. Ước tính lượt mẫu 520.000 token, model thật có thể gấp đôi, tức có thể hết hạn mức miễn phí 1 triệu.
+  3. Trần 200.000 token mỗi hội thoại chỉ đủ khoảng 15–18 vòng.
+- **Môi trường:** một MCP server của người dùng giữ `.venv/Scripts/electrical-mcp.exe` nên mọi lệnh chạy với `UV_NO_SYNC=1`, và `init.sh` chưa chạy lại được. Đóng nó rồi chạy `uv sync`. Biến môi trường Windows `LLM_MODEL` trỏ model cũ và thắng `.env`: xóa trước khi dùng Qwen.
+- **Kỳ vọng test đã đổi, kèm lý do**
+  - Test duyệt và mở lại từng giai đoạn được thay bằng test duyệt cuối (M38 bỏ duyệt từng giai đoạn).
+  - Trường AI sửa theo yêu cầu thành khóa kỹ sư, không còn ở `agent_locked_fields` (M40). Test của `pipeline_propose_change` được thay (M42).
+  - Playbook thêm 5 tham số `DE_XUAT_*`: 74 → 79 và 957 → 962 (M42).
+  - `llm_model` không còn là tên cấu hình bị cấm; dấu hiệu `change-list` trong smoke test thành `chat-list` (M46).
+  - Lượt do nút bấm mở hoặc có chạy engine mà chưa rà thì bị nhắc, nên ba test cũ có thêm một bước (M47).
+  - Test luồng trên cloud chỉ đòi ít nhất 1 đề xuất, bản giả đòi 2 (playbook thật khác).
+  - `test_get_draft_pages_sections_compactly` chọn mạch có thiết bị; trước đó đôi khi trúng mạch dự phòng nên lúc đạt lúc lỗi.
+- **Sửa ngoài phạm vi:** nhiều yêu cầu cùng tải IFC vào cache làm mặt bằng không mở được ở lần đầu (`workflow/runtime.py`, `database/ifc_storage.py`).
+- **Hạn chế đã biết**
+  - Chưa có: gửi ảnh mặt bằng cho model; `request_id` cho từng lời gọi tool (`expected_version` chặn ghi hai lần); kiểm lại ổ cắm bị che khi đặt tay.
+  - Hoàn tác một đợt tính lại bị từ chối. `/run` và `/reconcile` không ghi vào danh sách thay đổi. Danh sách không nêu ống/máng thêm hay mất. Khi chính giai đoạn thiết bị bị cũ, "Cập nhật" phải bấm hai lần.
+  - Bản nháp lưu trước M36 đi lại toàn bộ tuyến ở lần cập nhật đầu. Tham số playbook mới làm mọi project báo "cần cập nhật" một lần.
+  - Ổ cắm engine đặt cạnh cột (3 ổ ở nhà DXF mẫu): dời đi rồi thì kéo về đúng chỗ cũ không được vì phép bám tường; Hoàn tác vẫn trả về đúng.
+  - Thiết bị đặt cách nhà 50 m vẫn được nối tuyến.
+  - Hệ TT đòi RCD cho mọi mạch nên bản engine thường còn lỗi trước khi duyệt cuối.
+  - Host MCP không kiểm được câu trích lời kỹ sư; lõi agent thì kiểm được.
+  - Đổi tên một đèn làm số thứ tự các đèn cùng loại trong phòng được đánh lại (có từ F042).
+- **Lịch sử git:** commit M32 lỡ thêm `ctr_tran_gia.*` (khoảng 55 MB), `f3d3bab` đã gỡ khỏi index nhưng dữ liệu còn trong lịch sử chưa push. Muốn bỏ hẳn thì phải viết lại lịch sử, cần người dùng cho phép.
+- **Supabase:** hai migration mới (`20261231000000_design_proposals.sql`, `20270101000000_agent_conversations.sql`) và các migration trước đó của đợt này chỉ áp trên project test. **Project chính chưa có.**
+- **Việc tiếp theo:** xử lý dòng playbook, chạy lại integration, ghi `evidence` rồi mới đặt `pass`; chạy bộ tình huống với Qwen khi được phép.
+
 ## Phần A: luồng không khóa phase và lõi agent — 2026-12-26
 
 - **Đã làm** (nhánh mới `feat/agent-flow`): viết `docs/agent-flow.md` theo `docs/agent-flow-build-prompt.md`, gồm thiết kế, số đo routing, thông tin Alibaba, feature M32 → M48 và phụ lục đề xuất đổi tài liệu. **Chưa có code, migration hay sửa quy tắc.**

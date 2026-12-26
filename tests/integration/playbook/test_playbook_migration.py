@@ -359,7 +359,7 @@ def test_assumed_values_are_flagged(db):
     # 73 (F006) + 10 cao độ theo thiết bị (F010) + 456 dữ liệu test pipeline (20261203000001)
     # + 418 từ migration sau đó: phiếu khảo sát F036 (lua_chon 132, quy_tac_dien_san 66,
     # cau_hoi 47, TẢI-022..029), F038–F051, M12–M15 (bảng ổ cắm, công tắc, đèn, thiết bị).
-    assert len(in_db) == 957
+    assert len(in_db) == 962  # M42 thêm 5 tham số DE_XUAT_*
     assert in_db == documented, {
         "thiếu trong docs": sorted(in_db - documented),
         "thừa trong docs": sorted(documented - in_db),
