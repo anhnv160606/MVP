@@ -42,6 +42,7 @@ const boxes = v3.cableBoxes({ routes, lines: [{ route_id: "rf", cable: { designa
   protection: { kind: "mcb", in_a: 40 } }] });
 console.log(JSON.stringify({
   ops: ui.riserLockOps(routes, panels, "R2"),
+  opsCircuit: ui.riserLockOps([...routes, { route_id: "ru", owner_type: "circuit", riser_id: "R1" }], panels, "R2").map((o) => o.entity_id),
   candidates: t1.riserCandidates.map((r) => [r.id, r.rank]),
   chosenLocked: [t1.risers[0].locked, ui.planOverlay("T1", { ...data, routes: lockedRoutes }).risers[0].locked],
   boxes: boxes.map((b) => [b.route_id, b.center, b.size, b.height, b.designation, b.protection]),
@@ -83,7 +84,8 @@ def test_lock_ops_set_riser_on_every_cross_storey_feeder_only(result):
             "value": "R2",
             "reason": "Kỹ sư chọn và khóa trục đứng trên mặt bằng",
         }
-    ]  # feeder cùng tầng (rs) và mạch nhánh không đổi
+    ]  # feeder cùng tầng (rs) và mạch nhánh cùng tầng không đổi
+    assert result["opsCircuit"] == ["rf", "ru"]  # mạch qua tầng (nhà một tủ) đổi theo
 
 
 def test_overlay_lists_unchosen_candidates_with_rank_and_lock_state(result):
@@ -138,6 +140,7 @@ console.log(JSON.stringify({
   bad: ui.riserVerdict({ fits: false, problem: { reason: "blocked", message: "vướng tường, dầm hoặc cột ở ít nhất một tầng" } }),
   cables: ui.riserCables(routes, panels, "R1"),
   none: ui.riserCables(routes, panels, "R2"),
+  circuit: ui.riserCables([{ owner_type: "circuit", owner_id: "c1", riser_id: "R1", length_total_m: 12.34 }], panels, "R1", () => "Đèn T2"),
   placed: [ui.placedRiserOf([{ riser_id: "a", kind: "wall_chase" }]), ui.placedRiserOf([{ riser_id: "b", kind: "engineer" }]).riser_id],
 }));
 """
@@ -156,6 +159,7 @@ def test_place_riser_request_verdict_and_cable_facts():
     )
     out = json.loads(run.stdout)
     assert out["request"] == {"x_m": 1.2346, "y_m": -2, "expected_version": 3, "dry_run": True}
+    assert out["circuit"] == [{"label": "Mạch Đèn T2", "text": "12,3 m"}]
     assert out["ok"]["ok"] and "11,5 m, ngắn hơn hiện tại 30,0 m" in out["ok"]["text"]
     assert "dời 12 cm" in out["ok"]["text"]
     assert out["ok"]["warnings"] == ["Lưu ý: TẦNG 2: trục nằm trong nhà vệ sinh."]

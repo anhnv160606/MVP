@@ -2,6 +2,14 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Đi tuyến nhà nhiều tầng dùng một tủ — 2026-12-26
+
+- **Người dùng đồng ý sửa** hạn chế ghi ở mục dưới: mạch có thiết bị khác tầng với tủ báo `NO_ROUTE` vì chỉ feeder được gán trục. Lỗi thuộc engine, không do IFC dựng từ DXF.
+- **Đã làm:** `crossing_circuits()`, `assign_circuit_risers()` (`engines/routing/run.py`) gán trục cho mạch qua tầng: trục đã khóa → trục đặt tay → trục các tuyến khác đã khóa → ứng viên đứng đầu. `CircuitRouter` chỉ cho mạch đi đúng trục đó, ghi `Route.riser_id`. `list_riser_candidates()`/`check_riser_point()` tính cả tầng có thiết bị của mạch qua tầng. Khóa, đặt trục tay, form, mặt bằng, mô tả tool host và skill routing đã theo. Nhà không có mạch qua tầng thì đi trên đúng đồ thị cũ.
+- **Kiểm chứng:** `tests/unit/workflow/test_routing_circuit_risers.py`; `tests/e2e/test_dxf_flow.py` chạy cả `per_storey` và `auto` (một tủ, mạch nào cũng có tuyến). Unit 1329 đạt/9 lỗi, e2e 6 đạt/1 lỗi, integration liên quan (`-k "rout or riser or sizing or dxf"`) 16 đạt/4 lỗi/1 bỏ qua; mọi lỗi đều có trong danh sách sẵn có ở mục dưới. Chưa chạy lại toàn bộ integration.
+- **Còn lại:** trong trục, mạch đi ống/máng riêng, chưa gộp với run trục của feeder. Chưa thử sizing cho nhà một tủ và chưa bấm tay trên Workbench. Đèn lệch 8 mm qua mép thông tầng khi đặt tên hành lang chữ L vẫn chưa sửa.
+- **File:** `engines/routing/{run,router,risers}.py`, `tools/phase3/routing_{tools,drafts,form}.py`, `workflow/host_tools.py`, `api/static/{ui,plan}.js`, `plugin/skills/SKILL_routing.md`, `docs/architecture.md` §12.4, test đi kèm.
+
 ## Dựng IFC4 từ DXF, M26 → M30 — 2026-12-26
 
 Nhánh `feat/dxf-import`, làm theo `docs/dxf-build-prompt.md`, không có người trực.

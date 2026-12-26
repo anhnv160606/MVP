@@ -23,7 +23,7 @@ nhất để nút trục nằm trong lưới đi tuyến (§12.3). Một ứng v
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -359,7 +359,9 @@ def _scored(
     raw: _Raw,
     zone: str,
     storey_ids: list[str],
+    needed: set[str],
 ) -> RiserCandidate:
+    """``needed``: tầng trục phải tới (tầng có tủ, tầng có thiết bị của mạch qua tầng)."""
     x, y = raw.x, raw.y
     span_m = finder.elevation[storey_ids[-1]] - finder.elevation[storey_ids[0]]
     cost = _zone_cost(rules, zone)
@@ -368,7 +370,7 @@ def _scored(
         for p in panels
         if p.location is not None
     )
-    uncovered = len({p.storey_id for p in panels if p.location is not None} - set(storey_ids))
+    uncovered = len(needed - set(storey_ids))
     return RiserCandidate(
         riser_id=riser_id(raw.kind, raw.key, x, y),
         kind=raw.kind,
@@ -392,8 +394,11 @@ def check_riser_point(
     routing_rules: Sequence[Mapping[str, Any]],
     x: float,
     y: float,
+    supplied_storeys: Collection[str] = (),
 ) -> RiserCheck:
     """M24: điểm kỹ sư bấm có làm trục nối mọi tầng có tủ được không.
+
+    ``supplied_storeys``: tầng có thiết bị của mạch lấy điện từ tủ ở tầng khác, trục cũng phải tới.
 
     Điểm nằm trong tường, sát tường hoặc dưới dầm/cột được dời tới chỗ đi được gần nhất, tối đa
     ``RISER_NUDGE_STEPS`` bước ``CACH_TUONG_M``. Tường bao vẫn đặt được. Khoảng thông tầng
@@ -403,9 +408,8 @@ def check_riser_point(
     rules = parse_routing_rules(routing_rules)
     finder = _Finder(model, values)
     panels = [p for p in model.panels if p.location is not None]
-    levels = [
-        i for i, s in enumerate(finder.storeys) if s.storey_id in {p.storey_id for p in panels}
-    ]
+    targets = {p.storey_id for p in panels} | set(supplied_storeys)
+    levels = [i for i, s in enumerate(finder.storeys) if s.storey_id in targets]
     if len(levels) < 2:
         return RiserCheck(
             fits=False,
@@ -465,7 +469,7 @@ def check_riser_point(
     if shaft is None and wall is None:
         warnings.append("trục không sát tường, cần hộp che riêng")
     zone = "shaft" if shaft else riser_zone("engineer")
-    riser = _scored(finder, panels, rules, raw, zone, [s.storey_id for s in needed])
+    riser = _scored(finder, panels, rules, raw, zone, [s.storey_id for s in needed], targets)
     moved = round(point.distance(shapely.Point(px, py)), 3)
     return RiserCheck(fits=True, riser=riser, moved_m=moved, warnings=warnings)
 
@@ -475,8 +479,11 @@ def list_riser_candidates(
     parameters: Sequence[DesignParameter],
     routing_rules: Sequence[Mapping[str, Any]],
     max_candidates: int | None = 5,
+    supplied_storeys: Collection[str] = (),
 ) -> tuple[list[RiserCandidate], list[Issue]]:
-    """Ứng viên trục đứng xếp theo (số tầng có tủ không được phục vụ, điểm, riser_id).
+    """Ứng viên trục đứng xếp theo (số tầng cần cấp điện không được phục vụ, điểm, riser_id).
+
+    Tầng cần cấp điện = tầng có tủ + ``supplied_storeys`` (xem ``check_riser_point``).
 
     Thiếu tham số tuyến hoặc hệ số vùng của trục → ``PlaybookBlocked``.
     """
@@ -485,7 +492,7 @@ def list_riser_candidates(
     model = infer_internal_walls(model)  # M23: tường có phòng hai phía là tường trong
     finder = _Finder(model, values)
     panels = [p for p in model.panels if p.location is not None]
-    panel_storeys = {p.storey_id for p in panels}
+    targets = {p.storey_id for p in panels} | set(supplied_storeys)
 
     seen: set[str] = set()
     ranked: list[tuple[int, float, RiserCandidate]] = []
@@ -497,7 +504,7 @@ def list_riser_candidates(
             continue
         seen.add(rid)
         candidate = _scored(
-            finder, panels, rules, replace(raw, x=x, y=y), riser_zone(raw.kind), storey_ids
+            finder, panels, rules, replace(raw, x=x, y=y), riser_zone(raw.kind), storey_ids, targets
         )
         uncovered = int(candidate.score_breakdown["uncovered_panel_storeys"])
         ranked.append((uncovered, candidate.score, candidate))
@@ -521,9 +528,9 @@ def list_riser_candidates(
             Issue(
                 code=ErrorCode.NO_ROUTE.value,
                 severity=Severity.WARNING,
-                message="Không ứng viên trục nào đi qua mọi tầng có tủ.",
+                message="Không ứng viên trục nào đi qua mọi tầng cần cấp điện.",
                 entity_type="riser",
-                data={"panel_storey_ids": sorted(panel_storeys)},
+                data={"panel_storey_ids": sorted(targets)},
             )
         )
     if max_candidates is not None:

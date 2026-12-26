@@ -6,6 +6,8 @@ các hàm này rồi đi tuyến bằng ``route_feeders``/``route_circuits``.
 - Trục: feeder nối hai tủ khác tầng đi qua ứng viên đứng đầu của ``list_riser_candidates`` (thứ tự
   đã xếp: số tầng có tủ không được phục vụ, điểm, ``riser_id``). Feeder cùng tầng hoặc từ điểm đấu
   nối nguồn không cần trục. Kỹ sư đã khóa ``riser_id`` của feeder thì giữ trục đó.
+- Mạch nhánh có thiết bị ở tầng khác tầng đặt tủ (nhà một tủ) cũng cần trục: trục kỹ sư đã khóa cho
+  mạch, rồi trục đặt tay, rồi trục các tuyến khác đã khóa, rồi ứng viên đứng đầu.
 - Mạch nhánh: kỹ sư đã khóa ``stops``/``via_points`` thì đi lại đúng thứ tự/điểm đó. ``stops`` khóa
   không còn khớp thiết bị của mạch (phương án tủ đã đổi) thì engine tự xếp lại; kiểm tra khóa báo
   ``LOCK_CONFLICT`` cho kỹ sư.
@@ -13,9 +15,11 @@ các hàm này rồi đi tuyến bằng ``route_feeders``/``route_circuits``.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Mapping, Sequence
 
 from contracts.panels import Circuit, Feeder, Panel
+from contracts.placement import PlacedDevice
 from contracts.routing import RiserCandidate, Route
 from engines.routing.router import FixedOrder
 
@@ -56,6 +60,44 @@ def assign_risers(
             riser_id = best if crosses_storeys(feeder, storey_of) else None
         groups.setdefault(riser_id, []).append(feeder)
     return groups
+
+
+def crossing_circuits(
+    circuits: Sequence[Circuit], panels: Sequence[Panel], devices: Sequence[PlacedDevice]
+) -> dict[str, set[str]]:
+    """``circuit_id`` → các tầng có thiết bị, chỉ gồm mạch có thiết bị khác tầng với tủ của nó."""
+    panel_storey = {p.panel_id: p.storey_id for p in panels}
+    device_storey = {d.device_id: d.storey_id for d in devices}
+    result: dict[str, set[str]] = {}
+    for circuit in routable_circuits(circuits):
+        home = panel_storey.get(circuit.panel_id)
+        storeys = {device_storey[d] for d in circuit.device_ids if d in device_storey}
+        if home is not None and storeys - {home}:
+            result[circuit.circuit_id] = storeys
+    return result
+
+
+def assign_circuit_risers(
+    crossing: Collection[str],
+    candidates: Sequence[RiserCandidate],
+    previous: Sequence[Route] = (),
+    placed: RiserCandidate | None = None,
+) -> dict[str, str]:
+    """``circuit_id`` → trục phải đi, cho các mạch ``crossing``; không có trục nào thì bỏ trống."""
+    locked = {
+        (r.owner_type, r.owner_id): r.riser_id
+        for r in previous
+        if r.riser_id is not None and RISER_LOCK in r.meta.locked_fields
+    }
+    shared = Counter(locked.values())
+    if placed is not None:
+        default: str | None = placed.riser_id
+    elif shared:  # mạch mới đi chung trục đã chốt cho các tuyến khác
+        default = min(shared, key=lambda rid: (-shared[rid], rid))
+    else:
+        default = candidates[0].riser_id if candidates else None
+    chosen = {c: locked.get(("circuit", c), default) for c in sorted(crossing)}
+    return {c: rid for c, rid in chosen.items() if rid is not None}
 
 
 def placed_riser(risers: Sequence[RiserCandidate]) -> RiserCandidate | None:

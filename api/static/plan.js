@@ -1204,7 +1204,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
             type: "button",
             class: "primary ghost-btn",
             disabled: ops.length ? null : "",
-            title: ops.length ? "Đặt trục này cho mọi cáp trục nối hai tầng và khóa lại" : "Chưa có cáp trục nào nối hai tủ khác tầng",
+            title: ops.length ? "Đặt trục này cho mọi cáp trục và mạch qua tầng rồi khóa lại" : "Chưa có cáp trục hay mạch nào qua tầng",
             onclick: () => submitOps("routing", ops, "riser:" + item.riser_id),
           }, candidate ? "Chọn trục này và khóa" : "Khóa trục này")
         : null;
@@ -1217,8 +1217,8 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
           ["Điểm trục", fmtPoint(item.axis_point_m)],
           ["Qua tầng", (item.storey_ids || []).map((id) => st.storeyNames.get(id) || id).join(", ")],
           ["Điểm số (thấp = tốt)", item.score],
-          ...riserCables(st.overlay.routes, st.overlay.panels, item.riser_id).map((c) => [c.label, c.text]),
-          ["Số cáp trục sẽ đổi", candidate || !entry.locked ? ops.length : undefined],
+          ...riserCables(st.overlay.routes, st.overlay.panels, item.riser_id, ownerName).map((c) => [c.label, c.text]),
+          ["Số tuyến sẽ đổi", candidate || !entry.locked ? ops.length : undefined],
         ].filter(([, v]) => v !== undefined)),
         action,
       );

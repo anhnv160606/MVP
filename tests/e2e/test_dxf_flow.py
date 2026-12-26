@@ -2,7 +2,7 @@
 
 1. Kỹ sư tải mặt bằng tổng hợp, xác nhận chiều cao, tạo project (``POST /projects/from-dxf``).
 2. Nộp phiếu khảo sát; engine đặt thiết bị; không đèn nào nằm dưới thông tầng phòng khách.
-3. Kỹ sư đặt tủ tổng ở phòng khách, chọn mỗi tầng một tủ; engine dựng tủ và mạch.
+3. Kỹ sư đặt tủ tổng ở phòng khách; engine dựng mỗi tầng một tủ, hoặc một tủ cả nhà (``auto``).
 4. Engine đi tuyến; trục đứng nằm trong hộp kỹ thuật vẽ trên mặt bằng, mạch nào cũng có tuyến.
 """
 
@@ -12,6 +12,7 @@ import json
 import time
 import uuid
 
+import pytest
 from fastapi.testclient import TestClient
 
 from api.app import create_app
@@ -22,7 +23,8 @@ from tests.support.routing_playbook import add_routing_playbook
 from tests.unit.dxf_engine.conftest import files
 
 
-def test_dxf_runs_through_devices_panels_and_routing(tmp_path):
+@pytest.mark.parametrize("panel_mode", ["per_storey", "auto"])
+def test_dxf_runs_through_devices_panels_and_routing(tmp_path, panel_mode):
     settings, client, backend = full_playbook_backend(tmp_path)
     add_full_panel_playbook(client)
     add_routing_playbook(client)
@@ -93,7 +95,7 @@ def test_dxf_runs_through_devices_panels_and_routing(tmp_path):
             json={"storey_id": storey, "x_m": 3.0, "y_m": 0.13, "mounting": "surface"},
         )
         assert panel.status_code == 200, panel.text
-        panels = run("panels", panel_tree_mode="per_storey")
+        panels = run("panels", panel_tree_mode=panel_mode)
         assert panels["payload"]["circuits"]
         approve(panels, "panels")
 
@@ -108,3 +110,14 @@ def test_dxf_runs_through_devices_panels_and_routing(tmp_path):
         assert errors == []
         routed = {r["owner_id"] for r in payload["routes"]}
         assert {c["circuit_id"] for c in panels["payload"]["circuits"] if c["device_ids"]} <= routed
+        if panel_mode == "auto":  # một tủ: mạch tầng trên tự đi qua trục
+            assert len(panels["payload"]["panels"]) == 1
+            storey_of = {d["device_id"]: d["storey_id"] for d in placed}
+            home = panels["payload"]["panels"][0]["storey_id"]
+            upper = {
+                c["circuit_id"]
+                for c in panels["payload"]["circuits"]
+                if any(storey_of[d] != home for d in c["device_ids"])
+            }
+            through = {r["owner_id"] for r in payload["routes"] if r["riser_id"]}
+            assert upper and through == upper

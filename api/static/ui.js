@@ -504,24 +504,25 @@ export function planOverlay(storeyId, data) {
   return { devices, panels, routes, containments, risers, riserCandidates, circuits, hiddenIfcGuids };
 }
 
-/** Mọi feeder đi qua trục `riserId` đã được kỹ sư khóa `riser_id` (M23); khóa của AI chưa tính là xác nhận (M25). */
+/** Mọi tuyến (feeder, mạch nhánh qua tầng) đi qua trục `riserId` đã được kỹ sư khóa `riser_id` (M23); khóa của AI chưa tính là xác nhận (M25). */
 export function riserLocked(routes, riserId) {
-  const feeders = (routes || []).filter((r) => r.owner_type === "feeder" && r.riser_id === riserId);
-  return feeders.length > 0 && feeders.every((r) => {
+  const through = (routes || []).filter((r) => r.riser_id === riserId);
+  return through.length > 0 && through.every((r) => {
     const meta = r.meta || {};
     return (meta.locked_fields || []).includes("riser_id") && !(meta.agent_locked_fields || []).includes("riser_id");
   });
 }
 
 /**
- * Thao tác chọn và khóa trục `riserId` (M23): đặt `riser_id` cho mọi route feeder nối hai tủ khác tầng.
+ * Thao tác chọn và khóa trục `riserId` (M23): đặt `riser_id` cho mọi route feeder nối hai tủ khác tầng và
+ * mọi mạch nhánh qua tầng (mạch đang có `riser_id`).
  * Sửa bởi kỹ sư → backend tự khóa trường `riser_id`, lần chạy lại engine giữ nguyên trục này.
  */
 export function riserLockOps(routes, panels, riserId) {
   const storeyOf = new Map((panels || []).map((p) => [p.panel_id, p.storey_id]));
   return (routes || [])
     .filter((r) => {
-      if (r.owner_type !== "feeder") return false;
+      if (r.owner_type !== "feeder") return Boolean(r.riser_id);
       const up = storeyOf.get(r.from_panel_id);
       const down = storeyOf.get((r.stops || [])[0]);
       return up !== undefined && down !== undefined && up !== down;
@@ -563,12 +564,16 @@ export function riserVerdict(check) {
   return { ok: true, text, warnings: (check.warnings || []).map((w) => `Lưu ý: ${w}.`) };
 }
 
-/** Từng cáp trục qua `riserId`: chiều dài cáp và khoảng cách thẳng giữa hai tủ (chỉ để kỹ sư so, không có ngưỡng). */
-export function riserCables(routes, panels, riserId) {
+/**
+ * Từng cáp qua `riserId`: feeder kèm khoảng cách thẳng giữa hai tủ, mạch nhánh qua tầng chỉ có chiều dài
+ * (chỉ để kỹ sư so, không có ngưỡng). `nameOf(route)` trả tên mạch.
+ */
+export function riserCables(routes, panels, riserId, nameOf = (r) => r.owner_id) {
   const byId = new Map((panels || []).filter((p) => p.location && p.location.position_m).map((p) => [p.panel_id, p]));
   return (routes || [])
-    .filter((r) => r.owner_type === "feeder" && r.riser_id === riserId)
+    .filter((r) => r.riser_id === riserId)
     .map((r) => {
+      if (r.owner_type === "circuit") return { label: `Mạch ${nameOf(r)}`, text: `${oneDecimal(r.length_total_m)} m` };
       const up = byId.get(r.from_panel_id);
       const down = byId.get((r.stops || [])[0]);
       if (!up || !down) return null;

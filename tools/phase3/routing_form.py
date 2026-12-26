@@ -1,6 +1,6 @@
 """Form sửa tuyến và ống/máng cho kỹ sư (docs/architecture.md §8.3.1, §12.4, M11).
 
-Feeder: chọn trục. Mạch nhánh: thứ tự thiết bị, điểm đi qua. Ống/máng: loại. Không thêm/xóa tuyến vì tuyến
+Feeder: chọn trục. Mạch nhánh: thứ tự thiết bị, điểm đi qua, trục nếu mạch qua tầng. Ống/máng: loại. Không thêm/xóa tuyến vì tuyến
 sinh ra từ mạch. Form không đọc IFC: chỉ cần draft routing và phương án tủ/thiết bị mà draft ghim.
 """
 
@@ -98,7 +98,10 @@ class RoutingForms:
         storeys = {p.panel_id: p.storey_id for p in self.plan.panels}
         if feeder is None or not crosses_storeys(feeder, storeys):
             return title, [], {}, ["Cáp trục nối hai tủ cùng tầng nên không đi qua trục đứng."]
-        field = EditField(
+        return title, [self._riser_field("Chỉ đổi cáp trục này")], {"riser_id": route.riser_id}, []
+
+    def _riser_field(self, scope: str) -> EditField:
+        return EditField(
             key="riser_id",
             label="Trục đứng",
             kind="select",
@@ -106,9 +109,8 @@ class RoutingForms:
             required=True,
             nullable=False,
             options=[self._riser(n, c) for n, c in enumerate(self._risers(), start=1)],
-            help="Xếp theo điểm của engine (thấp là tốt). Chỉ đổi cáp trục này",
+            help=f"Xếp theo điểm của engine (thấp là tốt). {scope}",
         )
-        return title, [field], {"riser_id": route.riser_id}, []
 
     def _risers(self) -> list[RiserCandidate]:
         found = {c.riser_id: c for c in self.payload.riser_candidates}
@@ -154,10 +156,13 @@ class RoutingForms:
                 help="Bấm trên mặt bằng để thêm điểm. Để trống Z: lấy theo cao độ tuyến gần đó",
             ),
         ]
-        base = {
+        base: dict[str, Any] = {
             "stops": list(route.stops),
             "via_points": [p.model_dump(mode="json") for p in route.via_points],
         }
+        if route.riser_id is not None:  # mạch có thiết bị khác tầng với tủ
+            fields.insert(0, self._riser_field("Chỉ đổi mạch này"))
+            base["riser_id"] = route.riser_id
         return f"Sửa tuyến {circuit.name if circuit else route.owner_id}", fields, base
 
     # --- thao tác ------------------------------------------------------------------------------

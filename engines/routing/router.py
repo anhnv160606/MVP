@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import heapq
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 import networkx as nx
@@ -37,6 +37,8 @@ from contracts.playbook import DesignParameter
 from contracts.routing import ContainmentRun, RiserCandidate, Route, RouteSegment
 from engines.circuits.common import PlaybookBlocked, missing_parameter, num_parameter
 from engines.routing.containment_paths import (
+    EdgeKey,
+    edge_key,
     plan_containments,
     plan_feeder_containments,
     tray_min_circuits,
@@ -292,7 +294,7 @@ def shared_containments(routes: Sequence[Route]) -> Mapping[str, list[str]]:
 
 
 def _dijkstra(
-    g: nx.Graph, source: Node, targets: set[Node]
+    g: nx.Graph, source: Node, targets: set[Node], blocked: Collection[EdgeKey] = ()
 ) -> tuple[dict[Node, float], dict[Node, Node]]:
     """Dijkstra theo ``weight``, dừng khi đã tới mọi ``targets`` (tất định: hòa → nút nhỏ hơn)."""
     dist: dict[Node, float] = {source: 0.0}
@@ -307,6 +309,8 @@ def _dijkstra(
         done.add(node)
         remaining.discard(node)
         for nxt in sorted(g.neighbors(node)):
+            if blocked and edge_key(node, nxt) in blocked:
+                continue
             nd = d + g.edges[node, nxt]["weight"]
             if nd < dist.get(nxt, float("inf")) - 1e-12:
                 dist[nxt] = nd
@@ -318,13 +322,13 @@ def _dijkstra(
 class _Paths:
     """Ma trận khoảng cách (đường ngắn nhất trên đồ thị) giữa tủ và thiết bị của một mạch."""
 
-    def __init__(self, g: nx.Graph, nodes: Sequence[Node]):
+    def __init__(self, g: nx.Graph, nodes: Sequence[Node], blocked: Collection[EdgeKey] = ()):
         self.g = g
         self.dist: dict[tuple[Node, Node], float] = {}
         self.prev: dict[Node, dict[Node, Node]] = {}
         unique = sorted(set(nodes))
         for source in unique:
-            found, prev = _dijkstra(g, source, set(unique))
+            found, prev = _dijkstra(g, source, set(unique), blocked)
             missing = [t for t in unique if t not in found]
             if missing:
                 raise NoRoute(f"không có đường {source} → {missing[0]}")
@@ -386,10 +390,40 @@ class CircuitRouter:
         graph: RoutingGraph,
         devices: Sequence[PlacedDevice],
         parameters: Sequence[DesignParameter],
+        riser_of: Mapping[str, str] | None = None,
     ):
+        """``riser_of``: circuit_id → trục duy nhất mạch được đi qua; mạch không có trong đó không được
+        qua trục nào. None = không giới hạn."""
         self.graph = graph
+        self.riser_of = riser_of
+        self.riser_edges = {rid: self._chain(nodes) for rid, nodes in graph.riser_nodes.items()}
         self.devices = {d.device_id: d for d in devices}
         self.allowance = allowance_parameters(parameters, CIRCUIT_ALLOWANCE_PARAMETERS)
+
+    @staticmethod
+    def _chain(nodes: Mapping[str, Node]) -> set[EdgeKey]:
+        chain = sorted(nodes.values(), key=lambda n: n[2])
+        return {edge_key(a, b) for a, b in zip(chain, chain[1:], strict=False)}
+
+    def _blocked(self, circuit: Circuit) -> set[EdgeKey]:
+        """Cạnh trục mạch không được đi. Mạch cần qua tầng mà chưa có trục → ``NoRoute``."""
+        if self.riser_of is None:
+            return set()
+        own = self.riser_of.get(circuit.circuit_id)
+        panel = self.graph.panel_nodes.get(circuit.panel_id)
+        if own is None and panel is not None:
+            home = self.graph.graph.nodes[panel]["storey_id"]
+            if any(
+                self.devices[d].storey_id != home for d in circuit.device_ids if d in self.devices
+            ):
+                raise NoRoute("mạch có thiết bị ở tầng khác tầng đặt tủ nên cần trục đứng")
+        others = [edges for rid, edges in self.riser_edges.items() if rid != own]
+        return set().union(*others) - self.riser_edges.get(own or "", set())
+
+    def riser_used(self, path: Sequence[Node]) -> str | None:
+        """Trục mà đường nút đi qua (nhỏ nhất theo id nếu nhiều), None nếu không qua trục."""
+        edges = {edge_key(a, b) for a, b in zip(path, path[1:], strict=False)}
+        return min((rid for rid, chain in self.riser_edges.items() if chain & edges), default=None)
 
     def _node(self, device_id: str) -> Node:
         if device_id not in self.devices:
@@ -409,7 +443,7 @@ class CircuitRouter:
             raise NoRoute("mạch không có thiết bị")
         node_of = {d: self._node(d) for d in device_ids}
         owner = {n: d for d, n in node_of.items()}
-        paths = _Paths(self.graph.graph, [panel, *node_of.values()])
+        paths = _Paths(self.graph.graph, [panel, *node_of.values()], self._blocked(circuit))
         members = set(device_ids)
         grouped: set[str] = set()
         units: list[list[Node]] = []
@@ -463,7 +497,7 @@ class CircuitRouter:
                 raise NoRoute(f"tủ {circuit.panel_id} không nối được vào đồ thị đi tuyến")
             via_nodes = [self.snap(p) for p in via]
             nodes = [panel, *(self._node(d) for d in order)]
-            paths = _Paths(self.graph.graph, [*nodes, *via_nodes])
+            paths = _Paths(self.graph.graph, [*nodes, *via_nodes], self._blocked(circuit))
             lowest = 1
             for v in via_nodes:
 
@@ -502,6 +536,7 @@ class CircuitRouter:
             + geometric * self.allowance[LENGTH_ALLOWANCE_PCT] / 100,
             COORD_DECIMALS,
         )
+        riser_id = self.riser_used(path)
         fingerprint = canonical_hash(
             {
                 "routing_graph_revision": self.graph.revision,
@@ -523,7 +558,7 @@ class CircuitRouter:
             length_geometric_m=geometric,
             length_allowance_m=allowance,
             length_total_m=round(geometric + allowance, COORD_DECIMALS),
-            riser_id=None,
+            riser_id=riser_id,
             via_points=[Point3(x=v[0], y=v[1], z=v[2]) for v in via],
             meta=EntityMeta(
                 origin="rule",
@@ -544,14 +579,16 @@ def route_circuits(
     devices: Sequence[PlacedDevice],
     parameters: Sequence[DesignParameter],
     fixed: Mapping[str, FixedOrder] | None = None,
+    riser_of: Mapping[str, str] | None = None,
 ) -> tuple[list[Route], list[ContainmentRun], list[Issue]]:
     """Đi tuyến mạch nhánh và gán ống/máng (§12.4). Thiếu tham số → ``PlaybookBlocked``.
 
     Mạch không có đường → issue ``NO_ROUTE`` (error), không có route; mạch khác vẫn đi. Máng dùng
     chung chỉ tính trên các mạch của lần gọi này. ``fixed`` (sửa draft, F023): thứ tự stops và
     điểm via cố định cho từng mạch; stops sai → ``ValueError``.
+    ``riser_of``: xem ``CircuitRouter``; trục phải có trong ``graph``.
     """
-    router = CircuitRouter(graph, devices, parameters)
+    router = CircuitRouter(graph, devices, parameters, riser_of)
     min_circuits = tray_min_circuits(parameters)
     planned: dict[str, tuple[Circuit, list[str], list[Node], list[Node], list[str]]] = {}
     issues: list[Issue] = []
@@ -567,7 +604,10 @@ def route_circuits(
                     message=f"Không đi được tuyến mạch '{circuit.name}': {error}.",
                     entity_type="circuit",
                     entity_id=circuit.circuit_id,
-                    data={"panel_id": circuit.panel_id},
+                    data={
+                        "panel_id": circuit.panel_id,
+                        "riser_id": (riser_of or {}).get(circuit.circuit_id),
+                    },
                 )
             )
             continue

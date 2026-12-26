@@ -17,6 +17,7 @@ from contracts.panels import Circuit, Feeder, Panel
 from contracts.placement import PlacedDevice
 from contracts.playbook import PlaybookSnapshot
 from contracts.routing import (
+    ContainmentRun,
     ListRiserInput,
     ListRiserOutput,
     RiserCandidate,
@@ -30,7 +31,8 @@ from contracts.routing import (
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import GraphCache, RoutingGraph, RoutingModel, build_routing_graph
 from engines.routing.risers import check_riser_point, list_riser_candidates
-from engines.routing.router import route_circuits, route_feeders
+from engines.routing.router import FixedOrder, route_circuits, route_feeders
+from engines.routing.run import assign_circuit_risers, crossing_circuits
 from ifc_engine.reader import BuildingReader
 from tools.phase3.routing_graph import routing_model
 
@@ -107,13 +109,42 @@ class RoutingTools:
 
     def _candidates(self, max_candidates: int | None) -> tuple[list[RiserCandidate], list[Issue]]:
         return list_riser_candidates(
-            self.base_model(), self._parameters, self.snapshot.routing_rules, max_candidates
+            self.base_model(),
+            self._parameters,
+            self.snapshot.routing_rules,
+            max_candidates,
+            self._supplied_storeys(),
         )
+
+    def crossing(self) -> dict[str, set[str]]:
+        """Mạch có thiết bị khác tầng với tủ → các tầng có thiết bị của mạch."""
+        return crossing_circuits(self.circuits, self.panels, self.devices)
+
+    def _supplied_storeys(self) -> set[str]:
+        return {storey for storeys in self.crossing().values() for storey in storeys}
+
+    def circuit_routes(
+        self,
+        circuits: Sequence[Circuit],
+        riser_of: Mapping[str, str],
+        risers: Mapping[str, RiserCandidate],
+        fixed: Mapping[str, FixedOrder] | None = None,
+    ) -> tuple[list[Route], list[ContainmentRun], list[Issue]]:
+        """Đi các mạch một lượt (gom máng chung), mạch qua tầng chỉ đi trục ``riser_of`` của nó."""
+        ids = {c.circuit_id for c in circuits}
+        used = sorted({rid for cid, rid in riser_of.items() if cid in ids and rid in risers})
+        graph = self.graph([risers[rid] for rid in used])
+        return route_circuits(graph, circuits, self.devices, self._parameters, fixed, riser_of)
 
     def check_riser_point(self, x_m: float, y_m: float) -> RiserCheck:
         """M24: điểm kỹ sư tự đặt trục. Không phải tool của host AI (không có trong ``tools()``)."""
         return check_riser_point(
-            self.base_model(), self._parameters, self.snapshot.routing_rules, x_m, y_m
+            self.base_model(),
+            self._parameters,
+            self.snapshot.routing_rules,
+            x_m,
+            y_m,
+            self._supplied_storeys(),
         )
 
     def routing_list_riser_candidates(self, max_candidates: int = 5) -> ToolResult[Any]:
@@ -162,7 +193,7 @@ class RoutingTools:
         }
 
     def routing_route_circuits(self, circuit_ids: list[str] | None = None) -> ToolResult[Any]:
-        """Route branch circuits on the orthogonal routing graph: stop order by nearest neighbour from the panel improved with 2-opt over shortest-path distances, each switch placed right before the lights it controls; path = panel -> stop1 -> stop2 ... with down/up wall drops counted twice; length allowance = panel end + n_stops x device end + % (playbook). Each circuit gets its own conduit; ceiling/shaft stretches shared by >= SO_MACH_TOI_THIEU_DUNG_MANG circuits become a shared tray/trunking. A circuit with no path gets NO_ROUTE (no route). circuit_ids=None routes all non-spare circuits whose route is not locked."""
+        """Route branch circuits on the orthogonal routing graph: stop order by nearest neighbour from the panel improved with 2-opt over shortest-path distances, each switch placed right before the lights it controls; path = panel -> stop1 -> stop2 ... with down/up wall drops counted twice; length allowance = panel end + n_stops x device end + % (playbook). Each circuit gets its own conduit; ceiling/shaft stretches shared by >= SO_MACH_TOI_THIEU_DUNG_MANG circuits become a shared tray/trunking. A circuit with devices on another storey than its panel goes through the best riser candidate (route.riser_id). A circuit with no path gets NO_ROUTE (no route). circuit_ids=None routes all non-spare circuits whose route is not locked."""
         request = RouteCircuitsInput(circuit_ids=circuit_ids)
         known = {c.circuit_id: c for c in self.circuits}
         if request.circuit_ids is None:
@@ -178,9 +209,12 @@ class RoutingTools:
         if unknown:
             raise ValueError(f"circuit_id không có trong phương án tủ đã duyệt: {unknown}")
         try:
-            graph = self.graph(())
-            routes, containments, issues = route_circuits(
-                graph, [known[cid] for cid in selected], self.devices, self._parameters
+            crossing = set(self.crossing()) & set(selected)
+            candidates = self._candidates(None)[0] if crossing else []
+            routes, containments, issues = self.circuit_routes(
+                [known[cid] for cid in selected],
+                assign_circuit_risers(crossing, candidates, self.routes),
+                {c.riser_id: c for c in candidates},
             )
         except PlaybookBlocked as error:
             return blocked(error)

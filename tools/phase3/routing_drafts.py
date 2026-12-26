@@ -64,9 +64,10 @@ from contracts.routing import (
 from database.errors import VersionConflict
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
-from engines.routing.router import route_circuits, route_feeders
+from engines.routing.router import route_feeders
 from engines.routing.run import (
     RISER_LOCK,
+    assign_circuit_risers,
     assign_risers,
     crosses_storeys,
     locked_orders,
@@ -339,7 +340,7 @@ class RoutingDraftService:
     def routing_modify_draft(
         self, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[ModifyDraftOutput]:
-        """Apply operations to the current routing draft as a NEW revision. Supported: set route riser_id (feeder; value = riser_id from routing_list_riser_candidates), set route stops (circuit; value = permutation of the circuit's device ids), set route via_points (circuit; value = list of {x,y,z} points the route must pass, snapped to the nearest graph node) — the backend recomputes the paths and containments; set containment kind (conduit|tray|trunking). Editing segment coordinates directly is not supported. Edited fields are locked for the agent, so engine re-runs keep them; op unlock releases the agent's own locks. Engineer-locked fields → LOCK_CONFLICT; wrong expected_version → VERSION_CONFLICT."""
+        """Apply operations to the current routing draft as a NEW revision. Supported: set route riser_id (feeder, or circuit that already has a riser_id; value = riser_id from routing_list_riser_candidates), set route stops (circuit; value = permutation of the circuit's device ids), set route via_points (circuit; value = list of {x,y,z} points the route must pass, snapped to the nearest graph node) — the backend recomputes the paths and containments; set containment kind (conduit|tray|trunking). Editing segment coordinates directly is not supported. Edited fields are locked for the agent, so engine re-runs keep them; op unlock releases the agent's own locks. Engineer-locked fields → LOCK_CONFLICT; wrong expected_version → VERSION_CONFLICT."""
         result, notes = self.modify(expected_version, operations, "agent")
         return ToolResult[ModifyDraftOutput](
             status="ok", data=result, issues=result.validation.issues, assumptions=notes
@@ -365,7 +366,8 @@ class RoutingDraftService:
         issues: list[Issue] = []
         risers: dict[str, RiserCandidate] = {}
         storey_of = {p.panel_id: p.storey_id for p in tools.panels}
-        if any(crosses_storeys(f, storey_of) for f in tools.feeders):
+        crossing = tools.crossing()
+        if crossing or any(crosses_storeys(f, storey_of) for f in tools.feeders):
             issues += riser_issues  # không có / thiếu trục chỉ đáng báo khi cần trục
         for riser_id, feeders in sorted(groups.items(), key=lambda kv: kv[0] or ""):
             riser = known.get(riser_id) if riser_id is not None else None
@@ -379,6 +381,19 @@ class RoutingDraftService:
                 any(r.riser_id == riser.riser_id for r in got) or riser is placed
             ):  # trục kỹ sư đặt được giữ cả khi lượt này không đi được tuyến qua nó
                 risers[riser.riser_id] = riser
+        circuits = routable_circuits(tools.circuits)
+        riser_of = assign_circuit_risers(crossing, candidates, before, placed)
+        got, got_runs, got_issues = tools.circuit_routes(
+            circuits, riser_of, known, locked_orders(circuits, before)
+        )
+        routes += got
+        runs += got_runs
+        issues += got_issues
+        for route in got:
+            if route.riser_id is not None:
+                risers[route.riser_id] = known[route.riser_id]
+        if placed is not None and placed.riser_id in riser_of.values():
+            risers[placed.riser_id] = placed
         if placed is not None and placed.riser_id in risers:
             routes = [
                 r.model_copy(update={"meta": self._riser_locked(r.meta)})
@@ -386,13 +401,6 @@ class RoutingDraftService:
                 else r
                 for r in routes
             ]
-        circuits = routable_circuits(tools.circuits)
-        got, got_runs, got_issues = route_circuits(
-            tools.graph(()), circuits, tools.devices, params, locked_orders(circuits, before)
-        )
-        routes += got
-        runs += got_runs
-        issues += got_issues
         runs = self._keep_locked_kinds(runs, previous)
         issues += self._unconfirmed_risers(routes)
         # lý do cụ thể từ đồ thị (thiết bị/tủ không nối được, phòng không trần, vùng suy ra…)
@@ -417,14 +425,12 @@ class RoutingDraftService:
 
     @staticmethod
     def _unconfirmed_risers(routes: list[Route]) -> list[Issue]:
-        """Feeder qua trục mà kỹ sư chưa khóa ``riser_id`` → cảnh báo (engine và host AI chỉ gợi ý)."""
+        """Tuyến qua trục mà kỹ sư chưa khóa ``riser_id`` → cảnh báo (engine và host AI chỉ gợi ý)."""
         pending = sorted(
             {
                 r.riser_id
                 for r in routes
-                if r.owner_type == "feeder"
-                and r.riser_id is not None
-                and not engineer_locked(r.meta, RISER_LOCK)
+                if r.riser_id is not None and not engineer_locked(r.meta, RISER_LOCK)
             }
         )
         return [
@@ -634,8 +640,10 @@ class RoutingDraftService:
     def place_riser(self, request: PlaceRiserInput, actor: Actor = "engineer") -> PlaceRiserOutput:
         """Kiểm tra điểm vừa chọn, đi lại cáp trục qua đó và (trừ ``dry_run``) lưu version mới.
 
-        Mọi feeder nối hai tầng dùng trục này và khóa ``riser_id``, kể cả feeder lượt trước không có
-        tuyến. Điểm không đạt, hoặc còn feeder không đi được, thì không lưu.
+        Mọi feeder nối hai tầng và mọi mạch có thiết bị khác tầng với tủ dùng trục này và khóa
+        ``riser_id``, kể cả tuyến lượt trước không đi được. Có mạch như vậy thì cả nhóm mạch nhánh đi
+        lại để gom máng. Điểm không đạt, còn feeder không đi được, hoặc mạch đang có tuyến bị mất
+        tuyến thì không lưu.
         """
         latest = self.latest()
         previous = self.payload_of(latest)
@@ -646,8 +654,10 @@ class RoutingDraftService:
             )
         storey_of = {p.panel_id: p.storey_id for p in self.tools.panels}
         crossing = [f for f in self.tools.feeders if crosses_storeys(f, storey_of)]
-        owners = {f.feeder_id for f in crossing}
-        old = [r for r in previous.routes if r.owner_type == "feeder" and r.owner_id in owners]
+        crossing_ids = set(self.tools.crossing())
+        owners = {("feeder", f.feeder_id) for f in crossing}
+        owners |= {("circuit", c) for c in crossing_ids}
+        old = [r for r in previous.routes if (r.owner_type, r.owner_id) in owners]
         if actor == "agent" and any(engineer_locked(r.meta, RISER_LOCK) for r in old):
             raise LockConflict("Trục đứng đã được kỹ sư khóa", {"path": RISER_LOCK})
         check = self.tools.check_riser_point(request.x_m, request.y_m)
@@ -668,34 +678,47 @@ class RoutingDraftService:
             list(self.tools.snapshot.parameters.values()),
         )
         failed = [i for i in issues if i.severity == Severity.ERROR]
-        if failed or not got:
+        circuit_routes = {r.owner_id: r for r in previous.routes if r.owner_type == "circuit"}
+        if crossing_ids:
+            circuits = routable_circuits(self.tools.circuits)
+            more, more_runs, more_issues = self.tools.circuit_routes(
+                circuits,
+                dict.fromkeys(crossing_ids, riser.riser_id),
+                {riser.riser_id: riser},
+                locked_orders(circuits, previous.routes),
+            )
+            got, got_runs = [*got, *more], [*got_runs, *more_runs]
+            failed += [i for i in more_issues if i.entity_id in circuit_routes]
+        vertical = [r for r in got if (r.owner_type, r.owner_id) in owners]
+        if failed or not vertical:
             message = "; ".join(i.message for i in failed) or "không có cáp trục nào nối hai tầng"
             problem = RiserProblem(reason="no_route", message=message)
             check = check.model_copy(update={"fits": False, "riser": None, "problem": problem})
             return self._riser_result(check, request)
         check = check.model_copy(
-            update={"feeder_length_m": round(sum(r.length_total_m for r in got), 3)}
+            update={
+                "feeder_length_m": round(sum(r.length_total_m for r in vertical), 3),
+                # có tuyến trước đây chưa đi được thì tổng cũ và mới không so được với nhau
+                "current_feeder_length_m": check.current_feeder_length_m
+                if {r.route_id for r in vertical} == {r.route_id for r in old}
+                else None,
+            }
         )
         if request.dry_run:
             return PlaceRiserOutput(check=check)
 
-        meta = {r.owner_id: r.meta for r in old}
-        got = [
-            r.model_copy(
-                update={
-                    "meta": self._riser_locked(
-                        r.meta.model_copy(
-                            update={
-                                **lock_state(meta.get(r.owner_id, {})),
-                            }
-                        ),
-                        actor,
-                    )
-                }
-            )
-            for r in got
-        ]
-        replaced = {r.route_id for r in old}
+        fresh = {r.route_id for r in got}
+        replaced = {r.route_id for r in old} | fresh
+        metas = {r.route_id: r.meta for r in previous.routes if r.route_id in replaced}
+        through = {r.route_id for r in vertical}
+        for i, route in enumerate(got):
+            before = metas.get(route.route_id)
+            meta = route.meta.model_copy(update=lock_state(before or {}))
+            if route.route_id in through:
+                meta = self._riser_locked(meta, actor)
+            elif before is not None and before.locked_fields:
+                meta = meta.model_copy(update={"origin": before.origin})
+            got[i] = route.model_copy(update={"meta": meta})
         kept = [
             c for c in previous.containments if not c.route_ids or not set(c.route_ids) <= replaced
         ]
@@ -780,9 +803,11 @@ class RoutingDraftService:
                 )
             owner = target["owner_type"]
             if path == "riser_id":
-                if owner != "feeder":
-                    raise ValueError("riser_id chỉ áp dụng cho route feeder")
                 riser_id = op.value
+                if owner == "circuit" and (target["riser_id"] is None or riser_id is None):
+                    raise ValueError(
+                        "riser_id của mạch nhánh chỉ đổi được khi mạch có thiết bị khác tầng với tủ"
+                    )
                 if riser_id is not None:
                     if not isinstance(riser_id, str):
                         raise ValueError("riser_id phải là chuỗi")
@@ -833,11 +858,10 @@ class RoutingDraftService:
             if missing:
                 raise ValueError(f"Mạch không có trong phương án tủ đã duyệt: {missing}")
             fixed = {r.owner_id: (list(r.stops), list(r.via_points)) for r in current}
-            got, got_runs, got_issues = route_circuits(
-                self.tools.graph(()),
+            got, got_runs, got_issues = self.tools.circuit_routes(
                 [known[r.owner_id] for r in current],
-                self.tools.devices,
-                params,
+                {r.owner_id: r.riser_id for r in current if r.riser_id is not None},
+                risers,
                 fixed,
             )
             fresh_routes += got
@@ -863,9 +887,9 @@ class RoutingDraftService:
                 fresh_routes += got
                 fresh_runs += got_runs
                 issues += got_issues
-            used = {r.riser_id for r in fresh_routes if r.owner_type == "feeder" and r.riser_id}
-            if used:
-                risers = {k: v for k, v in risers.items() if k in used}
+        used = {r.riser_id for r in [*keep_routes, *fresh_routes] if r.riser_id}
+        if used:
+            risers = {k: v for k, v in risers.items() if k in used}
         failed = [i for i in issues if i.severity == Severity.ERROR]
         if failed:
             raise ValueError("Không tính lại được tuyến: " + "; ".join(i.message for i in failed))
