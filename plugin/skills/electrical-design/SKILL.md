@@ -90,7 +90,20 @@ Duyệt chỉ có một lần, ở cuối, cho cả bốn stage: kỹ sư bấm 
 
 ## Khi vấn đề nằm ở stage trước
 
-Nói với kỹ sư. Kỹ sư chưa trả lời ngay thì ghi lại bằng `pipeline_propose_change` với lý do, issue gốc và hành động cụ thể. Không lách bằng cách sửa stage hiện tại.
+Không lách bằng cách sửa stage hiện tại. Nói với kỹ sư vấn đề và hướng xử lý, rồi:
+
+- Kỹ sư bảo sửa thì sửa ở stage đó với `basis="engineer_request"`.
+- Cần phương án có số liệu thì dùng đề xuất của engine (mục dưới).
+
+## Đề xuất cải thiện
+
+Gọi ở cuối lượt rà, khi không có phiên đang mở và không stage nào `stale`:
+
+1. `proposal_find(project_id)`: engine tìm tuyến đi vòng, mạch không có đường, sụt áp gần giới hạn, mạch quá tải, tủ tầng xa tải; tính thử từng cách sửa rồi trả tối đa 5 phương án hợp lệ, lợi nhất trước, kèm số trước/sau. Danh sách rỗng nghĩa là không có gì đáng đề xuất: nói vậy, đừng tự nghĩ ra vị trí.
+2. `proposal_present(project_id, proposal_id, explanation)` cho từng phương án đáng nêu: 1–3 câu về vấn đề, được gì và mất gì, chỉ dùng số trong kết quả. Dây có thể dài thêm khi tách mạch: nêu cả điểm đó.
+3. Mời kỹ sư quyết định trên thẻ ở Workbench: **Đồng ý**, **Giữ nguyên** hoặc **Chọn vị trí khác**. Lời "đồng ý" trong chat không áp dụng thẻ; đừng tự làm lại phương án bằng tool sửa.
+
+Kỹ sư đã giữ nguyên thì engine không nêu lại tới khi tình hình đổi.
 
 ## Trả lời kỹ sư
 

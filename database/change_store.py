@@ -26,6 +26,7 @@ def _from_row(row: Mapping[str, Any], undone: bool = False) -> DesignChangeSet:
         versions=row["versions"],
         changes=row["changes"],
         undo_of=None if row.get("undo_of") is None else str(row["undo_of"]),
+        proposal_id=None if row.get("proposal_id") is None else str(row["proposal_id"]),
         undone=undone,
         created_at=None if row.get("created_at") is None else str(row["created_at"]),
     )
@@ -66,6 +67,7 @@ class ChangeSetStore:
                                 "versions",
                                 "changes",
                                 "undo_of",
+                                "proposal_id",
                             )
                         },
                     },

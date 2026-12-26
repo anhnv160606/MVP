@@ -99,6 +99,19 @@ def test_host_goes_through_all_stages_and_edits_an_earlier_one(tmp_path):
         assert asked["request_quote"] == ASKED["request_quote"]
         assert ok("design_recompute")["result"] == "current"
 
+        # M42: đề xuất có số liệu; hiện thẻ không đổi bản nháp, quyết định chỉ có ở Workbench.
+        before = {s: backend.revisions.latest(pid, s)["version"] for s in STAGES}
+        found = ok("proposal_find")
+        assert 1 <= len(found) <= 5 and all(p["metrics"] and p["problem"] for p in found)
+        assert ok("pipeline_get_status")["pending_proposals"] == 0
+        first = found[0]["proposal_id"]
+        shown = ok("proposal_present", proposal_id=first, explanation="Bớt dây, ít sụt áp hơn")
+        assert shown["status"] == "pending" and "Workbench" in shown["next_step"]
+        again, is_error = host("proposal_present", proposal_id=first, explanation="lần nữa")
+        assert is_error and again["issues"][0]["code"] == "INVALID_TRANSITION"
+        assert ok("pipeline_get_status")["pending_proposals"] == 1
+        assert {s: backend.revisions.latest(pid, s)["version"] for s in STAGES} == before
+
         # Đọc được mọi giai đoạn mà không mở phiên; không có đường duyệt cuối hay xuất.
         for tool in ("panel_get_draft", "routing_get_draft", "sizing_get_draft"):
             assert ok(tool, limit=1)["items"]

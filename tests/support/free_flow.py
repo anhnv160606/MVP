@@ -408,7 +408,9 @@ def check_dry_run(api: Any, backend: Any, pid: str) -> None:
             plan = [StageOperations.model_validate({"stage": "devices", "operations": [op]})]
             with no_writes(backend.client):
                 tried = call(lambda plan=plan: dry.dry_run(pid, plan))
-            if tried.feasible and any(m.entity_id for m in tried.metrics):
+            # điểm bấm bắt vào tường nên có thể rơi đúng chỗ cũ: chỉ lấy lần dời thật
+            moved = any(f.path == "position_m" for c in tried.changes for f in c.fields)
+            if tried.feasible and moved and any(m.entity_id for m in tried.metrics):
                 chosen = device
                 break
         if chosen:
@@ -507,7 +509,58 @@ def check_power_change(api: Any, backend: Any, pid: str) -> None:
             assert new_l[owner][choice] == old_l[owner][choice], (owner, choice)
 
 
-def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
+def check_proposals(api: Any, backend: Any, pid: str, *, at_least: int = 2) -> None:
+    """M42: engine tìm và tính thử, kỹ sư quyết định; đồng ý thì lưu đúng kết quả trên thẻ.
+
+    ``at_least``: số thẻ tùy playbook. Playbook giả có mạch gần giới hạn sụt áp nên luôn có hai thẻ trở lên;
+    playbook của project test chỉ có tuyến đi vòng, có thể chỉ còn một thẻ đáng nêu."""
+    base = f"/projects/{pid}/proposals"
+
+    def versions() -> dict[str, int]:
+        return {s: backend.revisions.latest(pid, s)["version"] for s in STAGES}
+
+    def post(path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        response = api.post(f"{base}/{path}", json=body)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    start = versions()
+    cards = post("find")["items"]
+    assert versions() == start
+    assert at_least <= len(cards) <= 5, [c["summary"] for c in cards]
+    assert cards == sorted(cards, key=lambda c: -c["benefit"])
+    for card in cards:
+        assert card["status"] == "pending" and card["dry_run"]["feasible"]
+        assert not [i for i in card["dry_run"]["new_issues"] if i["severity"] == "error"]
+    move = next(c for c in cards if c["markers"])
+    (marker,) = move["markers"]
+    moved = [abs(marker["after_m"][a] - marker["before_m"][a]) for a in "xy"]
+    assert 0 < max(moved) <= 1.5 + 1e-6
+    known = {c["situation_hash"] for c in cards}
+    for keep in [c for c in cards if c is not move][:1]:
+        assert post(f"{keep['proposal_id']}/keep")["result"] == "kept"
+    assert not known & {c["situation_hash"] for c in post("find")["items"]}
+
+    # Kỹ sư bấm chỗ khác: ngoài nhà thì thẻ cũ giữ nguyên, chỗ hợp lệ thì thẻ mới có số mới.
+    outside = post(f"{move['proposal_id']}/alternative", {"x_m": 500.0, "y_m": 500.0})
+    assert outside["result"] == "not_possible" and outside["reasons"]
+    near = {f"{a}_m": (marker["after_m"][a] + marker["before_m"][a]) / 2 for a in "xy"}
+    other = post(f"{move['proposal_id']}/alternative", near)
+    assert other["result"] == "changed" and versions() == start
+    shown = other["proposal"]
+    old = api.post(f"{base}/{move['proposal_id']}/accept")
+    assert old.status_code == 409, old.text  # thẻ đã bị thay
+
+    done = post(f"{shown['proposal_id']}/accept")
+    assert done["result"] == "applied" and done["change_set"]["proposal_id"] == shown["proposal_id"]
+    assert versions() == {s: v + 1 for s, v in start.items()}
+    now = {s: backend.revisions.latest(pid, s)["payload_hash"] for s in STAGES}
+    assert canonical_hash(now) == shown["dry_run"]["result_hash"]
+    assert project_state(api, pid)["bundle"]["consistent"]
+    assert shown["proposal_id"] not in {c["proposal_id"] for c in api.get(base).json()["items"]}
+
+
+def check_flow_without_locks(api: Any, backend: Any, pid: str, *, min_proposals: int = 2) -> None:
     run_all_stages(api, backend, pid)
     assert [statuses(api, pid)[s] for s in STAGES] == ["in_review"] * 4
     assert all(
@@ -536,6 +589,7 @@ def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
     check_move_outlet(api, backend, pid)
     check_undo_after_later_edits(api, backend, pid)
     check_dry_run(api, backend, pid)
+    check_proposals(api, backend, pid, at_least=min_proposals)
 
     # M33: bộ khớp; "Đồng ý, đi tiếp" chỉ ghi mốc, sai version thì từ chối.
     state = project_state(api, pid)

@@ -39,7 +39,7 @@ def test_assert_toolset_safe_rejects_approve():
 
 def test_every_agent_stage_has_common_tools():
     for stage in (Stage.DEVICES, Stage.PANELS, Stage.ROUTING, Stage.SIZING):
-        assert {"pipeline_get_status", "pipeline_propose_change"} <= TOOLSETS[stage]
+        assert {"pipeline_get_status", "draft_get_form"} <= TOOLSETS[stage]
     assert TOOLSETS[Stage.QUESTIONNAIRE] == frozenset() == TOOLSETS[Stage.EXPORT]
 
 

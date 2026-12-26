@@ -72,6 +72,18 @@ class ErrorCode(StrEnum):
     STALE_SOURCE = "STALE_SOURCE"
     LOCK_CONFLICT = "LOCK_CONFLICT"
     PROPOSAL_REQUIRED = "PROPOSAL_REQUIRED"  # AI tự ý sửa giai đoạn trước: phải đề xuất (M40)
+    # M42: vấn đề engine tìm ra để đề xuất (không phải lỗi của bản nháp)
+    ROUTE_DETOUR = "ROUTE_DETOUR"
+    VOLTAGE_DROP_NEAR_LIMIT = "VOLTAGE_DROP_NEAR_LIMIT"
+    PANEL_OFF_CENTER = "PANEL_OFF_CENTER"
+    # M44: lõi agent (docs/agent-flow.md §6)
+    AGENT_BUDGET_EXCEEDED = "AGENT_BUDGET_EXCEEDED"  # chạm trần token của hội thoại
+    AGENT_BUSY = "AGENT_BUSY"  # project đang có một lượt agent chạy (M45)
+    AGENT_TURN_LOST = "AGENT_TURN_LOST"  # lượt hết hạn giữ chỗ, tiến trình khác đã tiếp quản
+    LLM_QUOTA_EXHAUSTED = "LLM_QUOTA_EXHAUSTED"  # nhà cung cấp báo hết hạn mức
+    LLM_AUTH_FAILED = "LLM_AUTH_FAILED"
+    LLM_BAD_REQUEST = "LLM_BAD_REQUEST"
+    LLM_UNAVAILABLE = "LLM_UNAVAILABLE"
     IFC_SCHEMA_UNSUPPORTED = "IFC_SCHEMA_UNSUPPORTED"
     GEOMETRY_MISSING = "GEOMETRY_MISSING"
     PLAYBOOK_MISSING_DATA = "PLAYBOOK_MISSING_DATA"

@@ -63,6 +63,9 @@ def build_runtime(backend: Any) -> Runtime:
         playbook_source=None
         if getattr(backend, "playbook", None) is None
         else lambda project_id: backend.playbook.snapshot(project_id).playbook_revision,
+        playbook_parameters=None
+        if getattr(backend, "playbook", None) is None
+        else lambda revision: list(backend.playbook.load(revision).parameters.values()),
         sessions=None if client is None else StageSessionStore(client),
     )
     return Runtime(orchestrator, panels, routing, sizing)

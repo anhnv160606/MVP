@@ -41,6 +41,7 @@ from database.revision_store import RevisionStore, StageStateRecord
 from database.stage_session_store import StageSession, StageSessionStore
 from workflow.changes import ChangeRecorder, touched_by
 from workflow.draft_history import draft_history, payload_diff
+from workflow.dry_run import DryRunner
 from workflow.pipeline import (
     DESIGN_STAGES,
     STAGE_ORDER,
@@ -53,6 +54,7 @@ from workflow.pipeline import (
     derive_phase,
     source_status,
 )
+from workflow.proposals import ParametersOf, ProposalService
 from workflow.recompute import Recomputer
 
 log = logging.getLogger(__name__)
@@ -148,6 +150,7 @@ class Orchestrator:
         questionnaire_source: Callable[[str], int | None] | None = None,
         playbook_source: Callable[[str], str] | None = None,
         sessions: StageSessionStore | None = None,
+        playbook_parameters: ParametersOf | None = None,
     ):
         self.projects, self.revisions = projects, revisions
         self.events, self.proposals = events, proposals
@@ -165,6 +168,11 @@ class Orchestrator:
         self.approvals = ApprovalStore(revisions.client)
         self.recorder = ChangeRecorder(revisions, self.changes, self._redraw)
         self.recomputer = Recomputer(self)
+        self.dry_runner = DryRunner(self)
+        # M42: engine tìm và tính thử; None khi chưa cấu hình playbook hoặc kho đề xuất
+        self.advisor: ProposalService | None = None
+        if proposals is not None and playbook_parameters is not None:
+            self.advisor = ProposalService(self, proposals, playbook_parameters)
         self.locks: dict[str, asyncio.Lock] = {}
         self.running: dict[str, asyncio.Task[RunOutcome]] = {}
         self._cancel_requested: set[str] = set()
@@ -901,10 +909,14 @@ class Orchestrator:
     async def undo_changes(self, project_id: str, change_set_id: str) -> UndoOutput:
         return await self.recomputer.undo(project_id, change_set_id)
 
+    def is_proceeding(self, project_id: str) -> bool:
+        """Có việc nền đang chạy cho project."""
+        current = self.background.get(project_id)
+        return current is not None and not current.done()
+
     def start_proceed(self, project_id: str, stage: Stage) -> bool:
         """Việc nền sau ``agree``. Đang có lượt chạy khác thì thôi."""
-        current = self.background.get(project_id)
-        if current is not None and not current.done():
+        if self.is_proceeding(project_id):
             return False
         self.background[project_id] = asyncio.create_task(
             self.recomputer.proceed(project_id, stage)
@@ -1147,7 +1159,7 @@ class Orchestrator:
         (panels: ``PanelsRunner.reconcile`` → ``engines/reconcile/merge.py``)."""
         return await self.run_stage(project_id, stage, reconcile=True, **kwargs)
 
-    # --- change proposals (§5.5) -------------------------------------------------
+    # --- ý kiến từ đề xuất kiểu cũ (trước M42) ------------------------------------
 
     def _accepted_feedback(self, project_id: str, stage: Stage) -> list[dict[str, Any]]:
         if self.proposals is None:
@@ -1169,44 +1181,6 @@ class Orchestrator:
         if (current.draft_version or 0) <= (previous.draft_version or 0):
             return
         self.proposals.mark_consumed(project_id, [str(p["id"]) for p in accepted], run_id, _now())
-
-    async def accept_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:
-        """§3.4 ``accept_proposal(P)``: P ``pending`` → ``accepted``; không đổi bản nháp nào.
-
-        ``P.suggested_actions`` thành feedback cho lượt ``run_stage(P.target_stage)`` kế tiếp
-        (``proposal_feedback``), đánh dấu đã dùng khi lượt đó lưu được draft.
-        """
-        if self.proposals is None:
-            raise TransitionError("Chưa cấu hình ProposalStore", reason="no_proposal_store")
-        async with self._lock(project_id):
-            proposal = self.proposals.get(project_id, proposal_id)
-            target = Stage(proposal["target_stage"])
-            check_transition(
-                Action.ACCEPT_PROPOSAL,
-                target,
-                self._states(project_id),
-                proposal_status=proposal["status"],
-            )
-            self.proposals.decide(project_id, proposal_id, "accepted", _now())
-            log.info(
-                "proposal accepted",
-                extra={"project_id": project_id, "proposal_id": proposal_id, "stage": str(target)},
-            )
-            return self.state_view(project_id)
-
-    async def reject_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:
-        """Kỹ sư từ chối proposal ``pending``; không đổi ``stage_states``."""
-        if self.proposals is None:
-            raise TransitionError("Chưa cấu hình ProposalStore", reason="no_proposal_store")
-        async with self._lock(project_id):
-            proposal = self.proposals.get(project_id, proposal_id)
-            if proposal["status"] != "pending":
-                raise TransitionError(
-                    "Chỉ từ chối được proposal đang chờ",
-                    reason="proposal_not_pending",
-                    status=proposal["status"],
-                )
-            return self.proposals.decide(project_id, proposal_id, "rejected", _now())
 
     async def export(self, project_id: str) -> dict[str, Any]:
         """``export`` → RUNNING → APPROVED từ bộ đã duyệt gần nhất, không từ bản nháp; exporter (``export_build``)

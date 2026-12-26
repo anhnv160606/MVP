@@ -7,7 +7,6 @@ playbook giả ``add_full_panel_playbook``. Host chỉ đọc, giải thích, s�
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -23,6 +22,7 @@ from tests.support.mcp_harness import (
     run_client,
     submit_survey,
 )
+from tests.support.old_proposals import accepted_text
 from tests.support.panel_playbook import add_full_panel_playbook
 from workflow.host_tools import HostTools
 
@@ -133,7 +133,6 @@ def test_start_runs_the_engine_and_lists_only_panel_tools(world):
     assert not error, result
     assert set(result["data"]["tools"]) == PANEL_TOOLS | {
         "pipeline_get_status",
-        "pipeline_propose_change",
         "draft_get_form",
     }
     assert result["data"]["engine_summary"].startswith("Đã dựng")
@@ -291,17 +290,14 @@ def test_in_review_engineer_lock_wins_and_feedback_reaches_the_next_brief(world)
     assert world.backend.revisions.stage_state(world.pid, Stage.PANELS).status == "in_review"
 
     # Phản hồi kỹ sư (đề xuất đã chấp nhận nhắm panels) vào brief của lượt stage_start sau.
-    proposals = world.backend.proposals
-    created = proposals.create(
+    accepted_text(
+        world.backend.client,
         world.pid,
-        created_by="agent",
-        source_stage=Stage.ROUTING,
-        target_stage=Stage.PANELS,
-        reason="Tách mạch ổ cắm bếp để giảm sụt áp",
-        evidence=[],
-        suggested_actions=["Tách mạch ổ cắm bếp thành hai mạch"],
+        "routing",
+        "panels",
+        "Tách mạch ổ cắm bếp để giảm sụt áp",
+        ["Tách mạch ổ cắm bếp thành hai mạch"],
     )
-    proposals.decide(world.pid, str(created["id"]), "accepted", datetime.now(UTC).isoformat())
     rerun, error = one(world, "stage_start", stage="panels")
     assert not error, rerun
     feedback = rerun["data"]["engineer_feedback"]

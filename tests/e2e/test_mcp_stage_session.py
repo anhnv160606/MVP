@@ -50,7 +50,7 @@ def test_host_runs_devices_session_and_engineer_approves_in_workbench(tmp_path):
         assert not start["resumed"] and "lưu bản nháp 1" in start["engine_summary"]
         rooms = {row[0]: row for row in start["brief"]["rooms"]}
         assert rooms[HALL][4]  # engine đã đặt thiết bị cho sảnh
-        assert "pipeline_propose_change" in start["tools"]
+        assert "draft_get_form" in start["tools"]
         assert out["resume"]["resumed"]
         assert out["resume"]["session"]["session_id"] == start["session"]["session_id"]
 

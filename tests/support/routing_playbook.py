@@ -19,6 +19,14 @@ TEST_ROUTING_PARAMETERS = {
     "DU_PHONG_CHIEU_DAI_PCT": 5.0,
     "SO_MACH_TOI_THIEU_DUNG_MANG": 4,
 }
+# Ngưỡng đề xuất (M42); trên Supabase nằm cùng bảng ``tham_so_thiet_ke``.
+TEST_PROPOSAL_PARAMETERS = {
+    "DE_XUAT_TI_SO_VONG_TUYEN": 1.5,
+    "DE_XUAT_SUT_AP_CANH_BAO_PCT": 90.0,
+    "DE_XUAT_BAN_KINH_DOI_M": 1.5,
+    "DE_XUAT_LOI_ICH_DAY_M": 2.0,
+    "DE_XUAT_LOI_ICH_SUT_AP_PCT": 0.3,
+}
 TEST_ZONES = {
     "ceiling": 1.0,
     "wall_chase": 1.5,
@@ -45,7 +53,7 @@ def add_routing_playbook(client) -> None:  # noqa: ANN001
                 "so_hieu_van_ban": None,
                 **_meta(),
             }
-            for code, value in TEST_ROUTING_PARAMETERS.items()
+            for code, value in {**TEST_ROUTING_PARAMETERS, **TEST_PROPOSAL_PARAMETERS}.items()
         ),
     ]
     client.tables["quy_tac_tuyen_day"] = [

@@ -135,6 +135,7 @@ class ChangeRecorder:
         request_message_id: str | None = None,
         request_quote: str | None = None,
         undo_of: str | None = None,
+        proposal_id: str | None = None,
     ) -> DesignChangeSet:
         """Lưu cả đợt. Nguồn hoặc bản nháp đã đổi → ``VersionConflict``, không lưu gì."""
         versions, changes = self.describe(layer, causes)
@@ -150,6 +151,7 @@ class ChangeRecorder:
                 versions=versions,
                 changes=changes,
                 undo_of=undo_of,
+                proposal_id=proposal_id,
             ),
             base or {},
         )

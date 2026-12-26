@@ -68,6 +68,7 @@ class DesignChangeSet(Contract):
     versions: dict[Stage, VersionStep]
     changes: list[DesignChange] = Field(default_factory=list)
     undo_of: str | None = None
+    proposal_id: str | None = None  # đề xuất kỹ sư đã đồng ý (M42)
     undone: bool = False  # đã có một đợt khác hoàn tác đợt này
     created_at: str | None = None
 

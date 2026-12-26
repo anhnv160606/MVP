@@ -239,4 +239,4 @@ def test_unknown_or_malformed_proposal_id(app):
     api, _client, _settings = app
     base = f"/projects/{create_project(api)}/proposals"
     assert api.post(f"{base}/{uuid.uuid4()}/accept").status_code == 404
-    assert api.post(f"{base}/not-a-uuid/reject").status_code == 400
+    assert api.post(f"{base}/not-a-uuid/keep").status_code == 400

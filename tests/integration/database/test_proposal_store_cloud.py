@@ -1,6 +1,6 @@
-"""F019 — ``ProposalStore`` + migration ``20261202000004_change_proposal_feedback.sql`` trên Supabase
-project test (marker cloud): proposal đã quyết định không đổi lại; feedback chỉ đánh dấu dùng một lần.
-"""
+"""M42 — ``ProposalStore`` và migration ``20261231000000_design_proposals.sql`` trên project test (cloud):
+trạng thái chỉ đi xuôi, phương án không sửa được, đồng ý chỉ ghi cùng bản nháp. Phần đồng ý có bản nháp
+thật nằm ở ``tests/integration/api/test_flow_without_locks_cloud.py``."""
 
 from __future__ import annotations
 
@@ -11,56 +11,67 @@ import pytest
 from contracts.common import Stage
 from database.errors import StoreConflict
 from database.proposal_store import ProposalStore
+from tests.support.old_proposals import accepted_text
+from tests.unit.workflow.test_proposals import candidate
 
 pytestmark = pytest.mark.cloud
 
-NOW = "2026-12-02T00:00:00+00:00"
+NOW = "2026-12-26T00:00:00+00:00"
 
 
-def create(store, pid, reason="Sụt áp mạch C3 không giải được"):
-    return store.create(
-        pid,
-        created_by="agent",
-        source_stage=Stage.SIZING,
-        target_stage=Stage.PANELS,
-        reason=reason,
-        evidence=[{"code": "VOLTAGE_DROP_UNRESOLVABLE"}],
-        suggested_actions=["Dời tủ T2 về phía hộp kỹ thuật"],
-    )
+def update(client, proposal_id, **values):
+    return client.table("change_proposals").update(values).eq("id", proposal_id).execute()
 
 
-def test_decided_proposal_is_final_and_feedback_consumed_once(cloud_client, cloud_project):
+def test_card_moves_forward_only_and_its_plan_is_frozen(cloud_client, cloud_project):
     pid = cloud_project["id"]
     store = ProposalStore(cloud_client)
-    accepted = create(store, pid)
-    rejected = create(store, pid, reason="Đề xuất thứ hai bị từ chối")
-    assert accepted["status"] == "pending" and accepted["consumed_at"] is None
-
-    # Proposal pending/rejected không đánh dấu feedback được (check constraint).
-    assert store.mark_consumed(pid, [accepted["id"]], str(uuid.uuid4()), NOW) == 0
-    with pytest.raises(Exception, match="23514|change_proposals_consumed"):
-        cloud_client.table("change_proposals").update(
-            {"consumed_run_id": str(uuid.uuid4()), "consumed_at": NOW}
-        ).eq("id", rejected["id"]).execute()
-
-    store.decide(pid, accepted["id"], "accepted", NOW)
-    store.decide(pid, rejected["id"], "rejected", NOW)
-    with pytest.raises(StoreConflict):
-        store.decide(pid, rejected["id"], "accepted", NOW)
+    found = store.add(pid, candidate("a"), created_by="agent")
+    assert found.status == "found" and store.proposals(pid) == []
     with pytest.raises(Exception, match="P0001|không thể đổi trạng thái"):
-        cloud_client.table("change_proposals").update({"status": "pending"}).eq(
-            "id", accepted["id"]
-        ).execute()
+        update(cloud_client, found.proposal_id, status="accepted", decided_at=NOW)
 
-    assert [row["id"] for row in store.pending_feedback(pid, Stage.PANELS)] == [accepted["id"]]
+    shown = store.present(pid, found.proposal_id, "Bớt dây")
+    assert shown.status == "pending" and shown.dry_run == candidate("a").dry_run
+    with pytest.raises(Exception, match="P0001|không sửa được phương án"):
+        update(cloud_client, shown.proposal_id, candidate={})
+    twin = store.add(pid, candidate("a"), created_by="agent")
+    with pytest.raises(Exception, match="23505|change_proposals_one_pending"):
+        store.present(pid, twin.proposal_id, "trùng tình hình")
+
+    store.decide(pid, shown.proposal_id, "kept")
+    with pytest.raises(StoreConflict):
+        store.decide(pid, shown.proposal_id, "outdated")
+    with pytest.raises(Exception, match="P0001|không thể đổi trạng thái"):
+        update(cloud_client, shown.proposal_id, status="pending", decided_at=None)
+    store.drop_found(pid)
+    assert store.find(pid, twin.proposal_id).status == "outdated"
+    assert store.find(pid, shown.proposal_id).status == "kept"
+
+
+def test_a_row_without_a_plan_can_only_be_old_data(cloud_client, cloud_project):
+    row = {
+        "project_id": cloud_project["id"],
+        "created_by": "agent",
+        "source_stage": "sizing",
+        "target_stage": "panels",
+        "reason": "Chỉ có lời văn, không có phương án",
+        "evidence": [],
+        "suggested_actions": [],
+        "status": "pending",
+    }
+    with pytest.raises(Exception, match="23514|change_proposals_plan_required"):
+        cloud_client.table("change_proposals").insert(row).execute()
+
+
+def test_text_accepted_before_m42_is_used_once(cloud_client, cloud_project):
+    pid = cloud_project["id"]
+    store = ProposalStore(cloud_client)
+    old = accepted_text(cloud_client, pid, "sizing", "panels", "Sụt áp mạch C3", ["Dời tủ T2"])
+    assert [row["id"] for row in store.pending_feedback(pid, Stage.PANELS)] == [old["id"]]
     run_id = str(uuid.uuid4())
-    assert store.mark_consumed(pid, [accepted["id"]], run_id, NOW) == 1
-    assert store.mark_consumed(pid, [accepted["id"]], str(uuid.uuid4()), NOW) == 0
+    assert store.mark_consumed(pid, [old["id"]], run_id, NOW) == 1
+    assert store.mark_consumed(pid, [old["id"]], str(uuid.uuid4()), NOW) == 0
     assert store.pending_feedback(pid, Stage.PANELS) == []
-    assert store.get(pid, accepted["id"])["consumed_run_id"] == run_id
     with pytest.raises(Exception, match="P0001|đã được dùng"):
-        cloud_client.table("change_proposals").update({"consumed_run_id": str(uuid.uuid4())}).eq(
-            "id", accepted["id"]
-        ).execute()
-    statuses = {row["id"]: row["status"] for row in store.list(pid)}
-    assert statuses == {accepted["id"]: "accepted", rejected["id"]: "rejected"}
+        update(cloud_client, old["id"], consumed_run_id=str(uuid.uuid4()))

@@ -67,13 +67,12 @@ from contracts.pipeline import (
 from contracts.placement import PlacedDevice
 from contracts.playbook import ObjectRule
 from contracts.project import BuildingSummary, Space, Storey
+from contracts.proposals import Proposal
 from contracts.questionnaire import (
     NOTE_QUESTION_PREFIX,
     STATUS_QUESTION_PREFIX,
     Answer,
-    DraftAnswer,
     ModelInventory,
-    QuestionnaireDraft,
     QuestionnaireDraftSaveOutput,
     QuestionnaireHostView,
     QuestionnaireTemplateInput,
@@ -91,11 +90,10 @@ from tools.common.pipeline_tools import PipelineTools
 from tools.phase0.ifc_inspect import IfcInspection
 from tools.phase0.questionnaire_drafts import (
     answer_map,
-    check_answer,
     draft_is_current,
     host_view,
-    merge_answers,
     parse_draft,
+    save_answers,
 )
 from tools.phase0.questionnaire_get_template import questionnaire_get_template
 from tools.phase1.placement_context import PlacementContextTools
@@ -110,6 +108,7 @@ from tools.views.design_view import STAGES as VIEW_STAGES
 from tools.views.design_view import build_design_view, view_rooms
 from workflow.assembly import Runtime, build_runtime
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
+from workflow.proposals import ProposalService
 from workflow.runtime import DevicesEditor, PlacementBackend
 from workflow.stage_briefs import StageBriefs
 
@@ -223,6 +222,25 @@ def compact_change_set(found: DesignChangeSet) -> dict[str, Any]:
     }
 
 
+def compact_proposal(found: Proposal) -> dict[str, Any]:
+    """Đề xuất cho host: vấn đề, thay đổi, số trước/sau; bỏ thao tác và danh sách thay đổi dài."""
+    return {
+        "proposal_id": found.proposal_id,
+        "problem": {
+            "code": found.problem.code,
+            "severity": found.problem.severity,
+            "message": found.problem.message,
+            "data": found.problem.data,
+        },
+        "change": found.summary,
+        "target_stage": str(found.target_stage),
+        "metrics": [m.model_dump(mode="json") for m in found.dry_run.metrics],
+        "resolved_issues": [i.message for i in found.dry_run.resolved_issues[:5]],
+        "new_warnings": [i.message for i in found.dry_run.new_issues[:5]],
+        "other_changes": sum(c.cause != "direct" for c in found.dry_run.changes),
+    }
+
+
 def issue_counts(issues: list[Issue]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for issue in issues:
@@ -320,6 +338,14 @@ class _LoopThread:
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result()
 
 
+class _BorrowedLoop(_LoopThread):
+    """Loop của Workbench: agent và API dùng chung ``Orchestrator``, nên khóa phải nằm trên một loop.
+    Chỉ gọi tool từ luồng khác, không bao giờ từ chính loop này."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.loop = loop
+
+
 def draft_version(result: dict[str, Any], stage: str) -> int | None:
     """``draft_version`` của ``stage`` trong ``state`` mà Orchestrator trả sau khi đóng phiên."""
     for row in (result.get("state") or {}).get("stages", []):
@@ -357,6 +383,10 @@ class HostTools:
         )
         # (project_id, model_revision) → kiểm kê IFC để điền sẵn phiếu (cache tái tạo được)
         self._inventories: OrderedDict[tuple[str, str], ModelInventory] = OrderedDict()
+
+    def use_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        with self._guard:
+            self._loop = _BorrowedLoop(loop)
 
     def _run(self, coro: Coroutine[Any, Any, T]) -> T:
         with self._guard:
@@ -462,7 +492,7 @@ class HostTools:
         """Read a project's pipeline status: phase, each stage's status/draft_version/approved_version/stale_reason, and the number of pending change proposals. project_id is the UUID from project_list. Read-only."""
 
         def read() -> ToolResult[PipelineStatusOutput]:
-            # Stage chỉ dùng cho pipeline_propose_change (M02); đọc trạng thái không phụ thuộc stage.
+            # Đọc trạng thái không phụ thuộc stage.
             tools = PipelineTools(
                 project_id,
                 Stage.QUESTIONNAIRE,
@@ -753,6 +783,12 @@ class HostTools:
             },
         )
 
+    def overview(self, project_id: str) -> dict[str, Any]:
+        """Tình trạng chung cho lõi agent (không phải tool): như kết quả ``design_recompute``, không ghi."""
+        result = self._stage_call(project_id, "devices", lambda: self._flow_status(project_id))
+        opened = [str(s.stage) for s in self.orchestrator.open_sessions(project_id)]
+        return {**(result.data or {}), "open_sessions": opened}
+
     def design_recompute(self, project_id: str) -> ToolResult[Any]:
         """Update every stage that is out of date (needs_update / 'stale') after an earlier stage changed: only affected circuits, routes, cables and breakers are recomputed, locked fields are kept, then the whole system is checked. result: updated, current (nothing to do), partial or failed (see last_error), source_changed (the draft was edited meanwhile: call again). changes lists what moved and why; kind=kept_locked are engineer locks that no longer fit: report them. Not possible while a session of an affected stage is open."""
 
@@ -777,28 +813,43 @@ class HostTools:
 
         return self._stage_call(project_id, "devices", call)
 
-    def pipeline_propose_change(
-        self,
-        project_id: str,
-        target_stage: Literal["devices", "panels", "routing", "sizing"],
-        reason: str,
-        evidence: list[Issue],
-        suggested_actions: list[str],
-    ) -> ToolResult[Any]:
-        """Inside an open stage session: propose changing an earlier (or the current) stage when a problem cannot be solved in this stage, e.g. VOLTAGE_DROP_UNRESOLVABLE or no valid panel location. Creates a pending change proposal only; nothing changes until the engineer accepts it in the Workbench. evidence = the original issues (1-50), suggested_actions = concrete changes for the target stage (1-20), reason 10-1000 chars. Calling again with the same target and reason returns the existing pending proposal."""
+    # --- đề xuất (M42) ----------------------------------------------------------------------
+
+    def _advisor(self) -> ProposalService:
+        if self.orchestrator.advisor is None:  # pragma: no cover - create_backend luôn có playbook
+            raise ValueError("Server chưa cấu hình phần đề xuất")
+        return self.orchestrator.advisor
+
+    def proposal_find(self, project_id: str) -> ToolResult[Any]:
+        """Let the engine look for worthwhile improvements in the current drafts (detours, circuits without a route, voltage drop near the limit, overloaded circuits, storey panels far from their loads), try each fix without saving, and return at most 5 that are valid and better than the playbook thresholds, best first, with before/after numbers. An empty list means nothing is worth proposing. You cannot give positions yourself. Situations the engineer chose to keep are not repeated. Needs drafts that are up to date (else call design_recompute) and no open session. Can take minutes. Then show the useful ones with proposal_present."""
 
         def call() -> ToolResult[Any]:
-            session = self._session_for(project_id, "pipeline_propose_change")
-            tools = PipelineTools(
-                project_id,
-                session.stage,
-                projects=self.projects,
-                revisions=self.backend.revisions,  # type: ignore[arg-type]
-                proposals=self.backend.proposals,  # type: ignore[arg-type]
-            )
-            return tools.pipeline_propose_change(target_stage, reason, evidence, suggested_actions)
+            found = self._run(self._advisor().find(project_id, created_by="agent"))
+            return ToolResult[Any](status="ok", data=[compact_proposal(p) for p in found])
 
-        return self._stage_call(project_id, target_stage, call)
+        return self._stage_call(project_id, "devices", call)
+
+    def proposal_present(
+        self, project_id: str, proposal_id: str, explanation: str
+    ) -> ToolResult[Any]:
+        """Show one proposal from proposal_find to the engineer as a card in the Workbench, with your short explanation in Vietnamese (why it matters and what it costs, using only numbers from the tool result). Nothing changes until the engineer presses Đồng ý there; they may also keep the current design or pick another position. You cannot decide for them."""
+
+        def call() -> ToolResult[Any]:
+            text = explanation.strip()
+            if not 1 <= len(text) <= 2000:
+                raise ValueError("explanation cần 1–2000 ký tự")
+            shown = self._run(self._advisor().present(project_id, proposal_id, text))
+            return ToolResult[Any](
+                status="ok",
+                data={
+                    "proposal_id": shown.proposal_id,
+                    "status": shown.status,
+                    "next_step": "Mời kỹ sư quyết định trên thẻ đề xuất ở Workbench: "
+                    f"{self.settings.workbench_url}.",
+                },
+            )
+
+        return self._stage_call(project_id, "devices", call)
 
     # --- bảng hỏi qua chat (M04) ------------------------------------------------------------
 
@@ -899,54 +950,19 @@ class HostTools:
             # Registry đã kiểm schema rồi truyền dict (model_dump); dựng lại contract.
             items = [Answer.model_validate(answer) for answer in answers]
             survey = self._survey(project_id)
-            space_ids = {s.space_id for s in survey["spaces"]}
-            accepted: list[tuple[Answer, Any]] = []
-            rejected: list[Issue] = []
-            seen: set[tuple[str, str | None]] = set()
-            for answer in items:
-                key = (answer.question_id, answer.scope_id)
-                try:
-                    if key in seen:
-                        raise ValueError(f"{answer.question_id}: trả lời trùng trong cùng lần gọi")
-                    seen.add(key)
-                    accepted.append((answer, check_answer(answer, survey["snapshot"], space_ids)))
-                except ValueError as error:
-                    rejected.append(
-                        Issue(
-                            code=ErrorCode.INVALID_TOOL_CALL,
-                            severity=Severity.ERROR,
-                            message=str(error),
-                            entity_type="question",
-                            entity_id=answer.question_id,
-                            data={"scope_id": answer.scope_id},
-                        )
-                    )
-            if not accepted:
+            result = save_answers(
+                survey["store"],
+                project_id,
+                items,
+                source="agent",
+                snapshot=survey["snapshot"],
+                space_ids={s.space_id for s in survey["spaces"]},
+                current_revision=survey["current_revision"],
+                model_revision=survey["model_revision"],
+            )
+            row, rejected = result.row, result.rejected
+            if row is None:
                 return ToolResult[Any](status="error", issues=rejected)
-            store: QuestionnaireStore = survey["store"]
-            draft: QuestionnaireDraft | None = survey["draft"]
-            for attempt in range(2):
-                existing: list[DraftAnswer] = (
-                    draft.answers if draft is not None and survey["draft_current"] else []
-                )
-                merged, saved, removed = merge_answers(existing, accepted)
-                try:
-                    row = store.save_draft(
-                        project_id,
-                        expected_version=draft.version if draft is not None else 0,
-                        base_revision=survey["current_revision"],
-                        model_revision=survey["model_revision"],
-                        answers=merged,
-                    )
-                    break
-                except VersionConflict:
-                    if attempt:
-                        raise
-                    # một lần ghi khác vừa xen vào: đọc lại rồi ghép
-                    draft = parse_draft(store.read_draft(project_id))
-                    survey["draft_current"] = draft_is_current(
-                        draft, survey["current_revision"], survey["model_revision"]
-                    )
             submitted_before = survey["current_revision"] > 0
             next_step = (
                 "Đưa review_url cho kỹ sư: kỹ sư kiểm tra nháp (nhãn 'Từ AI') và NỘP bảng hỏi ở "
@@ -958,8 +974,8 @@ class HostTools:
                 )
             output = QuestionnaireDraftSaveOutput(
                 draft_version=int(row["version"]),
-                saved=saved,
-                removed=removed,
+                saved=result.saved,
+                removed=result.removed,
                 rejected=len(rejected),
                 answers_in_draft=len(row["answers"]),
                 review_url=self.review_url(project_id, "questionnaire"),
@@ -1419,7 +1435,8 @@ class HostTools:
             self.stage_continue,
             self.design_recompute,
             self.design_changes,
-            self.pipeline_propose_change,
+            self.proposal_find,
+            self.proposal_present,
             self.placement_get_draft,
             self.placement_modify_draft,
             self.ifc_get_placement_context,

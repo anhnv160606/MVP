@@ -5,6 +5,7 @@
   host hỏi kỹ sư xác nhận. Câu đã có trong nháp/bản đã nộp bị bỏ, trừ khi ``include_answered``.
 - ``check_answer()``: kiểm từng câu trả lời bằng đúng ``normalize_answer()`` của đường nộp
   (``engines/questionnaire/survey.py``) → câu sai bị từ chối riêng, câu đúng vẫn được lưu.
+- ``save_answers()``: kiểm rồi lưu, dùng chung cho AI (``source="agent"``) và kỹ sư tick (``"engineer"``, M46).
 - ``merge_answers()``: ghép câu trả lời mới vào nháp theo ``(question_id, scope_id)``; ``value=None`` xóa.
 
 Không có hàm nộp: chỉ Workbench (``POST /questionnaire/submit``) tạo ``questionnaire_revisions``.
@@ -13,18 +14,20 @@ Không có hàm nộp: chỉ Workbench (``POST /questionnaire/submit``) tạo ``
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import JsonValue
 
-from contracts.common import Page
+from contracts.common import ErrorCode, Issue, Page, Severity
 from contracts.playbook import PlaybookSnapshot, SurveyQuestion
 from contracts.questionnaire import (
     NOTE_QUESTION_PREFIX,
     STATUS_QUESTION_PREFIX,
     Answer,
     DraftAnswer,
+    DraftSource,
     HostQuestion,
     HostQuestionEntry,
     QuestionnaireDraft,
@@ -32,6 +35,8 @@ from contracts.questionnaire import (
     QuestionnaireTemplate,
     QuestionOption,
 )
+from database.errors import VersionConflict
+from database.questionnaire_store import QuestionnaireStore
 from engines.questionnaire.survey import AnswerKey, normalize_answer, visible
 
 MAX_PAGE = 200
@@ -198,7 +203,9 @@ def check_answer(answer: Answer, snapshot: PlaybookSnapshot, space_ids: set[str]
 
 
 def merge_answers(
-    existing: list[DraftAnswer], accepted: list[tuple[Answer, JsonValue]]
+    existing: list[DraftAnswer],
+    accepted: list[tuple[Answer, JsonValue]],
+    source: DraftSource = "agent",
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Ghép vào nháp theo ``(question_id, scope_id)``; trả (answers, số ghi, số xóa)."""
     rows: dict[AnswerKey, dict[str, Any]] = {
@@ -212,8 +219,79 @@ def merge_answers(
             removed += int(rows.pop(key, None) is not None)
             continue
         rows[key] = DraftAnswer(
-            question_id=answer.question_id, scope_id=answer.scope_id, value=value, updated_at=stamp
+            question_id=answer.question_id,
+            scope_id=answer.scope_id,
+            value=value,
+            source=source,
+            updated_at=stamp,
         ).model_dump(mode="json")
         saved += 1
     ordered = [rows[k] for k in sorted(rows, key=lambda k: (k[0], k[1] or ""))]
     return ordered, saved, removed
+
+
+@dataclass(frozen=True)
+class DraftSave:
+    row: dict[str, Any] | None  # ``None``: không câu nào hợp lệ, không ghi gì
+    saved: int
+    removed: int
+    rejected: list[Issue]
+
+
+def save_answers(
+    store: QuestionnaireStore,
+    project_id: str,
+    answers: list[Answer],
+    *,
+    source: DraftSource,
+    snapshot: PlaybookSnapshot,
+    space_ids: set[str],
+    current_revision: int,
+    model_revision: str,
+) -> DraftSave:
+    """Kiểm từng câu, ghép vào nháp còn hiện hành rồi lưu. Câu sai bị từ chối riêng, câu đúng vẫn lưu."""
+    accepted: list[tuple[Answer, JsonValue]] = []
+    rejected: list[Issue] = []
+    seen: set[AnswerKey] = set()
+    for answer in answers:
+        key = (answer.question_id, answer.scope_id)
+        try:
+            if key in seen:
+                raise ValueError(f"{answer.question_id}: trả lời trùng trong cùng lần gọi")
+            seen.add(key)
+            accepted.append((answer, check_answer(answer, snapshot, space_ids)))
+        except ValueError as error:
+            rejected.append(
+                Issue(
+                    code=ErrorCode.INVALID_TOOL_CALL,
+                    severity=Severity.ERROR,
+                    message=str(error),
+                    entity_type="question",
+                    entity_id=answer.question_id,
+                    data={"scope_id": answer.scope_id},
+                )
+            )
+    if not accepted:
+        return DraftSave(None, 0, 0, rejected)
+    for attempt in range(2):
+        draft = parse_draft(store.read_draft(project_id))
+        existing = (
+            draft.answers
+            if draft is not None and draft_is_current(draft, current_revision, model_revision)
+            else []
+        )
+        merged, saved, removed = merge_answers(existing, accepted, source)
+        try:
+            row = store.save_draft(
+                project_id,
+                expected_version=draft.version if draft is not None else 0,
+                base_revision=current_revision,
+                model_revision=model_revision,
+                answers=merged,
+            )
+        except VersionConflict:  # một lần ghi khác vừa xen vào: đọc lại rồi ghép
+            if attempt:
+                raise
+            continue
+        return DraftSave(row, saved, removed, rejected)
+    raise AssertionError("unreachable")  # pragma: no cover

@@ -47,7 +47,6 @@ def test_registry_holds_read_only_m01_tools_and_m02_session_tools(tmp_path):
             "stage_start",
             "stage_submit",
             "stage_cancel",
-            "pipeline_propose_change",
             "placement_modify_draft",  # M03: tool ghi của stage devices (tool đọc nằm trong READ_ONLY_TOOLS)
             "routing_modify_draft",  # M06
             "questionnaire_save_draft",  # M04: chỉ lưu nháp bảng hỏi; không có tool nộp
@@ -57,5 +56,7 @@ def test_registry_holds_read_only_m01_tools_and_m02_session_tools(tmp_path):
             "sizing_modify_draft",
             "stage_continue",  # M40
             "design_recompute",
+            "proposal_find",  # M42
+            "proposal_present",
         }
     )

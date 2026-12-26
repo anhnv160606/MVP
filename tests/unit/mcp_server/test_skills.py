@@ -30,7 +30,13 @@ def test_skills_name_host_tools_with_existing_parameters(tmp_path):
     used = [(skill, name, args) for skill, name, args in skill_calls() if name in HOST_TOOLS]
     named = {n for _, n, _ in used}
     assert {"project_list", "workbench_open", "pipeline_get_status"} <= named
-    assert {"stage_start", "stage_submit", "stage_cancel", "pipeline_propose_change"} <= named
+    assert {
+        "stage_start",
+        "stage_submit",
+        "stage_cancel",
+        "proposal_find",
+        "proposal_present",
+    } <= named
     assert {"stage_continue", "design_recompute", "design_changes"} <= named  # M40
     for skill, name, args in used:
         properties = schemas[name]["parameters"]["properties"]

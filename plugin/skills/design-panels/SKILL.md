@@ -23,8 +23,7 @@ kỹ sư. Stage này chưa chọn CB, RCCB, cáp hay vỏ tủ (đó là `sizing
   `remove`, `add` (tủ hoặc mạch, `value` là các ô của form; thêm tủ thì feeder tự sinh), `unlock` (khóa của chính bạn). `expected_version` phải là version mới nhất.
   `remove` một tủ chuyển mạch và tủ con về tủ cấp nguồn của nó; không xóa được tủ tổng hay tủ có phần kỹ sư đã
   khóa. `remove` một mạch làm thiết bị của nó thành chưa gán mạch (`DEVICE_UNASSIGNED`).
-- `pipeline_get_status`, `pipeline_propose_change`: trạng thái pipeline; đề xuất sửa stage trước khi lỗi nằm
-  ở bố trí thiết bị.
+- `pipeline_get_status`: trạng thái pipeline. Lỗi nằm ở bố trí thiết bị: theo mục "Khi vấn đề nằm ở stage trước" của skill chung.
 
 Không có tool nào dựng lại cả phương án. Cần dựng lại thì nộp hoặc hủy phiên rồi `stage_start` lại, hoặc mời
 kỹ sư bấm chạy trong Workbench (chọn được kiểu tủ: Tự động, Một tủ, Mỗi tầng một tủ). Phần kỹ sư hoặc bạn đã

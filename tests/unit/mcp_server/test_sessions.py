@@ -132,17 +132,6 @@ def test_cancel_keeps_a_saved_draft_usable(world):
     [
         ("stage_submit", {"stage": "devices"}),
         ("stage_cancel", {"stage": "devices"}),
-        (
-            "pipeline_propose_change",
-            {
-                "target_stage": "devices",
-                "reason": "Không còn vị trí đặt tủ hợp lệ",
-                "evidence": [
-                    {"code": "PANEL_LOCATION_INVALID", "severity": "error", "message": "x"}
-                ],
-                "suggested_actions": ["dời tủ"],
-            },
-        ),
     ],
 )
 def test_stage_tools_without_session_are_coded_errors_with_next_step(world, name, arguments):
@@ -153,38 +142,18 @@ def test_stage_tools_without_session_are_coded_errors_with_next_step(world, name
     assert "stage_start" in issue["message"]
 
 
-def test_tool_of_another_stage_is_refused_while_session_is_open(world, monkeypatch):
-    monkeypatch.setitem(
-        pipeline.TOOLSETS, Stage.DEVICES, frozenset({"pipeline_get_status"})
-    )  # devices không còn pipeline_propose_change
+def test_tool_of_another_stage_is_refused_while_session_is_open(world):
     args = {"project_id": world.pid, "stage": "devices"}
-    propose = {
+    edit = {
         "project_id": world.pid,
-        "target_stage": "devices",
-        "reason": "Không còn vị trí đặt tủ hợp lệ",
-        "evidence": [{"code": "PANEL_LOCATION_INVALID", "severity": "error", "message": "x"}],
-        "suggested_actions": ["dời tủ"],
-    }
-    (_, _), (content, is_error) = call(
-        world, ("stage_start", args), ("pipeline_propose_change", propose)
-    )
+        "expected_version": 1,
+        "operations": [
+            {"op": "set", "entity_type": "circuit", "entity_id": "c", "path": "name",
+             "value": "x", "reason": "thử"}
+        ],
+    }  # fmt: skip
+    (_, _), (content, is_error) = call(world, ("stage_start", args), ("panel_modify_draft", edit))
     assert is_error and content["issues"][0]["data"]["reason"] == "tool_not_in_stage"
-
-
-def test_propose_change_runs_inside_the_session(world):
-    args = {"project_id": world.pid, "stage": "devices"}
-    propose = {
-        "project_id": world.pid,
-        "target_stage": "devices",
-        "reason": "Không còn vị trí đặt tủ hợp lệ",
-        "evidence": [{"code": "PANEL_LOCATION_INVALID", "severity": "error", "message": "x"}],
-        "suggested_actions": ["dời tủ"],
-    }
-    (_, _), (content, is_error) = call(
-        world, ("stage_start", args), ("pipeline_propose_change", propose)
-    )
-    # Qua được cổng phiên; M38: có bản nháp là đề xuất được, không đợi duyệt, và không đổi gì.
-    assert not is_error and content["data"]["status"] == "pending"
 
 
 def test_wrong_stage_and_stage_without_runner_are_coded(world):

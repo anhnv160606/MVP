@@ -229,7 +229,7 @@ class LoadContext(Contract):
 
 # --- M04: bảng hỏi qua chat (docs/mcp-architecture.md §5) -----------------------------------
 
-DraftSource = Literal["agent"]  # nháp chỉ do host AI ghi; kỹ sư sửa và nộp ở Workbench
+DraftSource = Literal["agent", "engineer"]  # M46: kỹ sư tick trong Workbench cũng lưu nháp
 
 
 class DraftAnswer(Contract):
@@ -240,6 +240,13 @@ class DraftAnswer(Contract):
     value: JsonValue
     source: DraftSource = "agent"
     updated_at: str | None = None
+
+
+class DraftAnswersInput(Contract):
+    """Câu trả lời kỹ sư tick trong chat hoặc trên phiếu (``value=None`` = xóa khỏi nháp)."""
+
+    model_revision: str
+    answers: list[Answer] = Field(min_length=1, max_length=200)
 
 
 class QuestionnaireDraft(Contract):

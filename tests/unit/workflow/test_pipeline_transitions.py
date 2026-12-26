@@ -449,38 +449,6 @@ def test_reconcile_negative_not_stale(env):
         run(env.orch.reconcile(env.pid, Stage.PANELS))
 
 
-# --- accept_proposal -----------------------------------------------------------
-
-
-def make_proposal(env, target=Stage.DEVICES):
-    return ProposalStore(env.client).create(
-        env.pid,
-        created_by="agent",
-        source_stage=Stage.SIZING,
-        target_stage=target,
-        reason="Sụt áp không giải được ở mạch C3",
-        evidence=[{"code": "VOLTAGE_DROP_UNRESOLVABLE"}],
-        suggested_actions=["Dời tủ về phía hộp kỹ thuật"],
-    )
-
-
-def test_accept_proposal_changes_no_draft(env):
-    run_through(env, Stage.PANELS)
-    proposal = make_proposal(env)
-    run(env.orch.accept_proposal(env.pid, proposal["id"]))
-    assert (status(env, Stage.DEVICES), status(env, Stage.PANELS)) == ("in_review", "in_review")
-    assert env.revisions.latest(env.pid, Stage.DEVICES)["version"] == 1
-    assert ProposalStore(env.client).get(env.pid, proposal["id"])["status"] == "accepted"
-
-
-def test_accept_proposal_negative_not_pending(env):
-    run_through(env, Stage.DEVICES)
-    proposal = make_proposal(env)
-    run(env.orch.accept_proposal(env.pid, proposal["id"]))
-    with pytest.raises(TransitionError, match="proposal"):
-        run(env.orch.accept_proposal(env.pid, proposal["id"]))
-
-
 # --- cancel / restart ----------------------------------------------------------
 
 

@@ -21,7 +21,8 @@ def test_devices_to_sizing_without_approval(cloud_config, cloud_client, cloud_ru
     name = f"{TEST_PROJECT_PREFIX}{cloud_run_id}-m32-flow"
     try:
         with TestClient(create_app(settings, backend=backend)) as api:
-            check_flow_without_locks(api, backend, create_dxf_project(api, name))
+            pid = create_dxf_project(api, name)
+            check_flow_without_locks(api, backend, pid, min_proposals=1)
     finally:
         rows = cloud_client.table("projects").select("id").eq("name", name).execute().data
         delete_projects(cloud_config, cloud_client, [row["id"] for row in rows])

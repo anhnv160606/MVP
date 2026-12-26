@@ -48,7 +48,7 @@ STAGE_ORDER: tuple[Stage, ...] = (
 AGENT_FORBIDDEN_PATTERNS: tuple[str, ...] = ("*_approve", "*_apply", "export_*", "stage_reopen")
 
 # draft_get_form (M25): chỉ đọc, ô sửa được và lựa chọn hợp lệ của một phần tử, mọi stage.
-COMMON_TOOLS = frozenset({"pipeline_get_status", "pipeline_propose_change", "draft_get_form"})
+COMMON_TOOLS = frozenset({"pipeline_get_status", "draft_get_form"})
 IFC_READ_TOOLS = frozenset(
     {
         "ifc_get_building_summary",
@@ -243,7 +243,6 @@ class Action(StrEnum):
     RUN_STAGE = "run_stage"
     MODIFY_DRAFT = "modify_draft"
     RECONCILE = "reconcile"
-    ACCEPT_PROPOSAL = "accept_proposal"
     EXPORT = "export"
     CANCEL = "cancel"
     AGREE = "agree"  # M33: "Đồng ý, đi tiếp", không khóa gì
@@ -271,7 +270,6 @@ TRANSITIONS: Mapping[Action, TransitionRule] = {
     Action.RUN_STAGE: TransitionRule(_NOT_BUSY, upstream_draft=True),
     Action.MODIFY_DRAFT: TransitionRule(_NOT_BUSY, requires_draft=True, match_draft=True),
     Action.RECONCILE: TransitionRule(frozenset({StageStatus.STALE}), upstream_draft=True),
-    Action.ACCEPT_PROPOSAL: TransitionRule(_NOT_BUSY, requires_draft=True),
     Action.EXPORT: TransitionRule(_NOT_BUSY),
     Action.CANCEL: TransitionRule(frozenset({StageStatus.RUNNING})),
     Action.AGREE: TransitionRule(_NOT_BUSY, requires_draft=True, match_draft=True),
@@ -456,14 +454,11 @@ def check_transition(
     *,
     plan_id: str | None = None,
     version: int | None = None,
-    proposal_status: str | None = None,
 ) -> None:
     """Raise ``TransitionError`` nếu ``action`` trên ``stage`` vi phạm bảng §3.4."""
     rule = TRANSITIONS[action]
     state = states[stage]
     status = StageStatus(state.status)
-    if action is Action.ACCEPT_PROPOSAL and proposal_status != "pending":
-        raise TransitionError("Chỉ chấp nhận được proposal đang chờ", reason="proposal_not_pending")
     if rule.upstream_draft:
         _check_upstream_draft(action, stage, states)
     if status not in rule.allowed:

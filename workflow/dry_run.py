@@ -58,6 +58,7 @@ class DryRunner:
         request: EditRequest | None = None,
         *,
         expected_hash: str | None = None,
+        proposal_id: str | None = None,
     ) -> ApplyOutcome:
         """Tính lại rồi lưu. Kết quả khác ``expected_hash`` hoặc không khả thi thì không lưu.
         Bản nháp đổi giữa lúc tính và lúc lưu → ``VersionConflict``."""
@@ -76,6 +77,7 @@ class DryRunner:
                     base=found.base,
                     request_message_id=request.request_message_id,
                     request_quote=request.request_quote,
+                    proposal_id=proposal_id,
                 )
             )
             self.orch._drafts_edited(project_id, found.layer.stages)
@@ -83,7 +85,7 @@ class DryRunner:
 
     # --- tính trên lớp tạm -----------------------------------------------------------------
 
-    def _ready(self, project_id: str) -> list[Stage]:
+    def ready(self, project_id: str) -> list[Stage]:
         """Các stage có bản nháp. Còn phần "cần cập nhật" thì số trước/sau không so được."""
         bundle = self.orch.bundle(project_id)
         old = [s["stage"] for s in bundle["stages"] if s["needs_update"] is not None]
@@ -106,7 +108,7 @@ class DryRunner:
         self, project_id: str, plan: Sequence[StageOperations], request: EditRequest
     ) -> _Computed:
         orch = self.orch
-        ready = await asyncio.to_thread(self._ready, project_id)
+        ready = await asyncio.to_thread(self.ready, project_id)
         wanted: dict[Stage, list[dict[str, Any]]] = {}
         for item in plan:
             if item.stage not in ready:
@@ -117,7 +119,7 @@ class DryRunner:
         if not wanted:
             raise ValueError("Tính thử cần ít nhất một thao tác")
         base = await asyncio.to_thread(orch.recomputer._base, project_id)
-        before = await asyncio.to_thread(self._rows, project_id, ready)
+        before = await asyncio.to_thread(self.rows, project_id, ready)
         # playbook đã ghim trong bản nháp: không đọc lại, không tạo snapshot mới
         playbook = str(before[Stage.DEVICES]["source_refs"]["playbook_revision"])
         versions = {stage: int(row["version"]) for stage, row in before.items()}
@@ -132,7 +134,7 @@ class DryRunner:
                 refused = Issue(code=code, severity=Severity.ERROR, message=str(error)[:2000])
                 result = DryRunResult(base=versions, feasible=False, new_issues=[refused])
                 return _Computed(layer, base, result)
-            after = await asyncio.to_thread(self._rows, project_id, ready)
+            after = await asyncio.to_thread(self.rows, project_id, ready)
             _, changes = await asyncio.to_thread(orch.recorder.describe, layer, causes)
         new, resolved = compare_issues(before, after)
         result = DryRunResult(
@@ -146,7 +148,7 @@ class DryRunner:
         )
         return _Computed(layer, base, result, causes)
 
-    def _rows(self, project_id: str, stages: Sequence[Stage]) -> dict[Stage, dict[str, Any]]:
+    def rows(self, project_id: str, stages: Sequence[Stage]) -> dict[Stage, dict[str, Any]]:
         rows = {s: self.orch.revisions.latest(project_id, s) for s in stages}
         return {s: row for s, row in rows.items() if row is not None}
 

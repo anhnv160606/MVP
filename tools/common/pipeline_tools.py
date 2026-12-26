@@ -1,29 +1,16 @@
-"""Tool chung mọi stage (docs/architecture.md §8.6, §5.5): ``pipeline_get_status``,
-``pipeline_propose_change``.
-
-Agent chỉ *đề xuất* sửa stage trước: proposal ``pending`` được ghi vào ``change_proposals``,
-không đổi ``stage_states``. Chỉ kỹ sư chấp nhận/từ chối (API, ``Orchestrator.accept_proposal``).
-"""
+"""Tool chung mọi stage (docs/architecture.md §8.6): ``pipeline_get_status``."""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
-from contracts.common import Issue, Stage, ToolResult
-from contracts.pipeline import (
-    PipelineStatusOutput,
-    ProposeChangeInput,
-    ProposeChangeOutput,
-    StageStateView,
-)
+from contracts.common import Stage, ToolResult
+from contracts.pipeline import PipelineStatusOutput, StageStateView
 from database.project_store import ProjectStore
 from database.proposal_store import ProposalStore
 from database.revision_store import RevisionStore
 
-# Stage đề xuất sửa được (questionnaire do kỹ sư nộp lại; export không có bản nháp để sửa).
-CHANGEABLE: tuple[Stage, ...] = (Stage.DEVICES, Stage.PANELS, Stage.ROUTING, Stage.SIZING)
 _ORDER = tuple(Stage)
-ChangeableStage = Literal["devices", "panels", "routing", "sizing"]
 
 
 class PipelineTools:
@@ -57,55 +44,12 @@ class PipelineTools:
                 )
                 for stage in _ORDER
             ],
-            pending_proposals=len(self.proposals.list(self.project_id, status="pending")),
+            pending_proposals=len(self.proposals.proposals(self.project_id)),
         )
         return ToolResult(status="ok", data=output)
 
-    def pipeline_propose_change(
-        self,
-        target_stage: ChangeableStage,
-        reason: str,
-        evidence: list[Issue],
-        suggested_actions: list[str],
-    ) -> ToolResult[ProposeChangeOutput]:
-        """Propose changing an earlier (or the current) stage when a problem cannot be solved in this stage, e.g. VOLTAGE_DROP_UNRESOLVABLE or no valid panel location. Creates a pending change proposal only; nothing changes until the engineer accepts it. evidence = the original issues (1-50), suggested_actions = concrete changes for the target stage (1-20), reason 10-1000 chars. Calling again with the same target and reason returns the existing pending proposal."""
-        data = ProposeChangeInput(
-            target_stage=target_stage,
-            reason=reason,
-            evidence=evidence,
-            suggested_actions=suggested_actions,
-        )
-        target = data.target_stage
-        if target not in CHANGEABLE:
-            raise ValueError(f"target_stage={target} không đề xuất sửa được")
-        if _ORDER.index(target) > _ORDER.index(self.stage):
-            raise ValueError(
-                f"target_stage={target} phải đứng trước hoặc bằng stage hiện tại ({self.stage})"
-            )
-        if self.revisions.stage_state(self.project_id, target).draft_version is None:
-            raise ValueError(f"Stage {target} chưa có bản nháp nên không có gì để đề xuất sửa")
-        existing = self._pending_duplicate(target, data.reason)
-        row = existing or self.proposals.create(
-            self.project_id,
-            created_by="agent",
-            source_stage=self.stage,
-            target_stage=target,
-            reason=data.reason,
-            evidence=[issue.model_dump(mode="json") for issue in data.evidence],
-            suggested_actions=data.suggested_actions,
-        )
-        return ToolResult(
-            status="ok", data=ProposeChangeOutput(proposal_id=str(row["id"]), status="pending")
-        )
-
-    def _pending_duplicate(self, target: Stage, reason: str) -> dict[str, Any] | None:
-        for row in self.proposals.list(self.project_id, status="pending", target_stage=target):
-            if row["source_stage"] == self.stage and row["reason"] == reason:
-                return row
-        return None
-
     def tools(self) -> tuple[Any, ...]:
-        return (self.pipeline_get_status, self.pipeline_propose_change)
+        return (self.pipeline_get_status,)
 
 
 def register_pipeline_tools(registry: Any, tools: PipelineTools) -> None:

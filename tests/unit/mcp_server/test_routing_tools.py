@@ -22,9 +22,9 @@ from workflow.host_tools import HostTools
 from workflow.orchestrator import RunOutcome
 
 PLAYBOOK = "c" * 64  # cùng playbook với save_revision
-ROUTING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "routing_get_draft",
+ROUTING_TOOLS = {"pipeline_get_status", "routing_get_draft",
                  "routing_modify_draft", "routing_place_riser", "draft_get_form"}  # fmt: skip
-SIZING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "sizing_get_draft",
+SIZING_TOOLS = {"pipeline_get_status", "sizing_get_draft",
                 "sizing_explain_entity", "sizing_modify_draft", "draft_get_form"}  # fmt: skip
 
 

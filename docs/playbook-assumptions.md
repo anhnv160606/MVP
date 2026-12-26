@@ -715,6 +715,11 @@ Mọi dòng `Cần xác minh`. Quyết định người dùng 2026-12-16: công 
 | `tham_so_thiet_ke` | `TU_DON_SO_TANG_TOI_DA` | 2 tầng — Số tầng có tải tối đa để dùng một tủ | người dùng chọn 2026-12-18, không có nguồn tiêu chuẩn (M20, migration `20261220000000`) |
 | `tham_so_thiet_ke` | `TU_DON_SO_MACH_TOI_DA` | 18 mạch — Số mạch tối đa (không tính dự phòng) để dùng một tủ | như trên |
 | `tham_so_thiet_ke` | `TU_TANG_SO_MACH_TOI_THIEU` | 4 mạch — Tầng có từ mức này mới có tủ riêng | như trên |
+| `tham_so_thiet_ke` | `DE_XUAT_TI_SO_VONG_TUYEN` | 1,5 lần — Trên mức này coi là tuyến đi vòng | Người dùng chọn 2026-12-26 (M42), không có nguồn tiêu chuẩn |
+| `tham_so_thiet_ke` | `DE_XUAT_SUT_AP_CANH_BAO_PCT` | 90 % của giới hạn — Từ mức này coi là gần giới hạn sụt áp | như trên |
+| `tham_so_thiet_ke` | `DE_XUAT_BAN_KINH_DOI_M` | 1,5 m — Khoảng dời ổ cắm tối đa | như trên |
+| `tham_so_thiet_ke` | `DE_XUAT_LOI_ICH_DAY_M` | 2 m — Mức giảm dây tối thiểu để đề xuất | như trên |
+| `tham_so_thiet_ke` | `DE_XUAT_LOI_ICH_SUT_AP_PCT` | 0,3 điểm % — Mức giảm sụt áp tối thiểu để đề xuất | như trên |
 | `tham_so_thiet_ke` | `CONG_SUAT_O_CAM_DON_W` | 144 W — ổ cắm đơn chưa có công suất | người dùng chọn 2026-12-18 (M20, migration `20261221000000`) |
 | `tham_so_thiet_ke` | `CONG_SUAT_O_CAM_DOI_W` | 300 W — ổ cắm đôi chưa có công suất | như trên |
 | `quy_tac_doi_tuong` | `NHẬN-021`…`NHẬN-029` | từ khóa tên phòng: WC, khu giặt, sân thượng, giếng trời, phòng thờ, gara, bếp, phòng ngủ, phòng khách | từ khóa thường gặp, do Agent đặt (M20, migration `20261220000000`) |

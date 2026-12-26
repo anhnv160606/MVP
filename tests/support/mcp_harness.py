@@ -34,7 +34,7 @@ M01_TOOLS = {
     "ifc_get_spaces",
 }
 # M02: phiên stage (tool ghi). Danh sách tool MCP cố định = M01 + M02.
-M02_TOOLS = {"stage_start", "stage_submit", "stage_cancel", "pipeline_propose_change"}
+M02_TOOLS = {"stage_start", "stage_submit", "stage_cancel"}
 # M03: tool của stage devices (TOOLSETS[devices] = chung + ba tool này).
 M03_TOOLS = {"placement_get_draft", "placement_modify_draft", "ifc_get_placement_context"}
 # M06, M25: routing và sizing đọc, giải thích, sửa mọi phần tử, đặt trục.
@@ -54,6 +54,8 @@ M05_TOOLS = {"panel_get_draft", "panel_modify_draft", "panel_place_main"}
 ASKED = {"basis": "engineer_request", "request_quote": "sửa giúp tôi chỗ này"}
 # M40: đi tiếp, cập nhật phần cũ, danh sách thay đổi.
 M40_TOOLS = {"stage_continue", "design_recompute", "design_changes"}
+# M42: tìm đề xuất và hiện thẻ cho kỹ sư; quyết định chỉ có trên Workbench.
+M42_TOOLS = {"proposal_find", "proposal_present"}
 # M25: form sửa một phần tử, dùng chung cho mọi stage (chỉ đọc).
 M25_TOOLS = {"draft_get_form"}
 # M09: khung xem chỉ đọc trong chat (MCP App ui://electrical-design/viewer.html).
@@ -68,6 +70,7 @@ HOST_TOOLS = (
     | M09_TOOLS
     | M25_TOOLS
     | M40_TOOLS
+    | M42_TOOLS
 )
 READ_ONLY_TOOLS = (
     M01_TOOLS
