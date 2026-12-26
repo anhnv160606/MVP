@@ -173,7 +173,7 @@ class Backend:
             revisions=service.revisions, runtime_state=lambda project_id: {"project_id": project_id}
         )
 
-    def approved_devices(self, project_id):
+    def current_devices(self, project_id):
         return {}
 
     def build_context(self, state, devices):
@@ -270,7 +270,7 @@ def test_orchestrator_places_the_main_panel_then_allows_the_run(env):  # noqa: F
     assert runner.calls[0].options == {"panel_tree_mode": "per_storey"}
 
 
-def test_main_panel_waits_for_approved_devices(env):  # noqa: F811
+def test_main_panel_waits_for_a_devices_draft(env):  # noqa: F811
     env.orch.editors[Stage.PANELS] = FakeEditor(env.revisions)
     request = PlaceMainPanelInput(
         storey_id=T1, x_m=4.0, y_m=0.1, mounting="recessed", expected_version=None, dry_run=True

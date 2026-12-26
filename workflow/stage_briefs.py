@@ -60,5 +60,5 @@ class StageBriefs:
             **self.backend.runtime_state(project_id),
             "playbook_revision": session.playbook_revision,
         }
-        context = panels.build_context(state, panels.approved_devices(project_id))
+        context = panels.build_context(state, panels.current_devices(project_id))
         return panel_brief(view, context, session.feedback)

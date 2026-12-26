@@ -124,7 +124,11 @@ NEXT_STEP: dict[str, str] = {
     "ambiguous_session": "Có nhiều phiên đang mở; nhờ kỹ sư hủy phiên thừa ở Workbench.",
     "no_runner": "Stage này chưa chạy được qua phiên.",
     "main_panel_missing": "Hỏi kỹ sư vị trí rồi đặt tủ tổng bằng panel_place_main, hoặc nhờ kỹ sư đặt trên mặt bằng ở Workbench; sau đó gọi lại stage_start.",
-    "upstream_not_approved": "Stage trước chưa được duyệt; đưa review_url cho kỹ sư và chờ duyệt.",
+    "questionnaire_missing": "Bảng hỏi chưa nộp: hỏi kỹ sư, lưu nháp bằng questionnaire_save_draft rồi nhờ kỹ sư nộp ở Workbench.",
+    "upstream_missing": "Stage trước chưa có bản nháp: gọi stage_start cho stage đầu tiên trong danh sách thiếu.",
+    "upstream_busy": "Stage trước đang chạy: chờ xong, hoặc nộp hay hủy phiên của nó, rồi thử lại.",
+    "no_draft": "Stage chưa có bản nháp: gọi stage_start(project_id, stage).",
+    "circuits_missing": "Panels mới có tủ tổng, chưa chia mạch: gọi stage_start(project_id, 'panels') trước.",
     "invalid_status": "Gọi pipeline_get_status để xem trạng thái hiện tại.",
     "stage_status_changed": "Trạng thái vừa bị đổi ở nơi khác; gọi pipeline_get_status rồi thử lại.",
     "no_questionnaire": "Nhờ kỹ sư nộp bảng hỏi ở Workbench trước.",
@@ -149,7 +153,7 @@ READ_ONLY_TOOLS = frozenset(
         "draft_get_form",
     }
 )
-# Tool sửa draft chạy được cả khi stage ``in_review`` không có phiên (docs/mcp-architecture.md §4).
+# Tool sửa draft chạy được khi stage có bản nháp mà không có phiên (docs/mcp-architecture.md §4).
 MODIFY_IN_REVIEW = frozenset(
     {
         "placement_modify_draft",
@@ -878,7 +882,7 @@ class HostTools:
         limit: int = 50,
         entity_ids: list[str] | None = None,
     ) -> ToolResult[Any]:
-        """Works in the open devices session, or while devices is in_review (engineer feedback; no stage_start needed): page the current device draft in compact rows (device_id, device_type, name, space_id, position_m, mounting_height_m, controls/linked ids, locked_fields, agent_locked_fields) plus counts by type, issue counts and the first errors/warnings. Filter by space_id (IfcSpace GlobalId from the brief) or entity_ids (device_id). limit 1-200. Use the returned version as expected_version for placement_modify_draft. Read-only."""
+        """Works in the open devices session, or whenever devices has a draft and is not running (engineer feedback; no stage_start needed): page the current device draft in compact rows (device_id, device_type, name, space_id, position_m, mounting_height_m, controls/linked ids, locked_fields, agent_locked_fields) plus counts by type, issue counts and the first errors/warnings. Filter by space_id (IfcSpace GlobalId from the brief) or entity_ids (device_id). limit 1-200. Use the returned version as expected_version for placement_modify_draft. Read-only."""
 
         def call() -> ToolResult[Any]:
             self._in_session_or_review(project_id, Stage.DEVICES, "placement_get_draft")
@@ -935,7 +939,7 @@ class HostTools:
         operations: list[DraftOperation],
     ) -> ToolResult[Any]:
         """Đường sửa draft chung của mọi stage: cùng editor (form + thao tác chuẩn) với Workbench,
-        ``actor="agent"``. Trong phiên gọi thẳng editor; ``in_review`` đi qua Orchestrator."""
+        ``actor="agent"``. Trong phiên gọi thẳng editor; ngoài phiên đi qua Orchestrator."""
 
         def call() -> ToolResult[Any]:
             in_session = self._in_session_or_review(project_id, stage, tool)
@@ -1008,7 +1012,7 @@ class HostTools:
     def placement_modify_draft(
         self, project_id: str, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[Any]:
-        """Edit ANY device of the devices draft (lights, switches, outlets, junction boxes, appliances incl. outdoor units and water heaters), saved as a new version. entity_type is "device". add: value = {device_type, space_id, x_m, y_m, plus any form key such as name, mounting_height_m, terminal_class_id, luminaire_id, switch_type, p_w}; height, host wall and electrical defaults come from the playbook and the point snaps to the wall. set: path "form" with value {key: new value} for several fields (keys and valid options: draft_get_form), or path = one field (position_m, host_id, name, controls_device_ids, linked_device_ids...). remove: entity_id = device_id; engine re-runs will not put it back. add with value {"restore": proposed_id} undoes your own removal. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open devices session, or while devices is in_review (engineer feedback)."""
+        """Edit ANY device of the devices draft (lights, switches, outlets, junction boxes, appliances incl. outdoor units and water heaters), saved as a new version. entity_type is "device". add: value = {device_type, space_id, x_m, y_m, plus any form key such as name, mounting_height_m, terminal_class_id, luminaire_id, switch_type, p_w}; height, host wall and electrical defaults come from the playbook and the point snaps to the wall. set: path "form" with value {key: new value} for several fields (keys and valid options: draft_get_form), or path = one field (position_m, host_id, name, controls_device_ids, linked_device_ids...). remove: entity_id = device_id; engine re-runs will not put it back. add with value {"restore": proposed_id} undoes your own removal. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open devices session, or whenever devices has a draft and is not running (engineer feedback)."""
         return self._modify(
             project_id, Stage.DEVICES, "placement_modify_draft", expected_version, operations
         )
@@ -1016,7 +1020,7 @@ class HostTools:
     def ifc_get_placement_context(
         self, project_id: str, space_id: str, compact: bool = False
     ) -> ToolResult[Any]:
-        """Works in the open devices session, or while devices is in_review (engineer feedback): no need to call stage_start, which would re-run the engines. Geometry of one room (IfcSpace GlobalId from the brief) in world metres: footprint, floor/ceiling heights, bounding walls usable as hosts, ceiling host ids, doors/windows (with handle side), furniture hints and the devices already in the draft for this room. compact=true returns only walls (wall_id, start/end, thickness, height), openings (doors/windows: host wall, box, handle side) and furniture (name, box); prefer it when picking a point for an edit, and read devices with placement_get_draft. compact=false (default) returns everything. The first call on a large model can take minutes (door geometry). Read-only."""
+        """Works in the open devices session, or whenever devices has a draft and is not running (engineer feedback): no need to call stage_start, which would re-run the engines. Geometry of one room (IfcSpace GlobalId from the brief) in world metres: footprint, floor/ceiling heights, bounding walls usable as hosts, ceiling host ids, doors/windows (with handle side), furniture hints and the devices already in the draft for this room. compact=true returns only walls (wall_id, start/end, thickness, height), openings (doors/windows: host wall, box, handle side) and furniture (name, box); prefer it when picking a point for an edit, and read devices with placement_get_draft. compact=false (default) returns everything. The first call on a large model can take minutes (door geometry). Read-only."""
 
         def call() -> ToolResult[Any]:
             self._in_session_or_review(project_id, Stage.DEVICES, "ifc_get_placement_context")
@@ -1033,15 +1037,17 @@ class HostTools:
 
     def _in_session_or_review(self, project_id: str, stage: Stage, tool: str) -> bool:
         """``True`` khi có phiên mở của ``stage`` chứa ``tool``; ``False`` khi không có phiên mà
-        ``stage`` đang ``in_review`` (tool sửa draft đi đường của Orchestrator; tool đọc cứ đọc).
+        ``stage`` có bản nháp và không đang chạy (tool sửa draft đi đường của Orchestrator; tool đọc cứ đọc).
         Còn lại: lỗi."""
         try:
             self._session_for(project_id, tool)
         except TransitionError as error:
             state = self.backend.revisions.stage_state(project_id, stage)  # type: ignore[union-attr]
-            if state.status != StageStatus.IN_REVIEW or error.details.get("reason") not in (
-                "no_open_session",
-                "tool_not_in_stage",
+            busy = state.status in (StageStatus.RUNNING, StageStatus.APPLYING)
+            if (
+                state.draft_version is None
+                or busy
+                or error.details.get("reason") not in ("no_open_session", "tool_not_in_stage")
             ):
                 raise
             return False
@@ -1073,7 +1079,7 @@ class HostTools:
     def panel_modify_draft(
         self, project_id: str, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[Any]:
-        """Edit ANY part of the panel plan, saved as a new version: panels, feeders, circuits, rcd_groups. set: path "form" with value {key: new value} on a panel (name, storey, x_m, y_m, mounting, upstream_panel_id, phases, served_storey_ids), circuit or rcd_group (keys and valid options: draft_get_form), or path = one field. add: panel or circuit with form keys as value (a storey panel gets its feeder automatically). move_to: a device into another circuit (path "circuit_id") or a circuit into another panel (path "panel_id"). remove: a circuit leaves its devices unassigned; a storey panel hands its circuits and sub-panels to its supply panel; the main panel cannot be removed (move it with panel_place_main or its form). The backend recomputes currents, phases and RCD groups of affected panels. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open panels session, or while panels is in_review (engineer feedback)."""
+        """Edit ANY part of the panel plan, saved as a new version: panels, feeders, circuits, rcd_groups. set: path "form" with value {key: new value} on a panel (name, storey, x_m, y_m, mounting, upstream_panel_id, phases, served_storey_ids), circuit or rcd_group (keys and valid options: draft_get_form), or path = one field. add: panel or circuit with form keys as value (a storey panel gets its feeder automatically). move_to: a device into another circuit (path "circuit_id") or a circuit into another panel (path "panel_id"). remove: a circuit leaves its devices unassigned; a storey panel hands its circuits and sub-panels to its supply panel; the main panel cannot be removed (move it with panel_place_main or its form). The backend recomputes currents, phases and RCD groups of affected panels. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open panels session, or whenever panels has a draft and is not running (engineer feedback)."""
         return self._modify(
             project_id, Stage.PANELS, "panel_modify_draft", expected_version, operations
         )
@@ -1088,7 +1094,7 @@ class HostTools:
         expected_version: int | None = None,
         dry_run: bool = True,
     ) -> ToolResult[Any]:
-        """Place or move the MAIN panel at a point near a wall (world metres), which the panels engine needs before it can run. Ask the engineer where the supply enters and which mounting they want; do not invent a position. dry_run=true (default) only checks the point and returns the snapped location, whether it fits and the shortfall; dry_run=false saves and locks it as your edit. expected_version = current panels draft version, null when panels has no draft yet. Call it OUTSIDE a panels session (after devices is approved), then stage_start(panels); needs_rerun=true means the existing plan was built for another position, so run stage_start again. A position the engineer locked is refused: LOCK_CONFLICT."""
+        """Place or move the MAIN panel at a point near a wall (world metres), which the panels engine needs before it can run. Ask the engineer where the supply enters and which mounting they want; do not invent a position. dry_run=true (default) only checks the point and returns the snapped location, whether it fits and the shortfall; dry_run=false saves and locks it as your edit. expected_version = current panels draft version, null when panels has no draft yet. Call it OUTSIDE a panels session (after devices has a draft), then stage_start(panels); needs_rerun=true means the existing plan was built for another position, so run stage_start again. A position the engineer locked is refused: LOCK_CONFLICT."""
 
         def call() -> ToolResult[Any]:
             request = PlaceMainPanelInput(
@@ -1130,7 +1136,7 @@ class HostTools:
     def routing_modify_draft(
         self, project_id: str, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[Any]:
-        """Edit the routing draft, saved as a new version: op set riser_id (a riser from section riser_candidates or risers) on a feeder route or on a circuit route that already has one (its devices are on another storey than its panel), on a circuit route stops (a permutation of the circuit's device ids) or via_points (list of {x,y,z} the route must pass, snapped to the graph), or on a containment kind (conduit | tray | trunking). To place a riser at a new point use routing_place_riser. The backend recomputes paths and containments; segment coordinates cannot be edited by anyone, use via_points. A riser you choose keeps the RISER_UNCONFIRMED warning until the engineer confirms it. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open routing session, or while routing is in_review (engineer feedback)."""
+        """Edit the routing draft, saved as a new version: op set riser_id (a riser from section riser_candidates or risers) on a feeder route or on a circuit route that already has one (its devices are on another storey than its panel), on a circuit route stops (a permutation of the circuit's device ids) or via_points (list of {x,y,z} the route must pass, snapped to the graph), or on a containment kind (conduit | tray | trunking). To place a riser at a new point use routing_place_riser. The backend recomputes paths and containments; segment coordinates cannot be edited by anyone, use via_points. A riser you choose keeps the RISER_UNCONFIRMED warning until the engineer confirms it. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open routing session, or whenever routing has a draft and is not running (engineer feedback)."""
         return self._modify(
             project_id, Stage.ROUTING, "routing_modify_draft", expected_version, operations
         )
@@ -1143,7 +1149,7 @@ class HostTools:
         expected_version: int,
         dry_run: bool = True,
     ) -> ToolResult[Any]:
-        """Place the vertical riser at a point of your choice (world metres) and re-route through it every feeder between storeys and every circuit whose devices are on another storey than its panel. dry_run=true (default) only checks the point: fits, how far it was moved to clear walls/beams/columns, warnings, and total length of those cables (feeder_length_m) compared with the current riser; dry_run=false saves a new version and locks the riser as your edit. A point that does not fit, or leaves a feeder or an already routed circuit without a route, is never saved. A riser the engineer locked is refused: LOCK_CONFLICT. RISER_UNCONFIRMED stays until the engineer confirms the riser. Works in the open routing session, or while routing is in_review."""
+        """Place the vertical riser at a point of your choice (world metres) and re-route through it every feeder between storeys and every circuit whose devices are on another storey than its panel. dry_run=true (default) only checks the point: fits, how far it was moved to clear walls/beams/columns, warnings, and total length of those cables (feeder_length_m) compared with the current riser; dry_run=false saves a new version and locks the riser as your edit. A point that does not fit, or leaves a feeder or an already routed circuit without a route, is never saved. A riser the engineer locked is refused: LOCK_CONFLICT. RISER_UNCONFIRMED stays until the engineer confirms the riser. Works in the open routing session, or whenever routing has a draft and is not running."""
 
         def call() -> ToolResult[Any]:
             in_session = self._in_session_or_review(
@@ -1210,7 +1216,7 @@ class HostTools:
     def sizing_modify_draft(
         self, project_id: str, expected_version: int, operations: list[DraftOperation]
     ) -> ToolResult[Any]:
-        """Choose catalog items by hand in the sizing draft, saved as a new version: op set on a line (entity_id = sizing_id or circuit/feeder id) path cable.catalog_id or protection.catalog_id, on a panel path cabinet_catalog_id, on a containment path catalog_id. Only catalog ids from draft_get_form(stage="sizing") are valid; never invent a section or rating. The backend re-checks overload, voltage drop, short circuit and conduit fill for the affected lines: read issues in the result and report any new error. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open sizing session, or while sizing is in_review (engineer feedback)."""
+        """Choose catalog items by hand in the sizing draft, saved as a new version: op set on a line (entity_id = sizing_id or circuit/feeder id) path cable.catalog_id or protection.catalog_id, on a panel path cabinet_catalog_id, on a containment path catalog_id. Only catalog ids from draft_get_form(stage="sizing") are valid; never invent a section or rating. The backend re-checks overload, voltage drop, short circuit and conduit fill for the affected lines: read issues in the result and report any new error. Each operation needs a short reason. Your edits are locked under agent_locked_fields, so engine re-runs keep them; op unlock (path = field) releases your own lock. Fields in locked_fields that are not in agent_locked_fields belong to the engineer: LOCK_CONFLICT. expected_version must be the current draft version: otherwise VERSION_CONFLICT. Works in the open sizing session, or whenever sizing has a draft and is not running (engineer feedback)."""
         return self._modify(
             project_id, Stage.SIZING, "sizing_modify_draft", expected_version, operations
         )

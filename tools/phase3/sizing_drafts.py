@@ -59,7 +59,7 @@ from contracts.sizing import (
     SizingWorkspace,
 )
 from database.errors import VersionConflict
-from database.revision_rows import revision_to_row
+from database.revision_rows import revision_to_row, same_sources
 from database.revision_store import RevisionStore
 from engines.circuits.common import PlaybookBlocked
 from engines.sizing.cable import cable_spec_for, line_owners
@@ -357,7 +357,7 @@ class SizingDraftService:
         actor: Actor = "system",
     ) -> ToolResult[SizingRunOutput]:
         """Chạy 3.3 → 3.8 trên draft mới nhất (giữ trường khóa) và lưu revision mới. Idempotent:
-        kết quả trùng draft mới nhất → không tạo version mới; cùng bản nền + đầu vào → cùng
+        kết quả trùng draft mới nhất và cùng nguồn đã ghim → không tạo version mới; cùng bản nền + đầu vào → cùng
         ``request_id`` (RPC trả bản đã lưu)."""
         request = SizingRunInput(mode=mode, affected_owner_ids=affected_owner_ids or [])
         latest = self.latest()
@@ -366,7 +366,7 @@ class SizingDraftService:
         payload, result = self.compute(
             mode=request.mode, affected_owner_ids=request.affected_owner_ids, previous=previous
         )
-        if self._unchanged(payload, previous, base):
+        if self._unchanged(payload, previous, base) and same_sources(latest, self.source_refs):  # type: ignore[arg-type]
             report = ValidationReport.model_validate(latest["validation"])  # type: ignore[index]
             stored = previous
         else:

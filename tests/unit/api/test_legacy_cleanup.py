@@ -112,11 +112,14 @@ def test_stage_without_engine_says_what_to_do_instead_of_500(tmp_path):
     """
     from contracts.common import Stage
     from tests.support.mcp_harness import create_project, make_backend
+    from tests.unit.workflow.test_pipeline_transitions import save_revision
 
     settings, _client, backend = make_backend(tmp_path)
     pid = create_project(settings, backend, name="m00-routing")
     for stage in (Stage.QUESTIONNAIRE, Stage.DEVICES, Stage.PANELS):
         backend.revisions.set_stage_status(pid, stage, "approved", expected="not_started")
+    for stage in (Stage.DEVICES, Stage.PANELS):  # routing cần bản nháp của các stage trước (M32)
+        save_revision(backend.revisions, pid, stage)
     with TestClient(create_app(settings, backend=backend)) as api:
         runners = api.app.state.orchestrator.runners
         assert Stage.ROUTING in runners  # M22: Workbench chạy engine đi tuyến

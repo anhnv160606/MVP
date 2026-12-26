@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from contracts.common import ErrorCode, SourceRefs, Stage, ToolResult
+from database.project_store import ProjectStore
 from tests.support.mcp_harness import HOST_TOOLS, create_project, make_backend, run_client
 from tests.unit.mcp_server.test_sessions import call, code
 from tests.unit.workflow.test_pipeline_transitions import save_revision
@@ -56,14 +57,17 @@ class Editor:
 
 @pytest.fixture
 def world(tmp_path):
-    settings, _client, backend = make_backend(tmp_path)
+    settings, client, backend = make_backend(tmp_path)
     pid = create_project(settings, backend, name="mcp-m06")
     for stage in (Stage.QUESTIONNAIRE, Stage.DEVICES, Stage.PANELS):
         backend.revisions.set_stage_status(pid, stage, "approved", expected="not_started")
+    # Routing đọc bản nháp hiện tại của các stage trước (M32).
+    for stage in (Stage.DEVICES, Stage.PANELS):
+        save_revision(backend.revisions, pid, stage)
     refs = SourceRefs(
         project_id=pid,
         architecture_file_id="file-1",
-        model_revision="m" * 64,
+        model_revision=ProjectStore(client).get_state(pid).model_revision,
         playbook_revision=PLAYBOOK,
     )
     service = RoutingDraftService(
@@ -262,9 +266,7 @@ class Explainer:
 
 
 def test_sizing_session_reads_explains_and_edits(world):
-    world.backend.revisions.set_stage_status(
-        world.pid, Stage.ROUTING, "approved", expected="not_started"
-    )
+    save_revision(world.backend.revisions, world.pid, Stage.ROUTING)
     world.tools.orchestrator.runners[Stage.SIZING] = SizingRunner(world)
     explainer = Explainer()
     world.tools.runtime.sizing = SimpleNamespace(  # type: ignore[assignment]

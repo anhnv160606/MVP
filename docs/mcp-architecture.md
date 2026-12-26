@@ -97,18 +97,18 @@ State machine `workflow/pipeline.py` giữ nguyên. Khác biệt: giữa `RUNNIN
 | Lệnh | Tác dụng |
 |---|---|
 | `stage_start(project_id, stage, reconcile=false)` | Kiểm tra transition → ghim playbook → chạy phần engine của stage → `RUNNING` → trả brief (`workflow/briefs.py`), phản hồi của kỹ sư, đề xuất đã chấp nhận |
-| tool của stage | Chỉ chạy khi stage đang `RUNNING` và đúng phiên; `*_modify_draft`, `placement_get_draft` và `ifc_get_placement_context` chạy được cả khi `IN_REVIEW` |
+| tool của stage | Chỉ chạy khi stage đang `RUNNING` và đúng phiên; `*_modify_draft`, `placement_get_draft` và `ifc_get_placement_context` chạy được cả ngoài phiên, miễn stage có bản nháp và không đang chạy (M32) |
 | `stage_submit(project_id, stage)` | Có draft mới → `IN_REVIEW` + `review_url`; không có → `NO_DRAFT_SAVED`, stage về trạng thái trước |
-| `stage_cancel(project_id, stage)` | Về trạng thái trước; draft đã lưu vẫn giữ |
+| `stage_cancel(project_id, stage)` | Đóng phiên. Draft đã lưu vẫn giữ và dùng được (`in_review`, M32); chưa lưu gì thì về trạng thái trước |
 
 - Phiên lưu ở bảng mới `stage_sessions` (`project_id`, `stage`, `run_id`, `playbook_revision`, `reconcile`, `feedback`, `previous_status`, `baseline_draft_version`, `opened_at`, `closed_at`). Không giữ phiên trong RAM: mất chat hay khởi động lại server vẫn tiếp tục được.
   - `previous_status`, `baseline_draft_version` (quyết định người dùng 2026-12-21): trạng thái và `draft_version` của stage **trước khi engine chạy**, vì engine đã lưu một bản nháp ngay trong `stage_start`. `stage_submit` so `draft_version` với baseline để biết có draft mới; `stage_cancel` và submit không draft trả stage về `previous_status`.
   - Mở và đóng phiên đổi `stage_states` trong cùng transaction: RPC `stage_session_open`, `stage_session_close` (migration `20261222000000_stage_sessions.sql`). Unique index một phiên mở cho mỗi `(project_id, stage)`. `service_role` chỉ đọc bảng.
 - `stage_start` khi đã có phiên mở trả **lại brief của phiên đó** (`resumed=true`), không tạo phiên mới và không chạy engine lại. Brief dựng lại từ draft hiện tại và nguồn đã ghim của phiên, không lưu trong bảng (`workflow/stage_briefs.py`).
-- Nút **Hủy** của Workbench (`POST /projects/{id}/stages/{stage}/cancel`) là nút **Hủy phiên**: đóng phiên đang mở, stage về trạng thái trước. Không có thời hạn tự hủy.
+- Nút **Hủy** của Workbench (`POST /projects/{id}/stages/{stage}/cancel`) là nút **Hủy phiên**: đóng phiên đang mở, như `stage_cancel`. Không có thời hạn tự hủy.
 - Engine lỗi trong `stage_start`: phiên đóng như lượt chạy lỗi (có draft mới → `IN_REVIEW`, không → trạng thái trước), `last_error` ghi mã lỗi.
 - MCP và Workbench có thể là hai tiến trình: khóa `asyncio` theo project chỉ có tác dụng trong một tiến trình. Chống ghi đè dựa vào Supabase: `expected_status` khi mở phiên, unique index phiên, `expected_version` khi lưu draft, `locked_fields`.
-- Khi stage `RUNNING` (phiên mở), Workbench không sửa draft được (`MODIFY_DRAFT` chỉ cho `IN_REVIEW`, trả `INVALID_TRANSITION`). Xung đột thật xảy ra ở `IN_REVIEW`: kỹ sư sửa hoặc khóa trường, lần ghi sau của host bằng version cũ nhận `VERSION_CONFLICT` hoặc `LOCK_CONFLICT` (quyết định người dùng 2026-12-21: giữ state machine).
+- Khi stage `RUNNING` (phiên mở), Workbench không sửa draft **của stage đó** được (`INVALID_TRANSITION`); stage khác vẫn sửa được (M32). Xung đột thật xảy ra ở `IN_REVIEW`: kỹ sư sửa hoặc khóa trường, lần ghi sau của host bằng version cũ nhận `VERSION_CONFLICT` hoặc `LOCK_CONFLICT` (quyết định người dùng 2026-12-21: giữ state machine).
 - `review_url` = `{WORKBENCH_URL}/?project=<project_id>&stage=<stage>&version=<draft_version>` (version thêm ở M07); Workbench đọc tham số này khi mở trang (`deepLink()` trong `api/static/ui.js`), mở đúng project và stage, và dải trên thanh tiến trình nói bản nháp của link (`linkNotice()`; nếu bản nháp đã sửa sau khi nộp thì nói cả version hiện tại).
 - Workbench thấy việc của tiến trình MCP (M07, quyết định người dùng 2026-12-22): WebSocket `/projects/{id}/events` đọc lại `Orchestrator.change_marker()` (`stage_states` + phiên mở) mỗi `WORKBENCH_STATE_POLL_S` giây (mặc định 3), dấu đổi thì gửi `state_changed` (không lưu `pipeline_events`); trang tải lại draft, mặt bằng và dải phiên. `GET /projects/{id}` có `sessions` (phiên đang mở); dải phiên có nút **Hủy phiên**.
 

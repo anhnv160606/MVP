@@ -11,6 +11,7 @@ import pytest
 from contracts.common import (
     ErrorCode,
     RevisionDiff,
+    RevisionRef,
     SourceRefs,
     Stage,
     ValidationReport,
@@ -25,13 +26,16 @@ from database.revision_store import RevisionStore
 from tests.fakes.fake_supabase import FakeSupabase
 from workflow.orchestrator import Orchestrator, RunOutcome
 from workflow.pipeline import (
+    DESIGN_STAGES,
     TRANSITIONS,
+    UPSTREAM,
     Action,
     Phase,
     StageStatus,
     TransitionError,
     check_transition,
     derive_phase,
+    source_status,
 )
 
 FILE_ID = str(uuid.uuid4())
@@ -44,11 +48,25 @@ def run(coro):
 def save_revision(revisions, project_id, stage, *, valid=True, bad_hash=False, payload=None):
     payload = payload or {"stage": str(stage), "n": uuid.uuid4().hex}
     latest = revisions.latest(project_id, stage)
+    # Nguồn thật như runner của từng stage: model hiện tại và bản nháp hiện tại của stage trước.
+    state = ProjectStore(revisions.client).get_state(project_id)
+    rows = [(s, revisions.latest(project_id, s)) for s in UPSTREAM.get(stage, ())]
     refs = SourceRefs(
         project_id=project_id,
         architecture_file_id=FILE_ID,
-        model_revision="m1",
+        model_revision=state.model_revision,
+        questionnaire_revision=state.questionnaire_revision,
         playbook_revision="c" * 64,
+        upstream=[
+            RevisionRef(
+                stage=s,
+                plan_id=row["plan_id"],
+                version=row["version"],
+                payload_hash=row["payload_hash"],
+            )
+            for s, row in rows
+            if row is not None
+        ],
     )
     row = revision_to_row(
         request_id=uuid.uuid4().hex,
@@ -108,6 +126,32 @@ class FakeEditor:
 
     def modify(self, project_id, stage, plan_id, version, operations, actor):
         return save_revision(self.revisions, project_id, stage, payload={"ops": list(operations)})
+
+
+class KeepSources(FakeEditor):
+    """Editor thật giữ nguồn đã ghim của bản nháp đang sửa."""
+
+    def modify(self, project_id, stage, plan_id, version, operations, actor):
+        source = self.revisions.get(project_id, stage, version)
+        payload = {**source["payload"], "edited": version}
+        row = {
+            **{k: source[k] for k in ("schema_version", "source_refs", "validation")},
+            "request_id": uuid.uuid4().hex,
+            "payload": payload,
+            "payload_hash": canonical_hash(payload),
+            "diff": {},
+            "created_by": actor,
+        }
+        return self.revisions.save(project_id, stage, row, version)["row"]
+
+
+def edit_devices(env):
+    latest = env.revisions.latest(env.pid, Stage.DEVICES)
+    return run(
+        env.orch.modify_draft(
+            env.pid, Stage.DEVICES, latest["plan_id"], latest["version"], [{"op": "set"}]
+        )
+    )
 
 
 @pytest.fixture
@@ -218,18 +262,106 @@ def test_run_stage_positive_enters_review(env):
     assert [e["type"] for e in events] == ["stage_status", "done"]
 
 
-def test_run_stage_negative_upstream_not_approved(env):
+def test_run_stage_negative_upstream_has_no_draft(env):
     with pytest.raises(TransitionError) as info:
         run(env.orch.run_stage(env.pid, Stage.PANELS, "x"))
     assert info.value.code == ErrorCode.INVALID_TRANSITION
-    assert info.value.details["reason"] == "upstream_not_approved"
+    assert info.value.details["reason"] == "upstream_missing"
+    assert info.value.details["stages"] == ["devices"]
     assert status(env, Stage.PANELS) == "not_started"
 
 
-def test_run_stage_negative_when_approved(env):
+def test_four_stages_run_without_any_approval(env):
+    for stage in DESIGN_STAGES:
+        run(env.orch.run_stage(env.pid, stage, "go"))
+    assert [status(env, s) for s in DESIGN_STAGES] == ["in_review"] * 4
+    assert all(
+        env.revisions.stage_state(env.pid, s).approved_version is None for s in DESIGN_STAGES
+    )
+
+
+def test_rerun_after_approval_makes_a_new_draft_and_keeps_the_approved_one(env):
     approve_through(env, Stage.DEVICES)
-    with pytest.raises(TransitionError, match="approved"):
-        run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
+    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
+    state = env.revisions.stage_state(env.pid, Stage.DEVICES)
+    assert (state.status, state.draft_version, state.approved_version) == ("in_review", 2, 1)
+    assert env.revisions.get(env.pid, Stage.DEVICES, 1)["review_status"] == "approved"
+
+
+def test_editing_an_early_stage_marks_every_later_stage_stale(env):
+    for stage in DESIGN_STAGES:
+        run(env.orch.run_stage(env.pid, stage, "go"))
+    edit_devices(env)
+    assert [status(env, s) for s in DESIGN_STAGES] == ["in_review", "stale", "stale", "stale"]
+    reason = {s: env.revisions.stage_state(env.pid, s).stale_reason for s in DESIGN_STAGES}
+    assert reason[Stage.PANELS] == {"changed_stage": "devices", "version": 2}
+    assert reason[Stage.SIZING]["changed_stage"] == "panels" and reason[Stage.SIZING]["indirect"]
+
+    # Bản "cần cập nhật" vẫn sửa được, và vẫn là "cần cập nhật" vì còn ghim devices cũ.
+    env.orch.editors[Stage.PANELS] = KeepSources(env.revisions)
+    latest = env.revisions.latest(env.pid, Stage.PANELS)
+    run(env.orch.modify_draft(env.pid, Stage.PANELS, latest["plan_id"], 1, []))
+    assert (status(env, Stage.PANELS), env.revisions.latest(env.pid, Stage.PANELS)["version"]) == (
+        "stale",
+        2,
+    )
+    # Chạy lại theo thứ tự xuôi: từng stage khớp lại, không stage nào được duyệt.
+    for stage in DESIGN_STAGES[1:]:
+        run(env.orch.reconcile(env.pid, stage))
+        assert status(env, stage) == "in_review"
+        assert env.revisions.stage_state(env.pid, stage).stale_reason is None
+
+
+def test_editing_an_approved_stage_reopens_only_the_draft(env):
+    approve_through(env, Stage.PANELS)
+    edit_devices(env)
+    assert status(env, Stage.DEVICES) == "in_review" and status(env, Stage.PANELS) == "stale"
+    assert env.revisions.get(env.pid, Stage.DEVICES, 1)["review_status"] == "approved"
+
+
+def test_a_later_stage_waits_while_an_earlier_one_runs(env):
+    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
+    env.revisions.set_stage_status(env.pid, Stage.DEVICES, "running", expected="in_review")
+    with pytest.raises(TransitionError) as info:
+        run(env.orch.run_stage(env.pid, Stage.PANELS, "x"))
+    assert info.value.details["reason"] == "upstream_busy"
+
+
+def test_source_status_covers_every_single_mismatch():
+    states = {s: SimpleNamespace(status="in_review", draft_version=3) for s in Stage}
+
+    def pins(**over):
+        result = {}
+        for stage in DESIGN_STAGES:
+            result[stage] = {
+                "model_revision": "m",
+                "questionnaire_revision": 1,
+                "upstream": [
+                    {"stage": str(s), "version": over.get(f"{stage}_{s}", 3)}
+                    for s in UPSTREAM[stage]
+                ],
+            }
+        return result
+
+    def outdated(sources):
+        found = source_status(states, sources, model_revision="m", questionnaire_revision=1)
+        assert set(found) == set(sources)
+        return [str(s) for s, reason in found.items() if reason is not None]
+
+    assert outdated(pins()) == []
+    assert outdated(pins(panels_devices=2)) == ["panels", "routing", "sizing"]
+    assert outdated(pins(routing_devices=2)) == ["routing", "sizing"]
+    assert outdated(pins(routing_panels=2)) == ["routing", "sizing"]
+    assert outdated(pins(sizing_panels=2)) == outdated(pins(sizing_routing=2)) == ["sizing"]
+    for key, value in (("model_revision", "cũ"), ("questionnaire_revision", 0)):
+        sources = pins()
+        sources[Stage.ROUTING][key] = value
+        assert outdated(sources) == ["routing", "sizing"]
+    # Revision cũ không ghi đủ nguồn: không kết luận, không đổi trạng thái đang có.
+    sources = pins()
+    sources[Stage.PANELS]["upstream"] = []
+    found = source_status(states, sources, model_revision="m", questionnaire_revision=1)
+    assert Stage.PANELS not in found and found[Stage.SIZING] is None
 
 
 def test_run_stage_negative_without_questionnaire():
@@ -402,12 +534,11 @@ def test_reconcile_negative_not_stale(env):
         run(env.orch.reconcile(env.pid, Stage.PANELS))
 
 
-def test_reconcile_negative_upstream_not_reapproved(env):
+def test_reconcile_does_not_wait_for_upstream_approval(env):
     approve_through(env, Stage.PANELS)
     run(env.orch.reopen(env.pid, Stage.DEVICES))
-    with pytest.raises(TransitionError) as info:
-        run(env.orch.reconcile(env.pid, Stage.PANELS))
-    assert info.value.details["reason"] == "upstream_not_approved"
+    run(env.orch.reconcile(env.pid, Stage.PANELS))
+    assert (status(env, Stage.DEVICES), status(env, Stage.PANELS)) == ("in_review", "in_review")
 
 
 # --- accept_proposal -----------------------------------------------------------

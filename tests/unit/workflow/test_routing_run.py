@@ -338,9 +338,11 @@ def test_locked_stops_that_no_longer_match_are_reordered():
 class FakeBackend:
     def __init__(self, svc):
         self.svc = svc
-        self.base = SimpleNamespace(runtime_state=lambda pid: {"project_id": pid})
+        self.base = SimpleNamespace(
+            runtime_state=lambda pid: {"project_id": pid}, revisions=svc.revisions
+        )
 
-    def approved_rows(self, project_id):
+    def current_rows(self, project_id):
         return {}
 
     def build(self, state, rows):
@@ -532,7 +534,7 @@ class RiserEditor:
         return self.svc.place_riser(request, actor)
 
 
-def test_orchestrator_places_riser_only_while_routing_is_in_review(env):  # noqa: F811
+def test_orchestrator_places_riser_on_any_routing_draft_but_not_while_running(env):  # noqa: F811
     approve_through(env, Stage.PANELS)
     svc = service(revisions=env.revisions)
     svc.project_id = env.pid
@@ -541,10 +543,10 @@ def test_orchestrator_places_riser_only_while_routing_is_in_review(env):  # noqa
     with pytest.raises(KeyError):
         asyncio.run(env.orch.place_riser(env.pid, request))
     svc.routing_run()
-    env.revisions.set_stage_status(env.pid, Stage.ROUTING, "approved", expected="not_started")
+    env.revisions.set_stage_status(env.pid, Stage.ROUTING, "running", expected="not_started")
     with pytest.raises(TransitionError):
         asyncio.run(env.orch.place_riser(env.pid, request))
-    env.revisions.set_stage_status(env.pid, Stage.ROUTING, "in_review", expected="approved")
+    env.revisions.set_stage_status(env.pid, Stage.ROUTING, "in_review", expected="running")
     result = asyncio.run(env.orch.place_riser(env.pid, request))
     assert result.saved and svc.latest()["version"] == 2
     placed = latest(svc).risers[0].riser_id

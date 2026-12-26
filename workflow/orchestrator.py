@@ -43,6 +43,7 @@ from workflow.pipeline import (
     TransitionError,
     check_transition,
     derive_phase,
+    source_status,
 )
 
 log = logging.getLogger(__name__)
@@ -166,7 +167,9 @@ class Orchestrator:
         return self.revisions.stage_states(project_id)
 
     def _sync_phase(self, project_id: str, **patch: Any) -> None:
-        """Ghi ``phase`` suy ra (và patch khác) với optimistic concurrency; thử lại khi xung đột."""
+        """Cập nhật "cần cập nhật" theo version ghim, rồi ghi ``phase`` suy ra (và patch khác) với
+        optimistic concurrency; thử lại khi xung đột."""
+        self._refresh_sources(project_id, patch.get("questionnaire_revision"))
         for _ in range(3):
             record = self.projects.get_state(project_id)
             phase = derive_phase(self._states(project_id))
@@ -178,6 +181,47 @@ class Orchestrator:
             except VersionConflict:
                 continue
         raise VersionConflict("project_state thay đổi liên tục; thử lại sau")
+
+    def _refresh_sources(self, project_id: str, questionnaire_revision: int | None = None) -> None:
+        """Đặt ``stale`` cho stage còn ghim nguồn cũ, bỏ ``stale`` cho stage đã khớp lại
+        (docs/agent-flow.md §3.2). Phiên bị hủy mà đã lưu bản nháp thì stage là "có bản nháp". Suy ra lại ở mỗi lần đổi trạng thái nên không có cờ để quên."""
+        states = self._states(project_id)
+        versions = {
+            stage: state.draft_version
+            for stage, state in states.items()
+            if stage is not Stage.QUESTIONNAIRE and state.draft_version is not None
+        }
+        if not versions:
+            return
+        record = self.projects.get_state(project_id)
+        found = source_status(
+            states,
+            self.revisions.sources(project_id, versions),
+            model_revision=record.model_revision,
+            questionnaire_revision=questionnaire_revision or record.questionnaire_revision,
+        )
+        for stage, reason in found.items():
+            state = states[stage]
+            current = StageStatus(state.status)
+            if reason is not None:
+                if current in (StageStatus.RUNNING, StageStatus.APPLYING, StageStatus.FAILED):
+                    continue
+                target = StageStatus.STALE
+            elif current is StageStatus.STALE or (
+                current in (StageStatus.APPROVED, StageStatus.NOT_STARTED)
+                and state.has_pending_draft
+            ):
+                target = StageStatus.IN_REVIEW if state.has_pending_draft else StageStatus.APPROVED
+            else:
+                continue
+            if target is current and state.stale_reason == reason:
+                continue
+            try:
+                self.revisions.set_stage_status(
+                    project_id, stage, target, expected=current, stale_reason=reason
+                )
+            except VersionConflict:  # tiến trình khác vừa đổi stage; lần đồng bộ sau tính lại
+                log.info("stage status changed elsewhere", extra={"stage": str(stage)})
 
     def state_view(self, project_id: str) -> dict[str, Any]:
         project = self.projects.get_project(project_id)
@@ -272,7 +316,7 @@ class Orchestrator:
 
     def sync_questionnaire(self, project_id: str, supply_profile_id: str | None = None) -> None:
         """Sau khi nộp bảng hỏi: ``questionnaire`` → ``approved``, ghim revision vào
-        ``project_state``; stage sau đã duyệt chuyển ``stale`` khi revision đổi (§9.1)."""
+        ``project_state``; stage sau có bản nháp chuyển ``stale`` khi revision đổi (§9.1)."""
         if self.questionnaire_source is None:
             return
         revision = self.questionnaire_source(project_id)
@@ -287,12 +331,13 @@ class Orchestrator:
             )
         elif record.questionnaire_revision not in (None, revision):
             for stage in STAGE_ORDER[1:]:
-                if states[stage].status == StageStatus.APPROVED:
+                current = states[stage].status
+                if current in (StageStatus.APPROVED, StageStatus.IN_REVIEW):
                     self.revisions.set_stage_status(
                         project_id,
                         stage,
                         StageStatus.STALE,
-                        expected=StageStatus.APPROVED,
+                        expected=current,
                         stale_reason={"changed_stage": "questionnaire", "revision": revision},
                     )
         self._sync_phase(
@@ -446,7 +491,12 @@ class Orchestrator:
         current = self.revisions.stage_state(project_id, stage)
         saved = (current.draft_version or 0) > (previous.draft_version or 0)
         status = StageStatus.IN_REVIEW if saved else StageStatus(previous.status)
-        self.revisions.set_stage_status(project_id, stage, status, expected=StageStatus.RUNNING)
+        if saved:
+            self.revisions.set_stage_status(
+                project_id, stage, status, expected=StageStatus.RUNNING, stale_reason=None
+            )
+        else:
+            self.revisions.set_stage_status(project_id, stage, status, expected=StageStatus.RUNNING)
         last_error: dict[str, Any] | None = None
         if error is not None:
             last_error = {
@@ -461,7 +511,8 @@ class Orchestrator:
         elif not saved:
             last_error = {"code": "NO_DRAFT_SAVED", "stage": str(stage)}
         self._sync_phase(project_id, last_error=last_error)
-        return status
+        # Nguồn có thể đã đổi trong lúc chạy: bản vừa lưu có khi đã "cần cập nhật".
+        return StageStatus(self.revisions.stage_state(project_id, stage).status)
 
     async def cancel(self, project_id: str, stage: Stage) -> dict[str, Any]:
         """Huỷ lượt chạy: draft đã lưu vẫn giữ; stage về ``IN_REVIEW`` nếu có draft mới.
@@ -632,6 +683,7 @@ class Orchestrator:
             if action == "submit" and not closed.saved:
                 last_error = {"code": "NO_DRAFT_SAVED", "stage": str(stage)}
             self._sync_phase(project_id, last_error=last_error)
+            status = str(self.revisions.stage_state(project_id, stage).status)
             # Sự kiện tiếp nối lượt engine cùng run_id (có thể do tiến trình khác ghi).
             seq = [0]
             if self.events is not None:
@@ -640,11 +692,11 @@ class Orchestrator:
             await self._event(
                 RunContext(project_id, stage, session.run_id),
                 seq,
-                {"type": "done", "stage": str(stage), "status": closed.status},
+                {"type": "done", "stage": str(stage), "status": status},
             )
             return {
                 "session": closed.session,
-                "status": closed.status,
+                "status": status,
                 "saved": closed.saved,
                 "state": self.state_view(project_id),
             }
@@ -655,8 +707,8 @@ class Orchestrator:
         return await self._close_session(project_id, stage, "submit")
 
     async def cancel_session(self, project_id: str, stage: Stage) -> dict[str, Any]:
-        """``stage_cancel`` (và nút Hủy của Workbench): stage về trạng thái trước khi mở phiên, draft
-        đã lưu vẫn giữ. Đóng phiên."""
+        """``stage_cancel`` (và nút Hủy của Workbench): draft đã lưu vẫn giữ (stage là "có
+        bản nháp"); chưa lưu gì thì về trạng thái trước khi mở phiên. Đóng phiên."""
         return await self._close_session(project_id, stage, "cancel")
 
     # --- draft / approve / reopen ---------------------------------------------
@@ -685,14 +737,24 @@ class Orchestrator:
             result = await asyncio.to_thread(
                 editor.modify, project_id, stage, plan_id, version, operations, actor
             )
-            self._sync_phase(project_id)
+            self._draft_edited(project_id, stage)
             return result
+
+    def _draft_edited(self, project_id: str, stage: Stage) -> None:
+        """Bản nháp có version mới do sửa tay: stage đã duyệt hoặc lỗi trở lại "có bản nháp"; stage
+        ghim nguồn cũ và các stage sau thành ``stale`` (``_refresh_sources``)."""
+        state = self.revisions.stage_state(project_id, stage)
+        if state.status in (StageStatus.APPROVED, StageStatus.FAILED) and state.has_pending_draft:
+            self.revisions.set_stage_status(
+                project_id, stage, StageStatus.IN_REVIEW, expected=state.status
+            )
+        self._sync_phase(project_id)
 
     async def place_main_panel(
         self, project_id: str, request: PlaceMainPanelInput, *, actor: str = "engineer"
     ) -> PlaceMainPanelOutput:
-        """M20, M25: kỹ sư hoặc host AI đặt hoặc dời tủ tổng. ``dry_run`` chỉ kiểm tra. Stage ``STALE`` giữ nguyên
-        ``STALE`` để không duyệt được bản dựng trên thiết bị cũ."""
+        """M20, M25: kỹ sư hoặc host AI đặt hoặc dời tủ tổng. ``dry_run`` chỉ kiểm tra. Bản còn ghim
+        thiết bị cũ vẫn là ``STALE`` để không duyệt được."""
         stage = Stage.PANELS
         place = getattr(self.editors.get(stage), "place_main_panel", None)
         if place is None:
@@ -715,7 +777,7 @@ class Orchestrator:
     async def place_riser(
         self, project_id: str, request: PlaceRiserInput, *, actor: str = "engineer"
     ) -> PlaceRiserOutput:
-        """M24, M25: kỹ sư hoặc host AI đặt trục đứng trên bản nháp routing đang chờ duyệt."""
+        """M24, M25: kỹ sư hoặc host AI đặt trục đứng trên bản nháp routing hiện tại."""
         stage = Stage.ROUTING
         place = getattr(self.editors.get(stage), "place_riser", None)
         if place is None:
@@ -733,7 +795,7 @@ class Orchestrator:
             )
             result: PlaceRiserOutput = await asyncio.to_thread(place, project_id, request, actor)
             if result.saved:
-                self._sync_phase(project_id)
+                self._draft_edited(project_id, stage)
             return result
 
     def edit_form(
@@ -805,7 +867,7 @@ class Orchestrator:
                 ),
             )
             saved = self.revisions.save(project_id, stage, row, expected_version)["row"]
-            self._sync_phase(project_id)
+            self._draft_edited(project_id, stage)
             version = int(saved["version"])
             restored = getattr(self.editors.get(stage), "restored", None)
             if restored is not None:
@@ -869,7 +931,10 @@ class Orchestrator:
                 )
                 self._sync_phase(project_id, last_error=None)
                 view = self.state_view(project_id)
-        if stage == Stage.ROUTING and Stage.SIZING in self.runners:
+        sizing = self._states(project_id)[Stage.SIZING]
+        if stage == Stage.ROUTING and sizing.status == StageStatus.IN_REVIEW:
+            pass  # sizing đã tính trên đúng bản routing này: giữ bản nháp, không chạy lại
+        elif stage == Stage.ROUTING and Stage.SIZING in self.runners:
             # §3.4: duyệt routing tự kích hoạt sizing (engine tự chạy). Lỗi sizing (ví dụ playbook
             # thiếu dữ liệu) không hủy việc duyệt: sizing giữ trạng thái cũ, last_error ghi mã lỗi.
             try:

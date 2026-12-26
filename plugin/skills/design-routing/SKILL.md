@@ -5,7 +5,7 @@ description: Đọc, giải thích và sửa tuyến cáp feeder và mạch nhá
 
 # Đi tuyến (stage routing)
 
-Đọc quy tắc chung trong skill `electrical-design` trước. Thiết bị và phương án tủ đã được duyệt và ghim. `stage_start(project_id, stage="routing")` đã cho engine chọn trục, đi tuyến feeder và mạch nhánh, gán ống/máng và lưu một bản nháp. Bạn sửa trên bản nháp đó.
+Đọc quy tắc chung trong skill `electrical-design` trước. Engine đọc bản nháp hiện tại của thiết bị và phương án tủ, rồi ghim version đó. `stage_start(project_id, stage="routing")` đã cho engine chọn trục, đi tuyến feeder và mạch nhánh, gán ống/máng và lưu một bản nháp. Bạn sửa trên bản nháp đó.
 
 1. `routing_get_draft(project_id)`: xem `summary` (số route, tổng chiều dài, issue theo mức) và `validation`.
 2. `NO_ROUTE`: feeder hoặc mạch không có đường. Nêu rõ cho kỹ sư cùng lý do trong issue; không bịa tuyến.

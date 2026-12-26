@@ -82,6 +82,15 @@ class PanelBackend:
 
     # --- nguồn đã duyệt / đã ghim -------------------------------------------------------
 
+    def current_devices(self, project_id: str) -> dict[str, Any]:
+        """Bản nháp devices hiện tại (docs/agent-flow.md §3.1): panels không đợi devices được duyệt."""
+        row = self.base.revisions.latest(project_id, Stage.DEVICES)
+        if row is None:
+            raise TransitionError(
+                "Chưa có bản nháp devices; hãy chạy devices trước khi phân tủ", reason="no_devices"
+            )
+        return row
+
     def approved_devices(self, project_id: str) -> dict[str, Any]:
         state = self.base.revisions.stage_state(project_id, Stage.DEVICES)
         row = (
@@ -286,7 +295,7 @@ class PanelsRunner:
         backend = self.backend
         state = await asyncio.to_thread(backend.base.runtime_state, context.project_id)
         state = {**state, "playbook_revision": context.playbook_revision}
-        devices = await asyncio.to_thread(backend.approved_devices, context.project_id)
+        devices = await asyncio.to_thread(backend.current_devices, context.project_id)
         pinned = await asyncio.to_thread(backend.build_context, state, devices)
         if context.reconcile:
             return await self.reconcile(context, state, devices, pinned)
@@ -335,7 +344,7 @@ class PanelsRunner:
         )
 
     async def reconcile(self, context, state, devices_row, pinned):  # noqa: ANN001, ANN201
-        """§5.4: đối soát bản panels đã duyệt (đang STALE) với devices mới duyệt.
+        """§5.4: đối soát bản nháp panels (đang STALE) với bản nháp devices hiện tại.
 
         Lưu draft ``origin=reconcile`` (giữ thực thể có fingerprint không đổi). Thiết bị mới được gán
         mạch bằng engine; cái không gán được nằm trong ``report.unassigned_ids`` cho kỹ sư.
@@ -344,15 +353,12 @@ class PanelsRunner:
 
         backend, project_id = self.backend, context.project_id
         revisions = backend.base.revisions
-        stage_state = await asyncio.to_thread(revisions.stage_state, project_id, Stage.PANELS)
-        if stage_state.approved_version is None:
-            raise TransitionError("Chưa có bản panels đã duyệt để đối soát", reason="no_approved")
-        prev_row = await asyncio.to_thread(
-            revisions.get, project_id, Stage.PANELS, stage_state.approved_version
-        )
+        prev_row = await asyncio.to_thread(revisions.latest, project_id, Stage.PANELS)
         if prev_row is None:
-            raise TransitionError("Không đọc được bản panels đã duyệt", reason="no_approved")
+            raise TransitionError("Chưa có bản nháp panels để đối soát", reason="no_draft")
         previous = PanelPlanPayload.model_validate(prev_row["payload"])
+        if not previous.circuits:  # mới đặt tủ tổng: chưa có gì để đối soát, dựng luôn
+            return await asyncio.to_thread(self.build, context, state, pinned)
         old_context = await asyncio.to_thread(
             backend.pinned_context, project_id, previous.context_id
         )
@@ -480,15 +486,15 @@ class PanelsEditor:
         """M20, M25: kiểm tra điểm vừa chọn và (trừ ``dry_run``) lưu tủ tổng vào draft."""
         backend, revisions = self.backend, self.backend.base.revisions
         latest = revisions.latest(project_id, Stage.PANELS)
-        devices_row = backend.approved_devices(project_id)
+        devices_row = backend.current_devices(project_id)
         context, state = None, None
         if latest is not None:
             payload = PanelPlanPayload.model_validate(latest["payload"])
             pinned = backend.pinned_context(project_id, payload.context_id)
             ref = next(r for r in pinned.source_refs.upstream if r.stage == Stage.DEVICES)
             # Phương án đã có mạch thì sửa trên đúng context của nó; bản chỉ có tủ tổng thì theo
-            # thiết bị vừa duyệt.
-            if payload.circuits or ref.payload_hash == devices_row["payload_hash"]:
+            # bản devices hiện tại.
+            if payload.circuits or ref.version == int(devices_row["version"]):
                 context, state = pinned, backend.state_for_revision(project_id, latest)
         if context is None or state is None:
             state = backend.base.runtime_state(project_id)

@@ -67,18 +67,19 @@ class RoutingBackend:
         self._model: tuple[tuple[str, ...], RoutingModel] | None = None
         self._model_lock = threading.Lock()
 
-    def approved_rows(self, project_id: str) -> dict[Stage, dict[str, Any]]:
+    def current_rows(self, project_id: str) -> dict[Stage, dict[str, Any]]:
         rows: dict[Stage, dict[str, Any]] = {}
         for stage in _UPSTREAM:
             state = self.base.revisions.stage_state(project_id, stage)
             row = (
                 None
-                if state.approved_version is None
-                else self.base.revisions.get(project_id, stage, state.approved_version)
+                if state.draft_version is None
+                else self.base.revisions.get(project_id, stage, state.draft_version)
             )
             if row is None:
                 raise TransitionError(
-                    f"Duyệt {stage} trước khi đi tuyến", reason=f"no_{stage.value}"
+                    f"Chưa có bản nháp {stage}; hãy chạy {stage} trước khi đi tuyến",
+                    reason=f"no_{stage.value}",
                 )
             rows[stage] = row
         return rows
@@ -182,13 +183,22 @@ class RoutingRunner:
     def __init__(self, backend: RoutingBackend):
         self.backend = backend
 
+    def preflight(self, project_id: str) -> None:
+        """Từ chối khi panels mới chỉ có tủ tổng: chưa có mạch nào để đi tuyến."""
+        latest = self.backend.base.revisions.latest(project_id, Stage.PANELS)
+        if latest is not None and not (latest["payload"] or {}).get("circuits"):
+            raise TransitionError(
+                "Panels mới có tủ tổng, chưa chia mạch. Hãy chạy panels trước",
+                reason="circuits_missing",
+            )
+
     async def run(self, context):  # noqa: ANN001, ANN201
         from workflow.orchestrator import RunOutcome
 
         backend = self.backend
         state = await asyncio.to_thread(backend.base.runtime_state, context.project_id)
         state = {**state, "playbook_revision": context.playbook_revision}
-        rows = await asyncio.to_thread(backend.approved_rows, context.project_id)
+        rows = await asyncio.to_thread(backend.current_rows, context.project_id)
         _tools, service = await asyncio.to_thread(backend.build, state, rows)
         try:
             result = await asyncio.to_thread(service.routing_run)

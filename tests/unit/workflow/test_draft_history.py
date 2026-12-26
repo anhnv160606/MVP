@@ -132,6 +132,8 @@ def test_restore_works_for_other_stages_and_rerenders_sld(env):  # noqa: F811
     with pytest.raises(TransitionError) as stale:
         run(env.orch.restore_draft(env.pid, Stage.PANELS, 2, "undo"))
     assert stale.value.code == ErrorCode.VERSION_CONFLICT
+    # Đã duyệt vẫn hoàn tác được bản nháp; bản đã duyệt giữ nguyên (docs/agent-flow.md §2.3).
     approve_latest(env, Stage.PANELS)
-    with pytest.raises(TransitionError):
-        run(env.orch.restore_draft(env.pid, Stage.PANELS, 4, "undo"))
+    run(env.orch.restore_draft(env.pid, Stage.PANELS, 4, "undo"))
+    assert env.revisions.stage_state(env.pid, Stage.PANELS).status == "in_review"
+    assert env.revisions.get(env.pid, Stage.PANELS, 4)["review_status"] == "approved"

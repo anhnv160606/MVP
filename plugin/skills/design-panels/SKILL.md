@@ -57,7 +57,7 @@ Quy tắc engine dùng, để trả lời câu hỏi "vì sao":
   form của tủ; tủ bám vào tường gần nhất, không vừa thì có lỗi `PANEL_LOCATION_INVALID`.
 - Đổi cây tủ ảnh hưởng nhiều mạch: nói trước với kỹ sư mạch nào sẽ chuyển.
 - Trường kỹ sư đã khóa thì giữ nguyên. Tủ tổng kỹ sư đã đặt thì vị trí luôn khóa: chỉ kỹ sư dời được.
-- `panel_get_draft` chỉ chạy trong phiên. Khi stage đang `in_review` mà kỹ sư nhờ sửa, `panel_modify_draft`
+- `panel_get_draft` chỉ chạy trong phiên. Ngoài phiên mà kỹ sư nhờ sửa bản nháp, `panel_modify_draft`
   vẫn chạy (lấy `version` từ `review_url` hoặc `pipeline_get_status`); muốn đọc lại cả phương án thì
   `stage_start(project_id, stage)` với `stage` = `panels`.
 

@@ -113,12 +113,18 @@ def test_submit_without_new_draft_is_no_draft_saved_and_previous_status(world):
     assert status(world) == "not_started"
 
 
-def test_cancel_returns_to_previous_status_and_keeps_draft(world):
+def test_cancel_keeps_a_saved_draft_usable(world):
+    """M32: có bản nháp thì stage là ``in_review``; chưa lưu gì thì về trạng thái trước."""
     args = {"project_id": world.pid, "stage": "devices"}
+    runner = world.tools.orchestrator.runners[Stage.DEVICES]
+    runner.save = False
     (_, _), (cancel, is_error) = call(world, ("stage_start", args), ("stage_cancel", args))
     assert not is_error and cancel["data"]["status"] == "not_started"
+    runner.save = True
+    (_, _), (cancel, is_error) = call(world, ("stage_start", args), ("stage_cancel", args))
+    assert not is_error and cancel["data"]["status"] == "in_review"
     state = world.backend.revisions.stage_state(world.pid, Stage.DEVICES)
-    assert (state.status, state.draft_version) == ("not_started", 1)
+    assert (state.status, state.draft_version) == ("in_review", 1)
 
 
 @pytest.mark.parametrize(
@@ -189,7 +195,7 @@ def test_wrong_stage_and_stage_without_runner_are_coded(world):
         ("stage_start", {"project_id": world.pid, "stage": "routing"}),
     )
     assert e1 and code(panels) == "INVALID_TRANSITION"
-    assert panels["issues"][0]["data"]["reason"] == "upstream_not_approved"
+    assert panels["issues"][0]["data"]["reason"] == "upstream_missing"
     assert e2 and code(routing) == "INVALID_TRANSITION"
     assert status(world, Stage.PANELS) == status(world, Stage.ROUTING) == "not_started"
 

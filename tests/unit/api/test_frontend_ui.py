@@ -271,13 +271,13 @@ def test_workbench_sees_mcp_process_draft_and_cancels_open_session(tmp_path):
             again = api.get(f"/projects/{pid}").json()
             assert next(s for s in again["stages"] if s["stage"] == "devices")["draft_version"] == 2
 
-            # Kỹ sư bấm Hủy phiên: phiên đóng, stage về trạng thái trước, draft giữ nguyên.
+            # Kỹ sư bấm Hủy phiên: phiên đóng, bản nháp đã lưu vẫn dùng được (in_review, M32).
             cancelled = api.post(f"/projects/{pid}/stages/devices/cancel")
             assert cancelled.status_code == 200, cancelled.text
             assert cancelled.json()["sessions"] == []
             assert (
                 next(s for s in cancelled.json()["stages"] if s["stage"] == "devices")["status"]
-                == "not_started"
+                == "in_review"
             )
             assert mcp.orchestrator.open_sessions(pid) == []
             assert backend.revisions.latest(pid, Stage.DEVICES)["version"] == 2

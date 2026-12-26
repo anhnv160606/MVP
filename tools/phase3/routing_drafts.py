@@ -62,7 +62,7 @@ from contracts.routing import (
     RoutingRunOutput,
 )
 from database.errors import VersionConflict
-from database.revision_rows import revision_to_row
+from database.revision_rows import revision_to_row, same_sources
 from database.revision_store import RevisionStore
 from engines.routing.router import route_feeders
 from engines.routing.run import (
@@ -462,7 +462,7 @@ class RoutingDraftService:
 
     def routing_run(self, actor: Actor = "system") -> ToolResult[RoutingRunOutput]:
         """Engine đi tuyến cả phương án và lưu một draft (``created_by="system"``). Idempotent: kết quả
-        trùng draft mới nhất → không tạo version mới, trừ khi kiểm tra lại cho ``valid`` khác báo cáo
+        trùng draft mới nhất và cùng nguồn đã ghim → không tạo version mới, trừ khi kiểm tra lại cho ``valid`` khác báo cáo
         đã lưu (quy tắc kiểm tra đã đổi) → lưu version mới kèm báo cáo mới; cùng bản nền + kết quả →
         cùng ``request_id``."""
         latest = self.latest()
@@ -476,6 +476,7 @@ class RoutingDraftService:
             previous is not None
             and latest is not None
             and stamped == previous
+            and same_sources(latest, self.source_refs)
             and latest["validation"]["valid"] == self.validation(stamped, previous, extra).valid
         ):
             report = ValidationReport.model_validate(latest["validation"])

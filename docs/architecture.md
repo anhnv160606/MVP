@@ -187,10 +187,10 @@ STAGE_ORDER: tuple[Stage, ...] = (
 class StageStatus(StrEnum):
     NOT_STARTED = "not_started"
     RUNNING = "running"  # Agent hoặc engine đang chạy
-    IN_REVIEW = "in_review"  # có draft chờ kỹ sư
+    IN_REVIEW = "in_review"  # có bản nháp (nghĩa mới: docs/agent-flow.md §2.1)
     APPLYING = "applying"  # đang ghi layer IFC / artifact sau khi duyệt
     APPROVED = "approved"
-    STALE = "stale"  # đã duyệt nhưng stage trước đã thay đổi
+    STALE = "stale"  # cần cập nhật: bản nháp ghim version cũ của stage trước; vẫn sửa được (M32)
     FAILED = "failed"  # lỗi hệ thống; xem last_error
 
 
@@ -266,16 +266,18 @@ stateDiagram-v2
 
 | Hành động | Điều kiện | Kết quả |
 |---|---|---|
-| `run_stage(S)` | Mọi stage trước S ở `APPROVED`; S ∈ {`NOT_STARTED`, `IN_REVIEW`, `STALE`, `FAILED`} | S → `RUNNING` → `IN_REVIEW` nếu có draft hợp lệ, ngược lại về trạng thái cũ (`last_error` được ghi) |
-| `modify_draft(S, ops)` | S ở `IN_REVIEW`; `plan_id`/`version` khớp draft hiện tại | Version mới, S vẫn `IN_REVIEW` |
+| `run_stage(S)` | **M32:** bảng hỏi đã nộp; mọi stage trước S có bản nháp và không bận (`questionnaire_missing`, `upstream_missing`, `upstream_busy`); S không `RUNNING`/`APPLYING` | S → `RUNNING` → `IN_REVIEW` nếu có draft hợp lệ, ngược lại về trạng thái cũ (`last_error` được ghi) |
+| `modify_draft(S, ops)` | **M32:** S có bản nháp (`no_draft`), không `RUNNING`/`APPLYING`; `plan_id`/`version` khớp draft hiện tại | Version mới, S → `IN_REVIEW`; stage sau có bản nháp → `STALE` |
 | `approve(S, plan_id, version)` | S ở `IN_REVIEW`; version là draft mới nhất; `validation.valid`; `validated_payload_hash == payload_hash`; `SourceRefs` còn khớp | S → `APPLYING` → `APPROVED`; nếu S = `routing` thì tự kích hoạt `run_stage(sizing)` |
 | `reopen(S, from_version?)` | S có ít nhất một approved revision | S → `IN_REVIEW`; mọi stage sau S có approved revision → `STALE`; stage sau chưa từng duyệt giữ nguyên `NOT_STARTED` |
-| `reconcile(S)` | S ở `STALE`; stage trước S đã `APPROVED` lại | Tạo draft đối soát (chạy lại một phần), S → `IN_REVIEW` |
+| `reconcile(S)` | S ở `STALE`; stage trước S có bản nháp (M32: không đợi duyệt) | Tạo draft đối soát (chạy lại một phần), S → `IN_REVIEW` |
 | `accept_proposal(P)` | Proposal `pending` | Gọi `reopen(P.target_stage)` và gắn `P.suggested_actions` làm feedback cho lượt chạy tiếp theo |
 | `export()` | `sizing` ở `APPROVED` | `export` → `RUNNING` → `APPROVED` |
 
 Quy tắc chung:
 
+- **`STALE` là trạng thái suy ra (M32):** `Orchestrator._refresh_sources()` chạy ở mỗi lần đổi trạng thái, so version ghim trong `source_refs.upstream`, `model_revision`, `questionnaire_revision` của từng bản nháp với hiện tại (`workflow/pipeline.py::source_status()`), rồi đặt hoặc bỏ `STALE`. Stage trước cần cập nhật thì stage sau cũng cần cập nhật (`stale_reason.indirect`). Revision cũ không ghi đủ nguồn thì giữ nguyên trạng thái.
+- **Stage sau đọc bản nháp hiện tại** của stage trước (`current_rows()`, `current_devices()`), một lần đầu lượt, rồi ghim. Duyệt từng stage và `export` theo bảng trên còn giữ tới M38.
 - **Một lock bất đồng bộ cho mỗi project** (`asyncio.Lock`) trong process. Mọi ghi `project_state` dùng **optimistic concurrency** (`state_revision`), sai thì trả `409 VERSION_CONFLICT`.
 - **Ghi trạng thái `APPLYING` trước tác dụng phụ** (ghi IFC/Storage). Các bước apply phải **idempotent**: chạy lại sau khi crash cho cùng kết quả (GlobalId tất định, object path tất định).
 - Huỷ (cancel) giữa chừng: draft đã lưu vẫn giữ; state trở về `IN_REVIEW` nếu có draft, ngược lại về trạng thái trước `RUNNING`.

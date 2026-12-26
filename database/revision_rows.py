@@ -79,6 +79,28 @@ def revision_to_row(
     return row
 
 
+def same_sources(row: Mapping[str, Any], refs: SourceRefs) -> bool:
+    """Bản đã lưu có ghim đúng nguồn ``refs`` không (version stage trước, model, bảng hỏi, playbook).
+
+    Khác nguồn thì phải lưu version mới dù nội dung không đổi, nếu không stage sẽ mãi là "cần cập
+    nhật" (docs/agent-flow.md §3.2)."""
+
+    def key(data: Mapping[str, Any]) -> tuple[Any, ...]:
+        upstream = {
+            str(r["stage"]): (str(r["plan_id"]), int(r["version"])) for r in data["upstream"]
+        }
+        return (
+            upstream,
+            data["model_revision"],
+            data["questionnaire_revision"],
+            data["playbook_revision"],
+        )
+
+    return key(SourceRefs.model_validate(row["source_refs"]).model_dump(mode="json")) == key(
+        refs.model_dump(mode="json")
+    )
+
+
 def row_to_revision(row: Mapping[str, Any]) -> DesignRevision[Any]:
     """Đọc một dòng ``design_revisions`` (to_jsonb hoặc select *) thành contract."""
     data = {key: value for key, value in row.items() if key not in DB_ONLY_COLUMNS}

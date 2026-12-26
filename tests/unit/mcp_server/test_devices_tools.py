@@ -292,20 +292,21 @@ def test_compact_placement_context_has_only_walls_openings_and_furniture(world):
     assert is_error and bad["issues"][0]["code"] == "INVALID_TOOL_CALL"
 
 
-def test_reads_need_a_session_when_stage_is_not_in_review(tmp_path):
+def test_reads_work_on_the_draft_a_cancelled_session_left(tmp_path):
+    """Phiên bị hủy nhưng đã lưu bản nháp: stage là "có bản nháp", đọc được không cần phiên."""
     world = open_world(tmp_path)
     try:
         ((closed, is_error),) = call(
             world, ("stage_cancel", {"project_id": world.pid, "stage": "devices"})
         )
         assert not is_error, closed
-        assert world.backend.revisions.stage_state(world.pid, Stage.DEVICES).status != "in_review"
+        assert world.backend.revisions.stage_state(world.pid, Stage.DEVICES).status == "in_review"
         for name, extra in (
             ("placement_get_draft", {}),
             ("ifc_get_placement_context", {"space_id": HALL, "compact": True}),
         ):
             ((content, is_error),) = call(world, (name, {"project_id": world.pid, **extra}))
-            assert is_error and content["issues"][0]["data"]["reason"] == "no_open_session"
+            assert not is_error, content
     finally:
         world.api.__exit__(None, None, None)
 

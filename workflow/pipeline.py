@@ -28,6 +28,7 @@ __all__ = [
     "assert_toolset_safe",
     "check_transition",
     "derive_phase",
+    "source_status",
     "toolset_for",
 ]
 
@@ -128,10 +129,10 @@ for _stage, _names in {**TOOLSETS, **RECONCILE_TOOLSETS}.items():
 class StageStatus(StrEnum):
     NOT_STARTED = "not_started"
     RUNNING = "running"  # Agent hoặc engine đang chạy
-    IN_REVIEW = "in_review"  # có draft chờ kỹ sư
+    IN_REVIEW = "in_review"  # có bản nháp: sửa được, stage sau đọc được (docs/agent-flow.md §2)
     APPLYING = "applying"  # đang ghi layer IFC / artifact sau khi duyệt
     APPROVED = "approved"
-    STALE = "stale"  # đã duyệt nhưng stage trước đã thay đổi
+    STALE = "stale"  # cần cập nhật: bản nháp ghim version cũ của stage trước; vẫn sửa được
     FAILED = "failed"  # lỗi hệ thống; xem last_error
 
 
@@ -257,30 +258,114 @@ class TransitionError(StoreConflict):
 @dataclass(frozen=True)
 class TransitionRule:
     allowed: frozenset[StageStatus]  # status hợp lệ của stage đích
-    upstream_approved: bool = False  # mọi stage trước phải APPROVED
+    upstream_draft: bool = False  # bảng hỏi đã nộp, mọi stage trước có bản nháp và không bận
+    upstream_approved: bool = False  # mọi stage trước phải APPROVED (chỉ còn cho export, tới M38)
+    requires_draft: bool = False  # stage phải có bản nháp
     requires_approved_revision: bool = False  # stage phải từng được duyệt
     match_draft: bool = False  # plan_id/version phải là draft hiện tại
 
 
-_RUNNABLE = frozenset(
-    {StageStatus.NOT_STARTED, StageStatus.IN_REVIEW, StageStatus.STALE, StageStatus.FAILED}
-)
 _NOT_BUSY = frozenset(StageStatus) - {StageStatus.RUNNING, StageStatus.APPLYING}
 
 TRANSITIONS: Mapping[Action, TransitionRule] = {
-    Action.RUN_STAGE: TransitionRule(_RUNNABLE, upstream_approved=True),
-    Action.MODIFY_DRAFT: TransitionRule(frozenset({StageStatus.IN_REVIEW}), match_draft=True),
+    Action.RUN_STAGE: TransitionRule(_NOT_BUSY, upstream_draft=True),
+    Action.MODIFY_DRAFT: TransitionRule(_NOT_BUSY, requires_draft=True, match_draft=True),
     # APPLYING được phép để gọi lại approve sau crash (idempotent).
     Action.APPROVE: TransitionRule(
         frozenset({StageStatus.IN_REVIEW, StageStatus.APPLYING}), match_draft=True
     ),
     Action.REOPEN: TransitionRule(_NOT_BUSY, requires_approved_revision=True),
-    Action.RECONCILE: TransitionRule(frozenset({StageStatus.STALE}), upstream_approved=True),
+    Action.RECONCILE: TransitionRule(frozenset({StageStatus.STALE}), upstream_draft=True),
     Action.ACCEPT_PROPOSAL: TransitionRule(_NOT_BUSY, requires_approved_revision=True),
     Action.EXPORT: TransitionRule(_NOT_BUSY, upstream_approved=True),
     Action.CANCEL: TransitionRule(frozenset({StageStatus.RUNNING})),
-    Action.PLACE_MAIN_PANEL: TransitionRule(_RUNNABLE, upstream_approved=True),
+    Action.PLACE_MAIN_PANEL: TransitionRule(_NOT_BUSY, upstream_draft=True),
 }
+
+
+def _check_upstream_draft(
+    action: Action, stage: Stage, states: Mapping[Stage, StageStateLike]
+) -> None:
+    """Stage sau đọc bản nháp hiện tại của stage trước, không đợi duyệt (docs/agent-flow.md §2.3)."""
+    if states[Stage.QUESTIONNAIRE].status != StageStatus.APPROVED:
+        raise TransitionError(
+            f"{action}({stage}): chưa nộp bảng hỏi",
+            reason="questionnaire_missing",
+            stages=[str(Stage.QUESTIONNAIRE)],
+        )
+    earlier = [s for s in STAGE_ORDER[: STAGE_ORDER.index(stage)] if s in DESIGN_STAGES]
+    missing = [str(s) for s in earlier if states[s].draft_version is None]
+    if missing:
+        raise TransitionError(
+            f"{action}({stage}): chưa có bản nháp của {missing}; hãy chạy {missing[0]} trước",
+            reason="upstream_missing",
+            stages=missing,
+        )
+    busy = [
+        str(s) for s in earlier if states[s].status in (StageStatus.RUNNING, StageStatus.APPLYING)
+    ]
+    if busy:
+        raise TransitionError(
+            f"{action}({stage}): stage trước đang chạy: {busy}",
+            reason="upstream_busy",
+            stages=busy,
+        )
+
+
+# --- version nguồn (docs/agent-flow.md §3) ----------------------------------------
+
+DESIGN_STAGES: tuple[Stage, ...] = (Stage.DEVICES, Stage.PANELS, Stage.ROUTING, Stage.SIZING)
+# Stage trước mà revision của mỗi stage ghim trong ``source_refs.upstream``.
+UPSTREAM: Mapping[Stage, tuple[Stage, ...]] = {
+    Stage.DEVICES: (),
+    Stage.PANELS: (Stage.DEVICES,),
+    Stage.ROUTING: (Stage.DEVICES, Stage.PANELS),
+    Stage.SIZING: (Stage.PANELS, Stage.ROUTING),
+    Stage.EXPORT: DESIGN_STAGES,
+}
+
+
+def source_status(
+    states: Mapping[Stage, StageStateLike],
+    sources: Mapping[Stage, Mapping[str, Any]],
+    *,
+    model_revision: str | None,
+    questionnaire_revision: int | None,
+) -> dict[Stage, dict[str, Any] | None]:
+    """Stage nào còn ghim nguồn cũ. ``sources``: ``source_refs`` của bản nháp hiện tại.
+
+    Giá trị ``None`` = khớp; dict = ``stale_reason``. Stage thiếu trong kết quả: chưa có bản nháp,
+    hoặc revision cũ không ghi đủ nguồn nên không kết luận được (giữ nguyên trạng thái đang có).
+    Stage trước cần cập nhật thì stage sau cũng cần cập nhật.
+    """
+    result: dict[Stage, dict[str, Any] | None] = {}
+    for stage, upstream in UPSTREAM.items():
+        refs = sources.get(stage)
+        if refs is None or states[stage].draft_version is None:
+            continue
+        pinned = {ref["stage"]: int(ref["version"]) for ref in refs.get("upstream") or []}
+        reason: dict[str, Any] | None = None
+        unknown = any(str(s) not in pinned for s in upstream)
+        if model_revision is not None and refs.get("model_revision") != model_revision:
+            reason = {"changed_stage": "model", "revision": model_revision}
+        elif questionnaire_revision is not None:
+            used = refs.get("questionnaire_revision")
+            if used is None:
+                unknown = True
+            elif int(used) != questionnaire_revision:
+                reason = {"changed_stage": "questionnaire", "revision": questionnaire_revision}
+        if reason is None:
+            for source in upstream:
+                current = states[source].draft_version
+                if str(source) in pinned and pinned[str(source)] != current:
+                    reason = {"changed_stage": str(source), "version": current}
+                elif result.get(source) is not None:
+                    reason = {"changed_stage": str(source), "version": current, "indirect": True}
+                if reason is not None:
+                    break
+        if reason is not None or not unknown:
+            result[stage] = reason
+    return result
 
 
 def check_transition(
@@ -298,6 +383,8 @@ def check_transition(
     status = StageStatus(state.status)
     if action is Action.ACCEPT_PROPOSAL and proposal_status != "pending":
         raise TransitionError("Chỉ chấp nhận được proposal đang chờ", reason="proposal_not_pending")
+    if rule.upstream_draft:
+        _check_upstream_draft(action, stage, states)
     if rule.upstream_approved:
         index = STAGE_ORDER.index(stage)
         pending = [str(s) for s in STAGE_ORDER[:index] if states[s].status != StageStatus.APPROVED]
@@ -316,6 +403,10 @@ def check_transition(
             f"{action}({stage}) không hợp lệ khi stage đang '{status}'",
             reason="invalid_status",
             status=str(status),
+        )
+    if rule.requires_draft and state.draft_version is None:
+        raise TransitionError(
+            f"{action}({stage}): stage chưa có bản nháp (đang '{status}')", reason="no_draft"
         )
     if rule.match_draft and plan_id is not None and version is not None:
         if status is StageStatus.APPLYING:

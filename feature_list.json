@@ -1072,9 +1072,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Unit, e2e tests/e2e/test_flow_without_locks.py và bản cloud tests/integration/api/test_flow_without_locks_cloud.py đạt ngày 2026-12-26; chờ lượt integration đầy đủ cuối đợt. Kỳ vọng đổi theo docs/agent-flow.md §2: hủy phiên đã lưu nháp thì stage là in_review (trước: trạng thái cũ); stage đã duyệt chạy lại và sửa được, bản đã duyệt giữ nguyên. Routing, sizing lưu version mới khi nguồn ghim đổi dù nội dung không đổi."
     },
     {
       "id": "M33",

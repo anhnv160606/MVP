@@ -117,12 +117,12 @@ def test_submit_compares_with_draft_version_before_the_engine_ran(env):
     assert run(env.orch.submit_session(env.pid, Stage.DEVICES))["saved"]
 
 
-def test_cancel_restores_previous_status_and_keeps_draft(env):
+def test_cancel_keeps_a_saved_draft_usable(env):
     run(env.orch.open_session(env.pid, Stage.DEVICES))
     result = run(env.orch.cancel_session(env.pid, Stage.DEVICES))
-    assert result["status"] == "not_started"
+    assert result["status"] == "in_review"
     state = env.revisions.stage_state(env.pid, Stage.DEVICES)
-    assert (state.status, state.draft_version) == ("not_started", 1)  # draft engine vẫn giữ
+    assert (state.status, state.draft_version) == ("in_review", 1)  # draft engine vẫn giữ
     assert env.sessions.open_sessions(env.pid) == []
 
 
@@ -205,7 +205,7 @@ def test_engineer_edit_in_review_makes_host_write_with_old_version_conflict(env)
 def test_workbench_cancel_closes_the_host_session(env):
     run(env.orch.open_session(env.pid, Stage.DEVICES))
     view = run(env.orch.cancel(env.pid, Stage.DEVICES))
-    assert next(s for s in view["stages"] if s["stage"] == "devices")["status"] == "not_started"
+    assert next(s for s in view["stages"] if s["stage"] == "devices")["status"] == "in_review"
     assert env.sessions.open_sessions(env.pid) == []
 
 

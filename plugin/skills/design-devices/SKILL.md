@@ -21,7 +21,7 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
    - `expected_version` = `version` vừa đọc từ `placement_get_draft`. Mỗi thao tác cần `reason` ngắn.
    - Cần vị trí hợp lệ trong phòng: `ifc_get_placement_context(project_id, space_id, compact=true)` chỉ trả tường, cửa, nội thất. Cần thêm trần, mặt bằng phòng hoặc thiết bị đã đặt thì bỏ `compact`. Lần đầu trên nhà lớn có thể chậm.
    - Chỗ bạn sửa tự khóa (`agent_locked_fields`), lần chạy engine sau giữ nguyên. `op="unlock"` để trả về cho engine.
-5. Xong: `stage_submit(project_id, stage)`, đưa `review_url`, rồi dừng và chờ kỹ sư duyệt.
+5. Xong: `stage_submit(project_id, stage)`, đưa `review_url`, rồi hỏi kỹ sư muốn sửa gì hay đi tiếp.
 
 ## Không được
 
@@ -30,8 +30,8 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
 
 ## Kỹ sư phản hồi sau khi nộp
 
-Stage `in_review`, kỹ sư sửa trên Workbench rồi nhờ bạn làm tiếp:
-- Chỉ cần sửa: `placement_modify_draft` vẫn chạy khi `in_review` (lấy `version` từ `placement_get_draft`). `placement_get_draft` và `ifc_get_placement_context` cũng vậy: đừng gọi `stage_start` chỉ để xem bản nháp hay hình học phòng. Không cần nộp lại.
+Stage đã có bản nháp, kỹ sư sửa trên Workbench rồi nhờ bạn làm tiếp:
+- Chỉ cần sửa: `placement_modify_draft` vẫn chạy ngoài phiên (lấy `version` từ `placement_get_draft`). `placement_get_draft` và `ifc_get_placement_context` cũng vậy: đừng gọi `stage_start` chỉ để xem bản nháp hay hình học phòng. Không cần nộp lại.
 - Cần chạy lại engine (đổi bảng hỏi, thêm phòng): `stage_start(project_id, stage)` rồi làm lại từ bước 1. Chỗ kỹ sư hoặc bạn đã sửa được giữ nguyên.
 
 ## Khi giải thích

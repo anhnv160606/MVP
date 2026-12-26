@@ -164,6 +164,27 @@ class RevisionStore:
         )
         return rows[0] if rows else None
 
+    def sources(
+        self, project_id: str, versions: Mapping[Stage, int]
+    ) -> dict[Stage, dict[str, Any]]:
+        """``source_refs`` của đúng version đã cho ở mỗi stage (không tải payload)."""
+        if not versions:
+            return {}
+        rows = (
+            self.client.table("design_revisions")
+            .select("stage,version,source_refs")
+            .eq("project_id", project_id)
+            .in_("version", sorted(set(versions.values())))
+            .execute()
+            .data
+            or []
+        )
+        return {
+            Stage(row["stage"]): dict(row["source_refs"] or {})
+            for row in rows
+            if versions.get(Stage(row["stage"])) == row["version"]
+        }
+
     def approve(
         self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str
     ) -> dict[str, Any]:
