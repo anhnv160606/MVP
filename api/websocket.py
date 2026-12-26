@@ -110,7 +110,8 @@ def create_websocket_router():
             async def forward() -> None:
                 while True:
                     event = await queue.get()
-                    if (str(event["run_id"]), int(event["seq"])) in seen:
+                    # sự kiện của agent không lưu pipeline_events nên không có seq
+                    if "seq" in event and (str(event["run_id"]), int(event["seq"])) in seen:
                         continue
                     await websocket.send_json(event)
 

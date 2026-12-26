@@ -78,9 +78,11 @@ class PlacementBackend:
         self.playbook = playbook or (PlaybookRepository(client) if client is not None else None)
         self.proposals = proposals or (ProposalStore(client) if client is not None else None)
         self.architecture = ArchitectureCache(settings.workspace_dir)  # M34: panels + routing
+        self._file_guard = threading.Lock()
+        self._file_locks: dict[Path, threading.Lock] = {}
 
     def add_pipeline_tools(self, registry: ToolRegistry, project_id: str, stage: Stage) -> None:
-        """Tool chung §8.6 (``pipeline_get_status``, ``pipeline_propose_change``) cho mọi stage."""
+        """Tool chung §8.6 (``pipeline_get_status``) cho mọi stage."""
         if self.proposals is None or self.projects is None or self.revisions is None:
             return
         register_pipeline_tools(
@@ -99,12 +101,16 @@ class PlacementBackend:
     def _cached_file(self, project_id: str, row: dict[str, Any]) -> Path:
         """Tải IFC về cache ``workspace_dir/{project_id}/{file_id}.ifc`` nếu thiếu/sai SHA-256."""
         path = Path(self.settings.workspace_dir).resolve() / project_id / f"{row['id']}.ifc"
-        if path.is_file():
-            with path.open("rb") as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() == row["sha256"]:
-                    return path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        download_ifc(self.client, row["bucket"], row["object_path"], path)
+        # Trang mở project gọi nhiều API cùng lúc: chỉ một luồng tải, luồng khác chờ rồi dùng chung.
+        with self._file_guard:
+            lock = self._file_locks.setdefault(path, threading.Lock())
+        with lock:
+            if path.is_file():
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() == row["sha256"]:
+                        return path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            download_ifc(self.client, row["bucket"], row["object_path"], path)
         return path
 
     def _working_model(self, project_id: str) -> dict[str, Any] | None:

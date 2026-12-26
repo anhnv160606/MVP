@@ -133,7 +133,9 @@ Mọi dữ liệu đi giữa các tầng đều là model Pydantic ở đây. Đ
 | `artifacts.py` | Báo cáo gộp layer, kiểm IFC |
 | `editing.py` | Form sửa phần tử, lịch sử undo/redo |
 | `reconcile.py` | Đối soát khi stage trước bị mở lại: `ChangeSet`, `ReconcileReport` |
-| `pipeline.py` | Trạng thái pipeline, đề xuất thay đổi |
+| `pipeline.py` | Trạng thái pipeline |
+| `proposals.py` | Đề xuất có thao tác: `ProposalCandidate`, `Proposal`, `ProposalDecision` (M42) |
+| `agent.py` | Tin nhắn, lượt, sự kiện, token của lõi agent (M44) |
 | `events.py` | `PipelineEvent` (WebSocket + bảng `pipeline_events`) |
 
 ---
@@ -167,6 +169,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | **`routing/`** | `graph.py` đồ thị tuyến trực giao (792 dòng), `risers.py` trục đứng, `router.py` đi tuyến feeder/mạch nhánh, `containment_paths.py` gán ống/máng |
 | **`sizing/`** | `runner.py` vòng lặp chính; `installation.py` điều kiện lắp; `cable.py` chọn tiết diện + In; `protection.py` chọn CB; `voltage_drop.py` sụt áp; `short_circuit.py` ngắn mạch; `cabinet.py` RCCB, CB tổng, vỏ tủ; `containment.py` cỡ ống/máng; `network.py` cây phân phối; `explain.py` giải thích kết quả bằng phép tính thế số |
 | **`validation/`** | Bộ kiểm từng stage: `placements.py`, `panels.py`, `routing.py`, `sizing.py` — sinh `Issue` chặn/không chặn duyệt |
+| `proposals/` (M42) | `problems.py` tìm tuyến vòng, sụt áp gần giới hạn, tủ lệch tâm…; `plans.py` sinh phương án dời ổ cắm, tách mạch, dời tủ tầng |
 | `reconcile/` | `fingerprint.py`, `changeset.py`, `merge.py` — đối soát khi stage trước đổi |
 
 ---
@@ -216,7 +219,8 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | `context_store.py` | `design_contexts` (RPC `context_register`) | Ghim playbook cho mỗi lượt chạy |
 | `playbook_store.py` | các bảng playbook tiếng Việt (`tham_so_thiet_ke`…) | `PlaybookRepository`: đọc playbook thành snapshot có phiên bản (964 dòng) |
 | `questionnaire_store.py` | `questionnaire_revisions`, `project_custom_devices` | Bảng hỏi |
-| `proposal_store.py` | `change_proposals` | Đề xuất thay đổi của AI |
+| `proposal_store.py` | `change_proposals` | Đề xuất do engine tìm và quyết định của kỹ sư |
+| `conversation_store.py` | `agent_conversations`, `agent_messages`, `agent_runs`, `agent_steps` | Hội thoại, giữ chỗ một lượt mỗi project, vết (M45) |
 | `event_store.py` | `pipeline_events`, `agent_turns` | Nhật ký sự kiện (`agent_turns` là tàn dư) |
 | `artifact_store.py` | `artifacts` + Storage | Upload tất định (SLD, CSV, IFC) |
 | `ifc_storage.py`, `storage_codec.py` | Storage | Đọc/ghi IFC, nén gzip |
@@ -231,7 +235,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 
 | File | Vai trò |
 |---|---|
-| `common/pipeline_tools.py` | `pipeline_get_status`, `pipeline_propose_change` |
+| `common/pipeline_tools.py` | `pipeline_get_status` |
 | `common/playbook_tools.py` | `playbook_get_parameters`, `playbook_query_catalog` |
 | **phase0** | |
 | `ifc_upload.py` | Kiểm và tải IFC kiến trúc lên |
@@ -268,6 +272,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | `pipeline.py` | Định nghĩa stage, `TOOLSETS` (tool AI được dùng ở mỗi stage), bảng chuyển trạng thái, `check_transition()` |
 | `orchestrator.py` | `Orchestrator`: `run_stage`, `cancel`, `modify_draft`, `restore_draft`, `finalize`, `recompute`, `undo_changes`, `reconcile`, `export`. Khóa theo project |
 | `dry_run.py` | `DryRunner`: tính thử trên lớp tạm trong RAM và áp dụng đúng kết quả đã tính (M41) |
+| `proposals.py` | `ProposalService`: tìm, hiện, đồng ý, giữ nguyên, chọn vị trí khác (M42) |
 | `agent_locks.py` | `settle_agent_locks()`: chốt khóa sau khi AI sửa theo `basis` (M40) |
 | `runtime.py` | Stage devices: `DevicesRunner`, `DevicesEditor`, `DevicesApplier` |
 | `runtime_panels.py` | Stage panels: `PanelsRunner/Editor/Applier` |
@@ -290,7 +295,9 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | `routes/project.py` | `POST/GET /projects`, `/readiness`, `POST /projects/{id}/export`, tải IFC |
 | `routes/questionnaire.py` | `.../questionnaire/template`, `submit`, `custom-devices`, `load-context` |
 | `routes/stages.py` | `.../stages/{stage}/run`, `main-panel`, `riser`, `cancel`, `draft`, `draft/operations|form|undo|redo`, `agree`, `reconcile`, `revisions` |
-| `routes/proposals.py` | Xem / chấp nhận / từ chối đề xuất của AI |
+| `routes/proposals.py` | Tìm, xem đề xuất; đồng ý, giữ nguyên, chọn vị trí khác |
+| `routes/chat.py` | Chat với agent: đọc, gửi, dừng, tiếp tục, nâng trần (M46) |
+| `agent.py` | Dựng `AgentRunner` từ settings; `None` khi chưa có khóa |
 | `routes/artifacts.py` | Liệt kê, tải, render lại artifact |
 | `frontend.py` | Phục vụ trang tĩnh + endpoint chỉ đọc: `floor-plan`, `device-shapes`, `architecture-ifc`, hình học phòng |
 | `websocket.py`, `events.py` | WebSocket tiến độ + `EventBus` |
@@ -303,6 +310,9 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | `index.html`, `styles.css` | Khung trang 3 cột |
 | `app.js` | Điều khiển chính: gọi API, nhận WebSocket, nút Chạy/Duyệt |
 | `flow.js` | M39: nút Cập nhật, Đồng ý đi tiếp, danh sách thay đổi + hoàn tác, hộp thoại Duyệt cuối |
+| `proposals.js` | M43: thẻ đề xuất (Đồng ý, Giữ nguyên, Chọn vị trí khác), vị trí cũ và mới trên mặt bằng |
+| `chat.js` | M46: chat, tiến độ, dừng/tiếp tục, thay đổi xen giữa tin nhắn |
+| `survey.js` | M46: trạng thái chung của phiếu và thẻ bảng hỏi, lưu nháp từng câu |
 | `ui.js` | Logic thuần không chạm DOM (test được bằng node) |
 | `plan.js` | Mặt bằng 2D: vẽ, zoom, kéo thả thiết bị, đặt tủ tổng (1 283 dòng) |
 | `questionnaire.js` | Form bảng hỏi |

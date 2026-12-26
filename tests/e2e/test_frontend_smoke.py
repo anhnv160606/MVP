@@ -112,7 +112,10 @@ def test_frontend_smoke(tmp_path):
             'id="btn-run"',
             'id="btn-recompute"',  # M39: "Cập nhật" thay nút Đối soát từng giai đoạn
             'id="btn-agree"',
-            'id="change-list"',
+            'id="chat-list"',  # M46: thay đổi nằm xen trong chat
+            'id="survey-card"',
+            'id="chat-input"',
+            'id="btn-stop"',
             'id="btn-export"',
             'id="event-log"',
             'id="session-banner"',  # M07: phiên đang mở + Hủy phiên
@@ -124,6 +127,7 @@ def test_frontend_smoke(tmp_path):
             'id="draft-add"',
             'id="btn-approve"',
             'id="proposal-list"',
+            'id="btn-find-proposals"',  # M43
             'id="artifact-list"',
             'id="stale-banner"',
             'id="plan"',  # mặt bằng 2D theo tầng
@@ -137,6 +141,9 @@ def test_frontend_smoke(tmp_path):
         for name in (
             "app.js",
             "flow.js",
+            "chat.js",
+            "survey.js",
+            "proposals.js",
             "ui.js",
             "plan.js",
             "layout.js",

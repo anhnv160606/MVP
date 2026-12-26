@@ -1,0 +1,147 @@
+"""Chat với agent thiết kế (docs/agent-flow.md §6.4, §8, M46). Lượt chạy nền; chữ và tiến độ đi qua WebSocket."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import Field
+
+from agent_core.conversation import RESUME_TEXT, AgentRunner
+from contracts.agent import ChatMessage, Conversation, StoredMessage
+from contracts.common import Contract
+from database.conversation_store import ConversationStore
+
+MAX_TEXT = 4_000
+MAX_TOKEN_LIMIT = 5_000_000
+
+# Chữ của sự kiện do server viết, không nhận từ trình duyệt, và không bao giờ là lời kỹ sư để trích.
+EVENTS: dict[str, str] = {
+    "agreed": "Kỹ sư đã bấm Đồng ý, đi tiếp. Engine đã chạy xong các giai đoạn cần chạy. Xem giai đoạn hiện "
+    "tại rồi báo kết quả cho kỹ sư.",
+    "questionnaire_submitted": "Kỹ sư đã nộp bảng hỏi. Bắt đầu giai đoạn thiết bị.",
+}
+
+# Kỹ sư chỉ cần thấy mình vừa bấm gì, không cần câu dặn agent.
+SHOWN_EVENTS: dict[str, str] = {
+    EVENTS["agreed"]: "Bạn đã bấm Đồng ý, đi tiếp",
+    EVENTS["questionnaire_submitted"]: "Bạn đã nộp bảng hỏi",
+    RESUME_TEXT: "Bạn đã bấm Tiếp tục",
+}
+
+
+class SendInput(Contract):
+    text: str = Field(min_length=1, max_length=MAX_TEXT)
+    new_conversation: bool = False
+
+
+class EventInput(Contract):
+    kind: Literal["agreed", "questionnaire_submitted"]
+
+
+class LimitInput(Contract):
+    token_limit: int = Field(ge=1_000, le=MAX_TOKEN_LIMIT)
+
+
+def _runner(request: Request) -> AgentRunner:
+    runner: AgentRunner | None = request.app.state.agent
+    if runner is None:
+        raise HTTPException(
+            503,
+            {
+                "code": "LLM_NOT_CONFIGURED",
+                "message": "Chưa có khóa model: đặt LLM_BASE_URL, LLM_API_KEY, LLM_MODEL trong .env",
+            },
+        )
+    # Agent và API dùng chung Orchestrator: khóa của nó phải nằm trên đúng một event loop.
+    runner.loop.host.use_loop(asyncio.get_running_loop())
+    return runner
+
+
+def _shown(stored: StoredMessage) -> dict[str, Any] | None:
+    """Một dòng trong chat. Kết quả tool chỉ còn một câu; nội dung đầy đủ không cần tới trình duyệt."""
+    message = stored.message
+    row: dict[str, Any] = {"seq": stored.seq, "at": stored.created_at}
+    if message.role == "tool":
+        return {
+            **row,
+            "role": "tool",
+            "name": message.tool_name,
+            "ok": message.ok,
+            "text": message.summary or "",
+        }
+    if not message.content:
+        return None
+    role = "assistant" if message.role == "assistant" else message.origin
+    text = (
+        SHOWN_EVENTS.get(message.content, message.content) if role == "event" else message.content
+    )
+    return {**row, "role": role, "text": text}
+
+
+def create_chat_router() -> APIRouter:
+    router = APIRouter(prefix="/projects/{project_id}/agent", tags=["agent"])
+
+    def known(project_id: str, request: Request) -> None:
+        request.app.state.projects.get_state(project_id)  # 404 nếu project không tồn tại
+
+    @router.get("")
+    def read(project_id: str, request: Request) -> dict[str, Any]:
+        """Hội thoại gần nhất. Đọc được cả khi chưa có khóa."""
+        known(project_id, request)
+        store = ConversationStore(request.app.state.backend.client)
+        found = store.latest(project_id)
+        rows = [] if found is None else store.messages(found.conversation_id)
+        return {
+            "configured": request.app.state.agent is not None,
+            "model": None if request.app.state.agent is None else request.app.state.agent.model,
+            "conversation": found,
+            "items": [row for row in map(_shown, rows) if row is not None],
+        }
+
+    @router.post("/messages", status_code=202)
+    async def send(project_id: str, body: SendInput, request: Request) -> Conversation:
+        known(project_id, request)
+        text = body.text.strip()
+        if not text:
+            raise ValueError("Tin nhắn trống")
+        message = ChatMessage(role="user", origin="engineer", content=text)
+        return await _runner(request).send(
+            project_id, message, new_conversation=body.new_conversation
+        )
+
+    @router.post("/events", status_code=202)
+    async def event(project_id: str, body: EventInput, request: Request) -> dict[str, Any]:
+        """Kỹ sư vừa bấm một nút mà agent cần làm tiếp. Engine của "Đồng ý, đi tiếp" còn chạy nền thì
+        ``started=false``: trang hỏi lại sau."""
+        known(project_id, request)
+        if request.app.state.orchestrator.is_proceeding(project_id):
+            return {"started": False, "conversation": None}
+        message = ChatMessage(role="user", origin="event", content=EVENTS[body.kind])
+        return {
+            "started": True,
+            "conversation": await _runner(request).send(project_id, message),
+        }
+
+    @router.post("/resume", status_code=202)
+    async def resume(project_id: str, request: Request) -> Conversation:
+        known(project_id, request)
+        return await _runner(request).resume(project_id)
+
+    @router.post("/stop")
+    async def stop(project_id: str, request: Request) -> dict[str, bool]:
+        known(project_id, request)
+        return {"stopping": await _runner(request).stop(project_id)}
+
+    @router.post("/limit")
+    def limit(project_id: str, body: LimitInput, request: Request) -> Conversation:
+        """Kỹ sư nâng trần token của hội thoại hiện tại."""
+        known(project_id, request)
+        store = ConversationStore(request.app.state.backend.client)
+        found = store.latest(project_id)
+        if found is None:
+            raise HTTPException(404, "Chưa có hội thoại nào")
+        return store.set_limit(found.conversation_id, body.token_limit)
+
+    return router

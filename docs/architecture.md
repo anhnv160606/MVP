@@ -270,7 +270,6 @@ stateDiagram-v2
 | `modify_draft(S, ops)` | **M32:** S có bản nháp (`no_draft`), không `RUNNING`/`APPLYING`; `plan_id`/`version` khớp draft hiện tại | Version mới, S → `IN_REVIEW`; stage sau có bản nháp → `STALE` |
 | `approve(S, plan_id, version)` | S ở `IN_REVIEW`; version là draft mới nhất; `validation.valid`; `validated_payload_hash == payload_hash`; `SourceRefs` còn khớp | S → `APPLYING` → `APPROVED`; nếu S = `routing` thì tự kích hoạt `run_stage(sizing)` |
 | `reconcile(S)` | S ở `STALE`; stage trước S có bản nháp (M32: không đợi duyệt) | Tạo draft đối soát (chạy lại một phần), S → `IN_REVIEW` |
-| `accept_proposal(P)` | Proposal `pending`, stage đích có bản nháp | Ghi `accepted`, gắn `P.suggested_actions` làm feedback cho lượt chạy tiếp theo; không đổi bản nháp (M38) |
 | `export()` | `sizing` ở `APPROVED` | `export` → `RUNNING` → `APPROVED` |
 
 Quy tắc chung:
@@ -310,6 +309,8 @@ erDiagram
     projects ||--o{ change_proposals : has
     projects ||--o{ pipeline_events : logs
     projects ||--o{ agent_turns : logs
+    projects ||--o{ agent_conversations : has
+    agent_conversations ||--o{ agent_messages : has
     projects ||--o{ agent_runs : traces
     agent_runs ||--o{ agent_steps : has
     project_files ||--o{ artifacts : stores
@@ -370,6 +371,17 @@ design_change_sets(
   undo_of uuid null, created_at timestamptz)
   -- unique (undo_of): mỗi đợt chỉ hoàn tác được một lần
 
+-- M45: chat với agent (docs/agent-flow.md §6.4); ghi chỉ qua RPC
+agent_conversations(
+  id uuid pk, project_id uuid, status text, -- idle | running | interrupted
+  run_id uuid null, lease_until timestamptz null, cancel_requested boolean,
+  used_tokens bigint, token_limit bigint, next_seq int,
+  last_outcome jsonb null, last_finished_at timestamptz null, created_at timestamptz)
+  -- mỗi project tối đa một hội thoại đang chạy
+agent_messages(conversation_id uuid, seq int, project_id uuid, run_id uuid, content jsonb, created_at,
+  primary key (conversation_id, seq))       -- content: ChatMessage (contracts/agent.py); chỉ thêm
+-- agent_runs, agent_steps: vết từng lượt; agent_runs có thêm conversation_id
+
 -- Đổi tên từ phase1_*; project_id đổi sang uuid + FK
 questionnaire_revisions(project_id uuid, revision bigint, snapshot jsonb, created_at, pk(project_id, revision))
 project_custom_devices(project_id uuid, request_id text, load_class_id text, payload jsonb, item jsonb, pk(project_id, request_id))
@@ -380,7 +392,7 @@ questionnaire_drafts(
   project_id uuid pk, version bigint,       -- tăng mỗi lần lưu (expected_version, VERSION_CONFLICT)
   base_revision bigint,                     -- revision đã nộp lúc lưu; khác revision hiện tại → nháp cũ
   model_revision text,
-  answers jsonb,                            -- [{question_id, scope_id, value, source: "agent", updated_at}]
+  answers jsonb,                            -- [{question_id, scope_id, value, source: "agent" | "engineer" (M46), updated_at}]
   updated_at timestamptz)
 
 -- Gộp panel_design_contexts; dùng cho mọi stage
@@ -424,7 +436,9 @@ change_proposals(
   id uuid pk, project_id uuid, created_by text,    -- 'agent' | 'engineer'
   source_stage text, target_stage text,
   reason text, evidence jsonb, suggested_actions jsonb,
-  status text,                             -- 'pending' | 'accepted' | 'rejected'
+  candidate jsonb null, situation_hash text null,  -- M42: phương án và kết quả tính thử, không sửa được
+  explanation text null, replaced_by uuid null,
+  status text,                             -- found | pending | accepted | kept | replaced | outdated; dữ liệu cũ: rejected | note
   decided_at timestamptz null,
   consumed_run_id uuid null, consumed_at timestamptz null,  -- F019: lượt chạy đã dùng feedback
   created_at)
@@ -441,11 +455,12 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 |---|---|
 | `project_state_save(p_project_id, p_expected_revision, p_patch)` | Cập nhật `project_state` nếu `state_revision` khớp; trả state mới hoặc `{conflict}`. |
 | `design_save_revision(p_project_id, p_stage, p_row, p_expected_version)` | Kiểm tra version kế tiếp, idempotent theo `request_id` (cùng `request_id` + cùng hash → trả lại bản cũ; khác hash → conflict), chèn revision, đánh dấu revision `pending_review` trước đó là `superseded`, cập nhật `stage_states.draft_*`. |
-| `design_save_batch(p_project_id, p_base, p_items, p_change_set)` | **M37** (migration `20261228000000_design_change_sets.sql`). Lưu nhiều revision (gọi `design_save_revision` theo thứ tự) và một dòng `design_change_sets` trong một transaction; một phần tử bị từ chối thì bỏ cả đợt. M40 (`20261230000000_change_request_quote.sql`) thêm `request_quote`. `p_base` (version mỗi stage, model, bảng hỏi) đã đổi → `VERSION_CONFLICT` (`source_changed`). Tính lại hoặc hoàn tác khi stage đang chạy → `INVALID_TRANSITION` (`stage_busy`). Gọi lại cùng `id` → trả đợt đã lưu. |
+| `design_save_batch(p_project_id, p_base, p_items, p_change_set)` | **M37** (migration `20261228000000_design_change_sets.sql`). Lưu nhiều revision (gọi `design_save_revision` theo thứ tự) và một dòng `design_change_sets` trong một transaction; một phần tử bị từ chối thì bỏ cả đợt. M40 (`20261230000000_change_request_quote.sql`) thêm `request_quote`; M42 (`20261231000000_design_proposals.sql`) thêm `proposal_id`: đánh dấu đề xuất `accepted` cùng transaction, thẻ không còn chờ → `INVALID_TRANSITION`. `p_base` (version mỗi stage, model, bảng hỏi) đã đổi → `VERSION_CONFLICT` (`source_changed`). Tính lại hoặc hoàn tác khi stage đang chạy → `INVALID_TRANSITION` (`stage_busy`). Gọi lại cùng `id` → trả đợt đã lưu. |
 | `stage_advance(p_project_id, p_stage, p_version, p_current_stage)` | **M33** (migration `20261227000000_agreed_version.sql`). "Đồng ý, đi tiếp": `p_version` phải là `draft_version` hiện tại (`VERSION_CONFLICT`), ghi `stage_states.agreed_version` và `project_state.current_stage`. `p_version` null: chỉ đổi `current_stage`. Không đổi `status`, không khóa gì. |
 | `design_finalize(p_project_id, p_bundle, p_reviewer, p_request_id, p_acknowledged)` | **M38** (migration `20261229000000_design_approvals.sql`). Duyệt cuối: kiểm bộ bốn version theo `docs/agent-flow.md` §3.4, chèn `design_approvals` (`applying`), bốn stage → `applying`. Cùng bộ đang ghi dở hoặc đã ghi xong → `existing`. |
 | `design_finalize_done(p_project_id, p_approval_id, p_files, p_error)` | **M38**. Ghi artifact, bốn revision và stage → `approved`, `approved_version`, dòng duyệt → `applied`. Có `p_error`: dòng duyệt → `failed`, stage trở lại bản nháp, bộ đã duyệt trước đó giữ nguyên. |
 | `design_approve_revision`, `stage_mark_applied`, `stage_reopen` | Bỏ từ M38: hàm còn trong DB nhưng `service_role` không còn quyền gọi. |
+| `agent_turn_begin`, `agent_turn_touch`, `agent_turn_append`, `agent_turn_end`, `agent_turn_cancel`, `agent_set_limit` | **M45** (migration `20270101000000_agent_conversations.sql`). Giữ chỗ một lượt mỗi project có hạn, ghi tin nhắn và token, kết thúc, xin dừng, đổi trần. Đang có lượt khác → `AGENT_BUSY`; lượt đã mất giữ chỗ → `AGENT_TURN_LOST`. |
 | `context_register(p_project_id, p_stage, p_context)` | Ghim context mới, bỏ `is_current` của context cũ. |
 | `artifact_set(p_project_id, p_artifact)` | Tạo (không có `id`) hoặc cập nhật trạng thái artifact. |
 | `questionnaire_save(p_project_id uuid, p_expected_revision, p_submission, p_context)` | Lưu questionnaire revision (thay `phase1_save_questionnaire`; hàm cũ còn là shim gọi sang, xóa ở F010). |
@@ -459,7 +474,7 @@ Chi tiết hiện thực (migration `20261201000000_runtime_schema.sql`, F001):
 - `design_save_revision`: `p_expected_version` = version mới nhất mà caller biết (`null`/0 khi chưa có). Một plan cho mỗi stage: unique `(project_id, stage, version)`.
 - `design_approvals` (M38): `service_role` chỉ đọc; tối đa một dòng `applying` mỗi project; unique `(project_id, request_id)`.
 - Quyền `service_role`: chỉ `select` trên bảng ghi qua RPC; `update(status, stale_reason)` trên `stage_states` (đổi trạng thái có điều kiện `status in (...)`); `insert` trên `pipeline_events`, `agent_turns`; `insert/update` trên `change_proposals`. **Không** có `DELETE`.
-- Trigger `design_revisions_guard`: nội dung revision bất biến; `approved`/`rejected`/`superseded` không đổi `review_status`. Trigger `change_proposals_guard`: proposal đã quyết định không đổi trạng thái.
+- Trigger `design_revisions_guard`: nội dung revision bất biến; `approved`/`rejected`/`superseded` không đổi `review_status`. Trigger `change_proposals_guard`: trạng thái chỉ đi xuôi (`found` → `pending` → quyết định), `candidate` không sửa được.
 - `artifacts`: unique `(project_id, stage, plan_id, version, kind, file_id)` khi có `file_id` (để `design_finalize_done` idempotent).
 - `project_files`: thêm cột `content_type`; `ifc_schema` cho phép null; `file_kind` giữ thêm `'electrical'` cho IFC Phase 1 cũ (TODO F011).
 
@@ -586,17 +601,14 @@ sequenceDiagram
 
 Kỹ sư cũng có thể chọn **"Chạy lại toàn bộ"** cho stage (bỏ qua đối soát, vẫn giữ các trường khóa).
 
-### 5.5 Agent đề xuất rollback
+### 5.5 Đề xuất có thao tác (M42)
 
-Agent dùng tool `pipeline_propose_change` (xem [§8.6](#86-tool-dùng-chung)) khi gặp tình huống không giải được trong stage hiện tại (ví dụ `VOLTAGE_DROP_UNRESOLVABLE`, tủ không có vị trí hợp lệ). Proposal chỉ được thực hiện khi kỹ sư bấm **Chấp nhận**. Một proposal đã `accepted` hoặc `rejected` không thể đổi trạng thái lại.
+Theo [agent-flow.md §5.4](agent-flow.md). Engine tìm vấn đề và phương án, tính thử, xếp hạng; agent chỉ chọn thẻ và viết giải thích; kỹ sư quyết định trên Workbench.
 
-**Hiện thực (F019)**
-
-- Contract `contracts/pipeline.py` (`ProposeChangeInput/Output`, `PipelineStatusOutput`, `StageStateView`). Tool chung `tools/common/pipeline_tools.py` (`PipelineTools`: `pipeline_get_status`, `pipeline_propose_change`), đăng ký cho mọi stage qua `PlacementBackend.add_pipeline_tools`.
-- `pipeline_propose_change`: `target_stage` ∈ {devices, panels, routing, sizing}, đứng trước hoặc bằng stage đang chạy và **có bản nháp** (nếu không → `INVALID_TOOL_CALL`). Gọi lại cùng `(source_stage, target_stage, reason)` khi proposal cũ còn `pending` → trả proposal cũ (idempotent).
-- `Orchestrator.accept_proposal`: kiểm transition → `accepted` (M38: không đổi bản nháp). `Orchestrator.reject_proposal`: chỉ proposal `pending`. Quyết định lần hai → `409 INVALID_TRANSITION` (store có điều kiện `status=pending` + trigger `change_proposals_guard`).
-- Feedback: `run_stage(S)` đọc proposal `accepted` nhắm S có `consumed_at is null` (`ProposalStore.pending_feedback`), ghép `reason` + `suggested_actions` vào `RunContext.feedback` (`proposal_feedback`); chỉ khi lượt chạy lưu được draft mới thì đánh dấu `consumed_run_id/consumed_at` (migration `20261202000004_change_proposal_feedback.sql`; đặt một lần, trigger chặn sửa).
-- API: `GET /projects/{id}/proposals?status=`, `POST /projects/{id}/proposals/{pid}/accept` (trả `{state, proposal}`), `POST .../reject` (`api/routes/proposals.py`). Chưa phát sự kiện WebSocket `type="proposal"` (F030/F031).
+- Contract `contracts/proposals.py`; engine `engines/proposals/`; dịch vụ `workflow/proposals.py` (`ProposalService`, `Orchestrator.advisor`); kho `database/proposal_store.py`.
+- Tool của agent: `proposal_find`, `proposal_present` (`workflow/host_tools.py`). Không có tool đồng ý hay giữ nguyên.
+- API: `GET /projects/{id}/proposals` (thẻ đang chờ), `POST .../proposals/find`, `POST .../proposals/{pid}/accept|keep|alternative`. Quyết định lần hai → `409 INVALID_TRANSITION` (`proposal_not_pending`).
+- Đề xuất kiểu cũ (F019, chỉ có lời văn): dòng đang chờ thành `note`; dòng đã chấp nhận mà chưa dùng vẫn vào `RunContext.feedback` của lượt chạy kế, đánh dấu `consumed_run_id` một lần.
 
 ### 5.6 Hiện thực (F018)
 
@@ -1000,6 +1012,11 @@ Từ M37, engine và editor ghi vào lớp revision tạm rồi `design_save_bat
 | `VERSION_CONFLICT` | error | Version mong đợi không khớp |
 | `INVALID_TRANSITION` | error | Hành động không hợp lệ ở trạng thái stage hiện tại (bảng §3.4); API trả `409` |
 | `PROPOSAL_REQUIRED` | error | Agent tự ý sửa stage đứng trước stage đang làm (M40); cần kỹ sư yêu cầu hoặc đồng ý |
+| `ROUTE_DETOUR`, `VOLTAGE_DROP_NEAR_LIMIT`, `PANEL_OFF_CENTER` | warning | Vấn đề engine nêu trong đề xuất (M42), không phải lỗi của bản nháp |
+| `AGENT_BUSY` | error | Project đang có một lượt agent chạy (M45) |
+| `AGENT_TURN_LOST` | error | Lượt đã hết hạn giữ chỗ nên không được ghi tiếp (M45) |
+| `AGENT_BUDGET_EXCEEDED` | error | Hội thoại chạm trần token (M44) |
+| `LLM_QUOTA_EXHAUSTED`, `LLM_AUTH_FAILED`, `LLM_BAD_REQUEST`, `LLM_UNAVAILABLE` | error | Lỗi gọi model (M44); không kèm lời của nhà cung cấp |
 | `STALE_SOURCE` | error | Nguồn ghim (model/questionnaire/playbook/upstream) đã thay đổi |
 | `LOCK_CONFLICT` | error | Sửa trường bị khóa hoặc khóa mâu thuẫn upstream |
 | `IFC_SCHEMA_UNSUPPORTED` | error | File không phải IFC4 |
@@ -1052,27 +1069,6 @@ class StageStateView(Contract):
     draft_version: int | None
     approved_version: int | None
     stale_reason: dict[str, JsonValue] | None
-```
-
-#### `pipeline_propose_change` — agent
-
-Tạo change proposal (đề xuất rollback). Không thay đổi state.
-
-```python
-class ProposeChangeInput(Contract):
-    target_stage: Stage  # stage cần mở lại, phải đứng trước hoặc bằng stage hiện tại
-    reason: str = Field(min_length=10, max_length=1000)
-    evidence: list[Issue] = Field(
-        min_length=1, max_length=50
-    )  # issue gốc, ví dụ VOLTAGE_DROP_UNRESOLVABLE
-    suggested_actions: list[str] = Field(
-        min_length=1, max_length=20
-    )  # ví dụ "Dời tủ T2 về phía hộp kỹ thuật"
-
-
-class ProposeChangeOutput(Contract):
-    proposal_id: str
-    status: Literal["pending"]
 ```
 
 #### `playbook_get_parameters` — agent
@@ -2799,7 +2795,7 @@ def run_sizing(ws: SizingWorkspace, mode, affected) -> SizingPayload:
 ```
 
 - Thay đổi tiết diện **feeder** làm đổi tổng trở phía sau → vòng lặp xử lý từ gốc xuống lá trong mỗi lượt.
-- Đã tới `TIET_DIEN_TOI_DA_MM2` mà vẫn không đạt → `VOLTAGE_DROP_UNRESOLVABLE` vào `unresolved`; Agent ở bước 3.9 phải giải thích và tạo `pipeline_propose_change` (ví dụ dời tủ, tách mạch).
+- Đã tới `TIET_DIEN_TOI_DA_MM2` mà vẫn không đạt → `VOLTAGE_DROP_UNRESOLVABLE` vào `unresolved`; Agent ở bước 3.9 phải giải thích; phương án sửa lấy từ `proposal_find` (M42).
 - Trường bị khóa (ví dụ kỹ sư khóa `cable.phase_mm2`) không được tự đổi; nếu kiểm tra fail → issue error.
 
 Chi tiết F025 (`engines/sizing/runner.py::run_sizing`, hiện chạy 3.3 → 3.6; 3.7/3.8 và contract `SizingRunInput/Output` nối ở F026/F027):
@@ -3177,6 +3173,11 @@ create table quy_tac_tuyen_day (
 | `TU_TONG_KIEM_TU_TANG` | phan_mach | true | — |
 | `TU_DON_SO_TANG_TOI_DA` / `TU_DON_SO_MACH_TOI_DA` | phan_mach | 2 / 18 | tầng / mạch |
 | `TU_TANG_SO_MACH_TOI_THIEU` | phan_mach | 4 | mạch |
+| `DE_XUAT_TI_SO_VONG_TUYEN` | de_xuat | 1,5 | lần |
+| `DE_XUAT_SUT_AP_CANH_BAO_PCT` | de_xuat | 90 | % |
+| `DE_XUAT_BAN_KINH_DOI_M` | de_xuat | 1,5 | m |
+| `DE_XUAT_LOI_ICH_DAY_M` | de_xuat | 2 | m |
+| `DE_XUAT_LOI_ICH_SUT_AP_PCT` | de_xuat | 0,3 | % |
 | `SO_VONG_LAP_TOI_DA` | vong_lap | 10 | lần |
 
 ### 14.5 Bảng mới — cáp và lắp đặt
@@ -3533,8 +3534,13 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | POST | `/projects/{id}/stages/{stage}/reconcile` `{mode: "partial"\|"full"}` | Đối soát stage stale |
 | GET | `/projects/{id}/stages/{stage}/revisions` | Lịch sử |
 | GET | `/projects/{id}/stages/{stage}/revisions/{version}` | Một revision |
-| GET | `/projects/{id}/proposals` | Change proposals |
-| POST | `/projects/{id}/proposals/{pid}/accept` \| `/reject` | Quyết định |
+| GET | `/projects/{id}/proposals` | Đề xuất đang chờ kỹ sư |
+| POST | `/projects/{id}/proposals/find` | Tìm và hiện đề xuất (M42) |
+| POST | `/projects/{id}/proposals/{pid}/accept` \| `/keep` \| `/alternative` `{x_m, y_m}` | Đồng ý, giữ nguyên, chọn vị trí khác. Trả `ProposalDecision` |
+| GET | `/projects/{id}/agent` | Hội thoại gần nhất, đã cấu hình khóa hay chưa (M46) |
+| POST | `/projects/{id}/agent/messages` `{text, new_conversation}` | Gửi tin, chạy nền; `409 AGENT_BUSY`, `503 LLM_NOT_CONFIGURED` |
+| POST | `/projects/{id}/agent/events` `{kind}` \| `/resume` \| `/stop` \| `/limit` `{token_limit}` | Báo nút vừa bấm, tiếp tục, dừng, nâng trần |
+| POST | `/projects/{id}/questionnaire/draft` `{model_revision, answers}` | Lưu nháp câu kỹ sư vừa tick (M46) |
 | POST | `/projects/{id}/export` | Xuất |
 | GET | `/projects/{id}/artifacts?stage&kind` | Danh sách artifact |
 | GET | `/projects/{id}/artifacts/{artifact_id}/download` | Tải (stream từ Storage) |
@@ -3573,6 +3579,8 @@ class PipelineEvent(Contract):
 
 `tool_result` chỉ gửi bản tóm tắt (`status`, số issue, kích thước), không gửi toàn bộ dữ liệu.
 
+Sự kiện của agent (M46) có `type="agent"`, `payload={run_id, type, payload}`; không lưu `pipeline_events`, không có `seq`. Tải lại trang thì đọc `GET /projects/{id}/agent`.
+
 **Chi tiết triển khai (F030):**
 
 - `POST .../run` và `.../reconcile` trả `202 {run_id}` sau khi kiểm tra chuyển trạng thái (lỗi → `409` ngay); lượt chạy chạy nền (`Orchestrator.start_stage`). `reconcile` `mode="partial"` = đối soát §5.4, `"full"` = chạy lại stage.
@@ -3589,15 +3597,15 @@ class PipelineEvent(Contract):
 HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electrical_design/web/`). Không có bước build, trừ thư viện 3D đóng gói sẵn trong `api/static/vendor/thatopen/` (mục 6). Một trang, các khu vực:
 
 1. **Danh sách project / tạo project:** tên + chọn file IFC.
-2. **Thanh giai đoạn** (M39, đầu trang): 6 giai đoạn với trạng thái (màu: chưa làm, đang chạy, có bản nháp, đã duyệt cuối, cần cập nhật, lỗi), nút **Cập nhật** (chỉ hiện khi có phần cũ) và **Duyệt cuối** kèm lý do khi tắt. Nút **Chạy**, **Hủy**, **Xuất** của giai đoạn đang chọn ở cột trái. Cột phải: **Đồng ý, đi tiếp** và danh sách **Thay đổi** với **Hoàn tác** từng đợt (`api/static/flow.js`).
-3. **Nhật ký chạy:** luồng sự kiện WebSocket (tin nhắn hệ thống, tool đang gọi, lỗi). Từ M07 không còn ô feedback: kỹ sư sửa bằng lời trong chat. Dải **phiên đang mở** (phiên host, nút **Hủy phiên**) và dải link review nằm dưới thanh tiến trình; khối **Kết nối Claude / ChatGPT** (lệnh chạy MCP server và `claude mcp add`) ở cột trái.
+2. **Thanh giai đoạn** (M39, đầu trang): 6 giai đoạn với trạng thái (màu: chưa làm, đang chạy, có bản nháp, đã duyệt cuối, cần cập nhật, lỗi), nút **Cập nhật** (chỉ hiện khi có phần cũ) và **Duyệt cuối** kèm lý do khi tắt. Nút **Chạy**, **Hủy**, **Xuất** của giai đoạn đang chọn ở cột trái. Cột phải là chat (M46, `chat.js`): tin nhắn, các đợt **Thay đổi** với **Hoàn tác** (`flow.js`), thẻ bảng hỏi (`survey.js`), thẻ đề xuất, nút **Đồng ý, đi tiếp**.
+3. **Nhật ký chạy** (thu gọn ở đáy cột phải từ M46): luồng sự kiện WebSocket (tin nhắn hệ thống, tool đang gọi, lỗi). Từ M07 không còn ô feedback: kỹ sư sửa bằng lời trong chat. Dải **phiên đang mở** (phiên host, nút **Hủy phiên**) và dải link review nằm dưới thanh tiến trình; khối **Kết nối Claude / ChatGPT** (lệnh chạy MCP server và `claude mcp add`) ở cột trái.
 4. **Khu review** của stage đang chọn:
    - Bảng draft phân trang theo `section` (thiết bị / mạch / tuyến / sizing) với cột trạng thái thay đổi (`new`, `affected`, `removed`, `lock_conflict`) và biểu tượng khóa.
    - Danh sách issue theo mức độ.
    - Sửa thiết bị bằng form đầy đủ trên mặt bằng (§10.12); stage khác tạm dùng form tối giản: chọn thực thể → chọn trường cho phép → nhập giá trị + lý do → gửi `draft/operations`.
    - Nút **Hoàn tác** / **Làm lại** cho stage đang chọn (§8.3.2).
    - Duyệt cuối nằm ở thanh giai đoạn (M39), không còn duyệt từng stage. Nút **Yêu cầu sửa** đã bỏ ở M07 (phản hồi đi qua chat).
-   - Hộp **Đề xuất thay đổi từ chat** (change proposals, `pipeline_propose_change`) với nút Chấp nhận/Từ chối.
+   - Hộp **Đề xuất thay đổi từ chat** (`api/static/proposals.js`, M43): số trước/sau, ba nút **Đồng ý**, **Giữ nguyên**, **Chọn vị trí khác**; vị trí cũ và mới trên mặt bằng.
    - Tải xuống artifact (SVG, CSV, IFC).
 
 5. **Mặt bằng 2D theo tầng** (F034, quyết định người dùng 2026-12-07): tab tầng, bật/tắt lớp, zoom/kéo, chú giải ký hiệu.

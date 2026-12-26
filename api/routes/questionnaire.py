@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from contracts.project import Space
 from contracts.questionnaire import (
     CustomDeviceInput,
+    DraftAnswersInput,
     ModelInventory,
     QuestionnaireSubmitInput,
     QuestionnaireSubmitOutput,
@@ -21,7 +22,7 @@ from contracts.questionnaire import (
 from database.playbook_store import PlaybookRepository
 from database.questionnaire_store import QuestionnaireStore
 from tools.phase0.questionnaire_create_custom_device import questionnaire_create_custom_device
-from tools.phase0.questionnaire_drafts import draft_is_current, parse_draft
+from tools.phase0.questionnaire_drafts import draft_is_current, parse_draft, save_answers
 from tools.phase0.questionnaire_get_load_context import questionnaire_get_load_context
 from tools.phase0.questionnaire_get_template import questionnaire_get_template
 from tools.phase0.questionnaire_submit import questionnaire_submit
@@ -80,6 +81,30 @@ def create_questionnaire_router(
             return {"data": None, "current": False}
         current = draft_is_current(draft, store.current_revision(project_id), model_revision)
         return {"data": draft.model_dump(mode="json"), "current": current}
+
+    @router.post("/draft")
+    def save_draft(project_id: str, payload: DraftAnswersInput) -> dict:
+        """M46: lưu câu kỹ sư vừa tick (trong chat hoặc trên phiếu) để tải lại trang không mất và agent
+        biết đã trả lời gì. Không phải nộp."""
+        spaces, current = model(project_id)
+        if payload.model_revision != current:
+            raise HTTPException(409, "Bản vẽ kiến trúc đã đổi, tải lại bảng hỏi")
+        saved = save_answers(
+            store,
+            project_id,
+            payload.answers,
+            source="engineer",
+            snapshot=snapshot(project_id),
+            space_ids={s.space_id for s in spaces},
+            current_revision=store.current_revision(project_id),
+            model_revision=current,
+        )
+        return {
+            "version": None if saved.row is None else int(saved.row["version"]),
+            "saved": saved.saved,
+            "removed": saved.removed,
+            "issues": [i.model_dump(mode="json") for i in saved.rejected],
+        }
 
     @router.post("/submit")
     def submit(project_id: str, payload: QuestionnaireSubmitInput) -> dict:

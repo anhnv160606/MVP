@@ -163,6 +163,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     rooms: new Map(), storeyNames: new Map(), props: new Map(),
     drafts: {}, overlay: {}, entries: new Map(), markers: [], sel: null,
     mode: null, hidden: new Set(), groups: {}, details: [], detailScale: 0,
+    proposals: [], proposalId: null,
     editMode: false, addMode: false, place: null, stage: null, pending: null, ptr: null, reloadTimer: null,
   };
 
@@ -425,6 +426,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
           drawRiserGhost();
           return renderRiser();
         }
+        if (st.place && st.place.pick) cancelPending(); // chọn điểm chỉ đúng trên tầng của đề xuất
         const placing = st.place; // đổi tầng khi đang đặt tủ tổng: giữ chế độ đặt, bỏ điểm cũ
         cancelPending();
         render(i);
@@ -614,6 +616,8 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
       grow(d.x, d.y);
     }
 
+    drawProposals();
+
     let b = storey.bounds;
     if (b) {
       grow(b[0], b[1]);
@@ -736,7 +740,9 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     if (!ptr) return;
     if (!ptr.moved && st.place) {
       const p = toSvg(e);
-      return (st.place.riser ? checkRiser : checkPlace)({ x: p.x, y: -p.y });
+      const point = { x: p.x, y: -p.y };
+      if (st.place.pick) return pickedPoint(point);
+      return (st.place.riser ? checkRiser : checkPlace)(point);
     }
     if (!ptr.moved && st.addMode && !st.pending) {
       const p = toSvg(e);
@@ -849,7 +855,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
       "Bấm một thiết bị, tủ, mạch hoặc tuyến rồi chọn Sửa hoặc Xóa; bấm “Thêm thiết bị” để đặt thiết bị mới. Ctrl+Z hoàn tác, Ctrl+Y làm lại.",
       "Bật “Kéo thả” rồi kéo thiết bị/tủ để dời vị trí, hoặc kéo một tuyến mạch nhánh để thêm điểm đi qua. Mỗi lần thả cần xác nhận trước khi ghi vào draft.",
     ];
-    put(h("h2", {}, "Thông tin"), ...lines.map((t) => h("p", { class: "sub" }, t)));
+    put(h("details", { class: "plan-help" }, h("summary", {}, "Cách dùng mặt bằng"), ...lines.map((t) => h("p", { class: "sub" }, t))));
   }
 
   function header(title, source) {
@@ -1512,7 +1518,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     const block = status && status !== "not_started" ? editBlock(status) : null;
     mainBtn.disabled = Boolean(block);
     mainBtn.title = block ? block.text : "Bấm nút này rồi bấm sát mặt tường để đặt hoặc dời tủ tổng";
-    if ((mainBtn.hidden || mainBtn.disabled) && st.place && !st.place.riser) cancelPending();
+    if ((mainBtn.hidden || mainBtn.disabled) && st.place && !st.place.riser && !st.place.pick) cancelPending();
   }
   const addPanelBtn = $("plan-add-panel");
   function updateAddPanelButton() {
@@ -1747,9 +1753,70 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     if (onEdited) await onEdited("routing");
   }
 
+  // --- M43: vị trí cũ và mới của đề xuất --------------------------------------------------------------
+  function drawProposals() {
+    const layer = svg.querySelector(".layer.ghost");
+    const storey = st.data && st.data.storeys[st.cur];
+    if (!layer || !storey) return;
+    for (const old of layer.querySelectorAll(".proposal-mark")) old.remove();
+    st.markers = st.markers.filter((m) => m.isConnected);
+    st.proposals.forEach((proposal, i) => {
+      for (const mark of proposal.markers) {
+        if (mark.storey_id !== storey.guid || !mark.after_m) continue;
+        const { before_m: from, after_m: to } = mark;
+        const on = proposal.proposal_id === st.proposalId ? " on" : "";
+        const g = S("g", { class: `proposal-mark${on}` }, layer);
+        if (from) {
+          S("line", { x1: f(from.x), y1: f(-from.y), x2: f(to.x), y2: f(-to.y) }, g);
+          const ring = S("g", { class: "marker proposal-old" }, g);
+          ring._x = from.x;
+          ring._y = from.y;
+          S("circle", { r: 1.6 }, ring);
+          st.markers.push(ring);
+          placeMarker(ring);
+        }
+        const item = (st.overlay.devices || []).find((d) => d.device_id === mark.entity_id);
+        const kind = mark.entity_type === "panel" ? "panel" : item ? symbolKind(item) : "outlet";
+        const fresh = marker(g, kind, to.x, to.y, "proposal-new");
+        S("text", { y: -1.9, "font-size": 1.5, class: "sym-label" }, fresh).textContent = `Đề xuất ${i + 1}`;
+      }
+    });
+  }
+  function setProposals(list) {
+    st.proposals = list;
+    drawProposals();
+  }
+  /** Mở đúng tầng và tô đậm đề xuất; false khi chưa có mặt bằng hoặc đề xuất không dời gì. */
+  function focusProposal(id) {
+    const proposal = st.proposals.find((p) => p.proposal_id === id);
+    const mark = proposal && proposal.markers[0];
+    const index = mark && st.data ? st.data.storeys.findIndex((s) => s.guid === mark.storey_id) : -1;
+    if (index < 0) return false;
+    cancelPending();
+    ensureDevicesVisible();
+    st.proposalId = id;
+    render(index, true);
+    return true;
+  }
+  /** Chờ kỹ sư bấm một điểm trên mặt bằng; Esc, đổi tầng hoặc mở việc khác thì thôi. */
+  function pickPoint({ onPick, onCancel }) {
+    cancelPending();
+    setAddMode(false);
+    st.place = { pick: true, onPick, onCancel, ghost: null };
+    st.pending = { key: st.sel, place: true };
+    svg.classList.add("adding");
+  }
+  function pickedPoint(point) {
+    const { onPick } = st.place;
+    st.place.onCancel = null;
+    cancelPending();
+    onPick(point);
+  }
+
   function stopPlace() {
     if (!st.place) return;
     if (st.place.ghost) st.place.ghost.remove();
+    if (st.place.onCancel) st.place.onCancel();
     st.place = null;
     svg.classList.remove("adding");
     mainBtn.classList.remove("on");
@@ -1807,7 +1874,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
   reset();
   return {
     load, reloadOverlays, getScene, scheduleReload, reset, openDevice, openEntity, isEditing: () => Boolean(st.pending),
-    focus, showEntity, panelsDraft: () => st.drafts.panels || null,
+    focus, showEntity, setProposals, focusProposal, pickPoint, panelsDraft: () => st.drafts.panels || null,
     mainPanel: () => mainPanelOf(st.overlay.panels),
     setStage: (stage) => {
       st.stage = stage;

@@ -138,7 +138,7 @@ const CHANGE_FIELDS = {
   device_ids: "thiết bị của mạch", panel_id: "tủ cấp nguồn", rcd_group_id: "nhóm RCD", stops: "thứ tự thiết bị",
   via_points: "điểm bắt buộc đi qua", path: "đường đi", riser_id: "trục đứng", axis_point_m: "vị trí trục",
   size_label: "cỡ ống/máng", kind: "loại", locked_fields: "khóa", demand_factor: "hệ số nhu cầu", role: "vai trò",
-  simultaneity_factor: "hệ số đồng thời", host_id: "tường gắn", space_id: "phòng", storey_id: "tầng",
+  simultaneity_factor: "hệ số đồng thời", orientation: "hướng", host_id: "tường gắn", space_id: "phòng", storey_id: "tầng",
 };
 const UNITS = [["_mm2", "mm²"], ["_mm", "mm"], ["_ma", "mA"], ["_va", "VA"], ["_pct", "%"], ["_m", "m"], ["_a", "A"], ["_w", "W"], ["_v", "V"]];
 
@@ -177,6 +177,7 @@ export function changeSetView(set) {
   let title = `${ACTORS[set.actor] || set.actor} sửa ${stages}`;
   if (set.basis === "recompute") title = `Tính lại ${stages}`;
   if (set.actor === "agent" && set.basis === "engineer_request") title += " theo yêu cầu";
+  if (set.basis === "proposal") title = `Áp dụng đề xuất · ${stages}`;
   if (set.undo_of) title = `Hoàn tác · ${stages}`;
   const lines = set.changes.map((c) => ({
     label: c.label,
@@ -194,6 +195,176 @@ export function changeSetView(set) {
     undone: Boolean(set.undone),
     undo: !set.undone && set.basis !== "recompute" && !first,
   };
+}
+
+// --- M46: chat (§8) -------------------------------------------------------------------------------
+
+const TOOL_LABELS = {
+  pipeline_get_status: "Xem tình trạng",
+  draft_get_form: "Xem các trường sửa được",
+  design_changes: "Xem các thay đổi gần đây",
+  design_recompute: "Cập nhật các giai đoạn cũ",
+  stage_start: "Chạy engine",
+  stage_submit: "Nộp bản nháp",
+  stage_cancel: "Hủy phiên",
+  stage_continue: "Đi tiếp",
+  stage_tools_open: "Mở công cụ",
+  proposal_find: "Tìm đề xuất",
+  proposal_present: "Đưa thẻ đề xuất",
+  questionnaire_get_template: "Đọc bảng hỏi",
+  questionnaire_save_draft: "Lưu nháp bảng hỏi",
+  ifc_get_building_summary: "Đọc công trình",
+  ifc_get_spaces: "Đọc danh sách phòng",
+  ifc_get_placement_context: "Đọc bố trí phòng",
+  placement_get_draft: "Đọc bản nháp thiết bị",
+  placement_modify_draft: "Sửa thiết bị",
+  panel_get_draft: "Đọc bản nháp tủ điện",
+  panel_modify_draft: "Sửa tủ điện, mạch",
+  panel_place_main: "Đặt tủ tổng",
+  routing_get_draft: "Đọc bản nháp tuyến",
+  routing_modify_draft: "Sửa tuyến",
+  routing_place_riser: "Đặt trục đứng",
+  sizing_get_draft: "Đọc bản nháp tiết diện",
+  sizing_explain_entity: "Xem cách tính",
+  sizing_modify_draft: "Sửa tiết diện, CB",
+};
+
+export function toolText(name, stage = null) {
+  const label = TOOL_LABELS[name] || name;
+  return stage ? `${label} · ${STAGE_LABELS[stage] || stage}` : label;
+}
+
+/** Tin nhắn → dòng trong chat; các lời gọi công cụ liền nhau gộp thành một dòng mở ra được. */
+export function chatEntries(items) {
+  const entries = [];
+  for (const item of items) {
+    if (item.role !== "tool") {
+      entries.push({ at: item.at, role: item.role, text: item.text });
+      continue;
+    }
+    const last = entries[entries.length - 1];
+    const group = last && last.role === "tools" ? last : { at: item.at, role: "tools", rows: [] };
+    if (group !== last) entries.push(group);
+    group.rows.push({ label: toolText(item.name), ok: item.ok, text: item.text });
+    const failed = group.rows.filter((r) => r.ok === false).length;
+    group.title = `Đã làm ${group.rows.length} bước${failed ? `, ${failed} bước không được` : ""}`;
+  }
+  return entries;
+}
+
+/** Xen các đợt thay đổi vào giữa tin nhắn theo thời gian. */
+export function mergeTimeline(entries, changes) {
+  const at = (entry) => Date.parse(entry.at) || 0;
+  return [...entries, ...changes]
+    .map((entry, order) => ({ entry, order, time: at(entry) }))
+    .sort((a, b) => a.time - b.time || a.order - b.order)
+    .map(({ entry }) => entry);
+}
+
+const kilo = (n) => (n >= 1000 ? `${viNumber(Number((n / 1000).toFixed(n < 10000 ? 1 : 0)))}k` : String(n));
+
+export function tokenText(conversation) {
+  if (!conversation) return { text: "", limit: "", title: "", warn: false };
+  const { used_tokens: used, token_limit: limit } = conversation;
+  return {
+    text: `${kilo(used)} / ${kilo(limit)}`,
+    limit: kilo(limit),
+    title: `Hội thoại này đã dùng ${used} trên trần ${limit} token`,
+    warn: used >= limit * 0.8,
+  };
+}
+
+const RESUMABLE = new Set(["interrupted", "error", "limit"]);
+const RAISE_BY = 100000;
+
+/** Nút nào dùng được. `raiseTo`: trần mới khi hội thoại đã chạm trần. */
+export function chatControls({ projectId, data, running, text }) {
+  const ready = Boolean(projectId && data && data.configured);
+  const conversation = data && data.conversation;
+  const last = conversation && conversation.last_outcome;
+  const stopped = Boolean(ready && conversation && !running);
+  const outOfBudget = Boolean(stopped && last && last.status === "budget");
+  const raised = outOfBudget && conversation.token_limit > last.token_limit;
+  return {
+    inputDisabled: !ready,
+    sendDisabled: !ready || running || !text.trim(),
+    resume: Boolean(stopped && (conversation.status === "interrupted" || (last && RESUMABLE.has(last.status)) || (outOfBudget && raised))),
+    raiseTo: outOfBudget && !raised ? conversation.token_limit + RAISE_BY : 0,
+    canRestart: Boolean(stopped),
+  };
+}
+
+// --- M43: thẻ đề xuất (§5.4) ----------------------------------------------------------------------
+
+const METRICS = {
+  cable_length_m: ["Chiều dài dây", "m", 1],
+  voltage_drop_pct: ["Sụt áp", "%", 2],
+  error_count: ["Số lỗi", "", 0],
+  warning_count: ["Số cảnh báo", "", 0],
+};
+
+const metricValue = (value, [, unit, digits]) =>
+  value === null || value === undefined ? "chưa có" : `${viNumber(Number(value.toFixed(digits)))}${unit ? ` ${unit}` : ""}`;
+
+/** Một dòng trước → sau; null khi hiện ra không khác nhau. Mọi số ở đây càng nhỏ càng tốt. */
+function metricRow(metric) {
+  const kind = METRICS[metric.key];
+  if (!kind) return null;
+  const before = metricValue(metric.before, kind);
+  const after = metricValue(metric.after, kind);
+  if (before === after) return null;
+  const known = typeof metric.before === "number" && typeof metric.after === "number";
+  return {
+    label: `${kind[0]} · ${metric.entity_id ? metric.label : metric.key === "voltage_drop_pct" ? "lớn nhất" : "cả hệ thống"}`,
+    before,
+    after,
+    trend: !known ? "" : metric.after < metric.before ? "better" : "worse",
+  };
+}
+
+/** Thẻ đề xuất: chỉ số của engine; `explanation` là chữ của AI, luôn hiện như chữ thường. */
+export function proposalView(proposal, index) {
+  const result = proposal.dry_run;
+  const others = result.changes.filter((c) => c.cause !== "direct");
+  const move = proposal.markers.length > 0;
+  return {
+    id: proposal.proposal_id,
+    number: index + 1,
+    severity: proposal.problem.severity,
+    problem: proposal.problem.message,
+    summary: proposal.summary,
+    explanation: proposal.explanation || "",
+    metrics: result.metrics.map(metricRow).filter(Boolean),
+    resolved: result.resolved_issues.length,
+    warnings: result.new_issues.map((i) => i.message),
+    others: others.length ? `Tính lại theo: ${others.length} phần tử khác` : "",
+    move,
+  };
+}
+
+/** Câu báo sau khi quyết định; `tone`: ok | warn. `asked`: accept | keep | alternative. */
+export function decisionNotice(asked, decision) {
+  const reasons = (decision.reasons || []).map((i) => i.message).join("; ");
+  if (decision.result === "applied") return { tone: "ok", text: "Đã áp dụng và tính lại. Hoàn tác được ở mục Thay đổi." };
+  if (decision.result === "kept") return { tone: "ok", text: "Đã giữ nguyên. Không hỏi lại tới khi tình hình đổi." };
+  if (decision.result === "outdated") {
+    return { tone: "warn", text: `Đề xuất không còn áp dụng được${reasons ? `: ${reasons}` : ""}. Chưa đổi gì.` };
+  }
+  if (decision.result === "not_possible") return { tone: "warn", text: reasons || "Không đặt được ở điểm này." };
+  return asked === "alternative"
+    ? { tone: "ok", text: "Đã tính cho vị trí bạn chọn. Xem số mới rồi bấm Đồng ý." }
+    : { tone: "warn", text: "Bản nháp đã đổi nên kết quả khác trước. Chưa áp dụng: xem số mới rồi quyết định lại." };
+}
+
+/** Tìm và đồng ý đều cần bộ bản nháp khớp nhau, không stage nào đang chạy. */
+export function proposalGate(view) {
+  const stages = (view && view.stages) || [];
+  const of = (name) => stages.find((s) => s.stage === name) || {};
+  if (!of("panels").draft_version) return "Cần có phương án tủ và mạch trước.";
+  if (stages.some((s) => DESIGN_STAGES.includes(s.stage) && ["running", "applying"].includes(s.status))) {
+    return "Có giai đoạn đang chạy.";
+  }
+  return updateState(view).hidden ? "" : "Bấm Cập nhật trước.";
 }
 
 /** Thông báo stale của một stage (stale_reason từ stage_states), null nếu không stale. */

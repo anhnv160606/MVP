@@ -21,6 +21,8 @@ uv run uvicorn api.app:create_app --factory --host 127.0.0.1 --port 8000 --worke
 
 Mở http://127.0.0.1:8000. Cần `SUPABASE_URL`, `SUPABASE_KEY` trong `.env` (mẫu `.env.example`) và đã áp `supabase/migrations/`.
 
+**Chat với trợ lý** (cột phải, tùy chọn): thêm `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` vào `.env` (API kiểu OpenAI, ví dụ Alibaba Model Studio hoặc vLLM) rồi khởi động lại. Biến môi trường của Windows được ưu tiên hơn `.env`: nếu máy đã đặt sẵn `LLM_MODEL` cũ thì xóa đi. Tin nhắn và dữ liệu thiết kế được gửi tới nhà cung cấp model. Chưa có khóa thì mọi việc khác vẫn dùng được.
+
 ## Chạy MCP server
 
 ```sh
@@ -36,7 +38,7 @@ Muốn bật cả Workbench lẫn MCP trong một lệnh: `uv run python scripts
 
 Hướng dẫn thử từng bước bằng AI của bạn: [docs/try-it.md](docs/try-it.md).
 
-Tool hiện có: đọc `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces` (M01); phiên stage `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change` (M02); đi tiếp, cập nhật, danh sách thay đổi `stage_continue`, `design_recompute`, `design_changes` (M40); stage `devices` `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` (M03); bảng hỏi qua chat `questionnaire_get_template`, `questionnaire_save_draft` (M04, chỉ lưu nháp, kỹ sư nộp ở Workbench); phương án tủ `panel_get_draft`, `panel_modify_draft` (M05, chỉ đọc và sửa nhỏ); routing và sizing `routing_get_draft`, `routing_modify_draft`, `sizing_get_draft`, `sizing_explain_entity` (M06); xem nhanh mặt bằng, SLD, lỗi trong chat `design_view` (M09, MCP App chỉ đọc). Không có tool duyệt, áp dụng, mở lại hay xuất. Chạy thử với Claude thật: [docs/decision-point-1.md](docs/decision-point-1.md).
+Tool hiện có: đọc `project_list`, `workbench_open`, `pipeline_get_status`, `ifc_get_building_summary`, `ifc_get_spaces` (M01); phiên stage `stage_start`, `stage_submit`, `stage_cancel` (M02); đi tiếp, cập nhật, danh sách thay đổi `stage_continue`, `design_recompute`, `design_changes` (M40); tìm và hiện đề xuất `proposal_find`, `proposal_present` (M42); stage `devices` `placement_get_draft`, `placement_modify_draft`, `ifc_get_placement_context` (M03); bảng hỏi qua chat `questionnaire_get_template`, `questionnaire_save_draft` (M04, chỉ lưu nháp, kỹ sư nộp ở Workbench); phương án tủ `panel_get_draft`, `panel_modify_draft` (M05, chỉ đọc và sửa nhỏ); routing và sizing `routing_get_draft`, `routing_modify_draft`, `sizing_get_draft`, `sizing_explain_entity` (M06); xem nhanh mặt bằng, SLD, lỗi trong chat `design_view` (M09, MCP App chỉ đọc). Không có tool duyệt, áp dụng, mở lại hay xuất. Chạy thử với Claude thật: [docs/decision-point-1.md](docs/decision-point-1.md).
 
 ## Kiểm chứng
 

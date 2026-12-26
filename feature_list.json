@@ -1377,7 +1377,7 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
       "notes": ""
     },
@@ -1406,7 +1406,7 @@
           "trình duyệt"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
       "notes": ""
     },
@@ -1437,7 +1437,7 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
       "notes": ""
     },
@@ -1467,7 +1467,7 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
       "notes": ""
     },
@@ -1497,7 +1497,7 @@
           "LLM giả; trình duyệt"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
       "notes": ""
     },

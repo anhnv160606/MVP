@@ -27,8 +27,10 @@ import {
   treeModeLabel,
 } from "./ui.js";
 import { createFlow } from "./flow.js";
+import { createProposals } from "./proposals.js";
 import { initLayout } from "./layout.js";
-import { renderSurvey } from "./questionnaire.js";
+import { createChat } from "./chat.js";
+import { createSurvey } from "./survey.js";
 import { createPlan } from "./plan.js";
 import { createViewer3d } from "./viewer3d.js";
 import { createSldView } from "./sld.js";
@@ -126,6 +128,42 @@ const flow = createFlow({
   getState: () => state,
   refresh,
   goTo: selectStage,
+  onChanges: () => chat.render(),
+  onAgreed: () => chat.announce("agreed"),
+});
+
+const chat = createChat({
+  $,
+  el,
+  api,
+  getState: () => state,
+  changeEntries: () => flow.changeEntries(),
+  onTurnEnd: async () => {
+    const before = state.view && state.view.current_stage;
+    await refresh();
+    const now = state.view.current_stage;
+    if (now === before) return;
+    selectStage(now); // trợ lý vừa đi tiếp theo lời kỹ sư
+    await refresh();
+  },
+});
+
+const survey = createSurvey({ $, api, report, refresh, onSubmitted: async () => {
+  chat.announce("questionnaire_submitted");
+  if (state.stage !== "questionnaire") return;
+  selectStage("devices"); // nộp xong thì sang giai đoạn kế
+  showView("plan-view");
+  await refresh();
+} });
+
+const proposals = createProposals({
+  $,
+  el,
+  api,
+  getState: () => state,
+  refresh,
+  plan,
+  showPlan: () => showView("plan-view"),
 });
 
 function selectStage(stage) {
@@ -191,11 +229,14 @@ async function selectProject(projectId) {
   if (state.link && state.link.project !== projectId) state.link = null;
   state.projectId = projectId;
   state.lastSeq = {};
+  proposals.reset();
+  chat.reset();
   $("event-log").replaceChildren();
   connectEvents();
   plan.load(projectId).catch(report);
   await refresh();
   await loadProjects();
+  await chat.load();
 }
 
 // --- 2. Tiến trình ---------------------------------------------------------------------------
@@ -212,10 +253,11 @@ async function refresh() {
   renderStageBar();
   await renderQuestionnaire();
   await loadDraft();
-  await loadProposals();
   await loadArtifacts();
   await flow.load();
+  await proposals.load();
   plan.scheduleReload();
+  chat.onView();
 }
 
 function renderStageBar() {
@@ -365,51 +407,23 @@ $("btn-export").addEventListener("click", async () => {
 
 async function renderQuestionnaire() {
   const panel = $("questionnaire");
+  const info = stageInfo("questionnaire") || {};
   panel.hidden = state.stage !== "questionnaire";
-  if (panel.hidden) return;
-  const form = $("questionnaire-form");
-  form.replaceChildren();
-  const { data: template } = await api(`/projects/${state.projectId}/questionnaire/template`);
-  if (template.mode === "survey") {
-    // Phiếu khảo sát (§9.4): điền sẵn từ IFC; lần nộp lại mở bản đã nộp gần nhất.
-    let submitted = null;
-    if (template.current_revision) {
-      try {
-        const context = await api(`/projects/${state.projectId}/questionnaire/load-context`);
-        submitted = context.data && context.data.survey;
-      } catch (error) {
-        console.warn("Không tải được bảng hỏi đã nộp", error);
-      }
-    }
-    // M04: nháp host AI điền qua chat (chỉ khi lưu sau lần nộp mới nhất, trên đúng IFC hiện tại).
-    let draft = null;
-    try {
-      const found = await api(`/projects/${state.projectId}/questionnaire/draft?model_revision=${encodeURIComponent(template.model_revision)}`);
-      if (found.current) draft = found.data;
-    } catch (error) {
-      console.warn("Không tải được nháp bảng hỏi", error);
-    }
-    renderSurvey(form, template, {
-      submitted,
-      draft,
-      onSubmit: async (answers) => {
-        try {
-          await api(`/projects/${state.projectId}/questionnaire/submit`, {
-            method: "POST",
-            json: {
-              model_revision: template.model_revision,
-              expected_revision: template.current_revision || null,
-              answers,
-            },
-          });
-          await refresh();
-        } catch (error) {
-          report(error);
-        }
-      },
-    });
+  // Thẻ trong chat: khi chưa nộp lần nào, hoặc khi kỹ sư mở lại bảng hỏi.
+  if (panel.hidden && info.status === "approved") {
+    survey.clear();
+    survey.showCard();
     return;
   }
+  const { template, survey: found } = await survey.load(state.projectId, `${state.view.model_revision}|${JSON.stringify(info)}`);
+  survey.showCard();
+  if (panel.hidden) return;
+  if (found) {
+    survey.showFull();
+    return;
+  }
+  const form = $("questionnaire-form");
+  form.replaceChildren();
   const rooms = new Map();
   try {
     for (const room of await api(`/projects/${state.projectId}/rooms`)) rooms.set(room.space_id, room);
@@ -685,28 +699,6 @@ function renderIssues() {
   }
 }
 
-// Đề xuất sửa stage trước (change proposals)
-async function loadProposals() {
-  const list = $("proposal-list");
-  list.replaceChildren();
-  const { items } = await api(`/projects/${state.projectId}/proposals?status=pending`);
-  for (const proposal of items) {
-    const decide = (action) => async () => {
-      try {
-        await api(`/projects/${state.projectId}/proposals/${proposal.id}/${action}`, { method: "POST" });
-        await refresh();
-      } catch (error) {
-        report(error);
-      }
-    };
-    const accept = el("button", { textContent: "Chấp nhận" });
-    accept.addEventListener("click", decide("accept"));
-    const reject = el("button", { textContent: "Từ chối" });
-    reject.addEventListener("click", decide("reject"));
-    list.append(el("li", {}, `[${proposal.source_stage} → ${proposal.target_stage}] ${proposal.reason} `, accept, " ", reject));
-  }
-}
-
 // Artifact: tải xuống (SLD xem ở tab "Sơ đồ SLD", sld.js)
 async function fetchBlobUrl(url) {
   const response = await api(url, { raw: true });
@@ -772,6 +764,10 @@ function connectEvents() {
   socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
     if (event.type === "pong") return;
+    if (event.type === "agent") {
+      chat.onEvent(event.payload);
+      return;
+    }
     if (event.type === "state_changed") {
       // M07: MCP server (tiến trình khác) vừa lưu draft / mở, đóng phiên → tải lại, không cần F5.
       log(event);

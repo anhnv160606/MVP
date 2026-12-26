@@ -33,7 +33,7 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 .pill.on { background: rgba(47, 163, 107, 0.18); color: #6ee7a8; }
 
 /* --- Bố cục 3 cột --- */
-.layout { --left-w: 270px; --right-w: 340px; flex: 1; min-height: 0; display: grid;
+.layout { --left-w: 270px; --right-w: 380px; flex: 1; min-height: 0; display: grid;
   grid-template-columns: var(--left-w) 10px minmax(0, 1fr) 10px var(--right-w); gap: 0; padding: 10px; }
 .layout > .sidebar.left { grid-column: 1; grid-row: 1; }
 .layout > .splitter[data-side="left"] { grid-column: 2; grid-row: 1; }
@@ -96,10 +96,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 #approve-reason { flex: 0 1 320px; font-size: 12px; text-align: right; overflow-wrap: anywhere; }
 #btn-recompute { border-color: var(--purple); }
 .pipeline-stage { margin: 0 0 8px; font-weight: 600; }
-.changes { flex: none; max-height: 45%; overflow: auto; }
-.changes #btn-agree { width: 100%; }
-.changes #agree-hint { margin: 6px 0 12px; }
-.changes .sub, .finalize-dialog .sub { color: var(--muted); font-size: 12.5px; }
+.chat .sub, .finalize-dialog .sub { color: var(--muted); font-size: 12.5px; }
 .change-list, .change-list ul { list-style: none; margin: 0; padding: 0; }
 .change-list > li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
 .change-list > li.undone ul { opacity: 0.55; text-decoration: line-through; }
@@ -107,7 +104,59 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .change-head { display: flex; gap: 8px; align-items: center; margin-bottom: 2px; }
 .change-head strong { flex: 1; min-width: 0; font-weight: 600; }
 .change-head button { flex: none; padding: 2px 8px; font-size: 12px; }
+/* M43: thẻ đề xuất */
+.proposals-head { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.proposals-head h2 { margin: 0; }
+.change-list > li.proposal { padding: 10px; margin: 8px 0 0; border: 1px solid var(--line-2); border-radius: 8px; }
+.change-list > li.proposal.on { border-color: var(--accent); }
+.proposal p { margin: 4px 0; overflow-wrap: anywhere; }
+.proposal-numbers { width: 100%; margin: 6px 0; border-collapse: collapse; font-size: 12px; }
+.proposal-numbers th { padding: 2px 6px 2px 0; text-align: left; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.proposal-numbers td, .proposal-numbers thead th:not(:first-child) { padding: 2px 0 2px 6px; text-align: right; white-space: nowrap; }
+.proposal-numbers .better { color: #4ade80; }
+.proposal-numbers .worse { color: #fbbf24; }
+.proposal .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+#plan .proposal-mark { pointer-events: none; }
+#plan .proposal-mark line { stroke: #f472b6; stroke-width: 2px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+#plan .proposal-old circle { fill: none; stroke: #f472b6; stroke-width: 2px; stroke-dasharray: 4 3; }
+#plan .proposal-new .sym-body { fill: #f472b6; stroke: #111; }
+#plan .proposal-new .sym-fill { fill: #111; }
+#plan .proposal-new .sym-line { stroke: #111; }
+#plan .proposal-mark:not(.on) { opacity: 0.65; }
 .change-quote { margin: 0 0 2px; font-style: italic; overflow-wrap: anywhere; }
+/* M46: chat */
+.sidebar.right:has(.chat) { overflow: hidden; }
+.sidebar.right:has(.entity-form) { overflow: auto; }
+.chat { flex: 1 1 0; min-height: 260px; display: flex; flex-direction: column; gap: 8px; }
+.chat-top { display: flex; gap: 8px; align-items: center; }
+.chat-top h2 { flex: 1; margin: 0; }
+.chat-top span { font-size: 12px; white-space: nowrap; }
+.chat-top button { padding: 2px 8px; font-size: 12px; }
+.chat-scroll { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 8px; align-content: start; }
+.chat-scroll > * { min-width: 0; margin: 0; }
+.chat-scroll > .proposals-head { padding-top: 8px; border-top: 1px solid var(--line); }
+.chat-list { display: grid; gap: 8px; }
+.change-list.chat-list > li { padding: 0; border: 0; }
+.chat-list p, .chat-live p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-who { display: block; font-size: 11px; }
+.change-list.chat-list > .chat-engineer { justify-self: end; max-width: 88%; padding: 6px 10px; border-radius: 10px 10px 2px 10px; background: var(--accent-2); }
+.chat-list > .chat-engineer .muted { color: #b9dcee; }
+.chat-list > .chat-event { color: var(--muted); font-size: 12px; text-align: center; }
+.change-list.chat-list > .chat-change { padding: 8px 10px; border-left: 3px solid var(--line-2); background: var(--panel-2); border-radius: 0 6px 6px 0; }
+.chat-tools summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.chat-progress { color: var(--accent); }
+.chat:has(.survey-card:not([hidden])) #agree-box { display: none; }
+.chat #btn-agree { width: 100%; }
+.chat #agree-hint { margin: 4px 0 0; }
+.chat-form textarea { width: 100%; resize: vertical; min-height: 44px; }
+.chat-form .actions { margin-top: 6px; }
+.survey-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-2); border-radius: 8px; }
+.survey-card[hidden] { display: none; }
+.survey-card h3, .survey-card p { margin: 0; }
+.survey-card .card-head { display: flex; justify-content: space-between; }
+.survey-card .fields { grid-template-columns: minmax(0, 1fr); }
+.survey-card .actions { margin-top: 0; }
+.survey-card .q select { width: 100%; }
 .finalize-dialog { width: min(520px, 92vw); padding: 18px; color: var(--text); background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; }
 .finalize-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .finalize-dialog h2 { margin: 0 0 12px; font-size: 16px; }
@@ -269,8 +318,9 @@ table.kv td:first-child { color: var(--muted); width: 42%; }
 .field { display: grid; gap: 4px; margin-top: 10px; color: var(--muted); font-size: 12px; }
 
 /* --- Nhật ký --- */
-.log-panel { flex: 1 1 260px; display: flex; flex-direction: column; min-height: 220px; }
-.log { list-style: none; padding: 0; margin: 0 0 8px; flex: 1; min-height: 0; overflow: auto; font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; color: #b8c7d4; }
+.log-panel { flex: none; }
+.log-panel > summary, .plan-help > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.log { list-style: none; padding: 0; margin: 8px 0 0; height: 180px; overflow: auto; font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; color: #b8c7d4; }
 .log li { padding: 2px 0; border-bottom: 1px dashed var(--line); }
 .log li.ev-error { color: #fca5a5; }
 

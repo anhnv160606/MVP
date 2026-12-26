@@ -14,8 +14,8 @@ import {
 const SHOWN_SETS = 20;
 const SHOWN_LINES = 6;
 
-/** `getState` trả {projectId, view, stage, draft}; `goTo(stage)` chọn giai đoạn. */
-export function createFlow({ $, el, api, report, notify, getState, refresh, goTo }) {
+/** `getState` trả {projectId, view, stage, draft}; `goTo(stage)` chọn giai đoạn; `onChanges()` vẽ lại chat. */
+export function createFlow({ $, el, api, report, notify, getState, refresh, goTo, onChanges, onAgreed }) {
   let busy = false;
   let changes = [];
   const opened = new Set(); // đợt đang mở hết các dòng
@@ -58,48 +58,48 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
     $("btn-agree").disabled = busy || agree.disabled;
     if (!busy) $("btn-agree").textContent = agree.text;
     $("agree-hint").textContent = agree.hint;
-    renderChanges();
+    onChanges();
   }
 
-  function renderChanges() {
-    const list = $("change-list");
-    list.replaceChildren();
-    $("change-empty").hidden = changes.length > 0;
-    for (const set of changes.map(changeSetView)) {
-      const head = el(
-        "div",
-        { className: "change-head" },
-        el("strong", { textContent: set.title }),
-        el("span", { className: "muted", textContent: set.time }),
-      );
-      if (set.undo) {
-        const undo = el("button", { type: "button", textContent: "Hoàn tác", disabled: busy });
-        undo.setAttribute("aria-label", `Hoàn tác: ${set.title} ${set.time}`);
-        undo.addEventListener("click", () => undoSet(undo, set));
-        head.append(undo);
-      } else if (set.undone) {
-        head.append(el("span", { className: "muted", textContent: "đã hoàn tác" }));
-      }
-      const shown = opened.has(set.id) ? set.lines : set.lines.slice(0, SHOWN_LINES);
-      const lines = el("ul", {}, ...shown.map(changeLine));
-      const item = el("li", { className: set.undone ? "undone" : "" }, head);
-      if (set.quote) item.append(el("p", { className: "sub change-quote", textContent: set.quote }));
-      item.append(lines);
-      if (set.empty) item.append(el("p", { className: "sub", textContent: set.empty }));
-      if (shown.length < set.lines.length) {
-        const more = el("button", {
-          type: "button",
-          className: "link-btn",
-          textContent: `Xem thêm ${set.lines.length - shown.length} thay đổi`,
-        });
-        more.addEventListener("click", () => {
-          opened.add(set.id);
-          renderChanges();
-        });
-        item.append(more);
-      }
-      list.append(item);
+  /** Các đợt thay đổi, để chat xen vào giữa tin nhắn. */
+  function changeEntries() {
+    return changes.map((set) => ({ at: set.created_at, node: changeNode(changeSetView(set)) }));
+  }
+
+  function changeNode(set) {
+    const head = el(
+      "div",
+      { className: "change-head" },
+      el("strong", { textContent: set.title }),
+      el("span", { className: "muted", textContent: set.time }),
+    );
+    if (set.undo) {
+      const undo = el("button", { type: "button", textContent: "Hoàn tác", disabled: busy });
+      undo.setAttribute("aria-label", `Hoàn tác: ${set.title} ${set.time}`);
+      undo.addEventListener("click", () => undoSet(undo, set));
+      head.append(undo);
+    } else if (set.undone) {
+      head.append(el("span", { className: "muted", textContent: "đã hoàn tác" }));
     }
+    const shown = opened.has(set.id) ? set.lines : set.lines.slice(0, SHOWN_LINES);
+    const lines = el("ul", {}, ...shown.map(changeLine));
+    const item = el("li", { className: `chat-change${set.undone ? " undone" : ""}` }, head);
+    if (set.quote) item.append(el("p", { className: "sub change-quote", textContent: set.quote }));
+    item.append(lines);
+    if (set.empty) item.append(el("p", { className: "sub", textContent: set.empty }));
+    if (shown.length < set.lines.length) {
+      const more = el("button", {
+        type: "button",
+        className: "link-btn",
+        textContent: `Xem thêm ${set.lines.length - shown.length} thay đổi`,
+      });
+      more.addEventListener("click", () => {
+        opened.add(set.id);
+        onChanges();
+      });
+      item.append(more);
+    }
+    return item;
   }
 
   function changeLine(line) {
@@ -145,13 +145,16 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
   $("btn-agree").addEventListener("click", () => {
     const { projectId, stage, draft } = getState();
     if (!draft) return;
+    let agreed = false;
     act($("btn-agree"), "Đang chuyển…", async () => {
       const view = await api(`/projects/${projectId}/stages/${stage}/agree`, {
         method: "POST",
         json: { version: draft.version },
       });
-      if (getState().projectId === projectId) goTo(view.current_stage);
-    });
+      if (getState().projectId !== projectId) return;
+      goTo(view.current_stage);
+      agreed = true;
+    }).then(() => agreed && onAgreed());
   });
 
   // --- Duyệt cuối ------------------------------------------------------------------------------
@@ -214,5 +217,5 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
   }
   $("btn-approve").addEventListener("click", openDialog);
 
-  return { load, render };
+  return { load, render, changeEntries };
 }

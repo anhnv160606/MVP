@@ -2,9 +2,13 @@
 
 import hmac
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 
+from agent_core.providers.base import ChatProvider
+from api.agent import build_agent
 from api.errors import error_response, install_error_handlers
 from api.events import EventBus
 from api.frontend import attach_frontend
@@ -12,6 +16,7 @@ from api.host_guard import HostOriginGuard
 from api.routes.approval import create_approval_router
 from api.routes.artifacts import create_artifact_router
 from api.routes.changes import create_change_router
+from api.routes.chat import create_chat_router
 from api.routes.dxf import create_dxf_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
@@ -36,7 +41,10 @@ PUBLIC_PATHS = {"/", "/health", "/favicon.ico"}
 PUBLIC_PREFIXES = ("/static/",)
 
 
-def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, *, backend=None, agent_provider: ChatProvider | None = None
+) -> FastAPI:
+    """``agent_provider``: LLM giả của test; mặc định đọc khóa trong settings."""
     settings = settings or Settings()
     if settings.app_env == "prod" and settings.api_token is None:
         raise ValueError("API_TOKEN is required in production")
@@ -54,7 +62,14 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
             revisions=RevisionStore(client),
             events=EventStore(client),
         )
-    app = FastAPI(title="Electrical device placement backend", version="0.3.0")
+
+    @asynccontextmanager
+    async def lifespan(running: FastAPI) -> AsyncIterator[None]:
+        yield
+        if running.state.agent is not None:  # lượt đang chạy thành "bị ngắt", tiếp tục được sau
+            await running.state.agent.close()
+
+    app = FastAPI(title="Electrical device placement backend", version="0.3.0", lifespan=lifespan)
     app.state.settings, app.state.backend = settings, backend
     app.state.projects = backend.projects
     runtime = build_runtime(backend)
@@ -67,6 +82,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     bus = EventBus()
     app.state.event_bus = bus
     app.state.orchestrator.event_sink = bus.publish
+    app.state.agent = build_agent(settings, backend, runtime, bus, agent_provider)
     app.state.artifact_retrier = ArtifactRetrier(backend.client, backend.revisions)
 
     @app.middleware("http")
@@ -150,6 +166,7 @@ def create_app(settings: Settings | None = None, *, backend=None) -> FastAPI:
     app.include_router(create_approval_router())
     app.include_router(create_artifact_router())
     app.include_router(create_proposal_router())
+    app.include_router(create_chat_router())
     app.include_router(create_websocket_router())
     if hasattr(backend, "questionnaires"):
         app.include_router(

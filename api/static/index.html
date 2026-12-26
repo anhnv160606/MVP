@@ -209,9 +209,6 @@
               <ul id="removed-list" class="list"></ul>
             </div>
 
-            <h3>Đề xuất thay đổi từ chat</h3>
-            <ul id="proposal-list" class="list"></ul>
-
             <h3>Tải xuống</h3>
             <ul id="artifact-list" class="list"></ul>
           </section>
@@ -228,22 +225,54 @@
           <div id="info"></div>
         </section>
 
-        <!-- M39: đi tiếp và danh sách thay đổi -->
-        <section id="changes" class="panel changes" aria-labelledby="changes-h">
+        <!-- M46: chat; danh sách thay đổi (M39) nằm xen trong chat, thẻ đề xuất (M43) ngay dưới -->
+        <section id="chat" class="panel chat" aria-labelledby="chat-h">
+          <div class="chat-top">
+            <h2 id="chat-h">Trợ lý thiết kế</h2>
+            <span id="chat-tokens" class="muted"></span>
+            <button id="btn-new-chat" type="button" disabled title="Bắt đầu hội thoại mới, bản nháp giữ nguyên">Hội thoại mới</button>
+          </div>
+          <div id="chat-scroll" class="chat-scroll">
+            <div id="chat-setup" class="banner info" hidden>
+              Chưa có khóa model nên chưa chat được. Thêm <code>LLM_BASE_URL</code>, <code>LLM_API_KEY</code>,
+              <code>LLM_MODEL</code> vào file <code>.env</code> rồi khởi động lại Workbench. Mọi việc khác vẫn dùng được.
+            </div>
+            <p id="chat-empty" class="sub" hidden>Hỏi về bản thiết kế, hoặc nói việc cần làm. Trợ lý sửa bản nháp được; nộp
+              bảng hỏi, áp dụng đề xuất và duyệt cuối là việc của bạn.</p>
+            <ul id="chat-list" class="chat-list change-list" role="log" aria-label="Nội dung chat và các thay đổi"></ul>
+            <div id="chat-live" class="chat-live"></div>
+            <form id="survey-card" class="survey survey-card" aria-label="Bảng hỏi" hidden></form>
+            <div class="proposals-head">
+              <h2>Đề xuất</h2>
+              <button id="btn-find-proposals" type="button" disabled>Tìm đề xuất</button>
+            </div>
+            <p id="proposal-status" class="sub" role="status" hidden></p>
+            <p id="proposal-empty" class="sub"></p>
+            <ul id="proposal-list" class="change-list"></ul>
+          </div>
+          <p id="chat-notice" class="sub warn-text" role="status" hidden></p>
+          <button id="btn-see-proposals" type="button" class="link-btn" hidden></button>
           <div id="agree-box" hidden>
             <button id="btn-agree" type="button" class="primary"></button>
             <p id="agree-hint" class="sub"></p>
           </div>
-          <h2 id="changes-h">Thay đổi</h2>
-          <p id="change-empty" class="sub">Chưa có thay đổi nào.</p>
-          <ul id="change-list" class="change-list"></ul>
+          <form id="chat-form" class="chat-form">
+            <textarea id="chat-input" rows="2" maxlength="4000" disabled aria-label="Tin nhắn cho trợ lý"
+                      placeholder="Nhập tin nhắn… (Enter gửi, Shift+Enter xuống dòng)"></textarea>
+            <div class="actions">
+              <button id="btn-send" type="submit" class="primary" disabled>Gửi</button>
+              <button id="btn-stop" type="button" hidden>Dừng</button>
+              <button id="btn-resume" type="button" hidden>Tiếp tục</button>
+              <button id="btn-raise" type="button" hidden></button>
+            </div>
+          </form>
         </section>
 
         <!-- 3. Nhật ký chạy -->
-        <section id="event-log-panel" class="panel log-panel" aria-labelledby="log-h">
-          <h2 id="log-h">Nhật ký</h2>
+        <details id="event-log-panel" class="panel log-panel">
+          <summary>Nhật ký</summary>
           <ol id="event-log" class="log"></ol>
-        </section>
+        </details>
       </aside>
     </main>
     <div id="tip" class="tip"></div>

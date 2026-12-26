@@ -57,13 +57,16 @@ export function createState(template, submitted = null, draft = null) {
   if (draft && Array.isArray(draft.answers)) {
     for (const a of draft.answers) {
       const prev = answers.get(keyOf(a.question_id, a.scope_id));
+      // M46: nháp giữ cả câu kỹ sư tick (source "engineer")
+      const mine = a.source === "engineer";
       answers.set(keyOf(a.question_id, a.scope_id), {
         value: structuredClone(a.value),
-        source: "agent",
+        source: mine ? "user" : "agent",
         optionSources: {},
         evidence: prev ? prev.evidence : [],
         notes: prev ? prev.notes : [],
         confirmed: true,
+        overrode: Boolean(mine && prev && OVERRIDABLE.has(prev.source)),
       });
     }
   }
@@ -215,6 +218,52 @@ export function buildAnswers(template, state) {
   return answers;
 }
 
+/** Tải lại phiếu từ server: giữ trạng thái, ghi chú và câu vừa xóa, là những thứ nháp không lưu. */
+export function carryOver(previous, state) {
+  for (const [item, value] of previous.status) state.status.set(item, value);
+  for (const [item, value] of previous.notes) state.notes.set(item, value);
+  for (const [key, entry] of previous.answers) {
+    if (entry.source === "user" && entry.value === null) state.answers.set(key, entry);
+  }
+  return state;
+}
+
+// --- Thẻ bảng hỏi trong chat (M46): mỗi trang một mục của phiếu hoặc một phòng -----------------------
+
+export function cardPages(template) {
+  const pages = [];
+  if ((template.header_question_ids || []).length) {
+    pages.push({ title: "Thông tin chung", hint: "", scopeId: null, ids: template.header_question_ids });
+  }
+  for (const item of allItems(template)) {
+    if (!item.question_ids.length) continue;
+    pages.push({ title: `${item.item_no} ${item.title || ""}`.trim(), hint: item.question || "", scopeId: null, ids: item.question_ids });
+  }
+  for (const room of template.rooms) {
+    const title = [room.storey_name, room.long_name || room.name].filter(Boolean).join(" · ");
+    pages.push({ title, hint: "", scopeId: room.space_id, ids: template.room_question_ids });
+  }
+  return pages;
+}
+
+/** Số câu đang hiện mà chưa trả lời hoặc gợi ý chưa xác nhận; `required`: chỉ câu bắt buộc. */
+export function pagePending(template, state, page, required = false) {
+  const questions = questionMap(template);
+  return page.ids.filter((id) => {
+    const q = questions.get(id);
+    return q && (!required || q.required) && isVisible(template, state, q, page.scopeId) && !confirmedFilled(state, q, page.scopeId);
+  }).length;
+}
+
+/** Trang kế còn câu chưa trả lời, quay vòng từ sau `from`; -1 khi đã trả lời hết. */
+export function nextPending(template, state, pages, from) {
+  for (let step = 1; step <= pages.length; step += 1) {
+    const index = (from + step + pages.length) % pages.length;
+    if (pagePending(template, state, pages[index])) return index;
+  }
+  return -1;
+}
+
 export function evidenceText(entry, rooms = new Map()) {
   if (!entry) return "";
   const lines = [...(entry.notes || [])];
@@ -253,12 +302,23 @@ function h(tag, props = {}, ...children) {
   return node;
 }
 
-export function renderSurvey(root, template, { submitted = null, draft = null, onSubmit } = {}) {
-  const state = createState(template, submitted, draft);
-  const questions = questionMap(template);
-  const roomNames = new Map(template.rooms.map((r) => [r.space_id, [r.storey_name, r.long_name || r.name].filter(Boolean).join(" · ")]));
-  const refreshers = [];
-  const refresh = () => refreshers.forEach((fn) => fn());
+const roomNamesOf = (template) => new Map(template.rooms.map((r) => [r.space_id, [r.storey_name, r.long_name || r.name].filter(Boolean).join(" · ")]));
+
+/** Ô nhập của một câu hỏi, dùng chung cho phiếu đầy đủ và thẻ trong chat. `onAnswer(câu, phòng, giá trị)` chạy sau mỗi lần kỹ sư trả lời. */
+function createControls(template, state, { rerender, refresh, refreshers, onAnswer }) {
+  const roomNames = roomNamesOf(template);
+  const changed = (question, scopeId) => onAnswer && onAnswer(question.question_id, scopeId, getValue(state, question.question_id, scopeId) ?? null);
+  const commit = (question, scopeId, value, redraw = true) => {
+    setAnswer(state, question.question_id, scopeId, value);
+    changed(question, scopeId);
+    if (redraw) rerender();
+    else refresh();
+  };
+  const confirm = (question, scopeId) => {
+    confirmAnswer(state, question.question_id, scopeId);
+    changed(question, scopeId);
+    rerender();
+  };
 
   const badge = (question, scopeId, option = null) => {
     const entry = state.answers.get(keyOf(question.question_id, scopeId));
@@ -267,16 +327,9 @@ export function renderSurvey(root, template, { submitted = null, draft = null, o
     const span = h("span", { class: "pf pf-" + source, textContent: SOURCE_LABELS[source], title: evidenceText(entry, roomNames) });
     if (source !== "inferred") return span;
     const ok = h("button", { type: "button", class: "pf-ok", textContent: "✓", title: "Xác nhận gợi ý", onclick: () => {
-      confirmAnswer(state, question.question_id, scopeId);
-      rerender();
+      confirm(question, scopeId);
     } });
     return h("span", { class: "pf-wrap" }, span, ok);
-  };
-
-  const commit = (question, scopeId, value, redraw = true) => {
-    setAnswer(state, question.question_id, scopeId, value);
-    if (redraw) rerender();
-    else refresh();
   };
 
   const stepper = (question, scopeId, value, onChange, compact = false, focusKey = null) => {
@@ -377,6 +430,16 @@ export function renderSurvey(root, template, { submitted = null, draft = null, o
     return wrap;
   };
 
+  return { badge, control, field };
+}
+
+export function renderSurvey(root, template, { state, draft = null, onAnswer, onSubmit } = {}) {
+  const questions = questionMap(template);
+  const roomNames = roomNamesOf(template);
+  const refreshers = [];
+  const refresh = () => refreshers.forEach((fn) => fn());
+  const { badge, control, field } = createControls(template, state, { rerender: () => rerender(), refresh, refreshers, onAnswer });
+
   const statusSelect = (item) => {
     const select = h("select", { class: "status-select", onchange: () => {
       if (select.value) state.status.set(item.item_no, select.value);
@@ -435,7 +498,11 @@ export function renderSurvey(root, template, { submitted = null, draft = null, o
       if (!q || q.show_if) return null;
       const empty = q.answer_type === "integer" ? 0 : "khong";
       return h("button", { type: "button", class: "fill", title: "Điền " + (empty === 0 ? "0" : "“Không”") + " cho ô còn trống", textContent: empty === 0 ? "0 cho ô trống" : "“Không” cho ô trống", onclick: () => {
-        for (const r of template.rooms) if (!isFilled(q, getValue(state, q.question_id, r.space_id))) setAnswer(state, q.question_id, r.space_id, empty);
+        for (const r of template.rooms) {
+          if (isFilled(q, getValue(state, q.question_id, r.space_id))) continue;
+          setAnswer(state, q.question_id, r.space_id, empty);
+          if (onAnswer) onAnswer(q.question_id, r.space_id, empty);
+        }
         rerender();
       } });
     });
@@ -497,7 +564,7 @@ export function renderSurvey(root, template, { submitted = null, draft = null, o
         h("span", { class: "pf pf-inferred", textContent: SOURCE_LABELS.inferred }), " suy luận, bấm ✓ hoặc sửa để xác nhận. Di chuột lên nhãn để xem phần tử IFC. ",
         h("span", { class: "pf pf-agent", textContent: SOURCE_LABELS.agent }), " AI điền theo trả lời trong chat; ",
         h("span", { class: "pf pf-user", textContent: SOURCE_LABELS.user }), " bạn đã sửa giá trị từ IFC hoặc từ AI."),
-      draft ? h("div", { class: "survey-draft muted", textContent: `Đã nạp nháp từ AI (version ${draft.version}, ${draft.answers.length} câu). Kiểm tra rồi bấm Nộp; AI không nộp được.` }) : null,
+      draft ? h("div", { class: "survey-draft muted", textContent: `Đã nạp nháp (version ${draft.version}, ${draft.answers.length} câu). Kiểm tra rồi bấm Nộp; AI không nộp được.` }) : null,
       h("fieldset", { class: "survey-head" }, h("legend", { textContent: "Thông tin chung" }), h("div", { class: "head-grid" }, header)),
       template.sections.map((section) => h("details", { class: "survey-section", open: true, dataset: { section: section.title } }, h("summary", { textContent: section.title }), section.items.map(itemCard))),
       h("details", { class: "survey-section", open: true, dataset: { section: "rooms" } }, h("summary", { textContent: "BẢNG KÊ CHI TIẾT THIẾT BỊ ĐIỆN & ĐẦU CHỜ THEO TỪNG PHÒNG" }), roomTable()),
@@ -510,5 +577,54 @@ export function renderSurvey(root, template, { submitted = null, draft = null, o
   };
   root.replaceChildren(build());
   refresh();
-  return state;
+  return { redraw: rerender };
+}
+
+/** Thẻ trong chat (M46): từng trang nhỏ, tick ngay, nộp bằng nút trên thẻ. */
+export function renderSurveyCard(root, template, { state, onAnswer, onSubmit }) {
+  const pages = cardPages(template);
+  const questions = questionMap(template);
+  let index = Math.max(0, nextPending(template, state, pages, -1));
+  const refreshers = [];
+  const refresh = () => refreshers.forEach((fn) => fn());
+  const { field } = createControls(template, state, { rerender: () => redraw(), refresh, refreshers, onAnswer });
+  const go = (to) => {
+    index = to;
+    redraw();
+  };
+  function redraw() {
+    refreshers.length = 0;
+    const page = pages[index];
+    const focus = root.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
+    const status = h("p", { class: "sub", role: "status" });
+    const next = h("button", { type: "button", textContent: "Câu chưa trả lời kế tiếp", onclick: () => go(nextPending(template, state, pages, index)) });
+    const submit = h("button", { type: "submit", class: "primary", textContent: "Nộp bảng hỏi" });
+    refreshers.push(() => {
+      const left = pages.reduce((n, p) => n + pagePending(template, state, p), 0);
+      const required = pages.reduce((n, p) => n + pagePending(template, state, p, true), 0);
+      status.textContent = left ? `Còn ${left} câu chưa trả lời${required ? `, trong đó ${required} câu bắt buộc` : ""}.` : "Đã trả lời hết. Kiểm tra rồi bấm Nộp.";
+      next.disabled = nextPending(template, state, pages, index) < 0;
+      submit.disabled = required > 0;
+      submit.title = required ? "Trả lời hết câu bắt buộc (dấu *) để nộp" : "";
+    });
+    root.replaceChildren(
+      h("div", { class: "card-head" }, h("strong", { textContent: "Bảng hỏi" }), h("span", { class: "muted", textContent: `${index + 1}/${pages.length}` })),
+      h("h3", { textContent: page.title }),
+      page.hint ? h("p", { class: "sub", textContent: page.hint }) : "",
+      h("div", { class: "fields" }, page.ids.map((id) => field(questions.get(id), page.scopeId))),
+      h("div", { class: "actions" },
+        h("button", { type: "button", textContent: "‹ Trước", disabled: index === 0, onclick: () => go(index - 1) }),
+        h("button", { type: "button", textContent: "Tiếp ›", disabled: index === pages.length - 1, onclick: () => go(index + 1) }), next),
+      status,
+      h("div", { class: "actions" }, submit));
+    refresh();
+    const target = focus && [...root.querySelectorAll("[data-fk]")].find((n) => n.dataset.fk === focus);
+    if (target) target.focus({ preventScroll: true });
+  }
+  root.onsubmit = async (event) => {
+    event.preventDefault();
+    if (onSubmit) await onSubmit(buildAnswers(template, state));
+  };
+  redraw();
+  return { redraw };
 }

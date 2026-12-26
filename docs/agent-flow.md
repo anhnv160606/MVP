@@ -315,22 +315,23 @@ Qua MCP, server không thấy hội thoại nên **không kiểm được** lờ
 
 ```python
 class ProposalCandidate(Contract):  # do engine sinh
-    candidate_id: str
     problem: Issue  # vì sao cần đổi, kèm số đo và ngưỡng playbook
     target_stage: Stage
     operations: list[StageOperations]
     dry_run: DryRunResult
     benefit: float  # để xếp hạng
+    summary: str  # thay đổi gì, do code viết
     situation_hash: str  # để không hỏi lại
     markers: list[PlanMarker]  # vị trí cũ, mới trên mặt bằng
 
 
 class Proposal(ProposalCandidate):
-    explanation: str  # phần duy nhất do LLM viết
-    status: Literal["pending", "accepted", "kept", "replaced", "outdated"]
+    proposal_id: str
+    explanation: str | None  # phần duy nhất do LLM viết
+    status: Literal["found", "pending", "accepted", "kept", "replaced", "outdated"]
 ```
 
-**Luồng:** engine quét vấn đề → tìm vị trí hoặc phương án hợp lệ → tính thử → bỏ phương án không khả thi và cải thiện dưới ngưỡng → xếp hạng. Agent chọn `candidate_id` và viết giải thích. Không tool nào của agent nhận tọa độ trong đề xuất.
+**Luồng:** engine quét vấn đề → tìm vị trí hoặc phương án hợp lệ → tính thử → bỏ phương án không khả thi và cải thiện dưới ngưỡng → xếp hạng. Agent chọn `proposal_id` và viết giải thích. Không tool nào của agent nhận tọa độ trong đề xuất.
 
 | Nút | Xử lý |
 |---|---|
@@ -342,7 +343,19 @@ Vấn đề engine phát hiện: tuyến dài hoặc vòng bất thường, `NO_
 
 `change_proposals` cũ chỉ có lời văn. Migration thêm cột cho dữ liệu trên; dòng cũ đang chờ chuyển thành ghi chú chỉ đọc.
 
-**Tham số playbook còn thiếu** (chưa có trong `tham_so_thiet_ke`; không ghi cứng trong code):
+**Đã làm (M42), phần tự quyết:**
+
+- `engines/proposals/problems.py` tìm vấn đề, `plans.py` sinh phương án, `workflow/proposals.py` (`ProposalService`) tính thử và quyết định. Tìm xong ghi trạng thái `found`; hiện thẻ mới thành `pending`. Lần tìm sau bỏ các dòng `found` cũ.
+- **Dời thiết bị** chỉ áp dụng cho ổ cắm chưa khóa vị trí: đèn, công tắc, máy có chỗ theo phòng, cửa, nội thất. Tối đa 8 hướng × 2 khoảng cách, thử theo ước lượng dây giảm.
+- **Tách mạch** chuyển nửa xa tủ sang mạch mới cùng tủ. Công tắc đi cùng đèn, dàn nóng đi cùng dàn lạnh.
+- **Dời tủ tầng** chỉ thử những chỗ trên tường đã có ổ cắm hoặc công tắc. Không bao giờ đề xuất dời tủ tổng.
+- Tuyến vòng chỉ nêu khi phần dư từ `DE_XUAT_LOI_ICH_DAY_M` trở lên. Sụt áp phải giảm ít nhất `DE_XUAT_LOI_ICH_SUT_AP_PCT`; dây có thể dài thêm và số đó hiện trên thẻ.
+- `NO_ROUTE` và quá tải chỉ đề xuất khi tính thử cho thấy đã hết lỗi.
+- Mỗi vấn đề thử tối đa 3 phương án, mỗi lượt tối đa 15 (giới hạn thời gian chờ; nhà mẫu mất 23 giây).
+- Đồng ý được đánh dấu trong cùng transaction với bản nháp (`design_save_batch` nhận `proposal_id`), nên bấm hai lần không áp dụng hai lần.
+- Playbook thêm 5 tham số nên đổi phiên bản: project cũ báo "cần cập nhật" một lần.
+
+**Tham số playbook** (migration `20261231000000_design_proposals.sql`, giá trị người dùng chọn ở §13):
 
 | Mã đề xuất | Ý nghĩa |
 |---|---|
@@ -436,6 +449,17 @@ class ChatProvider(Protocol):
 
 Ảnh mặt bằng do server vẽ từ dữ liệu, gửi trong tin nhắn vai `user` vì nội dung tin nhắn `tool` phải là chuỗi. Prompt ghi rõ ảnh chỉ để hiểu bố cục. Không tool nào nhận tọa độ "đọc từ ảnh"; tọa độ thêm hoặc dời thiết bị phải qua kiểm tra hình học của engine như hiện nay.
 
+### 6.8 Đã làm (M44, M45) và chỗ khác thiết kế
+
+- `agent_core/loop.py` (`AgentLoop.run`): tối đa 16 vòng một lượt, 8 lời gọi một vòng, 3 lần thử gọi model; cùng một lời gọi lỗi 3 lần thì dừng và hỏi. Cuối lượt, code nộp phiên model quên nộp rồi cập nhật giai đoạn cũ.
+- `agent_core/tools.py` (`Toolbox`): model không thấy `project_id`. `request_quote` phải khớp một tin nhắn thật của kỹ sư; `stage_continue` cũng đòi câu trích. Tool của giai đoạn khác mở bằng `stage_tools_open`.
+- `agent_core/conversation.py` (`AgentRunner`) + `database/conversation_store.py`: giữ chỗ 45 s, gia hạn mỗi 5 s; mất giữ chỗ thì lượt cũ không ghi được nữa.
+- Khác §6.3: chưa có khóa thì **không có** provider, chat hiện cách cấu hình; LLM giả chỉ dùng trong test.
+- Khác §6.4: không có trạng thái `waiting`, không lưu bản tóm tắt, không có `request_id` cho từng lời gọi. Lượt bị ngắt thì lời gọi không rõ kết quả được báo là không rõ; `expected_version` chặn ghi hai lần.
+- `enable_thinking=false` gửi ở cấp cao nhất của yêu cầu theo tài liệu Alibaba. vLLM: **chưa kiểm**.
+- Vết chỉ lưu số tin nhắn và tên tool của mỗi lần gọi, không lưu cả prompt.
+- Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào.
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.
@@ -491,6 +515,15 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 
 **Đã làm (M39, chưa có chat).** `api/static/flow.js` + logic thuần trong `ui.js`. "Đồng ý, đi tiếp" và danh sách thay đổi tạm ở cột phải, dời vào chat ở M48. "Cập nhật" là một nút cho mọi giai đoạn cũ; khi chính thiết bị cũ (bảng hỏi, mặt bằng đổi) thì bấm lần đầu chạy lại thiết bị, lần sau cập nhật phần còn lại. Hộp thoại duyệt giữ bộ version lúc mở: có sửa sau đó thì server từ chối.
 
+**Đã làm (M43).** `api/static/proposals.js` + `proposalView`, `decisionNotice` trong `ui.js`. Hộp "Đề xuất" ở cột phải: bấm tìm, mỗi thẻ nêu vấn đề, bảng trước/sau và ba nút. Vị trí cũ (vòng rỗng), mới (vòng đặc) và mũi tên nối hiện trên mặt bằng; "Chọn vị trí khác" cho bấm một điểm rồi server tính thử thẻ mới, Esc để bỏ. Số cả hệ thống của thẻ so theo mức chênh, nên áp dụng một thẻ không bắt hỏi lại các thẻ không liên quan.
+
+**Đã làm (M46).** Cột phải là chat (`api/static/chat.js`, logic trong `ui.js`): tin nhắn, bước đã làm và danh sách thay đổi xếp theo thời gian; thẻ bảng hỏi và thẻ đề xuất ngay dưới; nút "Đồng ý, đi tiếp" và ô nhập ghim ở đáy. Tiêu đề khung là "Trợ lý thiết kế".
+
+- API `/projects/{id}/agent` (`api/routes/chat.py`): đọc hội thoại, gửi tin, dừng, tiếp tục, nâng trần. Chữ và tiến độ đi qua WebSocket sẵn có với `type="agent"`, không lưu vào `pipeline_events`.
+- Bấm "Đồng ý, đi tiếp" hoặc nộp bảng hỏi thì agent nhận một câu cố định do server viết (vai `event`) và làm tiếp. Câu này không trích làm `request_quote` được.
+- Thẻ bảng hỏi (`survey.js`, `renderSurveyCard`): mỗi trang một mục hoặc một phòng. Thẻ và phiếu đầy đủ dùng chung trạng thái. Kỹ sư tick là lưu nháp ngay (`POST /questionnaire/draft`, nguồn `engineer`), nên tải lại trang không mất và agent biết đã trả lời gì. Trạng thái mục và ghi chú vẫn chỉ gửi khi nộp.
+- Trợ lý nói chữ thường, không dựng Markdown.
+
 ## 9. Ảnh hưởng
 
 ### 9.1 MCP và skill
@@ -498,7 +531,7 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 - `stage_start` chạy được khi phase trước chỉ có nháp. `stage_submit` kết thúc lượt và trả link, không còn nghĩa "chờ duyệt". Phiên stage giữ lại để nối lại khi mất chat.
 - Tool sửa dùng được ở mọi phase có nháp, theo quyền ở §5.3; thêm tham số `basis` và `request_quote`.
 - Thêm `design_recompute`, `design_changes`, `proposal_find`, `proposal_present`, `stage_continue`. `pipeline_propose_change` bỏ, thay bằng hai tool `proposal_*`.
-- **Đã làm (M40):** `basis`, `request_quote`, `design_recompute`, `design_changes`, `stage_continue`; tool đọc bản nháp chạy ngoài phiên. Hai tool `proposal_*` và việc bỏ `pipeline_propose_change` để ở M42. Phần chỉ cho host nằm ở `plugin/skills/electrical-design/references/host-mcp.md`.
+- **Đã làm (M40):** `basis`, `request_quote`, `design_recompute`, `design_changes`, `stage_continue`; tool đọc bản nháp chạy ngoài phiên. **M42:** hai tool `proposal_*`, bỏ `pipeline_propose_change`. Chúng không thuộc phiên stage: `proposal_find` từ chối khi còn stage đang chạy. Phần chỉ cho host nằm ở `plugin/skills/electrical-design/references/host-mcp.md`.
 - Lõi agent và MCP đọc **cùng file** trong `plugin/skills/`. Phần chỉ dành cho host ngoài (link, `review_url`) tách thành file riêng.
 - `plugin/skills` đã về một bố cục `<tên>/SKILL.md` (làm sớm ở T01). M40 chỉ còn sửa nội dung theo luồng mới.
 
