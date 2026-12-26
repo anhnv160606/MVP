@@ -39,6 +39,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Literal, TypeVar
 from uuid import UUID
 
@@ -178,6 +179,19 @@ MAX_ISSUES = 20  # issue lỗi/cảnh báo trả về mỗi lần; còn lại ch
 MAX_CHANGE_SETS = 20
 MAX_CHANGES = 40  # thay đổi nêu trong một đợt; còn lại chỉ đếm
 MAX_DRAFT_ANSWERS = 200  # câu trả lời mỗi lần questionnaire_save_draft
+
+
+# Mã tin nhắn của kỹ sư do lõi agent đặt quanh một lời gọi (§5.3). Không phải tham số tool: model và host
+# MCP không thấy và không khai được.
+engineer_message: ContextVar[str | None] = ContextVar("engineer_message", default=None)
+
+
+def edit_request(basis: AgentBasis, request_quote: str | None) -> EditRequest:
+    return EditRequest(
+        basis=basis,
+        request_quote=request_quote,
+        request_message_id=engineer_message.get() if basis == "engineer_request" else None,
+    )
 
 
 def compact_issues(issues: list[Issue]) -> list[dict[str, Any]]:
@@ -1100,7 +1114,7 @@ class HostTools:
         ``actor="agent"``. Trong phiên gọi thẳng editor; ngoài phiên đi qua Orchestrator."""
 
         def call() -> ToolResult[Any]:
-            request = EditRequest(basis=basis, request_quote=request_quote)
+            request = edit_request(basis, request_quote)
             in_session = self._in_session_or_review(project_id, stage, tool)
             latest = self._latest_for_edit(project_id, stage, expected_version)
             ops = [DraftOperation.model_validate(op).model_dump(mode="json") for op in operations]
@@ -1296,7 +1310,9 @@ class HostTools:
             # vị trí tủ tổng luôn do kỹ sư quyết định, nên lưu được thì là yêu cầu của kỹ sư
             edit = None
             if not dry_run:
-                edit = EditRequest(basis="engineer_request", request_quote=request_quote)
+                if request_quote is None:
+                    raise ValueError("panel_place_main lưu vị trí thì phải kèm request_quote")
+                edit = edit_request("engineer_request", request_quote)
             output = self._run(
                 self.orchestrator.place_main_panel(project_id, request, actor="agent", edit=edit)
             )
@@ -1364,7 +1380,7 @@ class HostTools:
             request = PlaceRiserInput(
                 x_m=x_m, y_m=y_m, expected_version=expected_version, dry_run=dry_run
             )
-            edit = EditRequest(basis=basis, request_quote=request_quote)
+            edit = edit_request(basis, request_quote)
             if in_session:
                 output = self.orchestrator.place_riser_now(project_id, request, "agent", edit)
             else:

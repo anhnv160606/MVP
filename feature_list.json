@@ -1617,9 +1617,9 @@
         "integration": [],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Đã làm; chạy unit và e2e bằng LLM giả, chưa chạy integration."
     },
     {
       "id": "M51",

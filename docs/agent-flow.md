@@ -474,6 +474,13 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Lượt cũ hơn 15 lượt gần nhất chỉ còn lời kỹ sư, mỗi câu tối đa 200 ký tự, tổng 3.000. Chúng không trích làm `request_quote` được.
 - Thay đổi của kỹ sư tính từ lúc **mở** lượt trước, nên việc sửa trong khi agent đang chạy không bị sót.
 
+**M50, lời kỹ sư.**
+
+- `request_quote` phải nằm trong tin nhắn kỹ sư **mở lượt hiện tại**; câu dưới ba từ phải là trọn tin nhắn. Trước đây 10 tin gần nhất đều được nhận. Bấm Tiếp tục thì vẫn dùng tin nhắn của lượt bị ngắt; lượt do nút bấm mở không có lời nào để trích.
+- Trích mà bỏ chữ "đừng", "không", "chưa", "khoan", "chớ" ở ngay trước thì bị từ chối. Đây là cách bắt theo mặt chữ: code không hiểu nghĩa câu, nên danh sách thay đổi lưu **cả tin nhắn** (`request_quote`) và mã của nó (`request_message_id`) để kỹ sư đối chiếu.
+- Một tin nhắn chỉ cho `stage_continue` **một lần** **(tự quyết)**. Muốn đi hết nhiều giai đoạn thì kỹ sư vẫn đồng ý từng giai đoạn.
+- Mã tin nhắn do lõi đặt qua `engineer_message` (`workflow/host_tools.py`), không phải tham số tool. Host MCP không có mã này và vẫn không kiểm được, như §5.3.
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.

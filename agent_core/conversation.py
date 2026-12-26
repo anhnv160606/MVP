@@ -133,6 +133,8 @@ class AgentRunner:
         )
         overview = await asyncio.to_thread(self.loop.host.overview, project_id)
         run_id = str(uuid.uuid4())
+        if message.origin == "engineer":
+            message = message.model_copy(update={"message_id": str(uuid.uuid4())})
         started = await asyncio.to_thread(
             lambda: self.store.begin(
                 project_id,

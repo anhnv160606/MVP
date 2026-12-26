@@ -20,7 +20,7 @@ from agent_core.context import (
 )
 from agent_core.providers.base import ChatRequest, Finished, ProviderError, TextDelta
 from agent_core.providers.openai_compatible import OpenAICompatibleProvider
-from agent_core.tools import MAX_RESULT_CHARS, pack, quote_is_real, slim
+from agent_core.tools import MAX_RESULT_CHARS, pack, quote_is_real, slim, tells_to_go_on
 from agent_core.trace import Scrubber
 from config.settings import Settings
 from contracts.agent import ChatMessage, ToolCall
@@ -122,15 +122,45 @@ def test_lost_connection_can_be_retried():
 
 
 def test_quote_must_be_what_the_engineer_said():
-    messages = ["Dời ổ cắm bếp sang trái 30 cm giúp tôi", "Ừ"]
-    assert quote_is_real("dời ổ cắm bếp sang trái 30 cm", messages)
-    assert quote_is_real("“Dời ổ cắm bếp, sang trái”", messages)
-    assert quote_is_real("ừ", messages)  # câu ngắn: trọn tin nhắn mới nhất
-    assert not quote_is_real("dời ổ", messages)
-    assert not quote_is_real("dời ổ cắm phòng ngủ sang trái", messages)
-    assert not quote_is_real("cắm bếp sang trá", messages)  # cắt giữa từ
-    assert not quote_is_real("ừ", ["Ừ", "Khoan đã"])
-    assert not quote_is_real("...", messages) and not quote_is_real("ừ", [])
+    message = "Dời ổ cắm bếp sang trái 30 cm giúp tôi"
+    assert quote_is_real("dời ổ cắm bếp sang trái 30 cm", message)
+    assert quote_is_real("“Dời ổ cắm bếp, sang trái”", message)
+    assert quote_is_real("ừ", "Ừ")  # câu ngắn: trọn tin nhắn
+    assert not quote_is_real("dời ổ", message)
+    assert not quote_is_real("dời ổ cắm phòng ngủ sang trái", message)
+    assert not quote_is_real("cắm bếp sang trá", message)  # cắt giữa từ
+    assert not quote_is_real("ừ", "Khoan đã")
+    assert not quote_is_real("...", message) and not quote_is_real("ừ", "")
+
+
+@pytest.mark.parametrize(
+    ("message", "real"),
+    [
+        ("Đừng dời ổ cắm bếp sang trái nhé", False),
+        ("Khoan hãy dời ổ cắm bếp sang trái", False),
+        ("Tôi không muốn dời ổ cắm bếp sang trái", False),
+        ("Không, dời ổ cắm bếp sang trái", True),  # sửa lời agent, không phải ngăn
+        ("Chỗ này chưa ổn. Dời ổ cắm bếp sang trái", True),
+        ("Đừng dời ổ cắm bếp sang trái. À thôi, dời ổ cắm bếp sang trái", True),
+    ],
+)
+def test_quote_cannot_drop_the_word_that_forbids(message, real):
+    assert quote_is_real("dời ổ cắm bếp sang trái", message) is real
+
+
+@pytest.mark.parametrize(
+    ("message", "go"),
+    [
+        ("Đồng ý, đi tiếp", True),
+        ("ok", True),
+        ("Không sửa gì nữa, đi tiếp đi", True),
+        ("Khoan đi tiếp đã", False),
+        ("Chưa vội sang tủ điện", False),
+        ("Tôi không đồng ý với chỗ này", False),
+    ],
+)
+def test_words_that_hold_back_are_not_a_go_ahead(message, go):
+    assert tells_to_go_on(message) is go
 
 
 def test_slim_keeps_zero_and_false():

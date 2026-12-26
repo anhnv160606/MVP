@@ -30,7 +30,6 @@ from agent_core.tools import (
     STAGES,
     Toolbox,
     ToolOutput,
-    engineer_words,
     fail,
     reviewed_versions,
     unclosed_sessions,
@@ -136,17 +135,32 @@ class AgentLoop:
         return await run.go()
 
 
-def _needs_review(history: Sequence[ChatMessage]) -> bool:
-    """Lượt "Tiếp tục" theo việc của lượt bị ngắt: chỉ rà khi lượt đó do nút bấm mở hoặc đã chạy engine."""
-    asked = [
+def _opening(history: Sequence[ChatMessage]) -> int | None:
+    """Tin nhắn mở việc của lượt này. "Tiếp tục" làm nốt việc của lượt bị ngắt nên không tính."""
+    found = [
         i
         for i, m in enumerate(history)
         if m.role == "user" and m.content != RESUME_TEXT and not is_nudge(m)
     ]
-    if not asked:
+    return found[-1] if found else None
+
+
+def _needs_review(history: Sequence[ChatMessage]) -> bool:
+    """Lượt "Tiếp tục" theo việc của lượt bị ngắt: chỉ rà khi lượt đó do nút bấm mở hoặc đã chạy engine."""
+    start = _opening(history)
+    if start is None:
         return False
-    ran = {c.name for m in history[asked[-1] :] for c in m.tool_calls}
-    return history[asked[-1]].origin == "event" or bool(ran & RUNS_ENGINE)
+    ran = {c.name for m in history[start:] for c in m.tool_calls}
+    return history[start].origin == "event" or bool(ran & RUNS_ENGINE)
+
+
+def _spoken(history: Sequence[ChatMessage]) -> tuple[ChatMessage | None, bool]:
+    """Tin nhắn kỹ sư đã mở lượt (``None`` nếu do nút bấm), và lời đó đã dùng để đi tiếp chưa."""
+    start = _opening(history)
+    if start is None or history[start].origin != "engineer":
+        return None, False
+    went_on = any(m.tool_name == "stage_continue" and m.ok for m in history[start:])
+    return history[start], went_on
 
 
 def _complete(call: ToolCall) -> bool:
@@ -205,12 +219,11 @@ class _Run:
 
     async def _prepare(self) -> None:
         overview = await self._refresh()
+        speaking, went_on = _spoken(self.messages)
         self.toolbox = await asyncio.to_thread(
-            Toolbox,
-            self.loop.host,
-            self.turn.project_id,
-            self.stage,
-            engineer_words(self.messages),
+            lambda: Toolbox(
+                self.loop.host, self.turn.project_id, self.stage, speaking, went_on=went_on
+            )
         )
         # lượt trước bị ngắt khi phiên còn mở: lượt này nhận lại, cuối lượt sẽ nộp
         opened = set(overview.get("open_sessions") or [])

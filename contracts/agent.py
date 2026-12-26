@@ -43,6 +43,7 @@ class ChatMessage(Contract):
     role: Literal["user", "assistant", "tool"]
     content: str = ""
     origin: MessageOrigin = "agent"
+    message_id: str | None = None  # server cấp cho tin nhắn kỹ sư; ghi vào danh sách thay đổi
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
     tool_name: str | None = None

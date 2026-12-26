@@ -74,6 +74,8 @@ def test_turn_is_stored_and_the_next_one_remembers(world, client):
     assert now.used_tokens == 360 and now.last_outcome.text == "Tôi nhớ."
     stored = store.messages(now.conversation_id)
     assert [m.seq for m in stored] == list(range(1, 7))
+    ids = [m.message.message_id for m in stored]
+    assert ids[0] and ids[4] and ids[0] != ids[4] and not any(ids[1:4])
     assert [m.message.role for m in stored] == ["user", "assistant", "tool", "assistant", "user", "assistant"]  # fmt: skip
     assert [e["type"] for e in events].count("turn_ended") == 2
     assert [r["status"] for r in client.tables["agent_runs"]] == ["done", "done"]

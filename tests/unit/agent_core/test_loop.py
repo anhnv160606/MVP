@@ -11,7 +11,7 @@ import pytest
 
 from agent_core.budget import TokenBudget
 from agent_core.context import REVIEW_TEXT, skill_text
-from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT
+from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT, RESUME_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
 from agent_core.tools import Toolbox
@@ -498,3 +498,77 @@ def test_every_result_of_a_round_reaches_the_model(world):
     results = [m.content for m in provider.requests[-1].messages if m.role == "tool"]
     assert results == [m.content for m in heard.messages if m.role == "tool"]
     assert len(results) == 7 and not any("Đã rút gọn" in r for r in results)
+
+
+# --- M50: lời kỹ sư gắn với đúng tin nhắn --------------------------------------------------------
+
+
+def free_light(world):
+    return next(
+        d
+        for d in world.draft()["payload"]["devices"]
+        if d["device_type"] == "light" and not d["meta"]["locked_fields"]
+    )
+
+
+def asked_rename(world, name, quote):
+    """Tham số tính lúc chạy tới bước đó, trên bản nháp mới nhất."""
+    return rename(world, free_light(world), name, basis="engineer_request", request_quote=quote)
+
+
+def test_change_list_keeps_the_whole_message_and_its_id(world):
+    message = said("Phòng này tối quá. Đổi tên đèn này thành Đèn đọc sách nhé.")
+    message = message.model_copy(update={"message_id": "tin-1"})
+    call = asked_rename(world, "Đèn đọc sách", "đổi tên đèn này thành Đèn đọc sách")
+    steps = [Step(calls=[("placement_modify_draft", call)]), Step(text="Đã đổi.")]
+    _outcome, heard, _ = world.run(steps, world.turn(message))
+    assert codes(heard) == []
+    listed = world.host.orchestrator.changes.list(world.project_id, 5)
+    found = next(c for c in listed if c.basis == "engineer_request" and c.request_message_id)
+    assert (found.request_quote, found.request_message_id) == (message.content, "tin-1")
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        [said("đổi tên đèn này thành Đèn cũ"), said("Cảm ơn bạn")],  # lời của lượt trước
+        [said("đổi tên đèn này thành Đèn cũ"), PRESSED],  # lượt do nút bấm mở
+        [said("Đừng đổi tên đèn này thành Đèn cũ")],
+    ],
+)
+def test_old_or_forbidding_words_are_not_a_request(world, history):
+    before = world.draft()["version"]
+    call = asked_rename(world, "Đèn cũ", "đổi tên đèn này thành Đèn cũ")
+    steps = [Step(calls=[("placement_modify_draft", call)])] + [Step(text="Bạn muốn sao?")] * 2
+    _outcome, heard, _ = world.run(
+        steps[: 3 if history[-1] is PRESSED else 2], world.turn(*history)
+    )
+    assert codes(heard) == [ErrorCode.INVALID_TOOL_CALL] and world.draft()["version"] == before
+
+
+def go_on(world, quote="ok"):
+    return (
+        "stage_continue",
+        lambda _r: {
+            "stage": "devices",
+            "expected_version": world.draft()["version"],
+            "request_quote": quote,
+        },
+    )
+
+
+def test_one_ok_goes_on_once(world):
+    steps = [Step(calls=[go_on(world)]), Step(calls=[go_on(world)]), Step(text="Xong.")]
+    steps.append(Step(text="Xong."))
+    _outcome, heard, _ = world.run(steps, world.turn(said("ok")))
+    first, second = heard.results()
+    assert first[1]["status"] == "ok"
+    assert "đã dùng để đi tiếp" in second[1]["issues"][0]["message"]
+
+    # Bấm Tiếp tục không làm lời đó mới lại; lượt do nút bấm mở cũng không.
+    resumed = ChatMessage(role="user", origin="event", content=RESUME_TEXT)
+    for after in (resumed, PRESSED):
+        steps = [Step(calls=[go_on(world)]), Step(text="Bạn xem nhé."), Step(text="Bạn xem nhé.")]
+        turn = world.turn(said("ok"), *heard.messages, after)
+        _outcome, again, _ = world.run(steps, turn)
+        assert codes(again) == [ErrorCode.INVALID_TOOL_CALL]
