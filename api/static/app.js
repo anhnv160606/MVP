@@ -3,11 +3,6 @@ import {
   STAGES,
   STAGE_LABELS,
   PANEL_TREE_MODES,
-  STATUS_LABELS,
-  confirmCodes,
-  CONFIRM_LABELS,
-  finalizeBody,
-  finalizeState,
   changeStatusMap,
   deepLink,
   contentFields,
@@ -27,9 +22,11 @@ import {
   sessionNotices,
   staleNotice,
   statusClass,
+  statusLabel,
   tokenProtocol,
   treeModeLabel,
 } from "./ui.js";
+import { createFlow } from "./flow.js";
 import { initLayout } from "./layout.js";
 import { renderSurvey } from "./questionnaire.js";
 import { createPlan } from "./plan.js";
@@ -120,6 +117,17 @@ const sld = createSldView({
     }),
 });
 
+const flow = createFlow({
+  $,
+  el,
+  api,
+  report,
+  notify: (text) => log({ type: "message", payload: { text } }),
+  getState: () => state,
+  refresh,
+  goTo: selectStage,
+});
+
 function selectStage(stage) {
   if (state.stage === stage) return;
   state.stage = stage;
@@ -149,7 +157,7 @@ async function loadProjects() {
   list.replaceChildren();
   const { items } = await api("/projects");
   for (const project of items) {
-    const li = el("li", { textContent: `${project.name} · ${project.phase || ""}` });
+    const li = el("li", { textContent: project.name });
     if (project.project_id === state.projectId) li.classList.add("active");
     li.addEventListener("click", () => selectProject(project.project_id).catch(report));
     list.append(li);
@@ -200,12 +208,13 @@ async function refresh() {
   if (!state.projectId) return;
   state.view = await api(`/projects/${state.projectId}`);
   viewer.load(state.projectId, state.view.model_revision);
-  $("project-title").textContent = `${state.view.name} · ${state.view.phase}`;
+  $("project-title").textContent = state.view.name;
   renderStageBar();
   await renderQuestionnaire();
   await loadDraft();
   await loadProposals();
   await loadArtifacts();
+  await flow.load();
   plan.scheduleReload();
 }
 
@@ -214,23 +223,31 @@ function renderStageBar() {
   $("tree-mode-box").hidden = state.stage !== "panels";
   plan.setStage(state.stage);
   renderRunGate();
+  $("pipeline-stage").textContent = STAGE_LABELS[state.stage];
   const bar = $("stage-bar");
   bar.replaceChildren();
   const notices = [];
   for (const stage of STAGES) {
     const info = stageInfo(stage) || { status: "not_started" };
-    const version = info.approved_version ? ` · v${info.approved_version}` : "";
     const li = el("li", {
       className: `${statusClass(info.status)}${stage === state.stage ? " selected" : ""}`,
-      textContent: `${STAGE_LABELS[stage]} — ${STATUS_LABELS[info.status] || info.status}${version}`,
       tabIndex: 0,
     });
+    li.append(
+      el("span", { className: "stage-name", textContent: STAGE_LABELS[stage] }),
+      el("small", { textContent: statusLabel(stage, info.status) }),
+    );
+    if (stage === state.stage) li.setAttribute("aria-current", "step");
     li.dataset.stage = stage;
     li.dataset.status = info.status;
-    li.addEventListener("click", () => {
+    const open = () => {
       if (stage === "questionnaire") showView("review-view");
       selectStage(stage);
       refresh().catch(report);
+    };
+    li.addEventListener("click", open);
+    li.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") open();
     });
     bar.append(li);
     const notice = staleNotice({ ...info, stage });
@@ -333,7 +350,6 @@ window.addEventListener("keydown", (event) => {
   event.preventDefault();
   restoreDraft(direction).catch(report);
 });
-$("btn-reconcile").addEventListener("click", () => stageAction("reconcile", { mode: "partial" }).catch(report));
 $("btn-cancel").addEventListener("click", () => stageAction("cancel").catch(report));
 $("btn-export").addEventListener("click", async () => {
   try {
@@ -492,7 +508,7 @@ async function loadDraft() {
   await renderRemoved();
   await renderPanelNote();
   renderIssues();
-  renderApprove();
+  flow.render();
   renderHistory();
 }
 
@@ -669,29 +685,6 @@ function renderIssues() {
   }
 }
 
-function renderApprove() {
-  const { disabled, resume, reason } = finalizeState(state.view);
-  $("btn-approve").disabled = disabled;
-  $("btn-approve").textContent = resume ? "Ghi IFC tiếp" : "Duyệt cuối";
-  $("approve-reason").textContent = reason;
-}
-
-$("btn-approve").addEventListener("click", async () => {
-  if (finalizeState(state.view).disabled) return;
-  const codes = confirmCodes(state.view);
-  const notes = codes.map((code) => `- ${CONFIRM_LABELS[code] || code}`).join("\n");
-  if (!confirm(`Duyệt cuối cả bốn giai đoạn và ghi IFC?${notes ? `\n\nXác nhận đã đọc:\n${notes}` : ""}`)) return;
-  try {
-    await api(`/projects/${state.projectId}/finalize`, {
-      method: "POST",
-      json: finalizeBody(state.view, crypto.randomUUID(), codes),
-    });
-    await refresh();
-  } catch (error) {
-    report(error);
-  }
-});
-
 // Đề xuất sửa stage trước (change proposals)
 async function loadProposals() {
   const list = $("proposal-list");
@@ -759,7 +752,7 @@ function log(event) {
   const li = el("li", { textContent: describeEvent(event) });
   if (event.type === "error") li.classList.add("ev-error");
   $("event-log").append(li);
-  li.scrollIntoView({ block: "nearest" });
+  $("event-log").scrollTop = $("event-log").scrollHeight; // scrollIntoView kéo lệch cả trang khi màn hẹp
 }
 
 function connectEvents() {

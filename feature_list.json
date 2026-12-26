@@ -1289,7 +1289,7 @@
       },
       "status": "not_started",
       "evidence": "",
-      "notes": ""
+      "notes": "Code và unit xong 2026-12-26; kiểm bằng Edge trên Workbench thử (Supabase giả, engine thật): đi hết luồng, cập nhật, hoàn tác, duyệt cuối, xuất bằng nút, console không lỗi. Chờ lượt integration đầy đủ cuối đợt 1."
     },
     {
       "id": "M40",

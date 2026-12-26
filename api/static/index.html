@@ -16,6 +16,14 @@
       <span id="ws-status" class="pill">WS: ngắt</span>
     </header>
 
+    <!-- 2. Thanh giai đoạn (M39): bấm giai đoạn nào cũng vào xem và sửa; duyệt cuối một lần ở đây -->
+    <nav class="flowbar" aria-label="Các giai đoạn thiết kế">
+      <ol id="stage-bar" class="stage-bar"></ol>
+      <button id="btn-recompute" type="button" hidden></button>
+      <span id="approve-reason" class="muted"></span>
+      <button id="btn-approve" type="button" class="primary" disabled>Duyệt cuối</button>
+    </nav>
+
     <main class="layout">
       <aside class="sidebar left">
         <!-- 1. Danh sách project / tạo project -->
@@ -32,8 +40,8 @@
 
         <!-- 2. Thanh tiến trình pipeline -->
         <section id="pipeline" class="panel" aria-labelledby="pipeline-h">
-          <h2 id="pipeline-h">Tiến trình</h2>
-          <ol id="stage-bar" class="stage-bar"></ol>
+          <h2 id="pipeline-h">Giai đoạn đang chọn</h2>
+          <p id="pipeline-stage" class="pipeline-stage"></p>
           <div id="link-banner" class="banner info" hidden></div>
           <div id="session-banner" hidden></div>
           <div id="stale-banner" class="banner warn" hidden></div>
@@ -45,7 +53,6 @@
           <p id="run-hint" class="sub warn-text" hidden></p>
           <div class="actions grid">
             <button id="btn-run" class="primary">▶ Chạy</button>
-            <button id="btn-reconcile">Đối soát</button>
             <button id="btn-cancel">Hủy</button>
             <button id="btn-export">Xuất</button>
           </div>
@@ -74,7 +81,7 @@
           <button type="button" class="on" data-view="plan-view">Mặt bằng</button>
           <button type="button" data-view="view-3d">3D</button>
           <button type="button" data-view="sld-view">Sơ đồ SLD</button>
-          <button type="button" data-view="review-view">Review &amp; duyệt <span id="review-stage-tab" class="muted"></span></button>
+          <button type="button" data-view="review-view">Review <span id="review-stage-tab" class="muted"></span></button>
           <span class="spacer"></span>
           <span class="history" role="group" aria-label="Hoàn tác và làm lại">
             <button id="btn-undo" type="button" disabled title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
@@ -202,11 +209,6 @@
               <ul id="removed-list" class="list"></ul>
             </div>
 
-            <div class="actions">
-              <button id="btn-approve" class="primary" disabled>Duyệt cuối</button>
-              <span id="approve-reason" class="muted"></span>
-            </div>
-
             <h3>Đề xuất thay đổi từ chat</h3>
             <ul id="proposal-list" class="list"></ul>
 
@@ -224,6 +226,17 @@
       <aside class="sidebar right">
         <section id="inspector" class="panel inspector" aria-label="Thông tin phần tử">
           <div id="info"></div>
+        </section>
+
+        <!-- M39: đi tiếp và danh sách thay đổi -->
+        <section id="changes" class="panel changes" aria-labelledby="changes-h">
+          <div id="agree-box" hidden>
+            <button id="btn-agree" type="button" class="primary"></button>
+            <p id="agree-hint" class="sub"></p>
+          </div>
+          <h2 id="changes-h">Thay đổi</h2>
+          <p id="change-empty" class="sub">Chưa có thay đổi nào.</p>
+          <ul id="change-list" class="change-list"></ul>
         </section>
 
         <!-- 3. Nhật ký chạy -->

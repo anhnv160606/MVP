@@ -183,3 +183,15 @@ def test_restore_ignores_computed_values_that_moved_on():
     result = restore_entities(Stage.PANELS, *payloads, {})
     assert result.entities["circuits"]["c"]["name"] == "Cũ"
     assert result.entities["circuits"]["c"]["ib_a"] == 8.0
+
+
+def test_float_noise_is_not_a_change():
+    """Tổng công suất cộng lại theo thứ tự khác lệch ở chữ số cuối: không phải thay đổi."""
+    feeder = {"feeder_id": "f1", "name": "Nguồn", "ib_a": 45.91884057971014}
+    before = {"feeders": [feeder]}
+    after = {"feeders": [{**feeder, "ib_a": 45.91884057971015}]}
+    cause = StageCause(False)
+    assert stage_changes(Stage.PANELS, before, after, cause, {}) == []
+    after["feeders"][0]["ib_a"] = 46.0
+    [change] = stage_changes(Stage.PANELS, before, after, cause, {})
+    assert change.fields[0].path == "ib_a"

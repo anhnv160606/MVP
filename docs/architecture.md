@@ -3587,14 +3587,14 @@ class PipelineEvent(Contract):
 HTML + JS thuần, phục vụ tĩnh từ `api/static/` (chuyển từ `electrical_design/web/`). Không có bước build, trừ thư viện 3D đóng gói sẵn trong `api/static/vendor/thatopen/` (mục 6). Một trang, các khu vực:
 
 1. **Danh sách project / tạo project:** tên + chọn file IFC.
-2. **Thanh tiến trình pipeline:** 6 stage với trạng thái (màu: chưa bắt đầu, đang chạy, chờ duyệt, đã duyệt, stale, lỗi), version duyệt, nút **Chạy**, **Mở lại**, **Đối soát**, **Xuất**.
+2. **Thanh giai đoạn** (M39, đầu trang): 6 giai đoạn với trạng thái (màu: chưa làm, đang chạy, có bản nháp, đã duyệt cuối, cần cập nhật, lỗi), nút **Cập nhật** (chỉ hiện khi có phần cũ) và **Duyệt cuối** kèm lý do khi tắt. Nút **Chạy**, **Hủy**, **Xuất** của giai đoạn đang chọn ở cột trái. Cột phải: **Đồng ý, đi tiếp** và danh sách **Thay đổi** với **Hoàn tác** từng đợt (`api/static/flow.js`).
 3. **Nhật ký chạy:** luồng sự kiện WebSocket (tin nhắn hệ thống, tool đang gọi, lỗi). Từ M07 không còn ô feedback: kỹ sư sửa bằng lời trong chat. Dải **phiên đang mở** (phiên host, nút **Hủy phiên**) và dải link review nằm dưới thanh tiến trình; khối **Kết nối Claude / ChatGPT** (lệnh chạy MCP server và `claude mcp add`) ở cột trái.
 4. **Khu review** của stage đang chọn:
    - Bảng draft phân trang theo `section` (thiết bị / mạch / tuyến / sizing) với cột trạng thái thay đổi (`new`, `affected`, `removed`, `lock_conflict`) và biểu tượng khóa.
    - Danh sách issue theo mức độ.
    - Sửa thiết bị bằng form đầy đủ trên mặt bằng (§10.12); stage khác tạm dùng form tối giản: chọn thực thể → chọn trường cho phép → nhập giá trị + lý do → gửi `draft/operations`.
    - Nút **Hoàn tác** / **Làm lại** cho stage đang chọn (§8.3.2).
-   - Nút **Duyệt** (khóa khi `validation.valid=false`). Nút **Yêu cầu sửa** đã bỏ ở M07 (phản hồi đi qua chat).
+   - Duyệt cuối nằm ở thanh giai đoạn (M39), không còn duyệt từng stage. Nút **Yêu cầu sửa** đã bỏ ở M07 (phản hồi đi qua chat).
    - Hộp **Đề xuất thay đổi từ chat** (change proposals, `pipeline_propose_change`) với nút Chấp nhận/Từ chối.
    - Tải xuống artifact (SVG, CSV, IFC).
 

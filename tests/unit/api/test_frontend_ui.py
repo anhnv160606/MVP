@@ -165,7 +165,7 @@ def test_open_session_notice_and_no_old_agent_text(tmp_path):
     assert out["none"] == [] and out["missing"] == []
     assert out["error"] == "Lỗi: TOOL_FAILED — hỏng"  # không còn chi tiết lỗi model
     assert "model" not in out["phase"] and "vòng" not in out["phase"]
-    assert out["changed"].startswith("Có thay đổi từ chat")
+    assert out["changed"].startswith("Có thay đổi mới")
     assert out["overlay"] is True
 
 

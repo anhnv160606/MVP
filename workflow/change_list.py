@@ -132,6 +132,17 @@ def _shown(section: Section, entity: Mapping[str, Any], name: str) -> Any:
     return value
 
 
+def _rounded(value: Any) -> Any:
+    """Bỏ sai số cộng dồn của số thực: 45.91884057971014 và ...015 là một giá trị."""
+    if isinstance(value, float):
+        return round(value, 6)
+    if isinstance(value, Mapping):
+        return {k: _rounded(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_rounded(v) for v in value]
+    return value
+
+
 def _identity(entity: Mapping[str, Any], name: str) -> Any:
     """Giá trị để so sánh: cáp/CB so theo catalog, không theo số tính kèm."""
     if name == "path":
@@ -141,7 +152,7 @@ def _identity(entity: Mapping[str, Any], name: str) -> Any:
         return (value["catalog_id"], value["designation"])
     if name in ("protection", "main_protection") and value is not None:
         return (value["catalog_id"], _protection(value))
-    return value
+    return _rounded(value)
 
 
 def _names(section_fields: tuple[str, ...], *entities: Mapping[str, Any]) -> tuple[str, ...]:

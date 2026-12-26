@@ -481,6 +481,8 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 - Chưa có khóa API: chat báo cách cấu hình; mọi việc khác vẫn dùng được.
 - Tên phòng và chữ của model hiện bằng `textContent`, không chèn HTML.
 
+**Đã làm (M39, chưa có chat).** `api/static/flow.js` + logic thuần trong `ui.js`. "Đồng ý, đi tiếp" và danh sách thay đổi tạm ở cột phải, dời vào chat ở M48. "Cập nhật" là một nút cho mọi giai đoạn cũ; khi chính thiết bị cũ (bảng hỏi, mặt bằng đổi) thì bấm lần đầu chạy lại thiết bị, lần sau cập nhật phần còn lại. Hộp thoại duyệt giữ bộ version lúc mở: có sửa sau đó thì server từ chối.
+
 ## 9. Ảnh hưởng
 
 ### 9.1 MCP và skill

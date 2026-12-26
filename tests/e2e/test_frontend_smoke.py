@@ -110,7 +110,9 @@ def test_frontend_smoke(tmp_path):
             'id="create-form"',
             'id="stage-bar"',
             'id="btn-run"',
-            'id="btn-reconcile"',
+            'id="btn-recompute"',  # M39: "Cập nhật" thay nút Đối soát từng giai đoạn
+            'id="btn-agree"',
+            'id="change-list"',
             'id="btn-export"',
             'id="event-log"',
             'id="session-banner"',  # M07: phiên đang mở + Hủy phiên
@@ -132,11 +134,19 @@ def test_frontend_smoke(tmp_path):
             assert marker in page.text, marker
         # M07: không còn ô feedback/nút "Yêu cầu sửa" và chữ của vòng lặp Agent cũ.
         assert 'id="feedback-form"' not in page.text and "Agent" not in page.text
-        for name in ("app.js", "ui.js", "plan.js", "layout.js", "questionnaire.js", "styles.css"):
+        for name in (
+            "app.js",
+            "flow.js",
+            "ui.js",
+            "plan.js",
+            "layout.js",
+            "questionnaire.js",
+            "styles.css",
+        ):
             asset = api.get(f"/static/{name}")
             assert asset.status_code == 200, name
         assert "javascript" in api.get("/static/ui.js").headers["content-type"]
-        app_js = api.get("/static/app.js").text
+        app_js = api.get("/static/app.js").text + api.get("/static/flow.js").text
         # app.js nối các endpoint §16.1 và dùng logic đã kiểm ở ui.js.
         for snippet in (
             "/stages/",

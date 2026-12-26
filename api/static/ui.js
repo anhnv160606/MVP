@@ -22,6 +22,13 @@ export const STATUS_LABELS = {
   failed: "Lỗi khi chạy",
 };
 
+/** Bảng hỏi và hồ sơ xuất không nằm trong bộ duyệt cuối nên có chữ riêng khi xong. */
+export function statusLabel(stage, status) {
+  if (status === "approved" && stage === "questionnaire") return "Đã nộp";
+  if (status === "approved" && stage === "export") return "Đã xuất";
+  return STATUS_LABELS[status] || status;
+}
+
 export function statusClass(status) {
   if (status === "applying") return "status-running";
   return STATUS_LABELS[status] ? `status-${status.replace("_", "-")}` : "status-not-started";
@@ -71,6 +78,120 @@ export const CONFIRM_LABELS = {
 /** Mã cảnh báo kỹ sư phải tick xác nhận trước khi duyệt cuối. */
 export function confirmCodes(view) {
   return [...new Set(((view && view.bundle && view.bundle.stages) || []).flatMap((s) => s.confirm || []))];
+}
+
+export const DESIGN_STAGES = ["devices", "panels", "routing", "sizing"];
+
+/** Nút "Cập nhật" (docs/agent-flow.md §4.3). `devices`: đầu vào của thiết bị đã đổi nên phải chạy lại
+ * thiết bị trước, các giai đoạn sau cập nhật ở lần bấm kế tiếp. */
+export function updateState(view) {
+  const stages = ((view && view.bundle && view.bundle.stages) || []).filter((s) => s.needs_update);
+  if (!stages.length) return { hidden: true, disabled: true, target: null, text: "", title: "" };
+  const statusOf = Object.fromEntries(((view && view.stages) || []).map((s) => [s.stage, s.status]));
+  const busy = DESIGN_STAGES.filter((s) => ["running", "applying"].includes(statusOf[s]));
+  const devices = stages.some((s) => s.stage === "devices");
+  const names = (devices ? ["devices"] : stages.map((s) => s.stage)).map((s) => STAGE_LABELS[s]).join(", ");
+  return {
+    hidden: false,
+    disabled: busy.length > 0,
+    target: devices ? "devices" : "all",
+    text: devices ? "⟳ Cập nhật Thiết bị" : `⟳ Cập nhật ${stages.length} giai đoạn`,
+    title: busy.length
+      ? `${busy.map((s) => STAGE_LABELS[s]).join(", ")} đang chạy`
+      : `Tính lại phần bị ảnh hưởng ở: ${names}. Chỗ đã khóa được giữ nguyên.`,
+  };
+}
+
+/** Nút "Đồng ý, đi tiếp" (§2.2): không khóa gì và không phải duyệt cuối. Ẩn ở giai đoạn cuối. */
+export function agreeState(view, stage, draft) {
+  const next = DESIGN_STAGES[DESIGN_STAGES.indexOf(stage) + 1];
+  if (!DESIGN_STAGES.includes(stage) || !next) return { hidden: true, disabled: true, text: "", hint: "" };
+  const text = `Đồng ý, đi tiếp → ${STAGE_LABELS[next]}`;
+  const info = ((view && view.stages) || []).find((s) => s.stage === stage) || {};
+  if (!draft) return { hidden: false, disabled: true, text, hint: "Chưa có bản nháp để đi tiếp." };
+  if (!isEditable(info.status)) return { hidden: false, disabled: true, text, hint: "Giai đoạn đang chạy." };
+  const errors = ((draft.validation && draft.validation.issues) || []).filter((i) => i.severity === "error").length;
+  return {
+    hidden: false,
+    disabled: false,
+    text,
+    hint: errors
+      ? `Bản nháp còn ${errors} lỗi: vẫn đi tiếp được, phải hết lỗi mới duyệt cuối được.`
+      : "Không khóa gì: vẫn quay lại sửa được.",
+  };
+}
+
+/** Các dòng của hộp thoại duyệt cuối. */
+export function finalizeRows(view) {
+  return ((view && view.bundle && view.bundle.stages) || []).map((s) => ({
+    label: STAGE_LABELS[s.stage],
+    version: s.version ? `v${s.version}` : "—",
+    errors: s.errors,
+    warnings: s.warnings || 0,
+  }));
+}
+
+const CHANGE_FIELDS = {
+  name: "tên", position_m: "vị trí", mounting_height_m: "cao độ", cable: "cáp", protection: "thiết bị bảo vệ",
+  main_protection: "CB tổng", cabinet_catalog_id: "vỏ tủ", length_total_m: "chiều dài", ib_a: "dòng tính toán",
+  p_demand_w: "công suất tính toán", p_w: "công suất", power_factor: "cosφ", location: "vị trí tủ", phases: "pha",
+  device_ids: "thiết bị của mạch", panel_id: "tủ cấp nguồn", rcd_group_id: "nhóm RCD", stops: "thứ tự thiết bị",
+  via_points: "điểm bắt buộc đi qua", path: "đường đi", riser_id: "trục đứng", axis_point_m: "vị trí trục",
+  size_label: "cỡ ống/máng", kind: "loại", locked_fields: "khóa", demand_factor: "hệ số nhu cầu", role: "vai trò",
+  simultaneity_factor: "hệ số đồng thời", host_id: "tường gắn", space_id: "phòng", storey_id: "tầng",
+};
+const UNITS = [["_mm2", "mm²"], ["_mm", "mm"], ["_ma", "mA"], ["_va", "VA"], ["_pct", "%"], ["_m", "m"], ["_a", "A"], ["_w", "W"], ["_v", "V"]];
+
+const viNumber = (value) => String(Number(value.toFixed(3))).replace(".", ",");
+const isPoint = (v) => v && typeof v === "object" && typeof v.x === "number" && typeof v.y === "number";
+
+function changeValue(path, value) {
+  if (value === null || value === undefined || value === "") return "trống";
+  if (typeof value === "number") {
+    const unit = UNITS.find(([suffix]) => path.endsWith(suffix));
+    return unit ? `${viNumber(value)} ${unit[1]}` : viNumber(value);
+  }
+  if (typeof value === "boolean") return value ? "có" : "không";
+  return typeof value === "string" ? value : null;
+}
+
+/** Một trường đổi thành chữ; id và danh sách chỉ nêu tên trường vì kỹ sư không đọc được giá trị. */
+export function changeText({ path, before, after }) {
+  const label = CHANGE_FIELDS[path] || path;
+  if (isPoint(before) && isPoint(after)) {
+    const moved = Math.hypot(after.x - before.x, after.y - before.y, (after.z || 0) - (before.z || 0));
+    return `${label}: dời ${viNumber(moved)} m`;
+  }
+  const values = [before, after].map((v) => changeValue(path, v));
+  if (/_ids?$/.test(path) || values.includes(null)) return `đổi ${label}`;
+  return `${label}: ${values[0]} → ${values[1]}`;
+}
+
+const CHANGE_KINDS = { added: "thêm mới", removed: "đã xóa", kept_locked: "giữ nguyên vì đã khóa" };
+const ACTORS = { engineer: "Bạn", agent: "AI", system: "Hệ thống" };
+
+/** Một đợt trong danh sách thay đổi (§5.2). `undo`: có nút Hoàn tác. */
+export function changeSetView(set) {
+  const stages = DESIGN_STAGES.filter((s) => set.versions[s]).map((s) => STAGE_LABELS[s]).join(", ");
+  const first = Object.values(set.versions).some((v) => v.before === null || v.before === undefined);
+  let title = `${ACTORS[set.actor] || set.actor} sửa ${stages}`;
+  if (set.basis === "recompute") title = `Tính lại ${stages}`;
+  if (set.undo_of) title = `Hoàn tác · ${stages}`;
+  const lines = set.changes.map((c) => ({
+    label: c.label,
+    text: [CHANGE_KINDS[c.kind], ...c.fields.map(changeText)].filter(Boolean).join("; "),
+    reason: c.reason || "",
+    kept: c.kind === "kept_locked",
+  }));
+  return {
+    id: set.change_set_id,
+    title,
+    time: clock(set.created_at),
+    lines,
+    empty: lines.length ? "" : "Kết quả thiết kế không đổi",
+    undone: Boolean(set.undone),
+    undo: !set.undone && set.basis !== "recompute" && !first,
+  };
 }
 
 /** Thông báo stale của một stage (stale_reason từ stage_states), null nếu không stale. */
@@ -192,7 +313,7 @@ export function describeEvent(event) {
     case "error":
       return `Lỗi: ${p.code || "?"}${p.message ? ` — ${p.message}` : ""}`;
     case "state_changed":
-      return "Có thay đổi từ chat hoặc tab khác: đã tải lại";
+      return "Có thay đổi mới: đã tải lại";
     case "done":
       return `Hoàn tất (${STATUS_LABELS[p.status] || p.status || ""})`;
     default:

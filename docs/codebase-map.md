@@ -300,6 +300,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 |---|---|
 | `index.html`, `styles.css` | Khung trang 3 cột |
 | `app.js` | Điều khiển chính: gọi API, nhận WebSocket, nút Chạy/Duyệt |
+| `flow.js` | M39: nút Cập nhật, Đồng ý đi tiếp, danh sách thay đổi + hoàn tác, hộp thoại Duyệt cuối |
 | `ui.js` | Logic thuần không chạm DOM (test được bằng node) |
 | `plan.js` | Mặt bằng 2D: vẽ, zoom, kéo thả thiết bị, đặt tủ tổng (1 283 dòng) |
 | `questionnaire.js` | Form bảng hỏi |

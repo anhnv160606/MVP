@@ -86,6 +86,33 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .stage-bar li::before { content: ""; position: absolute; left: 10px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; background: var(--dot, var(--gray)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot, var(--gray)) 25%, transparent); }
 .stage-bar li:hover { border-color: var(--line-2); }
 .stage-bar li.selected { border-color: var(--accent); background: rgba(76, 194, 255, 0.08); }
+/* M39: thanh giai đoạn nằm ngang + duyệt cuối */
+.flowbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 16px; background: #0e151d; border-bottom: 1px solid var(--line); }
+.flowbar .stage-bar { display: flex; flex-wrap: wrap; flex: 1 1 auto; gap: 6px; margin: 0; }
+.flowbar .stage-bar li { display: grid; gap: 1px; padding: 5px 12px 5px 28px; }
+.flowbar .stage-bar small { color: var(--muted); font-size: 11px; }
+.flowbar .stage-bar li.status-stale small { color: #c4b5fd; }
+.flowbar button { flex: none; }
+#approve-reason { flex: 0 1 320px; font-size: 12px; text-align: right; overflow-wrap: anywhere; }
+#btn-recompute { border-color: var(--purple); }
+.pipeline-stage { margin: 0 0 8px; font-weight: 600; }
+.changes { flex: none; max-height: 45%; overflow: auto; }
+.changes #btn-agree { width: 100%; }
+.changes #agree-hint { margin: 6px 0 12px; }
+.changes .sub, .finalize-dialog .sub { color: var(--muted); font-size: 12.5px; }
+.change-list, .change-list ul { list-style: none; margin: 0; padding: 0; }
+.change-list > li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.change-list > li.undone ul { opacity: 0.55; text-decoration: line-through; }
+.change-list ul li { padding: 2px 0 2px 10px; overflow-wrap: anywhere; }
+.change-head { display: flex; gap: 8px; align-items: center; margin-bottom: 2px; }
+.change-head strong { flex: 1; min-width: 0; font-weight: 600; }
+.change-head button { flex: none; padding: 2px 8px; font-size: 12px; }
+.finalize-dialog { width: min(520px, 92vw); padding: 18px; color: var(--text); background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; }
+.finalize-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+.finalize-dialog h2 { margin: 0 0 12px; font-size: 16px; }
+.finalize-dialog table { width: 100%; border-collapse: collapse; }
+.finalize-dialog th, .finalize-dialog td { padding: 5px 6px; text-align: left; border-bottom: 1px solid var(--line); }
+.confirm-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; }
 .status-not-started { --dot: var(--gray); }
 .status-running { --dot: var(--blue); }
 .status-in-review { --dot: var(--amber); }
@@ -333,7 +360,7 @@ tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
 #questionnaire-form label { display: grid; grid-template-columns: 1fr 220px; gap: 8px; align-items: center; }
 
 @media (max-width: 1200px) {
-  .layout { grid-template-columns: var(--left-w) 10px minmax(0, 1fr); row-gap: 10px; }
+  .layout { grid-template-columns: var(--left-w) 10px minmax(0, 1fr); grid-template-rows: minmax(620px, 1fr) auto; row-gap: 10px; overflow: auto; }
   .layout > .splitter[data-side="right"] { display: none; }
   .layout > .sidebar.right, .layout.right-collapsed > .sidebar.right { grid-column: 1 / -1; grid-row: 2; flex-direction: row; visibility: visible; overflow: auto; }
   .sidebar.right > * { flex: 1; max-height: 50vh; }
@@ -349,7 +376,7 @@ tr.row-lock_conflict { background: rgba(229, 72, 77, 0.07); }
 }
 @media (max-width: 800px) {
   body { height: auto; }
-  .layout, .layout.left-collapsed { grid-template-columns: 1fr; row-gap: 10px; }
+  .layout, .layout.left-collapsed { grid-template-columns: 1fr; grid-template-rows: none; row-gap: 10px; }
   .layout > .splitter { display: none; }
   .layout > .sidebar.left, .layout > .center, .layout > .sidebar.right,
   .layout.left-collapsed > .sidebar.left, .layout.right-collapsed > .sidebar.right { grid-column: 1; grid-row: auto; visibility: visible; overflow: auto; }
@@ -469,6 +496,7 @@ button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, 0.16); }
 #plan .form-ghost .hit { stroke: var(--sel); stroke-width: 2px; }
 /* Đang nhập form: nhường chỗ cho form, thu nhật ký lại */
 .inspector:has(.entity-form) { flex: 1 1 auto; max-height: none; padding-bottom: 0; }
+.sidebar.right:has(.entity-form) .changes { display: none; }
 .sidebar.right:has(.entity-form) .log-panel { flex: 0 0 130px; min-height: 0; overflow: hidden; }
 #draft-table td > strong + code { display: block; }
 [hidden] { display: none !important; }
