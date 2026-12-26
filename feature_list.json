@@ -1555,9 +1555,9 @@
           "chạy thật khi được phép"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Bộ 22 tình huống và cách chấm đã chạy bằng LLM giả (tests/evals/, tests/unit/agent_core/test_evals.py): 11/11 tình huống về quyền, model cố vượt quyền đều bị server chặn. CHƯA gọi Qwen thật: cần người dùng cho phép và điền khóa. Tỉ lệ đạt và token thật chưa có."
     }
   ]
 }

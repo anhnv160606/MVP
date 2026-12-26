@@ -371,6 +371,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 
 | Thư mục | Nội dung | Chạy |
 |---|---|---|
+| `evals/` | M48: 22 tình huống tiếng Việt chấm agent. LLM giả trong unit; model thật chỉ khi được phép | `uv run python -m tests.evals.run` |
 | `unit/` (~120 file) | Engine (43 file), ifc_engine, tools, workflow, api, sld, exports, contracts. Khoảng 955 test | `uv run pytest tests/unit` — mức 1 |
 | `integration/` | Theo tầng: api, database, phase0–3, playbook, exports, ifc_engine. Chạm Supabase project test | `--run-cloud` — mức 2. **3 test lỗi có từ trước M12** |
 | `e2e/` | Chỉ còn `test_frontend_smoke.py`. E2E nhiều stage cũ đã xóa, chờ viết lại ở M03–M06 | mức 3 |

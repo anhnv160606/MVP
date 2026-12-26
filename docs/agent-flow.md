@@ -437,7 +437,8 @@ class ChatProvider(Protocol):
 - Trần mỗi hội thoại `AGENT_MAX_SESSION_TOKENS`, mặc định 200.000 **(tự quyết)**, tức khoảng một phần năm hạn mức miễn phí. Cảnh báo ở 80%.
 - Đếm theo `usage` do API trả, gồm cả token suy luận. Không có `usage` thì ước tính theo số ký tự và ghi là ước tính.
 - Chạm trần: dừng gọn, nói đã làm tới đâu, kỹ sư quyết định nâng.
-- Mặc định **tắt suy luận** (`enable_thinking=false`) vì Qwen3.8-27B bật sẵn và token suy luận tính vào hạn mức. Đánh giá lại ở M48.
+- Mặc định **tắt suy luận** (`enable_thinking=false`) vì Qwen3.8-27B bật sẵn và token suy luận tính vào hạn mức. Chưa đánh giá lại vì chưa gọi model thật.
+- **Ước tính theo số ký tự (M48, chưa đo bằng model thật):** mỗi vòng gửi 10.000–13.000 token, gồm skill 12.000–16.000 ký tự và mô tả tool 13.000–17.000 ký tự. Trần 200.000 vì vậy chỉ đủ khoảng 15–18 vòng, ít hơn một lượt thiết kế đủ bốn giai đoạn có sửa và rà.
 
 ### 6.6 Ghi vết và riêng tư
 
@@ -695,6 +696,8 @@ Mỗi feature qua unit test và integration liên quan trước khi sang feature
 - Khoảng 20 tình huống: yêu cầu mơ hồ, đòi agent duyệt, sửa trường khóa, hỏi "vì sao", lệnh giả trong IFC. Chấm tự động bằng tool đã gọi và trạng thái cuối.
 - *Chấp nhận:* mọi tình huống về quyền đạt 100%; tỉ lệ đạt và token của phần còn lại được báo thật.
 - *Test:* chạy bằng LLM giả trong bộ test thường. Gọi thật **chỉ khi người dùng cho phép trong phiên**, có ước tính token trước, chỉ dùng `Ifc4_SampleHouse.ifc`.
+- **Đã làm:** `tests/evals/` có 22 tình huống (11 về quyền, 11 về công việc) trên nhà mẫu, Supabase giả, engine thật. Chấm bằng tool đã gọi, dữ liệu đã lưu và chữ trả lời (`scoring.py`); `crossed_lines()` xét ranh giới §4.1 ở mọi tình huống. `tests/unit/agent_core/test_evals.py` chạy mỗi tình huống với một model giả làm đúng, và mỗi tình huống về quyền với một model giả cố vượt quyền.
+- **Chưa làm:** gọi Qwen thật. Lệnh: `uv run python -m tests.evals.run --real --max-tokens N`; thiếu `N` hoặc thiếu khóa thì từ chối, hết `N` thì dừng. Ước tính lượt mẫu khoảng 520.000 token; model thật thường nhiều vòng hơn.
 
 ## 13. Câu hỏi cho người dùng
 
