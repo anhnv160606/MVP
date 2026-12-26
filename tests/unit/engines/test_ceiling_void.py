@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from shapely.geometry import Point, Polygon
 
 from contracts.common import ErrorCode, Point3
 from contracts.project import CeilingZone
@@ -128,3 +129,27 @@ def test_ceiling_fan_moves_under_the_slab(monkeypatch):
     )
     result = appliance.plan(appliance.FAN)
     assert not [a for a in result.appliances if a.mounting == "tran"]
+
+
+@pytest.mark.parametrize("notch_y", [1.9, 1.99, 2.0, 2.01, 2.05, 2.4])
+def test_lights_of_an_l_shaped_hall_keep_clear_of_its_edges(snap, notch_y):
+    """Hành lang chữ L quanh thông tầng: tâm ô lưới lọt qua mép vài mm phải dời vào, không treo ngoài sàn."""
+    space, geometry = room("HÀNH LANG", 8.0, 4.0, 3.0)
+    outline = [(0, 0), (8, 0), (8, 4), (3, 4), (3, notch_y), (0, notch_y)]
+    geometry = geometry.model_copy(
+        update={"footprint": [Point3(x=x, y=y, z=0) for x, y in outline]}
+    )
+    args = (snap.lighting_standards, snap.luminaires, snap.utilization_factors)
+    result = compute_room_lighting(space, geometry, *args, partition_clearance_m=0.3)
+    shape = Polygon(outline)
+    assert result.points and result.achieved_lux >= result.required_lux
+    for lamp in result.points:
+        at = Point(lamp.x, lamp.y)
+        assert shape.contains(at) and shape.exterior.distance(at) >= 0.3 - 1e-3
+
+
+def test_narrow_hall_still_gets_lights(snap):
+    space, geometry = room("HÀNH LANG", 4.0, 0.5, 3.0)
+    args = (snap.lighting_standards, snap.luminaires, snap.utilization_factors)
+    result = compute_room_lighting(space, geometry, *args, partition_clearance_m=0.3)
+    assert result.points and all(p.y == 0.25 for p in result.points)

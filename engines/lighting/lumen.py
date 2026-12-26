@@ -35,6 +35,7 @@ from engines.textmatch import matches_any
 GEOMETRY_TOL_M = 0.05
 GRID_GROWTH = 4  # trần số ô lưới thử (bội của số đèn yêu cầu) cho phòng không vuông
 ROUND_M = 3
+EDGE_EPS_M = 1e-6  # sai số số thực khi tâm nằm đúng trên mép vùng cách tường
 
 
 def match_standard(space: Space, standards: Sequence[LightingStandard]) -> LightingStandard | None:
@@ -136,10 +137,14 @@ def _grid_points(
     na: int,
     nb: int,
     ceiling: Callable[[float, float], float | None],
+    clearance_m: float,
 ) -> list[Point3]:
-    """Tâm ô lưới nằm trong phòng; ô bị vách chắn thì dời tới điểm gần tâm nhất còn trống trong ô."""
+    """Tâm ô lưới nằm trong phòng; tâm bị vách chắn, hoặc sát hay lọt qua mép phòng (chữ L quanh thông
+    tầng), thì dời tới điểm gần nhất trong ô còn trống và cách mép ``clearance_m``. Phòng quá hẹp để
+    cách mép: giữ tâm nằm trong phòng."""
     (x0, y0), (ux, uy, vx, vy) = origin, axes
     region = polygon.buffer(GEOMETRY_TOL_M)
+    inset = polygon.buffer(-max(clearance_m, GEOMETRY_TOL_M), join_style="mitre")
     points: list[Point3] = []
     for j in range(nb):
         for i in range(na):
@@ -147,7 +152,8 @@ def _grid_points(
             x, y = x0 + s * ux + t * vx, y0 + s * uy + t * vy
             if not region.contains(Point(x, y)):
                 continue
-            if blocked.intersects(Point(x, y)):
+            is_blocked = blocked.intersects(Point(x, y))
+            if is_blocked or inset.distance(Point(x, y)) > EDGE_EPS_M or inset.is_empty:
                 hs, ht = a / na / 2, b / nb / 2
                 cell = Polygon(
                     [
@@ -155,11 +161,15 @@ def _grid_points(
                         for p, q in ((-1, -1), (1, -1), (1, 1), (-1, 1))
                     ]
                 )
-                free = cell.intersection(polygon).difference(blocked.buffer(GEOMETRY_TOL_M / 10))
-                if free.is_empty:
+                closed = blocked.buffer(GEOMETRY_TOL_M / 10)
+                free = cell.intersection(inset).difference(closed)
+                if free.is_empty and is_blocked:
+                    free = cell.intersection(polygon).difference(closed)
+                if not free.is_empty:
+                    near = nearest_points(free, Point(x, y))[0]
+                    x, y = near.x, near.y
+                elif is_blocked or not polygon.contains(Point(x, y)):
                     continue
-                near = nearest_points(free, Point(x, y))[0]
-                x, y = near.x, near.y
             top = ceiling(x, y)
             if top is None:
                 continue
@@ -332,13 +342,17 @@ def compute_room_lighting(
         blocked = unary_union([blocked, edge])
     ceiling = geometry.ceiling_z_at
     na, nb = grid_shape(count, a, b)
-    points = _grid_points(polygon, blocked, origin, axes, a, b, na, nb, ceiling)
+    points = _grid_points(
+        polygon, blocked, origin, axes, a, b, na, nb, ceiling, partition_clearance_m
+    )
     # Điểm rơi ngoài phòng (chữ L) hoặc sát vách bị bỏ → tăng dần lưới tới khi đủ đèn trong phòng.
     for total in range(count + 1, GRID_GROWTH * count + 1):
         if len(points) >= count:
             break
         grid = grid_shape(total, a, b)
-        more = _grid_points(polygon, blocked, origin, axes, a, b, *grid, ceiling)
+        more = _grid_points(
+            polygon, blocked, origin, axes, a, b, *grid, ceiling, partition_clearance_m
+        )
         if len(more) > len(points):
             (na, nb), points = grid, more
     n = len(points)

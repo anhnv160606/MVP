@@ -33,6 +33,10 @@ def test_dxf_runs_through_devices_panels_and_routing(tmp_path, panel_mode):
     with TestClient(create_app(settings, backend=backend)) as api:
         # 1. Tạo project từ DXF.
         analysis = api.post("/dxf/analyze", files=parts).json()
+        # kỹ sư đặt tên hành lang chữ L ôm thông tầng (vùng không tên lớn nhất của tầng 2)
+        blank = [r for r in analysis["draft"]["storeys"][1]["rooms"] if not r["name"]]
+        hall = max(blank, key=lambda r: r["area_m2"])["room_key"]
+        names = {hall: "HÀNH LANG"} if panel_mode == "auto" else {}
         values = {v["key"]: v["value_m"] for v in analysis["values"] if v["value_m"] is not None}
         created = api.post(
             "/projects/from-dxf",
@@ -40,7 +44,7 @@ def test_dxf_runs_through_devices_panels_and_routing(tmp_path, panel_mode):
             data={
                 "name": "Nhà từ DXF",
                 "request_id": str(uuid.uuid4()),
-                "confirmation": json.dumps({"values": values}),
+                "confirmation": json.dumps({"values": values, "room_names": names}),
             },
         )
         assert created.status_code == 201, created.text

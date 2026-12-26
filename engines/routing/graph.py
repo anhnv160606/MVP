@@ -60,7 +60,7 @@ AXIS_TOL = 1e-3  # tường coi là song song trục khi lệch ≤ 0,1 % chiề
 UNMODELED_GAP_M = 3.0
 UNMODELED_MIN_WIDTH_M = 0.6  # khe hẹp hơn (dải tường, hộp gen mỏng) không thành vùng đi tuyến
 DETOUR_TRIES = 8  # số đường lưới thử mỗi phía khi thiết bị phải đi vòng vật cản trong tường
-GRAPH_ALGORITHM = "m24.1"  # đổi khi cách dựng đồ thị đổi → revision đồ thị đổi theo
+GRAPH_ALGORITHM = "m24.2"  # đổi khi cách dựng đồ thị đổi → revision đồ thị đổi theo
 
 Node = tuple[float, float, float]
 Vec = tuple[float, float]
@@ -522,6 +522,7 @@ class _Builder:
         self.extra_walls: dict[str, list[WallFace]] = {}  # tường quanh vùng suy ra
         self._obstacle_boxes: list[tuple[Node, Node, str]] | None = None
         self._void_spans: list[VoidSpan] | None = None
+        self.open_sides: Any = shapely.Polygon()  # thông tầng tại sàn của tầng đang dựng lưới
         self._void_walls: list[tuple[Any, float, float, WallFace, Any]] = []
 
     # --- tiện ích ---------------------------------------------------------------------
@@ -686,6 +687,11 @@ class _Builder:
                 below = spaces
                 continue
             self.z_route[storey.storey_id] = _r(z)
+            shafts = shaft_area([*spaces, *below], self.model.geometries)
+            # nới để dính vào mép phòng (sai số hình học vài mm); có tường ngăn thì vẫn cách xa
+            self.open_sides = void_at(self.model.geometries, storey.elevation_m, shafts).buffer(
+                2 * COORD_EPS_M, join_style="mitre"
+            )
             for space in spaces:
                 grid = self._grid(space, storey.storey_id, self.z_route[storey.storey_id])
                 if grid is not None:
@@ -747,8 +753,12 @@ class _Builder:
             polygon = _footprint(geometry)
             walls = geometry.walls
         offset = self.values[WALL_OFFSET]
-        test = polygon.buffer(-offset + COORD_EPS_M, join_style="mitre")
-        inner = polygon.buffer(-offset, join_style="mitre")
+        # chỉ cách mép có tường: mép giáp thông tầng để hở, nên lối hẹp ven thông tầng vẫn đi được
+        solid = polygon.union(self.open_sides) if polygon.intersects(self.open_sides) else polygon
+        test = solid.buffer(-offset + COORD_EPS_M, join_style="mitre")
+        inner = solid.buffer(-offset, join_style="mitre")
+        if solid is not polygon:
+            test, inner = test.intersection(polygon), inner.intersection(polygon)
         if test.is_empty or inner.is_empty:
             self._issue(
                 ErrorCode.GEOMETRY_MISSING,

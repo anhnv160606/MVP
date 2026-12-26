@@ -2,6 +2,16 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Đèn sát mép thông tầng và hành lang hẹp bị cắt đôi — 2026-12-26
+
+- **Người dùng yêu cầu** sửa đèn lệch 8 mm qua mép thông tầng (nhà mẫu DXF, hành lang chữ L tầng 2 có tên). **Chẩn đoán cũ ở các mục dưới chưa đủ:** có hai lỗi riêng; chỉ sửa đèn thì 2 mạch (chiếu sáng, ổ cắm tầng 2) vẫn `NO_ROUTE`.
+  1. `_grid_points()` (`engines/lighting/lumen.py`) nhận tâm đèn ngoài mép phòng tới `GEOMETRY_TOL_M`. Nay tâm sát hoặc lọt qua mép được dời vào trong ô, cách mép `BO_TRI_DEN_CACH_VACH_M`; phòng quá hẹp giữ tâm ô.
+  2. `_grid()` (`engines/routing/graph.py`) co lưới `CACH_TUONG_M` ở cả mép giáp thông tầng, nên lối 11 cm giữa thông tầng và tường cắt đôi hành lang. Nay chỉ co phía có tường. `GRAPH_ALGORITHM="m24.2"`, revision đồ thị đổi.
+- **Ảnh hưởng:** chạy lại stage devices có thể dời vài đèn sát mép ở phòng không vuông của project cũ.
+- **Kiểm chứng:** test mới trong `test_ceiling_void.py`, `test_routing_graph.py` (lỗi khi bỏ bản sửa); `test_dxf_flow.py[auto]` nay đặt tên hành lang. Lượt đầy đủ: unit 1337 đạt/9 lỗi, integration `--run-cloud` 103 đạt/7 lỗi/1 bỏ qua, e2e 6 đạt/1 lỗi; mọi lỗi đều là lỗi có sẵn đã liệt kê bên dưới.
+- **Còn lại:** chưa bấm tay trên Workbench; chưa thử sizing cho nhà một tủ.
+- **File:** hai engine trên, `docs/architecture.md` (§10.5, §12.3), ba file test.
+
 ## Đi tuyến nhà nhiều tầng dùng một tủ — 2026-12-26
 
 - **Người dùng đồng ý sửa** hạn chế ghi ở mục dưới: mạch có thiết bị khác tầng với tủ báo `NO_ROUTE` vì chỉ feeder được gán trục. Lỗi thuộc engine, không do IFC dựng từ DXF.

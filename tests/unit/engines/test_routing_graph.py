@@ -552,6 +552,25 @@ def test_no_edge_crosses_the_void_but_wall_run_is_embedded():
     assert nx.has_path(graph, result.panel_nodes["panel-main"], result.device_nodes["dev-outlet"])
 
 
+def test_narrow_passage_beside_the_void_stays_connected():
+    """Lối 11 cm giữa mép thông tầng và tường: chỉ cách phía tường, không cắt đôi hành lang."""
+    m = with_void(model(), A, 0, 1.2, 3.89, 3)
+    outline = [(0, 0), (4, 0), (4, 6), (0, 6), (0, 3), (3.89, 3), (3.89, 1.2), (0, 1.2)]
+    m.geometries[D] = m.geometries[D].model_copy(  # type: ignore[index]
+        update={"footprint": [p(x, y, 3.0) for x, y in outline]}
+    )
+    result = build(m, rules=[*RULES, WALL_RULE])
+    graph, z = result.graph, result.z_route_m[T2]
+    plane = [n for n in graph if n[2] == z]
+    south = min(plane, key=lambda n: (n[0] + n[1], n))
+    north = max(plane, key=lambda n: (n[1] - n[0], n))
+    assert south[1] < 1.2 and north[1] > 3
+    path = nx.shortest_path(graph.subgraph(plane), south, north, weight="weight")
+    assert any(1.2 < n[1] < 3 or n[0] >= 3.89 for n in path)
+    assert all(v.crossed_m(a, b) <= 0.001 for v in result.voids for a, b in graph.edges)
+    assert all(n[0] <= 3.9 for n in plane)  # vẫn cách tường CACH_TUONG_M
+
+
 def test_void_wall_run_needs_playbook_cost():
     with pytest.raises(PlaybookBlocked) as error:
         build(with_void(model(), A, 0, 0, 2.6, 3))
