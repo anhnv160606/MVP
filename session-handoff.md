@@ -2,6 +2,15 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Phần A: luồng không khóa phase và lõi agent — 2026-12-26
+
+- **Đã làm** (nhánh mới `feat/agent-flow`): viết `docs/agent-flow.md` theo `docs/agent-flow-build-prompt.md`, gồm thiết kế, số đo routing, thông tin Alibaba, feature M32 → M48 và phụ lục đề xuất đổi tài liệu. **Chưa có code, migration hay sửa quy tắc.**
+- **Quyết định chính (chờ duyệt):** "cần cập nhật" suy ra từ version ghim; duyệt cuối bằng RPC `design_finalize`; routing giữ tuyến cũ và chỉ đi lại mạch bị ảnh hưởng (cách B); package `agent_core/` chỉ nhận `HostTools`.
+- **Số đo** (16 lần dời một ổ cắm, máy dev, kho giả): dựng lại đồ thị 0,14–0,44 s; đi mọi mạch và gom máng 0,27–1,04 s; đi một mạch 0,04–0,05 s. Đọc hình học IFC lớn 123 s, còn nóng 0,12 s. Khóa cache của `RoutingBackend._model` có hash thiết bị nên dời một ổ cắm là đọc lại IFC. Đi lại tất cả làm mạch khác đổi tuyến ở 4–11/16 lần.
+- **Kiểm chứng:** unit 1337 đạt/9 lỗi (đúng 9 lỗi có sẵn); ruff check, ruff format, mypy, `feature_list.json`, kiểm tra kiến trúc đạt. Integration và e2e **không chạy** vì phiên này chỉ đổi tài liệu.
+- **Còn lại:** người dùng duyệt và trả lời ba câu ở §13 (ngưỡng đề xuất, test lỗi có sẵn, nhánh Phần B). Chưa gọi Qwen; các điểm chưa xác nhận về Alibaba ở §10.
+- **File:** `docs/agent-flow.md`, mục này. Script đo nằm ngoài repo (scratchpad, có thể bị dọn).
+
 ## Đèn sát mép thông tầng và hành lang hẹp bị cắt đôi — 2026-12-26
 
 - **Người dùng yêu cầu** sửa đèn lệch 8 mm qua mép thông tầng (nhà mẫu DXF, hành lang chữ L tầng 2 có tên). **Chẩn đoán cũ ở các mục dưới chưa đủ:** có hai lỗi riêng; chỉ sửa đèn thì 2 mạch (chiếu sáng, ổ cắm tầng 2) vẫn `NO_ROUTE`.
