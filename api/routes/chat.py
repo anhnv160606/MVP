@@ -8,8 +8,8 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
+from agent_core.context import is_nudge
 from agent_core.conversation import RESUME_TEXT, AgentRunner
-from agent_core.loop import REVIEW_TEXT
 from agent_core.tools import review_of
 from contracts.agent import ChatMessage, Conversation, StoredMessage
 from contracts.common import Contract
@@ -76,7 +76,7 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
             "ok": message.ok,
             "text": message.summary or "",
         }
-    if not message.content or message.content == REVIEW_TEXT:
+    if not message.content or is_nudge(message):
         return None
     role = "assistant" if message.role == "assistant" else message.origin
     text = (

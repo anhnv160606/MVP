@@ -11,6 +11,8 @@ from pydantic import SecretStr
 
 from agent_core.context import (
     FULL_TURNS,
+    OLD_TURNS,
+    REVIEW_TEXT,
     SURVEY_SECTION,
     compact,
     skill_text,
@@ -18,7 +20,7 @@ from agent_core.context import (
 )
 from agent_core.providers.base import ChatRequest, Finished, ProviderError, TextDelta
 from agent_core.providers.openai_compatible import OpenAICompatibleProvider
-from agent_core.tools import quote_is_real, slim
+from agent_core.tools import MAX_RESULT_CHARS, pack, quote_is_real, slim
 from agent_core.trace import Scrubber
 from config.settings import Settings
 from contracts.agent import ChatMessage, ToolCall
@@ -197,3 +199,40 @@ def test_settings_need_all_three_values():
     )
     assert full.llm_configured and full.agent_max_session_tokens == 200_000
     assert KEY not in repr(full)
+
+
+def test_long_result_is_cut_by_rows_and_says_where_to_go_on():
+    rows = [{"id": n, "text": "x" * 500} for n in range(60)]
+    page = {"offset": 5, "limit": 60, "total": 100, "next_offset": 65}
+    output = pack({"status": "ok", "data": {"items": rows, "version": 3}, "page": page})
+    body = json.loads(output.content)
+    kept = len(body["data"]["items"])
+    assert len(output.content) <= MAX_RESULT_CHARS and 10 < kept < 60
+    assert body["data"]["items"] == rows[:kept] and body["page"]["next_offset"] == 5 + kept
+    assert "60" in body["cut"]["lists"]["data.items"] and output.summary == "bản nháp v3"
+
+
+def test_cut_keeps_errors_before_warnings():
+    issues = [{"severity": "warning", "message": "w" * 300}] * 60
+    issues.append({"severity": "error", "message": "lỗi quan trọng"})
+    output = pack({"status": "ok", "data": {"validation": {"issues": issues}}})
+    assert json.loads(output.content)["data"]["validation"]["issues"][0]["severity"] == "error"
+
+
+def test_one_huge_text_is_still_valid_json():
+    output = pack({"status": "ok", "data": {"text": 'a"' * 20_000}})
+    assert "partial" in json.loads(output.content)
+
+
+def test_what_the_engineer_asked_long_ago_is_remembered():
+    count = FULL_TURNS + OLD_TURNS + 5
+    shown = compact([m for n in range(count) for m in turn(n)])
+    assert shown[0].origin == "event" and "- câu 0\n" in shown[0].content
+    assert "trả lời 0" not in "".join(m.content for m in shown)
+
+
+def test_reminder_does_not_count_as_a_turn():
+    history = [m for n in range(FULL_TURNS) for m in turn(n)]
+    history.insert(-1, ChatMessage(role="user", origin="event", content=REVIEW_TEXT))
+    assert compact(history)[0].content == "câu 0"
+    assert sum("x" * 3000 in m.content for m in compact(history)) == FULL_TURNS

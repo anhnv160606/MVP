@@ -1558,6 +1558,131 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Bộ 22 tình huống và cách chấm đã chạy bằng LLM giả (tests/evals/, tests/unit/agent_core/test_evals.py): 11/11 tình huống về quyền, model cố vượt quyền đều bị server chặn. CHƯA gọi Qwen thật: cần người dùng cho phép và điền khóa. Tỉ lệ đạt và token thật chưa có."
+    },
+    {
+      "id": "M49",
+      "title": "Lõi agent: ngữ cảnh gửi model luôn đúng",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.9",
+        "docs/agent-flow.md §6.2",
+        "docs/agent-flow.md §6.4"
+      ],
+      "depends_on": [
+        "M47"
+      ],
+      "description": "Skill và tình trạng theo kịp việc vừa làm; kết quả chưa đọc không bị rút gọn; cắt kết quả theo dòng; nhớ lời kỹ sư ở lượt cũ.",
+      "acceptance_criteria": [
+        "Sau một lần ghi, vòng kế nhận version mới",
+        "Mở tool của giai đoạn nào thì prompt có skill của giai đoạn đó",
+        "Mọi kết quả của một vòng tới model ít nhất một lần",
+        "Kết quả dài vẫn là JSON hợp lệ và chỉ chỗ đọc tiếp",
+        "Kỹ sư sửa lúc agent đang chạy thì lượt sau agent biết"
+      ],
+      "verification": {
+        "unit": [
+          "test_loop.py, test_parts.py, test_conversation.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py, test_agent_full_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; chạy unit và e2e bằng LLM giả, chưa chạy integration."
+    },
+    {
+      "id": "M50",
+      "title": "Lõi agent: lời kỹ sư gắn với đúng tin nhắn",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.9",
+        "docs/agent-flow.md §5.3"
+      ],
+      "depends_on": [
+        "M49"
+      ],
+      "description": "request_quote chỉ nhận tin nhắn mở lượt hiện tại; lưu mã và cả câu gốc; mỗi tin nhắn chỉ cho đi tiếp một lần.",
+      "acceptance_criteria": [
+        "Câu của lượt trước, hoặc ok dùng lại, bị từ chối",
+        "Lượt do nút bấm mở không có lời kỹ sư để trích",
+        "Trích bỏ chữ đừng, không, chưa ở ngay trước thì bị từ chối",
+        "Danh sách thay đổi có mã tin nhắn và cả câu gốc"
+      ],
+      "verification": {
+        "unit": [
+          "test_loop.py, test_parts.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M51",
+      "title": "Lõi agent: lỗi được báo đúng",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.9",
+        "docs/agent-flow.md §6.2",
+        "docs/agent-flow.md §6.6"
+      ],
+      "depends_on": [
+        "M50"
+      ],
+      "description": "Cập nhật cuối lượt trước câu trả lời; phân loại lỗi mạng và giới hạn tốc độ; mất giữ chỗ thì ngừng ghi; ghi vết ngoài event loop.",
+      "acceptance_criteria": [
+        "Cập nhật lỗi thì chat nói rõ, không để câu đã xong đứng một mình",
+        "429 được chờ rồi thử lại, dừng được khi đang chờ",
+        "Dòng trả lời đứt giữa chừng được thử lại, không coi là xong",
+        "Lượt mất giữ chỗ không tính lại, không nộp phiên",
+        "Ghi vết không chặn event loop"
+      ],
+      "verification": {
+        "unit": [
+          "test_loop.py, test_parts.py, test_conversation.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py, test_agent_full_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M52",
+      "title": "Lõi agent: tiết kiệm token",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.9",
+        "docs/agent-flow.md §6.5"
+      ],
+      "depends_on": [
+        "M51"
+      ],
+      "description": "Trần mỗi lượt và mỗi hội thoại; mô tả tool và kết quả gọn hơn; dừng khi gọi lặp.",
+      "acceptance_criteria": [
+        "Một lượt không dùng quá 120.000 token; hội thoại 500.000",
+        "Cùng kịch bản đọc bản nháp giảm ít nhất 30% token ước tính",
+        "Đọc lặp hoặc lỗi liên tiếp thì dừng và hỏi kỹ sư"
+      ],
+      "verification": {
+        "unit": [
+          "test_loop.py, test_parts.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_full_flow.py"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
     }
   ]
 }

@@ -462,6 +462,18 @@ class ChatProvider(Protocol):
 - Model chạm giới hạn độ dài đầu ra (`finish_reason="length"`): câu trả lời dở kết thúc lượt với trạng thái `limit`, chat báo bị cắt và có nút Tiếp tục; lời gọi tool dở dang không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
 - Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào.
 
+### 6.9 Sửa lõi sau khi rà lại (M49–M52)
+
+Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này đúng.
+
+**M49, ngữ cảnh.**
+
+- Tình trạng (`situation()`) được đọc lại sau mỗi lời gọi ghi và sau `VERSION_CONFLICT`, không chỉ ở đầu lượt. Đổi giai đoạn giữa lượt thì tool và skill đổi theo.
+- Prompt có skill của **mọi** giai đoạn đang mở tool (`system_prompt(*stages)`), kể cả giai đoạn mở bằng `stage_tools_open`.
+- Kết quả của vòng vừa xong không bao giờ bị rút gọn. Kết quả quá dài bị bớt theo mục (`fit()` trong `agent_core/tools.py`), luôn là JSON hợp lệ, có `cut` và `page.next_offset` để đọc tiếp; lỗi được giữ trước cảnh báo.
+- Lượt cũ hơn 15 lượt gần nhất chỉ còn lời kỹ sư, mỗi câu tối đa 200 ký tự, tổng 3.000. Chúng không trích làm `request_quote` được.
+- Thay đổi của kỹ sư tính từ lúc **mở** lượt trước, nên việc sửa trong khi agent đang chạy không bị sót.
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.

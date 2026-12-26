@@ -60,6 +60,7 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 
 - **Feature:** T01, rồi M32 → M48, theo ba đợt ở `docs/agent-flow.md` §12: luồng (M32–M40), đề xuất (M41–M43), agent (M44–M48). Làm trên nhánh `feat/agent-flow`, mỗi feature một commit, không push.
 - **Ngưỡng đề xuất người dùng đồng ý:** tỉ số vòng 1,5; gần giới hạn từ 90%; bán kính dời 1,5 m; lợi ích tối thiểu 2 m dây hoặc 0,3 điểm % sụt áp. Lưu ở playbook, không ghi cứng.
+- **Sửa lõi agent sau khi rà lại (người dùng duyệt 2026-12-27):** M49 → M52, `docs/agent-flow.md` §6.9. Trần token 120.000 mỗi lượt, 500.000 mỗi hội thoại. Gọi Qwen thật vẫn phải xin phép riêng.
 - **Ngoài phạm vi:** bản vẽ DXF thật (M31); đổi thuật toán engine ngoài phần tính lại và tính thử; tự host vLLM; migration lên project chính; gọi Qwen thật khi chưa được phép trong phiên.
 
 ## Cần người dùng

@@ -10,7 +10,8 @@ import time
 import pytest
 
 from agent_core.budget import TokenBudget
-from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT, REVIEW_TEXT
+from agent_core.context import REVIEW_TEXT, skill_text
+from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
 from agent_core.tools import Toolbox
@@ -454,3 +455,46 @@ def test_a_model_that_never_reviews_is_not_hidden(world):
 def test_small_request_does_not_force_a_review(world):
     outcome, _heard, provider = world.run([Step(text="Có 12 đèn.")], world.turn(said("Mấy đèn?")))
     assert outcome.text == "Có 12 đèn." and provider.finished
+
+
+# --- M49: ngữ cảnh luôn đúng ---------------------------------------------------------------------
+
+
+def status_in(request) -> dict:
+    note = next(m for m in request.messages if m.content.startswith("[Dữ liệu hệ thống"))
+    return json.loads(note.content.split("\n", 1)[1])
+
+
+def version_told(request, stage="devices"):
+    return next(
+        s["version"] for s in status_in(request)["tinh_trang"]["stages"] if s["stage"] == stage
+    )
+
+
+def test_status_is_read_again_after_a_write(world):
+    device = next(d for d in world.draft()["payload"]["devices"] if not d["meta"]["locked_fields"])
+    before = world.draft()["version"]
+    steps = [
+        Step(calls=[("placement_modify_draft", rename(world, device, "Đọc lại"))]),
+        Step(text="Xong."),
+    ]
+    _outcome, _heard, provider = world.run(steps, world.turn(said("Rà lại tên")))
+    assert [version_told(r) for r in provider.requests] == [before, before + 1]
+
+
+def test_opening_a_stage_brings_its_skill(world):
+    steps = [Step(calls=[("stage_tools_open", {"stage": "sizing"})]), Step(text="Xong.")]
+    _outcome, _heard, provider = world.run(steps, world.turn(said("Xem tiết diện")))
+    skill = skill_text("design-sizing")
+    assert [skill in r.system for r in provider.requests] == [False, True]
+    assert all(skill_text("design-devices") in r.system for r in provider.requests)
+
+
+def test_every_result_of_a_round_reaches_the_model(world):
+    """Vòng có nhiều lời gọi hơn số kết quả giữ nguyên: kết quả chưa đọc vẫn phải tới model."""
+    calls = [("placement_get_draft", {"limit": n}) for n in range(10, 17)]
+    steps = [Step(calls=calls), Step(text="Xong.")]
+    _outcome, heard, provider = world.run(steps, world.turn(said("Xem kỹ")))
+    results = [m.content for m in provider.requests[-1].messages if m.role == "tool"]
+    assert results == [m.content for m in heard.messages if m.role == "tool"]
+    assert len(results) == 7 and not any("Đã rút gọn" in r for r in results)

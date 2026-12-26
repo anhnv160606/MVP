@@ -10,10 +10,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
 from agent_core.budget import TokenBudget
+from agent_core.context import is_nudge
 from agent_core.loop import RESUME_TEXT, AgentLoop, Recorder, Turn
 from agent_core.trace import Trace
 from contracts.agent import (
@@ -67,6 +68,12 @@ class ConversationLog(Protocol):
     def request_cancel(self, project_id: str) -> bool: ...
 
     def trace(self, project_id: str, run_id: str, seq: int, step: dict[str, Any]) -> None: ...
+
+
+def _previous_opening(history: Sequence[StoredMessage]) -> str | None:
+    """Lúc mở lượt trước. Tính từ lúc mở, không phải lúc xong: kỹ sư vẫn sửa được khi agent đang chạy."""
+    opened = [m.created_at for m in history if m.message.role == "user" and not is_nudge(m.message)]
+    return opened[-2] if len(opened) > 1 else None
 
 
 class _StoreRecorder(Recorder):
@@ -138,9 +145,8 @@ class AgentRunner:
                 model=self.model,
             )
         )
-        since = None if current is None else current.last_finished_at
         cancel = self._cancels[project_id] = asyncio.Event()
-        self._tasks[project_id] = asyncio.create_task(self._work(started, run_id, since, cancel))
+        self._tasks[project_id] = asyncio.create_task(self._work(started, run_id, cancel))
         return started
 
     async def resume(self, project_id: str) -> Conversation:
@@ -169,9 +175,7 @@ class AgentRunner:
 
     # --- một lượt ------------------------------------------------------------------------------
 
-    async def _work(
-        self, started: Conversation, run_id: str, since: str | None, cancel: asyncio.Event
-    ) -> None:
+    async def _work(self, started: Conversation, run_id: str, cancel: asyncio.Event) -> None:
         project_id = started.project_id
         recorder = _StoreRecorder(self.store, project_id, run_id, self.publish)
         beat = asyncio.create_task(self._beat(run_id, cancel))
@@ -179,7 +183,9 @@ class AgentRunner:
         outcome: TurnOutcome | None = None
         try:
             history = await asyncio.to_thread(self.store.messages, started.conversation_id)
-            turn = Turn(project_id, [m.message for m in history], budget, since, cancel)
+            turn = Turn(
+                project_id, [m.message for m in history], budget, _previous_opening(history), cancel
+            )
             trace = Trace(_StoreTrace(self.store, project_id, run_id), self.loop.scrubber)
             outcome = await self.loop.run(turn, recorder, trace)
         except asyncio.CancelledError:

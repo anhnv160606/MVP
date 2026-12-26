@@ -179,6 +179,34 @@ def test_restart_then_continue_never_writes_twice(world, client, monkeypatch):
     assert [r["status"] for r in client.tables["agent_runs"]] == ["interrupted", "done"]
 
 
+def test_edits_made_while_the_agent_was_busy_are_told_next_time(world, client):
+    device = next(d for d in world.draft()["payload"]["devices"] if not d["meta"]["locked_fields"])
+
+    async def scenario():
+        hold = asyncio.Event()
+        steps = [Step(text="Đang nghĩ", hold=hold), Step(text="Tôi thấy rồi.")]
+        agent, provider, _events = runner(world, client, steps)
+        await agent.send(world.project_id, said("Một"))
+        while not provider.requests:
+            await asyncio.sleep(0.01)
+        await world.host.orchestrator.modify_draft(
+            world.project_id,
+            Stage.DEVICES,
+            world.draft()["plan_id"],
+            world.draft()["version"],
+            [set_form(device["device_id"], {"name": "Sửa lúc bận"})],
+        )
+        hold.set()
+        await agent.wait(world.project_id)
+        await agent.send(world.project_id, said("Hai"))
+        await agent.wait(world.project_id)
+        return provider.requests[-1]
+
+    request = asyncio.run(scenario())
+    note = next(m for m in request.messages if m.content.startswith("[Dữ liệu hệ thống"))
+    assert "Sửa lúc bận" in note.content
+
+
 def test_shutdown_marks_the_turn_and_its_session_is_picked_up_again(world, client):
     async def shut():
         steps = [

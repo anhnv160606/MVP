@@ -11,7 +11,7 @@ import copy
 import json
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,6 +66,11 @@ QUOTED_CONTINUE = (
 )
 
 MAX_RESULT_CHARS = 12_000
+CUT_NOTE = (
+    "Kết quả dài nên các danh sách dưới đây chỉ có phần đầu. Đọc tiếp bằng offset=page.next_offset nếu "
+    "có, không thì hỏi hẹp hơn (space_id, entity_ids, section, limit)."
+)
+CUT_NOTE_CHARS = 400  # chỗ chừa cho lời báo cắt
 # Không có ích cho model, hoặc là thông tin riêng của project (§6.6).
 DROPPED_KEYS = frozenset(
     {"project_id", "project_name", "review_url", "workbench_url", "url", "run_id", "session_id"}
@@ -116,6 +121,58 @@ def fail(code: str, message: str) -> ToolOutput:
     return ToolOutput(False, json.dumps(body, ensure_ascii=False), f"{code}: {message}", code)
 
 
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _lists(value: Any, path: str = "") -> Iterator[tuple[Any, Any, str]]:
+    """Mọi danh sách có từ hai mục: (nơi chứa, khóa, đường dẫn)."""
+    pairs = value.items() if isinstance(value, dict) else enumerate(value)
+    for key, child in pairs:
+        here = f"{path}.{key}" if path else str(key)
+        if isinstance(child, list) and len(child) > 1:
+            yield value, key, here
+        if isinstance(child, dict | list):
+            yield from _lists(child, here)
+
+
+def fit(body: dict[str, Any], room: int) -> str | None:
+    """JSON không quá ``room`` ký tự: bỏ bớt mục cuối của danh sách dài nhất, không bao giờ cắt giữa JSON.
+
+    Danh sách đang phân trang thì sửa ``page.next_offset`` để đọc tiếp đúng chỗ. ``None`` khi không còn
+    danh sách nào để bớt. Sửa thẳng ``body``.
+    """
+    totals: dict[str, int] = {}
+    while len(text := _dump(body)) > room:
+        found = max(_lists(body), key=lambda f: len(_dump(f[0][f[1]])), default=None)
+        if found is None:
+            return None
+        parent, key, path = found
+        rows = parent[key]
+        page = body.get("page")
+        paged = (
+            isinstance(page, dict)
+            and path.startswith("data.")
+            and path.count(".") == 1
+            and len(rows) == min(page["limit"], page["total"] - page["offset"])
+        )
+        if not paged and isinstance(rows[0], dict) and "severity" in rows[0]:
+            rows.sort(key=lambda r: r.get("severity") != "error")  # lỗi giữ trước cảnh báo
+        keep, excess = len(rows), len(text) - room + CUT_NOTE_CHARS
+        while keep > 1 and excess > 0:
+            keep -= 1
+            excess -= len(_dump(rows[keep])) + 1
+        totals.setdefault(path, len(rows))
+        parent[key] = rows[:keep]
+        if paged:
+            page["limit"], page["next_offset"] = keep, page["offset"] + keep
+        body["cut"] = {
+            "note": CUT_NOTE,
+            "lists": {p: f"chỉ gửi phần đầu trong {n} mục" for p, n in totals.items()},
+        }
+    return text
+
+
 def pack(result: dict[str, Any]) -> ToolOutput:
     """``ToolResult`` dạng dict → chuỗi gọn cho model."""
     issues = result.get("issues") or []
@@ -125,16 +182,10 @@ def pack(result: dict[str, Any]) -> ToolOutput:
     body = {"status": result.get("status"), "data": slim(result.get("data")), **slim({
         k: v for k, v in result.items() if k not in ("status", "data")
     })}  # fmt: skip
-    text = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str)
-    if len(text) > MAX_RESULT_CHARS:
-        text = json.dumps(
-            {
-                "truncated": f"Kết quả dài {len(text)} ký tự, chỉ gửi phần đầu. "
-                "Dùng offset/limit hoặc entity_ids để đọc phần còn lại.",
-                "partial": text[:MAX_RESULT_CHARS],
-            },
-            ensure_ascii=False,
-        )
+    whole = _dump(body)
+    text = fit(body, MAX_RESULT_CHARS)
+    if text is None:  # không còn danh sách để bớt: một chuỗi quá dài
+        text = _dump({"cut": {"note": CUT_NOTE}, "partial": whole[:MAX_RESULT_CHARS]})
     if not ok:
         first = (errors or issues or [{}])[0]
         code = str(first.get("code") or ErrorCode.TOOL_FAILED)
@@ -175,9 +226,18 @@ class Toolbox:
                 wanted += [*BY_STAGE[stage], *EXTRA_FOR_STAGE.get(stage, ())]
         return list(dict.fromkeys(wanted))
 
+    @property
+    def stages(self) -> tuple[str, ...]:
+        """Giai đoạn đang mở tool; prompt phải có skill của đúng các giai đoạn này."""
+        return tuple(s for s in STAGES if s in self._stages)
+
     def open_stage(self, stage: str) -> None:
         if stage in STAGES:
             self._stages.add(stage)
+
+    def focus(self, stage: str) -> None:
+        """Dự án vừa sang giai đoạn khác: chỉ giữ tool của nó và của phiên còn mở."""
+        self._stages = {stage} | self.open_sessions
 
     def schemas(self) -> list[dict[str, Any]]:
         by_name = {s["name"]: s for s in self._registry.schemas(self.names())}

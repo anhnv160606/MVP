@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_core.budget import TokenBudget
-from agent_core.context import compact, situation, system_prompt
+from agent_core.context import REVIEW_TEXT, compact, is_nudge, situation, system_prompt
 from agent_core.providers.base import (
     ChatProvider,
     ChatRequest,
@@ -48,7 +48,7 @@ MAX_CALLS_PER_ROUND = 8
 MAX_ATTEMPTS = 3  # một lần gọi model, kể cả lần đầu
 RETRY_DELAY_S = 2.0
 PROGRESS_EVERY_S = 15.0
-CHANGES_READ = 10
+CHANGES_READ = 20
 RESUME_TEXT = "Kỹ sư bấm Tiếp tục. Lượt trước dừng giữa chừng: đọc lại tình trạng rồi làm nốt việc kỹ sư đã yêu cầu."
 RUNS_ENGINE = frozenset({"stage_start", "stage_continue"})
 STAGE_TEXT = {
@@ -57,11 +57,6 @@ STAGE_TEXT = {
     "routing": "đi tuyến",
     "sizing": "chọn cáp, CB",
 }
-# Nhắc một lần khi giai đoạn vừa chạy engine mà chưa rà đủ danh sách (§7). Không hiện trong chat.
-REVIEW_TEXT = (
-    "[Nhắc của hệ thống, không phải lời kỹ sư] Bản nháp của giai đoạn đang làm (current_stage) chưa được rà "
-    "đủ. Gọi design_review cho giai đoạn đó, đánh giá mọi mục còn thiếu rồi mới báo kỹ sư."
-)
 
 # Model chạm max_output_tokens: chữ hoặc tham số tool dừng giữa chừng.
 CUT_TEXT = "Câu trả lời trên bị cắt vì quá dài. Bấm Tiếp tục để tôi làm nốt."
@@ -96,7 +91,9 @@ class Turn:
     project_id: str
     history: list[ChatMessage]  # đã gồm tin nhắn mới
     budget: TokenBudget
-    since: str | None = None  # thời điểm kết thúc lượt trước: nêu thay đổi kỹ sư làm từ đó
+    since: str | None = (
+        None  # thời điểm mở lượt trước: nêu thay đổi kỹ sư làm từ đó, kể cả trong lúc lượt chạy
+    )
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -141,7 +138,11 @@ class AgentLoop:
 
 def _needs_review(history: Sequence[ChatMessage]) -> bool:
     """Lượt "Tiếp tục" theo việc của lượt bị ngắt: chỉ rà khi lượt đó do nút bấm mở hoặc đã chạy engine."""
-    asked = [i for i, m in enumerate(history) if m.role == "user" and m.content != RESUME_TEXT]
+    asked = [
+        i
+        for i, m in enumerate(history)
+        if m.role == "user" and m.content != RESUME_TEXT and not is_nudge(m)
+    ]
     if not asked:
         return False
     ran = {c.name for m in history[asked[-1] :] for c in m.tool_calls}
@@ -167,6 +168,9 @@ class _Run:
         self.rounds = self.calls = 0
         self.stage = "questionnaire"
         self.context = ""
+        self.outdated = (
+            False  # có ghi hoặc xung đột version: tình trạng phải đọc lại trước vòng sau
+        )
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
         self.must_review = _needs_review(turn.history)
@@ -200,16 +204,28 @@ class _Run:
     # --- chuẩn bị -----------------------------------------------------------------------------
 
     async def _prepare(self) -> None:
-        project_id = self.turn.project_id
-        overview = await asyncio.to_thread(self.loop.host.overview, project_id)
-        self.stage = str(overview.get("current_stage") or "questionnaire")
-        self.context = situation(overview, await asyncio.to_thread(self._engineer_changes))
+        overview = await self._refresh()
         self.toolbox = await asyncio.to_thread(
-            Toolbox, self.loop.host, project_id, self.stage, engineer_words(self.messages)
+            Toolbox,
+            self.loop.host,
+            self.turn.project_id,
+            self.stage,
+            engineer_words(self.messages),
         )
         # lượt trước bị ngắt khi phiên còn mở: lượt này nhận lại, cuối lượt sẽ nộp
         opened = set(overview.get("open_sessions") or [])
         self.toolbox.open_sessions |= unclosed_sessions(self.messages) & opened
+
+    async def _refresh(self) -> dict[str, Any]:
+        """Đọc lại tình trạng: version, giai đoạn đang làm và việc kỹ sư vừa sửa."""
+        overview = await asyncio.to_thread(self.loop.host.overview, self.turn.project_id)
+        stage = str(overview.get("current_stage") or "questionnaire")
+        if self.toolbox is not None and stage != self.stage:
+            self.toolbox.focus(stage)
+        self.stage = stage
+        self.context = situation(overview, await asyncio.to_thread(self._engineer_changes))
+        self.outdated = False
+        return overview
 
     def _engineer_changes(self) -> list[dict[str, Any]]:
         """Việc kỹ sư tự làm trên Workbench từ lượt trước (kéo thả, sửa form, áp dụng đề xuất)."""
@@ -238,8 +254,10 @@ class _Run:
                         "Lượt này đã quá nhiều bước nên tôi dừng. Bạn nhắn tiếp để tôi làm nốt."
                     ),
                 )
+            if self.outdated:
+                await self._refresh()
             request = ChatRequest(
-                system=system_prompt(self.stage),
+                system=system_prompt(*self.toolbox.stages),
                 messages=self._with_context(compact(self.messages)),
                 tools=self.toolbox.schemas(),
             )
@@ -276,8 +294,8 @@ class _Run:
         """Code tự kiểm agent đã rà đúng bản nháp hiện tại chưa, không dựa vào lời model."""
         if not self.must_review:
             return False
-        overview = await asyncio.to_thread(self.loop.host.overview, self.turn.project_id)
-        stage = str(overview.get("current_stage"))
+        overview = await self._refresh()
+        stage = self.stage
         entry = next((s for s in overview.get("stages") or [] if s["stage"] == stage), None)
         if entry is None or entry["version"] is None or entry["needs_update"]:
             return False
@@ -286,7 +304,6 @@ class _Run:
         assert self.toolbox is not None
         if stage in STAGES:
             self.toolbox.open_stage(stage)
-        self.stage, self.context = stage, situation(overview, [])
         return True
 
     async def _own_up(self) -> str:
@@ -458,6 +475,8 @@ class _Run:
             summary=output.summary,
             duration_ms=duration_ms,
         )
+        if self.toolbox.is_write(call.name) or output.code == ErrorCode.VERSION_CONFLICT:
+            self.outdated = True
         if output.ok:
             if call.name in RUNS_ENGINE:
                 self.must_review = True

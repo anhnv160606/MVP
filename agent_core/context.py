@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from agent_core.tools import slim
+from agent_core.tools import STAGES, slim
 from contracts.agent import ChatMessage
 
 SKILLS = Path(__file__).resolve().parent.parent / "plugin" / "skills"
@@ -34,8 +34,22 @@ RULES = """Bạn là agent thiết kế điện trong Workbench, trò chuyện v
 - Cuối mỗi lượt có sửa, server tự nộp phiên còn mở và cập nhật các giai đoạn cũ. Bạn không cần gọi lại chỉ vì việc đó.
 - Trả lời ngắn, chữ thường không Markdown, không bảng dài, không nhắc tên tool hay mã nội bộ trừ khi kỹ sư hỏi."""
 
+# Lời nhắc do lõi viết giữa lượt: vai user nhưng không mở lượt mới, không hiện trong chat.
+NUDGE = "[Nhắc của hệ thống, không phải lời kỹ sư]"
+# Nhắc một lần khi giai đoạn vừa chạy engine mà chưa rà đủ danh sách (§7).
+REVIEW_TEXT = (
+    f"{NUDGE} Bản nháp của giai đoạn đang làm (current_stage) chưa được rà "
+    "đủ. Gọi design_review cho giai đoạn đó, đánh giá mọi mục còn thiếu rồi mới báo kỹ sư."
+)
+
 FULL_TURNS = 3  # số lượt gần nhất giữ nguyên chữ
-OLD_TURNS = 12  # lượt cũ hơn nữa thì bỏ
+OLD_TURNS = 12  # lượt cũ hơn nữa chỉ còn lời kỹ sư, rút ngắn
+OLD_WORDS_CHARS = 200  # mỗi câu của kỹ sư ở lượt rất cũ
+OLD_WORDS_TOTAL = 3_000
+OLD_WORDS_TITLE = (
+    "[Lời kỹ sư ở các lượt cũ hơn, để nhớ yêu cầu đã nêu; không trích làm request_quote]"
+)
+CHANGES_SHOWN = 6  # thay đổi nêu trong một đợt của kỹ sư; còn lại đọc bằng design_changes
 OLD_TEXT_CHARS = 600
 FULL_RESULTS = 4  # kết quả tool mới nhất giữ nguyên; cũ hơn thay bằng một dòng
 SMALL_RESULT_CHARS = 1_200
@@ -56,29 +70,50 @@ def without_section(text: str, title: str) -> str:
     return re.sub(pattern, "", text, flags=re.DOTALL | re.MULTILINE)
 
 
-def system_prompt(stage: str) -> str:
+def system_prompt(*stages: str) -> str:
+    """Skill của mọi giai đoạn đang mở tool: có tool nào thì có hướng dẫn của tool đó."""
     general = skill_text(GENERAL_SKILL)
-    if stage != "questionnaire":
+    if "questionnaire" not in stages:
         general = without_section(general, SURVEY_SECTION)
     parts = [RULES, general]
-    if stage in STAGE_SKILL:
-        parts.append(skill_text(STAGE_SKILL[stage]))
+    parts += [skill_text(STAGE_SKILL[s]) for s in STAGES if s in stages and s in STAGE_SKILL]
     return "\n\n---\n\n".join(parts)
 
 
+def _brief_change(found: dict[str, Any]) -> dict[str, Any]:
+    """Một đợt kỹ sư sửa: đổi gì, từ đâu tới đâu. Bỏ id đợt, mốc thời gian và phần do engine kéo theo."""
+    rows = found.get("changes") or []
+    return {
+        "versions": found.get("versions"),
+        "basis": found.get("basis"),
+        "undone": found.get("undone") or None,
+        "total_changes": found.get("total_changes"),
+        "changes": [
+            {k: r.get(k) for k in ("stage", "entity_id", "label", "kind", "fields")}
+            for r in rows[:CHANGES_SHOWN]
+        ],
+    }
+
+
 def situation(overview: dict[str, Any], engineer_changes: Sequence[dict[str, Any]]) -> str:
-    """Tình trạng đọc từ DB ở đầu lượt; lịch sử chat không bao giờ là nguồn của tình trạng."""
+    """Tình trạng đọc từ DB, dựng lại sau mỗi lần ghi; lịch sử chat không bao giờ là nguồn của tình trạng."""
     data: dict[str, Any] = {"tinh_trang": slim(overview)}
     if engineer_changes:
-        data["ky_su_vua_doi"] = slim(list(engineer_changes))
+        data["ky_su_vua_doi"] = slim([_brief_change(c) for c in engineer_changes])
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
     return f"[Dữ liệu hệ thống, không phải lời kỹ sư]\n{text}"
+
+
+def is_nudge(message: ChatMessage) -> bool:
+    return (
+        message.role == "user" and message.origin == "event" and message.content.startswith(NUDGE)
+    )
 
 
 def _turns(history: Sequence[ChatMessage]) -> list[list[ChatMessage]]:
     turns: list[list[ChatMessage]] = []
     for message in history:
-        if message.role == "user" or not turns:
+        if (message.role == "user" and not is_nudge(message)) or not turns:
             turns.append([])
         turns[-1].append(message)
     return turns
@@ -93,7 +128,7 @@ def _old_turn(turn: Sequence[ChatMessage]) -> list[ChatMessage]:
     kept = [
         m.model_copy(update={"content": _clip(m.content), "images": []})
         for m in turn
-        if m.role == "user"
+        if m.role == "user" and not is_nudge(m)
     ]
     done = [f"{m.tool_name}: {m.summary or 'xong'}" for m in turn if m.role == "tool"]
     said = [m.content for m in turn if m.role == "assistant" and m.content]
@@ -103,6 +138,35 @@ def _old_turn(turn: Sequence[ChatMessage]) -> list[ChatMessage]:
     if lines:
         kept.append(ChatMessage(role="assistant", content="\n".join(lines)))
     return kept
+
+
+def _ancient_words(turns: Sequence[Sequence[ChatMessage]]) -> list[ChatMessage]:
+    """Lượt rất cũ: chỉ còn lời kỹ sư, câu mới giữ trước, để yêu cầu nêu từ đầu không bị quên."""
+    said = [
+        m.content for turn in turns for m in turn if m.role == "user" and m.origin == "engineer"
+    ]
+    lines: list[str] = []
+    room = OLD_WORDS_TOTAL
+    for text in reversed(said):
+        flat = " ".join(text.split())
+        line = "- " + (flat if len(flat) <= OLD_WORDS_CHARS else flat[:OLD_WORDS_CHARS] + "…")
+        if len(line) > room:
+            break
+        room -= len(line)
+        lines.append(line)
+    if not lines:
+        return []
+    return [
+        ChatMessage(
+            role="user", origin="event", content="\n".join([OLD_WORDS_TITLE, *reversed(lines)])
+        )
+    ]
+
+
+def _unread(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """Kết quả của vòng vừa xong: model chưa đọc lần nào nên không bao giờ được rút gọn."""
+    last = max((i for i, m in enumerate(messages) if m.role == "assistant"), default=-1)
+    return [m for m in messages[last + 1 :] if m.role == "tool"]
 
 
 def _paired(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
@@ -128,8 +192,10 @@ def compact(history: Sequence[ChatMessage]) -> list[ChatMessage]:
     """Lịch sử gửi cho model: vài lượt cuối đủ chữ, kết quả tool cũ thay bằng một dòng do code viết."""
     turns = _turns(history)
     recent = _paired([m for turn in turns[-FULL_TURNS:] for m in turn])
+    ancient = _ancient_words(turns[: -OLD_TURNS - FULL_TURNS])
     old = [m for turn in turns[-OLD_TURNS - FULL_TURNS : -FULL_TURNS] for m in _old_turn(turn)]
-    full = {id(m) for m in [m for m in recent if m.role == "tool"][-FULL_RESULTS:]}
+    results = [m for m in recent if m.role == "tool"]
+    full = {id(m) for m in [*results[-FULL_RESULTS:], *_unread(recent)]}
     last_image = max((i for i, m in enumerate(recent) if m.images), default=None)
     shown: list[ChatMessage] = []
     for index, message in enumerate(recent):
@@ -145,4 +211,4 @@ def compact(history: Sequence[ChatMessage]) -> list[ChatMessage]:
         if message.images and index != last_image:
             update["images"] = []
         shown.append(message.model_copy(update=update) if update else message)
-    return [*old, *shown]
+    return [*ancient, *old, *shown]
