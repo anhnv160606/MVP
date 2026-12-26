@@ -27,6 +27,8 @@ __all__ = [
     "TransitionError",
     "assert_toolset_safe",
     "check_transition",
+    "bundle_status",
+    "current_stage",
     "derive_phase",
     "source_status",
     "toolset_for",
@@ -245,6 +247,7 @@ class Action(StrEnum):
     ACCEPT_PROPOSAL = "accept_proposal"
     EXPORT = "export"
     CANCEL = "cancel"
+    AGREE = "agree"  # M33: "Đồng ý, đi tiếp", không khóa gì
     PLACE_MAIN_PANEL = "place_main_panel"  # M20: kỹ sư đặt tủ tổng trước khi chạy panels
 
 
@@ -279,6 +282,7 @@ TRANSITIONS: Mapping[Action, TransitionRule] = {
     Action.ACCEPT_PROPOSAL: TransitionRule(_NOT_BUSY, requires_approved_revision=True),
     Action.EXPORT: TransitionRule(_NOT_BUSY, upstream_approved=True),
     Action.CANCEL: TransitionRule(frozenset({StageStatus.RUNNING})),
+    Action.AGREE: TransitionRule(_NOT_BUSY, requires_draft=True, match_draft=True),
     Action.PLACE_MAIN_PANEL: TransitionRule(_NOT_BUSY, upstream_draft=True),
 }
 
@@ -331,12 +335,14 @@ def source_status(
     *,
     model_revision: str | None,
     questionnaire_revision: int | None,
+    playbook_revision: str | None = None,
 ) -> dict[Stage, dict[str, Any] | None]:
     """Stage nào còn ghim nguồn cũ. ``sources``: ``source_refs`` của bản nháp hiện tại.
 
     Giá trị ``None`` = khớp; dict = ``stale_reason``. Stage thiếu trong kết quả: chưa có bản nháp,
     hoặc revision cũ không ghi đủ nguồn nên không kết luận được (giữ nguyên trạng thái đang có).
-    Stage trước cần cập nhật thì stage sau cũng cần cập nhật.
+    Stage trước cần cập nhật thì stage sau cũng cần cập nhật. ``playbook_revision``: playbook của
+    lượt engine gần nhất; stage tính trên playbook khác phải tính lại, trừ stage đã duyệt.
     """
     result: dict[Stage, dict[str, Any] | None] = {}
     for stage, upstream in UPSTREAM.items():
@@ -354,6 +360,13 @@ def source_status(
                 unknown = True
             elif int(used) != questionnaire_revision:
                 reason = {"changed_stage": "questionnaire", "revision": questionnaire_revision}
+        if (
+            reason is None
+            and playbook_revision is not None
+            and states[stage].status != StageStatus.APPROVED
+            and refs.get("playbook_revision") != playbook_revision
+        ):
+            reason = {"changed_stage": "playbook", "revision": playbook_revision}
         if reason is None:
             for source in upstream:
                 current = states[source].draft_version
@@ -366,6 +379,71 @@ def source_status(
         if reason is not None or not unknown:
             result[stage] = reason
     return result
+
+
+def bundle_status(
+    states: Mapping[Stage, StageStateLike],
+    heads: Mapping[Stage, Mapping[str, Any]],
+    *,
+    model_revision: str | None,
+    questionnaire_revision: int | None,
+    playbook_revision: str | None = None,
+) -> dict[str, Any]:
+    """Bộ bốn bản nháp hiện tại có khớp nhau và đủ điều kiện duyệt cuối không (§3.2, §3.4).
+
+    ``heads``: dòng revision (không cần payload) của đúng ``draft_version`` mỗi stage. ``blockers`` là
+    lý do chưa duyệt cuối được; không lý do nào ở đây chặn việc chạy, sửa hay đi tiếp.
+    """
+    found = source_status(
+        states,
+        {stage: row.get("source_refs") or {} for stage, row in heads.items()},
+        model_revision=model_revision,
+        questionnaire_revision=questionnaire_revision,
+        playbook_revision=playbook_revision,
+    )
+    stages, blockers = [], []
+    for stage in DESIGN_STAGES:
+        state, row = states[stage], heads.get(stage)
+        entry: dict[str, Any] = {
+            "stage": str(stage),
+            "plan_id": None if row is None else str(row["plan_id"]),
+            "version": state.draft_version,
+            "payload_hash": None if row is None else row["payload_hash"],
+            "needs_update": None,
+            "errors": 0,
+            "warnings": 0,
+        }
+        stages.append(entry)
+        if row is None:
+            blockers.append({"stage": str(stage), "reason": "no_draft"})
+            continue
+        if state.status in (StageStatus.RUNNING, StageStatus.APPLYING):
+            blockers.append({"stage": str(stage), "reason": "busy"})
+        # Thiếu trong kết quả = revision cũ không ghi đủ nguồn: không chứng minh được là khớp.
+        entry["needs_update"] = found.get(stage, {"changed_stage": "unknown"})
+        if entry["needs_update"] is not None:
+            blockers.append({"stage": str(stage), "reason": "needs_update"})
+        validation = row.get("validation") or {}
+        issues = validation.get("issues") or []
+        entry["errors"] = sum(i.get("severity") == "error" for i in issues)
+        entry["warnings"] = sum(i.get("severity") == "warning" for i in issues)
+        if validation.get("valid") is not True:
+            blockers.append({"stage": str(stage), "reason": "validation_invalid"})
+    return {
+        "stages": stages,
+        "consistent": all(s["version"] and s["needs_update"] is None for s in stages),
+        "blockers": blockers,
+        "can_finalize": not blockers,
+    }
+
+
+def current_stage(states: Mapping[Stage, StageStateLike], stored: str | None) -> Stage:
+    """Phase đang làm: giá trị đã ghi, hoặc suy ra cho project cũ (stage đầu tiên chưa có bản nháp)."""
+    if states[Stage.QUESTIONNAIRE].status != StageStatus.APPROVED:
+        return Stage.QUESTIONNAIRE
+    if stored is not None and stored != Stage.QUESTIONNAIRE:
+        return Stage(stored)
+    return next((s for s in DESIGN_STAGES if states[s].draft_version is None), Stage.SIZING)
 
 
 def check_transition(

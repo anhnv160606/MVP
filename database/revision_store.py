@@ -30,6 +30,7 @@ class StageStateRecord:
     approved_plan_id: str | None = None
     approved_version: int | None = None
     stale_reason: dict[str, Any] | None = None
+    agreed_version: int | None = None  # mốc "Đồng ý, đi tiếp" (M33), chỉ để hiển thị
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> StageStateRecord:
@@ -44,6 +45,7 @@ class StageStateRecord:
             else str(row["approved_plan_id"]),
             approved_version=row.get("approved_version"),
             stale_reason=row.get("stale_reason"),
+            agreed_version=row.get("agreed_version"),
         )
 
     @property
@@ -164,15 +166,17 @@ class RevisionStore:
         )
         return rows[0] if rows else None
 
-    def sources(
-        self, project_id: str, versions: Mapping[Stage, int]
+    def heads(
+        self, project_id: str, versions: Mapping[Stage, int], *, validation: bool = False
     ) -> dict[Stage, dict[str, Any]]:
-        """``source_refs`` của đúng version đã cho ở mỗi stage (không tải payload)."""
+        """Dòng revision của đúng version đã cho ở mỗi stage, không tải payload; ``validation``: kèm
+        báo cáo kiểm tra."""
         if not versions:
             return {}
+        columns = "stage,version,plan_id,payload_hash,source_refs,created_at"
         rows = (
             self.client.table("design_revisions")
-            .select("stage,version,source_refs")
+            .select(f"{columns},validation" if validation else columns)
             .eq("project_id", project_id)
             .in_("version", sorted(set(versions.values())))
             .execute()
@@ -180,10 +184,30 @@ class RevisionStore:
             or []
         )
         return {
-            Stage(row["stage"]): dict(row["source_refs"] or {})
+            Stage(row["stage"]): dict(row)
             for row in rows
             if versions.get(Stage(row["stage"])) == row["version"]
         }
+
+    def engine_playbook(
+        self, project_id: str, heads: Mapping[Stage, Mapping[str, Any]]
+    ) -> str | None:
+        """Playbook mà bộ bản nháp phải theo: của lượt engine gần nhất (engine luôn ghim playbook hiện
+        hành; sửa tay giữ playbook cũ nên không tính). Chỉ truy vấn khi các bản nháp lệch nhau."""
+        used = {(row.get("source_refs") or {}).get("playbook_revision") for row in heads.values()}
+        if len(used) <= 1:
+            return next(iter(used), None)
+        rows = (
+            self.client.table("design_revisions")
+            .select("source_refs,created_at")
+            .eq("project_id", project_id)
+            .eq("created_by", "system")
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+            .data
+        )
+        return (rows[0]["source_refs"] or {}).get("playbook_revision") if rows else None
 
     def approve(
         self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str
@@ -235,6 +259,25 @@ class RevisionStore:
         )
 
     # --- stage_states ------------------------------------------------------
+
+    def advance(
+        self,
+        project_id: str,
+        current_stage: Stage,
+        *,
+        agreed: tuple[Stage, int] | None = None,
+    ) -> None:
+        """RPC ``stage_advance`` (M33): đổi phase đang làm, kèm mốc "Đồng ý, đi tiếp" nếu có."""
+        self._rpc(
+            "stage_advance",
+            {
+                "p_project_id": project_id,
+                "p_stage": None if agreed is None else str(agreed[0]),
+                "p_version": None if agreed is None else agreed[1],
+                "p_current_stage": str(current_stage),
+            },
+            "Đi tiếp",
+        )
 
     def stage_states(self, project_id: str) -> dict[Stage, StageStateRecord]:
         rows = (

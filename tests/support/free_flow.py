@@ -121,3 +121,15 @@ def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
         for ref in backend.revisions.latest(pid, stage)["source_refs"]["upstream"]:
             current = backend.revisions.stage_state(pid, ref["stage"]).draft_version
             assert ref["version"] == current, (stage, ref)
+
+    # M33: bộ khớp; "Đồng ý, đi tiếp" chỉ ghi mốc, sai version thì từ chối.
+    state = project_state(api, pid)
+    assert state["bundle"]["consistent"], state["bundle"]
+    assert state["current_stage"] == "sizing"
+    version = next(s["draft_version"] for s in state["stages"] if s["stage"] == "devices")
+    stale = api.post(f"/projects/{pid}/stages/devices/agree", json={"version": version + 1})
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "VERSION_CONFLICT"
+    agreed = api.post(f"/projects/{pid}/stages/devices/agree", json={"version": version})
+    assert agreed.status_code == 200, agreed.text
+    assert agreed.json()["current_stage"] == "panels"
+    assert [statuses(api, pid)[s] for s in STAGES] == ["in_review"] * 4

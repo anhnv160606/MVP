@@ -333,6 +333,7 @@ class FakeSupabase:
                     "draft_version": None,
                     "approved_plan_id": None,
                     "approved_version": None,
+                    "agreed_version": None,
                     "stale_reason": None,
                 },
             )
@@ -394,6 +395,25 @@ class FakeSupabase:
     def _latest(self, project_id: str, stage: str) -> dict[str, Any] | None:
         rows = self._rows("design_revisions", project_id=project_id, stage=stage)
         return max(rows, key=lambda r: r["version"]) if rows else None
+
+    def _rpc_stage_advance(self, p_project_id, p_stage, p_version, p_current_stage):
+        """M33 (migration 20261227000000_agreed_version.sql)."""
+        if p_current_stage not in {"questionnaire", "devices", "panels", "routing", "sizing"}:
+            return conflict("INVALID_TOOL_CALL", reason="unknown_stage")
+        if p_version is not None:
+            state = self._stage(p_project_id, p_stage)
+            if state is None or state.get("draft_version") is None:
+                return conflict("INVALID_TRANSITION", reason="no_draft")
+            if state["draft_version"] != p_version:
+                return conflict(
+                    "VERSION_CONFLICT",
+                    reason="expected_version",
+                    current_version=state["draft_version"],
+                )
+            state["agreed_version"] = p_version
+        for row in self._rows("project_state", project_id=p_project_id):
+            row["current_stage"] = p_current_stage
+        return {"status": "ok", "current_stage": p_current_stage}
 
     # --- M02: stage_sessions (migration 20261222000000_stage_sessions.sql) -------------------
 

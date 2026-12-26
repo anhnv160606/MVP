@@ -1101,9 +1101,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Unit tests/unit/workflow/test_bundle_status.py, cloud test_agree_cloud.py, test_flow_without_locks_cloud.py và e2e đạt ngày 2026-12-26; migration 20261227000000 đã áp lên project test. Chuẩn playbook là lượt engine gần nhất, không phải bản nháp mới nhất, vì sửa tay giữ playbook cũ. Chờ lượt integration đầy đủ cuối đợt."
     },
     {
       "id": "M34",

@@ -21,7 +21,7 @@ from tools.phase3.routing_drafts import RoutingDraftService
 from workflow.host_tools import HostTools
 from workflow.orchestrator import RunOutcome
 
-PLAYBOOK = "a" * 64
+PLAYBOOK = "c" * 64  # cùng playbook với save_revision
 ROUTING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "routing_get_draft",
                  "routing_modify_draft", "routing_place_riser", "draft_get_form"}  # fmt: skip
 SIZING_TOOLS = {"pipeline_get_status", "pipeline_propose_change", "sizing_get_draft",

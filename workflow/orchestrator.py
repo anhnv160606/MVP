@@ -37,11 +37,14 @@ from database.revision_store import RevisionStore, StageStateRecord
 from database.stage_session_store import StageSession, StageSessionStore
 from workflow.draft_history import draft_history, payload_diff
 from workflow.pipeline import (
+    DESIGN_STAGES,
     STAGE_ORDER,
     Action,
     StageStatus,
     TransitionError,
+    bundle_status,
     check_transition,
+    current_stage,
     derive_phase,
     source_status,
 )
@@ -194,11 +197,13 @@ class Orchestrator:
         if not versions:
             return
         record = self.projects.get_state(project_id)
+        heads = self.revisions.heads(project_id, versions)
         found = source_status(
             states,
-            self.revisions.sources(project_id, versions),
+            {stage: row["source_refs"] or {} for stage, row in heads.items()},
             model_revision=record.model_revision,
             questionnaire_revision=questionnaire_revision or record.questionnaire_revision,
+            playbook_revision=self.revisions.engine_playbook(project_id, heads),
         )
         for stage, reason in found.items():
             state = states[stage]
@@ -237,6 +242,8 @@ class Orchestrator:
             "architecture_file_id": record.architecture_file_id,
             "questionnaire_revision": record.questionnaire_revision,
             "last_error": record.last_error,
+            "current_stage": str(current_stage(stages, record.current_stage)),
+            "bundle": self.bundle(project_id),
             # Bản nháp devices hiện tại (tương thích frontend Phase 1).
             "plan": None
             if latest is None
@@ -251,6 +258,7 @@ class Orchestrator:
                     "status": stages[stage].status,
                     "draft_version": stages[stage].draft_version,
                     "approved_version": stages[stage].approved_version,
+                    "agreed_version": stages[stage].agreed_version,
                     "stale_reason": stages[stage].stale_reason,
                 }
                 for stage in STAGE_ORDER
@@ -261,6 +269,45 @@ class Orchestrator:
                 for s in sorted(self.open_sessions(project_id), key=lambda s: str(s.stage))
             ],
         }
+
+    def bundle(self, project_id: str) -> dict[str, Any]:
+        """Bộ bốn bản nháp hiện tại: version, cần cập nhật, số lỗi, lý do chưa duyệt cuối được."""
+        states = self._states(project_id)
+        record = self.projects.get_state(project_id)
+        versions = {s: v for s in DESIGN_STAGES if (v := states[s].draft_version) is not None}
+        heads = self.revisions.heads(project_id, versions, validation=True)
+        return bundle_status(
+            states,
+            heads,
+            model_revision=record.model_revision,
+            questionnaire_revision=record.questionnaire_revision,
+            playbook_revision=self.revisions.engine_playbook(project_id, heads),
+        )
+
+    async def agree(self, project_id: str, stage: Stage, version: int) -> dict[str, Any]:
+        """ "Đồng ý, đi tiếp" (docs/agent-flow.md §2.2): ghi mốc cho bản nháp đang nhìn thấy và chuyển
+        phase đang làm. Không khóa gì, không phải duyệt cuối; còn lỗi hay cần cập nhật vẫn đi được."""
+        if stage not in DESIGN_STAGES:
+            raise TransitionError(f"Stage {stage} không có bước đi tiếp", reason="unknown_stage")
+        async with self._lock(project_id):
+            states = self._states(project_id)
+            check_transition(
+                Action.AGREE,
+                stage,
+                states,
+                plan_id=states[stage].draft_plan_id,
+                version=version,
+            )
+            following = DESIGN_STAGES[min(DESIGN_STAGES.index(stage) + 1, len(DESIGN_STAGES) - 1)]
+            await asyncio.to_thread(
+                lambda: self.revisions.advance(project_id, following, agreed=(stage, version))
+            )
+            return self.state_view(project_id)
+
+    def _entering(self, project_id: str, stage: Stage, previous: StageStateRecord) -> None:
+        """Chạy lần đầu một stage thì đó là phase đang làm, kể cả khi kỹ sư chưa bấm đi tiếp."""
+        if previous.draft_version is None and stage in DESIGN_STAGES:
+            self.revisions.advance(project_id, stage)
 
     def change_marker(self, project_id: str) -> list[Any]:
         """Dấu thay đổi gọn của project cho WebSocket Workbench (M07): trạng thái, version mỗi stage
@@ -273,6 +320,7 @@ class Orchestrator:
                     str(stages[stage].status),
                     stages[stage].draft_version,
                     stages[stage].approved_version,
+                    stages[stage].agreed_version,
                 ]
                 for stage in STAGE_ORDER
             ],
@@ -395,6 +443,7 @@ class Orchestrator:
                 self.revisions.set_stage_status(
                     project_id, stage, StageStatus.RUNNING, expected=previous.status
                 )
+                self._entering(project_id, stage, previous)
                 self._sync_phase(project_id, last_error=None)
                 await forward({"type": "stage_status", "stage": str(stage), "status": "running"})
                 started = time.perf_counter()
@@ -623,6 +672,7 @@ class Orchestrator:
                 )
                 if not opened.created:  # tiến trình khác vừa mở phiên
                     return {"session": opened.session, "created": False, "text": "", "data": {}}
+                self._entering(project_id, stage, previous)
                 self._sync_phase(project_id, last_error=None)
                 await forward({"type": "stage_status", "stage": str(stage), "status": "running"})
                 started = time.perf_counter()

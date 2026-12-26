@@ -277,6 +277,7 @@ stateDiagram-v2
 Quy tắc chung:
 
 - **`STALE` là trạng thái suy ra (M32):** `Orchestrator._refresh_sources()` chạy ở mỗi lần đổi trạng thái, so version ghim trong `source_refs.upstream`, `model_revision`, `questionnaire_revision` của từng bản nháp với hiện tại (`workflow/pipeline.py::source_status()`), rồi đặt hoặc bỏ `STALE`. Stage trước cần cập nhật thì stage sau cũng cần cập nhật (`stale_reason.indirect`). Revision cũ không ghi đủ nguồn thì giữ nguyên trạng thái.
+- **Bộ bản nháp (M33):** `bundle_status()` (`workflow/pipeline.py`) so version ghim của bốn stage và `playbook_revision` của lượt engine gần nhất (`RevisionStore.engine_playbook()`), trả `consistent`, `blockers` (`no_draft`, `busy`, `needs_update`, `validation_invalid`), `can_finalize`. `GET /projects/{id}` có `bundle`, `current_stage`, `agreed_version`. `POST /projects/{id}/stages/{stage}/agree {version}` ghi mốc đi tiếp.
 - **Stage sau đọc bản nháp hiện tại** của stage trước (`current_rows()`, `current_devices()`), một lần đầu lượt, rồi ghim. Duyệt từng stage và `export` theo bảng trên còn giữ tới M38.
 - **Một lock bất đồng bộ cho mỗi project** (`asyncio.Lock`) trong process. Mọi ghi `project_state` dùng **optimistic concurrency** (`state_revision`), sai thì trả `409 VERSION_CONFLICT`.
 - **Ghi trạng thái `APPLYING` trước tác dụng phụ** (ghi IFC/Storage). Các bước apply phải **idempotent**: chạy lại sau khi crash cho cùng kết quả (GlobalId tất định, object path tất định).
@@ -428,6 +429,7 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 |---|---|
 | `project_state_save(p_project_id, p_expected_revision, p_patch)` | Cập nhật `project_state` nếu `state_revision` khớp; trả state mới hoặc `{conflict}`. |
 | `design_save_revision(p_project_id, p_stage, p_row, p_expected_version)` | Kiểm tra version kế tiếp, idempotent theo `request_id` (cùng `request_id` + cùng hash → trả lại bản cũ; khác hash → conflict), chèn revision, đánh dấu revision `pending_review` trước đó là `superseded`, cập nhật `stage_states.draft_*`. |
+| `stage_advance(p_project_id, p_stage, p_version, p_current_stage)` | **M33** (migration `20261227000000_agreed_version.sql`). "Đồng ý, đi tiếp": `p_version` phải là `draft_version` hiện tại (`VERSION_CONFLICT`), ghi `stage_states.agreed_version` và `project_state.current_stage`. `p_version` null: chỉ đổi `current_stage`. Không đổi `status`, không khóa gì. |
 | `design_approve_revision(p_project_id, p_stage, p_plan_id, p_version, p_reviewer)` | Kiểm tra draft mới nhất + validation + source refs, chuyển `approved`, cập nhật `stage_states.approved_*`, status `applying`. |
 | `stage_mark_applied(p_project_id, p_stage, p_plan_id, p_version, p_files)` | Ghi `applied_at`, gắn artifact/layer, status `approved`. |
 | `stage_reopen(p_project_id, p_stage, p_from_version, p_reason)` | Tạo draft copy từ version chọn, đánh dấu downstream `stale`. |

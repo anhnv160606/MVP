@@ -32,6 +32,13 @@ class StageApproveRequest(BaseModel):
     version: int = Field(ge=1, strict=True)
 
 
+class AgreeRequest(BaseModel):
+    """Version bản nháp kỹ sư đang nhìn thấy khi bấm "Đồng ý, đi tiếp" (M33)."""
+
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1, strict=True)
+
+
 class StageReopenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     from_version: int | None = Field(default=None, ge=1, strict=True)
@@ -193,6 +200,11 @@ def create_stage_router() -> APIRouter:
         return await orchestrator(request).restore_draft(
             project_id, stage, payload.expected_version, "redo"
         )
+
+    @router.post("/agree")
+    async def agree(project_id: str, stage: Stage, payload: AgreeRequest, request: Request):
+        """ "Đồng ý, đi tiếp" (docs/agent-flow.md §2.2): không khóa gì, không phải duyệt cuối."""
+        return await orchestrator(request).agree(project_id, stage, payload.version)
 
     @router.post("/approve")
     async def approve(

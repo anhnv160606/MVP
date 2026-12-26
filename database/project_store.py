@@ -82,6 +82,7 @@ class ProjectStateRecord:
     questionnaire_revision: int | None = None
     supply_profile_id: str | None = None
     last_error: dict[str, Any] | None = None
+    current_stage: str | None = None  # phase đang làm (M33); None với project cũ
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> "ProjectStateRecord":
@@ -94,6 +95,7 @@ class ProjectStateRecord:
             questionnaire_revision=row.get("questionnaire_revision"),
             supply_profile_id=row.get("supply_profile_id"),
             last_error=row.get("last_error"),
+            current_stage=row.get("current_stage"),
         )
 
 
