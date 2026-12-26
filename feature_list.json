@@ -1162,9 +1162,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Code và unit xong 2026-12-26; chờ lượt integration đầy đủ cuối đợt 1. Feeder tính mọi mạch phía dưới; engines/reconcile/sizing.py và locks.py. Kịch bản \"đổi công suất\" ở tests/support/free_flow.py."
     },
     {
       "id": "M36",

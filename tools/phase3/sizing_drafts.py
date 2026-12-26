@@ -29,6 +29,7 @@ from contracts.common import (
     DraftOperation,
     EntityChange,
     GetDraftOutput,
+    Issue,
     ModifyDraftOutput,
     Page,
     RevisionDiff,
@@ -48,6 +49,7 @@ from contracts.locks import (
     lock_state,
     lock_update,
 )
+from contracts.reconcile import ReconcileReport
 from contracts.sizing import (
     SIZING_DRAFT_SECTIONS,
     ExplainEntityInput,
@@ -62,6 +64,8 @@ from database.errors import VersionConflict
 from database.revision_rows import revision_to_row, same_sources
 from database.revision_store import RevisionStore
 from engines.circuits.common import PlaybookBlocked
+from engines.reconcile.locks import lock_violations
+from engines.reconcile.sizing import reconcile_sizing
 from engines.sizing.cable import cable_spec_for, line_owners
 from engines.sizing.common import is_locked
 from engines.sizing.explain import explain_entity
@@ -85,6 +89,12 @@ SLD_FINAL_KIND = "sld_final"
 LINE_PATHS = ("cable.catalog_id", "protection.catalog_id")
 PANEL_PATHS = ("cabinet_catalog_id",)
 CONTAINMENT_PATHS = ("catalog_id",)
+LOCKABLE = {
+    "circuit": ("cable", "protection"),
+    "feeder": ("cable", "protection"),
+    "panel": PANEL_PATHS,
+    "containment": CONTAINMENT_PATHS,
+}
 _ALIASES = {"containment.catalog_id": "catalog_id"}
 RenderSld = Callable[[str, int], list[ArtifactRef]]
 
@@ -153,7 +163,25 @@ class SizingDraftService:
         previous: SizingPayload | None = None,
     ) -> tuple[SizingPayload, SizingLoopResult]:
         """``run_sizing`` giữ mọi trường khóa của ``previous`` (cáp/CB, vỏ tủ, cỡ ống/máng)."""
-        lines = list(previous.lines) if previous else []
+        cabinets, runs = self._locked_choices(previous)
+        try:
+            result = run_sizing(
+                self.ws,
+                mode=mode,
+                affected_owner_ids=affected_owner_ids,
+                previous=list(previous.lines) if previous else [],
+                locked_cabinets=cabinets,
+                locked_containments=runs,
+            )
+        except PlaybookBlocked as error:
+            raise SizingBlocked(error) from error
+        return self._payload(result, previous), result
+
+    @staticmethod
+    def _locked_choices(
+        previous: SizingPayload | None,
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Vỏ tủ và cỡ ống/máng đã khóa của bản trước."""
         cabinets = {
             p.panel_id: p.cabinet_catalog_id
             for p in (previous.panel_selections if previous else [])
@@ -164,17 +192,9 @@ class SizingDraftService:
             for c in (previous.containment_sizings if previous else [])
             if is_locked(c.meta.locked_fields, "catalog_id")
         }
-        try:
-            result = run_sizing(
-                self.ws,
-                mode=mode,
-                affected_owner_ids=affected_owner_ids,
-                previous=lines,
-                locked_cabinets=cabinets,
-                locked_containments=runs,
-            )
-        except PlaybookBlocked as error:
-            raise SizingBlocked(error) from error
+        return cabinets, runs
+
+    def _payload(self, result: SizingLoopResult, previous: SizingPayload | None) -> SizingPayload:
         payload = SizingPayload(
             routing_ref=self.routing_ref,
             panels_ref=self.panels_ref,
@@ -187,7 +207,7 @@ class SizingDraftService:
         )
         if previous is not None:
             payload = self._keep_locks(payload, previous)
-        return payload, result
+        return payload
 
     @staticmethod
     def _keep_locks(payload: SizingPayload, previous: SizingPayload) -> SizingPayload:
@@ -282,11 +302,17 @@ class SizingDraftService:
         latest: Mapping[str, Any] | None,
         request_id: str,
         actor: Actor,
+        extra_issues: Sequence[Issue] = (),
     ) -> SaveDraftOutput:
         base = int(latest["version"]) if latest else None
         version = (base or 0) + 1
         payload = self.stamp(payload, previous, version)
         validation = self.validation(payload)
+        if extra_issues:
+            issues = [*validation.issues, *extra_issues]
+            validation = validation.model_copy(
+                update={"issues": issues, "valid": not has_errors(issues)}
+            )
         diff = self.diff(previous, payload, base)
         refs = self.source_refs.model_copy(
             update={"routing_graph_revision": self.ws.routing.routing_graph_revision}
@@ -383,6 +409,66 @@ class SizingDraftService:
             ),
             issues=report.issues,
         )
+
+    def sizing_reconcile(self) -> tuple[SaveDraftOutput, ReconcileReport]:
+        """Tính lại phần bị ảnh hưởng (``reconcile_sizing``, M35) và lưu version mới ghim nguồn hiện tại.
+
+        Trường khóa giữ nguyên; giá trị khóa không còn đạt → ``LOCK_CONFLICT`` mức lỗi trong báo cáo."""
+        latest, previous = self._current()
+        cabinets, runs = self._locked_choices(previous)
+        try:
+            outcome = reconcile_sizing(
+                self.ws,
+                previous.lines,
+                locked_cabinets=cabinets,
+                locked_containments=runs,
+                base=previous.routing_ref,
+                target=self.routing_ref,
+            )
+        except PlaybookBlocked as error:
+            raise SizingBlocked(error) from error
+        payload = self._payload(outcome.result, previous)
+        conflicts = lock_violations(
+            [
+                *((x.owner_type, x.owner_id, f"Tuyến {x.owner_id}", x.meta) for x in payload.lines),
+                *(
+                    ("panel", s.panel_id, f"Vỏ tủ {s.panel_id}", s.meta)
+                    for s in payload.panel_selections
+                ),
+                *(
+                    ("containment", c.containment_id, f"Ống/máng {c.containment_id}", c.meta)
+                    for c in payload.containment_sizings
+                ),
+            ],
+            self.validation(payload).issues,
+            LOCKABLE,
+        )
+        conflicted = {i.entity_id for i in conflicts}
+        report = outcome.report.model_copy(
+            update={
+                "issues": conflicts,
+                "entities": [
+                    e.model_copy(update={"status": "lock_conflict"})
+                    if e.entity_id in conflicted
+                    else e
+                    for e in outcome.report.entities
+                ],
+            }
+        )
+        base = int(latest["version"])
+        saved = self._save(
+            payload,
+            previous,
+            latest,
+            self._request_id(
+                "reconcile",
+                base,
+                [self.panels_ref.version, self.routing_ref.version],
+            ),
+            "system",
+            conflicts,
+        )
+        return saved, report
 
     def _unchanged(
         self, payload: SizingPayload, previous: SizingPayload | None, base: int | None

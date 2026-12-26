@@ -141,6 +141,11 @@ class SizingRunner:
         state = {**state, "playbook_revision": context.playbook_revision}
         rows = await asyncio.to_thread(backend.current_rows, context.project_id)
         service = await asyncio.to_thread(backend.build, state, rows)
+        latest = await asyncio.to_thread(service.latest)
+        pinned = ((latest or {}).get("source_refs") or {}).get("playbook_revision")
+        # Playbook đổi thì mọi hệ số có thể đổi: tính lại tất cả (vẫn giữ trường khóa).
+        if context.reconcile and service.payload_of(latest) and pinned == context.playbook_revision:
+            return await self.reconcile(context.project_id, service)
         result = await asyncio.to_thread(service.sizing_run)  # 3.3 → 3.8, lưu draft
         log.info(
             "sizing engine finished",
@@ -151,6 +156,34 @@ class SizingRunner:
             },
         )
         return RunOutcome(text="Engine đã tính sizing.", data={"engine_status": result.status})
+
+    @staticmethod
+    async def reconcile(project_id: str, service: SizingDraftService):  # noqa: ANN205
+        """M35: chọn lại cáp/CB của tuyến bị ảnh hưởng, kiểm tra cả hệ thống."""
+        from workflow.orchestrator import RunOutcome
+
+        saved, report = await asyncio.to_thread(service.sizing_reconcile)
+        counts: dict[str, int] = {}
+        for entity in report.entities:
+            counts[entity.status] = counts.get(entity.status, 0) + 1
+        log.info(
+            "sizing reconciled",
+            extra={
+                "project_id": project_id,
+                "stage": "sizing",
+                "version": saved.version,
+                "counts": counts,
+            },
+        )
+        return RunOutcome(
+            text=f"Đã tính lại sizing: lưu bản {saved.version} "
+            f"({', '.join(f'{k}={v}' for k, v in sorted(counts.items()))}).",
+            data={
+                "engine_status": "ok" if saved.validation.valid else "partial",
+                "version": saved.version,
+                "report": report.model_dump(mode="json"),
+            },
+        )
 
 
 class SizingEditor:

@@ -12,8 +12,10 @@ import pytest
 
 from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage
 from database.errors import VersionConflict
+from engines.reconcile.sizing import SELECTIVITY
 from tests.fakes.fake_supabase import FakeSupabase
 from tests.unit.engines.sizing_fixture import parameters, with_playbook
+from tests.unit.engines.test_reconcile_sizing import with_circuits
 from tests.unit.engines.test_sizing_validation import valid_ws
 from tools.phase1.placement_drafts import LockConflict
 from tools.phase2.panel_sld import PanelSldRenderer, sld_object_path
@@ -243,3 +245,45 @@ def test_missing_playbook_parameter_blocks_run():
         service.sizing_run()
     assert error.value.code == "PLAYBOOK_MISSING_DATA"
     assert "sizing" not in revisions.rows
+
+
+def test_reconcile_keeps_locks_and_reports_the_conflict():
+    """M35: tải tăng làm cáp đã khóa không còn đạt → giữ cáp, báo LOCK_CONFLICT; tuyến khác không đổi."""
+    service, _client, revisions = make_service()
+    service.sizing_run()
+    lock = {"op": "set", "entity_type": "line", "entity_id": "C2", "path": "cable.catalog_id",
+            "value": "CU-PVC-1C-2_5", "reason": "Cáp có sẵn"}  # fmt: skip
+    service.modify(1, [lock], "engineer")
+    before = {x.owner_id: x for x in service.payload_of(service.latest()).lines}  # type: ignore[union-attr]
+
+    service.ws = with_circuits(service.ws, C2=24.0)
+    service.panels_ref = service.panels_ref.model_copy(update={"version": 2})
+    saved, report = service.sizing_reconcile()
+    after = {x.owner_id: x for x in service.payload_of(service.latest()).lines}  # type: ignore[union-attr]
+    assert after["C2"].cable == before["C2"].cable
+    assert after["C2"].meta.locked_fields == ["cable.catalog_id"]
+    assert after["C2"].protection.in_a == 25  # phần không khóa vẫn tính lại
+    (conflict,) = [i for i in saved.validation.issues if i.code == ErrorCode.LOCK_CONFLICT]
+    assert conflict.entity_id == "C2" and conflict.data["locked_fields"] == ["cable.catalog_id"]
+    assert not saved.validation.valid
+    assert {e.entity_id for e in report.entities if e.status == "lock_conflict"} == {"C2"}
+    # CB của C2 lên 25 A nên CB đầu feeder phải tăng theo điều kiện chọn lọc; mạch khác giữ lựa chọn.
+    status = {e.entity_id: (e.status, e.reason) for e in report.entities}
+    assert status["F1"] == ("affected", SELECTIVITY)
+    for owner in ("C1", "C3"):
+        assert status[owner] == ("unchanged", None)
+        assert after[owner].cable == before[owner].cable
+        assert after[owner].protection == before[owner].protection
+    assert [r["version"] for r in revisions.rows["sizing"]] == [1, 2, 3]
+
+
+def test_reconcile_with_only_new_pins_saves_a_repinned_version():
+    service, _client, revisions = make_service()
+    service.sizing_run()
+    before = service.payload_of(service.latest())
+    service.panels_ref = service.panels_ref.model_copy(update={"version": 2})
+    saved, report = service.sizing_reconcile()
+    after = service.payload_of(service.latest())
+    assert saved.version == 2 and saved.validation.valid
+    assert after.panels_ref.version == 2 and after.lines == before.lines  # type: ignore[union-attr]
+    assert {e.status for e in report.entities} == {"unchanged"}

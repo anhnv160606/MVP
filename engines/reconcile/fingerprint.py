@@ -8,7 +8,7 @@ giữ nguyên khi đối soát. Stage ``panels``:
 |---|---|
 | ``Circuit`` | tập ``device_ids``; mỗi device: ``load_class_id``, ``terminal_class_id``, ``p_w``,
   ``power_factor``, ``phases_required``, ``space_id``, ``storey_id`` |
-| ``Feeder`` | ``p_demand_w``, ``phases`` của các mạch thuộc tủ con |
+| ``Feeder`` | ``p_demand_w``, ``phases`` của **mọi** mạch phía dưới (tủ con và các tủ sau nó) |
 | ``RcdGroup`` | ``circuit_ids``, ``kind`` + ``space_type`` của các mạch |
 | ``Panel`` (vị trí) | tâm tải các mạch tủ phục vụ (làm tròn 0,1 m), ``model_revision``, ``envelope_m`` |
 """
@@ -50,9 +50,25 @@ def circuit_inputs(circuit: Circuit, devices: Mapping[str, LoadDevice]) -> dict[
     return {"entity": "circuit", "device_ids": ids, "devices": [_device(i, devices) for i in ids]}
 
 
-def feeder_inputs(feeder: Feeder, circuits: Sequence[Circuit]) -> dict[str, Any]:
+def panels_below(panel_id: str, feeders: Sequence[Feeder]) -> set[str]:
+    """Tủ ``panel_id`` và mọi tủ nhận điện qua nó."""
+    found, queue = {panel_id}, [panel_id]
+    while queue:
+        current = queue.pop()
+        for feeder in feeders:
+            child = feeder.downstream_panel_id
+            if feeder.upstream_panel_id == current and child not in found:
+                found.add(child)
+                queue.append(child)
+    return found
+
+
+def feeder_inputs(
+    feeder: Feeder, circuits: Sequence[Circuit], feeders: Sequence[Feeder]
+) -> dict[str, Any]:
+    below = panels_below(feeder.downstream_panel_id, feeders)
     children = sorted(
-        (c for c in circuits if c.panel_id == feeder.downstream_panel_id),
+        (c for c in circuits if c.panel_id in below),
         key=lambda c: c.circuit_id,
     )
     return {
@@ -128,7 +144,9 @@ def plan_fingerprints(
     for circuit in payload.circuits:
         result[("circuits", circuit.circuit_id)] = fingerprint(circuit_inputs(circuit, by_id))
     for feeder in payload.feeders:
-        result[("feeders", feeder.feeder_id)] = fingerprint(feeder_inputs(feeder, payload.circuits))
+        result[("feeders", feeder.feeder_id)] = fingerprint(
+            feeder_inputs(feeder, payload.circuits, payload.feeders)
+        )
     for group in payload.rcd_groups:
         result[("rcd_groups", group.rcd_group_id)] = fingerprint(
             rcd_group_inputs(group, payload.circuits, by_id)

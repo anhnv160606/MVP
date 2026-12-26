@@ -74,6 +74,7 @@ from engines.location.panel_location import StoreyGeometry
 from engines.panels.plan import BuiltPlan, main_only_plan
 from engines.panels.pool import main_panel
 from engines.reconcile.fingerprint import plan_fingerprints
+from engines.reconcile.locks import lock_violations
 from engines.reconcile.merge import PanelReconcile
 from engines.topology.suggest import topology_id
 from engines.validation.panels import (
@@ -88,6 +89,11 @@ from tools.phase1.placement_drafts import LockConflict
 log = logging.getLogger(__name__)
 
 Actor = Literal["agent", "engineer", "system"]
+# Trường khóa có thể làm kết quả đối soát không đạt (khóa tên hay ghi chú thì không).
+LOCKS_THAT_MATTER = {
+    "circuit": ("device_ids", "phases", "demand_factor", "panel_id"),
+    "panel": ("location", "envelope_m"),
+}
 SCHEMA_VERSION = 3
 _MODELS: dict[str, type[BaseModel]] = {
     "panel": Panel,
@@ -762,13 +768,26 @@ class PanelDraftService:
             )
         payload, _ = self.recalc_currents(payload, set())
         stamped = self.stamp(payload, previous, version, "system")
+        touched = {e.entity_id for e in result.report.entities if e.status == "affected"}
+        conflicts = lock_violations(
+            [
+                *(("circuit", c.circuit_id, f"Mạch {c.name}", c.meta) for c in stamped.circuits),
+                *(("panel", p.panel_id, f"Tủ {p.name}", p.meta) for p in stamped.panels),
+            ],
+            [
+                i
+                for i in self.validation(stamped, previous, result.report.issues).issues
+                if i.entity_id in touched
+            ],
+            LOCKS_THAT_MATTER,
+        )
         return self._save(
             stamped,
             previous,
             latest,
             request_id,
             "system",
-            extra_issues=result.report.issues,
+            extra_issues=[*result.report.issues, *conflicts],
             removed_reasons=result.removed_reasons,
         )
 

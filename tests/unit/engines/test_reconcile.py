@@ -3,11 +3,12 @@ LOCK_CONFLICT với mạch khóa chứa device đã xóa, device mới vào ``un
 
 from __future__ import annotations
 
-from contracts.common import EntityMeta, Severity
+from contracts.common import EntityMeta, ErrorCode, Issue, Severity
 from contracts.panels import PanelPlanPayload, RcdGroup
 from engines.reconcile.fingerprint import plan_fingerprints
+from engines.reconcile.locks import lock_violations
 from engines.reconcile.merge import classify, reconcile_panels
-from tests.unit.engines.panel_context import circuit, context, feeder, panel
+from tests.unit.engines.panel_context import T2, circuit, context, feeder, panel
 
 
 def stamped(payload: PanelPlanPayload, ctx) -> PanelPlanPayload:
@@ -163,3 +164,92 @@ def test_new_device_goes_to_unassigned():
     assert result.payload.unassigned_device_ids == ["dev-010"]
     assert statuses(result, "device") == {"dev-010": "new"}
     assert {e.status for e in result.report.entities if e.entity_type == "circuit"} == {"unchanged"}
+
+
+# --- M35: cây tủ ba cấp ---------------------------------------------------------------------------
+
+
+def three_levels(ctx) -> PanelPlanPayload:
+    """P (tổng) → P2 → P3, mỗi tủ một mạch."""
+    base = approved(ctx)
+    return stamped(
+        base.model_copy(
+            update={
+                "panels": [panel("P"), panel("P2", "storey", storey=T2), panel("P3", "sub")],
+                "feeders": [feeder("P"), feeder("P2", "P"), feeder("P3", "P2")],
+                "circuits": [
+                    circuit(1, "P", device_ids=("dev-001",)),
+                    circuit(1, "P2", group="Chiếu sáng", kind="lighting", device_ids=("dev-002",)),
+                    circuit(1, "P3", group="Bơm nước", device_ids=("dev-004",)),
+                ],
+                "rcd_groups": [],
+            }
+        ),
+        ctx,
+    )
+
+
+def test_power_change_marks_every_upstream_feeder_and_nothing_else():
+    old = context()
+    prev = three_levels(old)
+
+    def changed(device_id):
+        devices = [
+            d.model_copy(update={"p_w": 1500.0}) if d.device_id == device_id else d
+            for d in old.devices
+        ]
+        return reconcile_panels(prev, old, new_context(devices))
+
+    deep = changed("dev-004")
+    assert statuses(deep, "feeder") == dict.fromkeys(("f-P", "f-P2", "f-P3"), "affected")
+    assert statuses(deep, "circuit") == {
+        "c-P-01": "unchanged",
+        "c-P2-01": "unchanged",
+        "c-P3-01": "affected",
+    }
+    assert deep.affected_panel_ids == {"P3"}  # tủ trên không cân pha, gom RCD lại
+    middle = changed("dev-002")
+    assert statuses(middle, "feeder") == {
+        "f-P": "affected",
+        "f-P2": "affected",
+        "f-P3": "unchanged",
+    }
+
+
+def test_moving_a_device_keeps_every_circuit_and_feeder():
+    old = context()
+    prev = three_levels(old)
+    devices = [
+        d.model_copy(update={"position_m": d.position_m.model_copy(update={"x": 7.0})})
+        if d.device_id == "dev-004"
+        else d
+        for d in old.devices
+    ]
+    result = reconcile_panels(prev, old, new_context(devices))
+    assert set(statuses(result, "circuit").values()) == {"unchanged"}
+    assert set(statuses(result, "feeder").values()) == {"unchanged"}
+    assert result.payload.circuits == prev.circuits
+
+
+def test_lock_violation_names_the_field_and_the_cause():
+    meta = EntityMeta(
+        origin="engineer",
+        locked_fields=["device_ids", "name"],
+        inputs_fingerprint="b" * 64,
+        updated_in_version=1,
+    )
+    overload = Issue(
+        code=ErrorCode.CIRCUIT_OVERLOADED,
+        severity=Severity.ERROR,
+        message="Mạch vượt công suất",
+        entity_type="circuit",
+        entity_id="c1",
+    )
+    relevant = {"circuit": ("device_ids",)}
+    (issue,) = lock_violations([("circuit", "c1", "Mạch C1", meta)], [overload], relevant)
+    assert issue.code == ErrorCode.LOCK_CONFLICT and issue.severity == Severity.ERROR
+    assert issue.data == {"locked_fields": ["device_ids"], "causes": ["CIRCUIT_OVERLOADED"]}
+    assert "device_ids" in issue.message and "Mạch vượt công suất" in issue.message
+    only_name = meta.model_copy(update={"locked_fields": ["name"]})
+    assert lock_violations([("circuit", "c1", "C1", only_name)], [overload], relevant) == []
+    assert lock_violations([("circuit", "c2", "C2", meta)], [overload], relevant) == []

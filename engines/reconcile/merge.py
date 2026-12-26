@@ -215,15 +215,15 @@ def reconcile_panels(
         for c in circuits
     ]
 
-    # --- feeder: đầu vào là Ptt/pha của mạch tủ con -----------------------------------------
+    # --- feeder: đầu vào là Ptt/pha của mọi mạch phía dưới. Tủ có mạch đổi đã nằm trong
+    # ``affected_panels``; tủ phía trên không có mạch đổi nên không cân pha hay gom RCD lại.
     for feeder in previous.feeders:
-        fp_new = fingerprint(feeder_inputs(feeder, circuits))
-        fp_old = fingerprint(feeder_inputs(feeder, previous.circuits))
+        fp_new = fingerprint(feeder_inputs(feeder, circuits, previous.feeders))
+        fp_old = fingerprint(feeder_inputs(feeder, previous.circuits, previous.feeders))
         if classify(feeder.meta, fp_new, fp_old) == "unchanged":
             mark("feeder", feeder.feeder_id, "unchanged")
         else:
-            affected_panels.add(feeder.downstream_panel_id)
-            mark("feeder", feeder.feeder_id, "affected", "tải tủ con thay đổi")
+            mark("feeder", feeder.feeder_id, "affected", "tải phía dưới thay đổi")
 
     # --- vị trí tủ: tâm tải ----------------------------------------------------------------
     model_new = new_context.source_refs.model_revision

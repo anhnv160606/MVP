@@ -52,13 +52,18 @@ def test_feeder_fingerprint_depends_on_child_circuit_demand_only():
     f = feeder("P2", "P")
     child = circuit(1, panel_id="P2", p_demand=500.0)
     other = circuit(2, panel_id="P", p_demand=100.0)
-    base = fingerprint(feeder_inputs(f, [child, other]))
-    assert base == fingerprint(
-        feeder_inputs(f, [child, other.model_copy(update={"p_demand_w": 999.0})])
-    )
-    assert base != fingerprint(
-        feeder_inputs(f, [child.model_copy(update={"p_demand_w": 600.0}), other])
-    )
+
+    def of(*circuits, feeders=(f,)):
+        return fingerprint(feeder_inputs(f, circuits, feeders))
+
+    base = of(child, other)
+    assert base == of(child, other.model_copy(update={"p_demand_w": 999.0}))
+    assert base != of(child.model_copy(update={"p_demand_w": 600.0}), other)
+    # M35: mạch của tủ cháu cũng là tải của feeder này; vòng lặp trong cây tủ không làm treo.
+    chain = (f, feeder("P3", "P2"), feeder("P2", "P3"))
+    grandchild = circuit(3, panel_id="P3", p_demand=200.0)
+    deep = of(child, grandchild, feeders=chain)
+    assert deep != of(child, grandchild.model_copy(update={"p_demand_w": 300.0}), feeders=chain)
 
 
 def test_panel_load_center_rounded_to_decimetre():
