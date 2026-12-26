@@ -48,6 +48,7 @@ def build_agent(
         loop,
         ConversationStore(backend.client),
         token_limit=settings.agent_max_session_tokens,
+        turn_token_limit=settings.agent_max_turn_tokens,
         model=settings.llm_model,
         publish=publish,
     )

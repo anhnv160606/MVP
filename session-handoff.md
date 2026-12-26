@@ -2,6 +2,33 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Sửa lõi agent sau khi rà soát (M49 → M52) — 2026-12-27
+
+- **Đã làm** (nhánh `feat/agent-flow`, mỗi feature một commit, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.9.
+  - **M49, ngữ cảnh:** tình trạng, skill và danh sách tool được đọc lại sau mỗi lần ghi và khi đổi giai đoạn; kết quả tool model chưa đọc không bao giờ bị rút gọn; kết quả dài cắt theo hàng, vẫn là JSON đúng; việc kỹ sư sửa trong lúc agent đang chạy được nêu ở lượt sau.
+  - **M50, lời kỹ sư:** `request_quote` chỉ nhận tin nhắn mở lượt hiện tại, từ chối câu bỏ mất chữ "đừng/không/chưa/khoan"; một lời đồng ý chỉ đi tiếp một giai đoạn; danh sách thay đổi lưu cả tin nhắn và `request_message_id`.
+  - **M51, lỗi:** các giai đoạn sau được cập nhật trước câu trả lời cuối, hỏng thì nói rõ trong chat; 429 là `LLM_RATE_LIMITED`, chờ rồi thử lại; dòng trả lời đứt giữa chừng được gọi lại; lượt mất giữ chỗ ngừng ghi; vết ghi ngoài event loop.
+  - **M52, token:** trần 120.000 mỗi lượt, 500.000 mỗi hội thoại; kết quả tool gọn hơn; dừng khi đọc lặp hoặc lỗi liên tiếp.
+- **Chưa đạt:** tiêu chí giảm 30% token của M52. Đo bằng LLM giả, token ước tính, so với trước M49: lượt đọc sizing, tuyến rồi sizing 98.158 → 72.003 (27%); lượt mở cả bốn giai đoạn 133.219 → 119.240 (10%). Phần còn lại là skill và mô tả tool gửi mỗi vòng; cắt tiếp là bớt hướng dẫn, nên chờ đo bằng model thật.
+- **Kiểm chứng:** unit 1654 đạt; e2e 16 đạt; ruff, format, mypy, kiến trúc, `feature_list.json` đạt. Sau lượt unit đầy đủ chỉ sửa hai dòng kiểu dữ liệu trong `agent_core/tools.py`, đã chạy lại `tests/unit/agent_core` và `test_agent_chat.py`. Integration `--run-cloud` **chưa chạy** nên bốn feature giữ `in_progress`. Chưa gọi model thật.
+- **Còn lại**
+  1. Chạy `uv run pytest tests/integration --run-cloud`.
+  2. Mở rộng bộ M48 cho các lỗi vừa sửa, rồi gọi Qwen thật (cần người dùng cho phép, sau khi báo ước tính token).
+  3. Ba quyết định của phiên trước (mục Phần B bên dưới): `CD-TIVI-TREO` và gọi Qwen vẫn chờ; trần token đã xong.
+- **Quyết định tự đưa ra** (người dùng giao toàn quyền): một tin nhắn chỉ cho `stage_continue` một lần; mọi lỗi 429 coi là tạm thời, chờ 20 s rồi 40 s khi không có `Retry-After`; dùng chung một lời nhắc cho "chưa rà" và "cập nhật hỏng"; các ngưỡng ký tự của M52; `agent_core/providers/` import `httpx` (thư viện mạng của SDK `openai`) để bắt lỗi đứt dòng.
+- **Kỳ vọng test đã đổi, kèm lý do**
+  - `test_quote_must_be_what_the_engineer_said`: câu trích từ tin nhắn cũ không còn được nhận (§5.3).
+  - Lỗi 429, gồm `insufficient_quota`: từ `LLM_QUOTA_EXHAUSTED`/`LLM_UNAVAILABLE` thành `LLM_RATE_LIMITED`, thử lại được. Hết tiền (`Arrearage`) vẫn là `LLM_QUOTA_EXHAUSTED`.
+  - `test_settings_need_all_three_values`: trần hội thoại 200.000 → 500.000.
+  - Dữ liệu của `turn()` trong `test_parts.py` khác nhau theo lượt: kết quả giống hệt nay chỉ gửi một lần. Assert không đổi.
+- **Hạn chế đã biết**
+  - Code bắt chữ phủ định theo mặt chữ, không hiểu câu hỏi hay câu mỉa. Vì vậy mới lưu cả tin nhắn để kỹ sư đối chiếu.
+  - Khi bị nhắc, chat có thể có hai câu trả lời trong một lượt.
+  - Hội thoại tạo trước M52 giữ trần 200.000; nâng bằng nút hoặc mở hội thoại mới.
+  - Chưa thử ảnh mặt bằng, vLLM và lỗi 429 thật.
+- **Môi trường:** vẫn phải chạy với `UV_NO_SYNC=1` vì `.venv/Scripts/electrical-mcp.exe` đang bị giữ; `init.sh` chưa chạy lại.
+- **File:** `agent_core/` (`loop`, `context`, `tools`, `budget`, `conversation`, `providers/base`, `providers/openai_compatible`), `contracts/agent.py`, `contracts/common.py`, `workflow/host_tools.py`, `api/agent.py`, `api/routes/chat.py`, `api/static/chat.js`, `config/settings.py`, `.env.example`, `tests/unit/agent_core/`, `tests/evals/scoring.py`, `docs/agent-flow.md`, `docs/architecture.md` §8.5, `sprint-contract.md`, `feature_list.json`.
+
 ## Câu trả lời của model bị cắt (M44) — 2026-12-27
 
 - **Lỗi:** vòng lặp nhận `finish_reason="length"` nhưng bỏ qua, nên câu trả lời bị cắt vẫn được ghi là xong; lời gọi tool bị cắt ngay sau tên tool chạy như không có tham số.

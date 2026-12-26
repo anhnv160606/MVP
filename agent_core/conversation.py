@@ -127,13 +127,14 @@ class AgentRunner:
         store: ConversationLog,
         *,
         token_limit: int,
+        turn_token_limit: int | None = None,
         model: str | None = None,
         publish: Publish | None = None,
         lease_s: int = LEASE_S,
         beat_s: float = BEAT_S,
     ):
         self.loop, self.store = loop, store
-        self.token_limit, self.model = token_limit, model
+        self.token_limit, self.turn_token_limit, self.model = token_limit, turn_token_limit, model
         self.publish: Publish = publish or (lambda _project_id, _event: None)
         self._lease_s, self._beat_s = lease_s, beat_s
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -198,7 +199,7 @@ class AgentRunner:
         lost = asyncio.Event()
         beat = asyncio.create_task(self._beat(run_id, cancel, lost))
         steps = _StoreTrace(self.store, project_id, run_id)
-        budget = TokenBudget(started.token_limit, started.used_tokens)
+        budget = TokenBudget(started.token_limit, started.used_tokens, self.turn_token_limit)
         outcome: TurnOutcome | None = None
         try:
             history = await asyncio.to_thread(self.store.messages, started.conversation_id)

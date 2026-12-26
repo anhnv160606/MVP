@@ -730,3 +730,40 @@ def test_filtered_answer_is_not_reported_as_done(world):
     steps = [Step(text="", reason="content_filter")]
     outcome, _heard, _ = world.run(steps, world.turn(said("Chào")))
     assert outcome.status == "error" and "bộ lọc" in outcome.text
+
+
+# --- M52: dừng khi lặp, trần mỗi lượt -------------------------------------------------------------
+
+
+def test_reading_the_same_thing_again_and_again_ends(world):
+    read = Step(calls=[("design_changes", {"limit": 5})])
+    outcome, heard, provider = world.run([read] * 9, world.turn(said("Xem")))
+    assert outcome.status != "done" and len(provider.requests) < 9
+    assert [m.ok for m in heard.messages if m.role == "tool"][:4] == [True, True, True, False]
+
+
+def test_different_things_that_all_fail_also_end(world):
+    steps = [Step(calls=[(f"khong_co_{n}", {})]) for n in range(9)]
+    outcome, _heard, provider = world.run(steps, world.turn(said("Làm đi")))
+    assert outcome.status != "done" and "việc liên tiếp" in outcome.text
+    assert len(provider.requests) == 6
+
+
+def test_turn_limit_stops_and_can_be_resumed(world):
+    turn = world.turn(said("Xem"), budget=TokenBudget(500_000, turn_limit=15_000))
+    steps = [Step(calls=[("design_changes", {})], usage=TokenUsage(input_tokens=14_000))]
+    outcome, _heard, _ = world.run(steps, turn)
+    assert outcome.status == "limit" and "Bấm Tiếp tục" in outcome.text
+
+
+def test_results_of_one_round_share_the_room(designed):
+    world = designed.world("designed")
+    calls = [("placement_get_draft", {"limit": n}) for n in (200, 199, 198, 197)]
+    steps = [
+        Step(calls=[("stage_tools_open", {"stage": "devices"})]),
+        Step(calls=calls),
+        Step(text="Xong."),
+    ]
+    _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
+    sizes = [len(m.content) for m in heard.messages if m.tool_name == "placement_get_draft"]
+    assert len(sizes) == 4 and sizes[-1] <= 3_000 and sum(sizes) <= 27_000

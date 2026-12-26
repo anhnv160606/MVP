@@ -1680,9 +1680,9 @@
           "test_agent_full_flow.py"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Đã làm, trừ mục giảm 30%: đo được 27% ở lượt hỏi thường gặp và 10% ở lượt mở cả bốn giai đoạn (token ước tính, LLM giả). Chưa chạy integration."
     }
   ]
 }

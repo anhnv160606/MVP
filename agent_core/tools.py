@@ -66,7 +66,7 @@ QUOTED_CONTINUE = (
     "request_quote"  # stage_continue: lõi đòi thêm câu trích, HostTools không có trường này
 )
 
-MAX_RESULT_CHARS = 12_000
+MAX_RESULT_CHARS = 10_000
 CUT_NOTE = (
     "Kết quả dài nên các danh sách dưới đây chỉ có phần đầu. Đọc tiếp bằng offset=page.next_offset nếu "
     "có, không thì hỏi hẹp hơn (space_id, entity_ids, section, limit)."
@@ -74,7 +74,40 @@ CUT_NOTE = (
 CUT_NOTE_CHARS = 400  # chỗ chừa cho lời báo cắt
 # Không có ích cho model, hoặc là thông tin riêng của project (§6.6).
 DROPPED_KEYS = frozenset(
-    {"project_id", "project_name", "review_url", "workbench_url", "url", "run_id", "session_id"}
+    {
+        "project_id",
+        "project_name",
+        "review_url",
+        "workbench_url",
+        "url",
+        "run_id",
+        "session_id",
+        "validated_payload_hash",
+        "checked_rules",
+        "inputs_fingerprint",
+        "updated_in_version",
+    }
+)
+BY_ENGINE = {"origin": "rule"}
+LINE_FIELDS = {
+    "protection": ("catalog_id", "in_a", "poles", "curve"),
+    "cable": ("catalog_id", "designation"),
+    "overload": ("iz_a", "ok"),
+    "voltage_drop": ("du_total_pct", "limit_pct", "ok"),
+    "short_circuit": ("breaking_ok", "disconnection_ok"),
+}
+SAME_WARNINGS = 3  # cảnh báo cùng mã nêu chừng này, còn lại chỉ đếm; lỗi luôn nêu đủ
+# Câu trong mô tả tool đã có ở skill và quy tắc chung (basis, khóa, version, phiên): gửi mỗi vòng là thừa.
+KNOWN_SENTENCES = (
+    "Works in the open",
+    "Read-only.",
+    "project_id is the UUID",
+    "The first call on a large model",
+    "basis=own_initiative",
+    "basis=engineer_request",
+    "basis and request_quote as in",
+    "Fields already locked by the engineer",
+    "expected_version must be the current draft version",
 )
 SHORT_QUOTE_WORDS = 3
 MAX_QUOTE_CHARS = 2_000  # như EditRequest.request_quote
@@ -130,11 +163,107 @@ def tells_to_go_on(message: str) -> bool:
 def slim(value: Any) -> Any:
     """Bỏ khóa rỗng và thông tin riêng để tiết kiệm token. Giữ 0 và False vì có nghĩa."""
     if isinstance(value, dict):
-        kept = {k: slim(v) for k, v in value.items() if k not in DROPPED_KEYS}
-        return {k: v for k, v in kept.items() if v is not None and v != [] and v != {}}
+        kept = {
+            k: brief_issues(v) if k == "issues" and isinstance(v, list) else slim(v)
+            for k, v in value.items()
+            if k not in DROPPED_KEYS
+        }
+        return {
+            k: v
+            for k, v in kept.items()
+            # meta chỉ có origin=rule: engine đặt, không khóa, như đa số phần tử
+            if v is not None and v != [] and v != {} and not (k == "meta" and v == BY_ENGINE)
+        }
     if isinstance(value, list):
         return [slim(v) for v in value]
+    if isinstance(value, float):
+        return float(f"{value:.6g}")  # 0,8999999999999999 → 0,9
     return value
+
+
+def brief_issues(issues: list[Any]) -> list[Any]:
+    """Mọi lỗi, vài cảnh báo mỗi mã, bỏ mức ``info``. Số cảnh báo không nêu được đếm theo mã."""
+    shown: list[Any] = []
+    seen: dict[str, int] = {}
+    graded = [i for i in issues if isinstance(i, dict)]
+    for issue in sorted(graded, key=lambda i: i.get("severity") != "error"):  # lỗi đứng trước
+        if issue.get("severity") not in ("warning", "info"):
+            shown.append(slim(issue))
+        elif issue["severity"] == "warning":
+            code = str(issue.get("code"))
+            seen[code] = seen.get(code, 0) + 1
+            if seen[code] <= SAME_WARNINGS:
+                shown.append(slim({k: v for k, v in issue.items() if k != "data"}))
+    more = {code: n - SAME_WARNINGS for code, n in seen.items() if n > SAME_WARNINGS}
+    if more:
+        shown.append({"severity": "warning", "more_of_same_code": more})
+    return shown
+
+
+def brief_routes(data: Any, *, detailed: bool) -> Any:
+    """Tuyến cáp cho model: chiều dài theo vùng thay cho từng đoạn. Không ai sửa được tọa độ đoạn; hỏi đích
+    danh tuyến (``entity_ids``) thì có thêm các điểm gãy để chọn via_points."""
+    if not isinstance(data, dict):
+        return data
+    items = []
+    for item in data.get("items") or []:
+        segments = item.get("segments")
+        if not isinstance(segments, list) or not segments:
+            items.append(item)
+            continue
+        zones: dict[str, float] = {}
+        for s in segments:
+            zones[str(s["zone"])] = round(zones.get(str(s["zone"]), 0) + s["length_m"], 2)
+        row = {k: v for k, v in item.items() if k != "segments"}
+        row["length_by_zone_m"] = zones
+        if detailed:
+            points = [segments[0]["start"], *(s["end"] for s in segments)]
+            row["path_m"] = [[round(p[a], 2) for a in ("x", "y", "z")] for p in points]
+        items.append(row)
+    return {**data, "items": items}
+
+
+def brief_lines(data: Any) -> Any:
+    """Danh sách tuyến sizing: đủ để so các mạch. Cách lắp, hệ số, ngắn mạch thì hỏi đích danh ``entity_ids``."""
+    if not isinstance(data, dict):
+        return data
+    items = []
+    for item in data.get("items") or []:
+        if "cable" not in item:  # section khác (tủ, ống, RCD)
+            items.append(item)
+            continue
+        row = {
+            k: item.get(k)
+            for k in ("sizing_id", "owner_type", "owner_id", "phases", "length_m", "ib_a")
+        }
+        for name, fields in LINE_FIELDS.items():
+            part = item.get(name) or {}
+            row[name] = {k: part[k] for k in fields if k in part}
+        items.append(row)
+    return {**data, "items": items}
+
+
+def brief_schema(value: Any) -> Any:
+    """Bỏ phần JSON Schema không giúp model: ``title`` và nhánh null của tham số có mặc định null."""
+    if isinstance(value, list):
+        return [brief_schema(v) for v in value]
+    if not isinstance(value, dict):
+        return value
+    kept = {
+        k: brief_schema(v) for k, v in value.items() if not (k == "title" and isinstance(v, str))
+    }
+    if "default" in kept and kept["default"] is None:
+        del kept["default"]
+        options = [o for o in kept.get("anyOf") or [] if o != {"type": "null"}]
+        if len(options) == 1:
+            del kept["anyOf"]
+            kept = {**options[0], **kept}
+    return kept
+
+
+def brief_description(text: str) -> str:
+    sentences = re.split(r"(?<=\.)\s+", text.strip())
+    return " ".join(s for s in sentences if not s.startswith(KNOWN_SENTENCES))
 
 
 def fail(code: str, message: str) -> ToolOutput:
@@ -185,7 +314,7 @@ def fit(body: dict[str, Any], room: int) -> str | None:
             excess -= len(_dump(rows[keep])) + 1
         totals.setdefault(path, len(rows))
         parent[key] = rows[:keep]
-        if paged:
+        if paged and isinstance(page, dict):
             page["limit"], page["next_offset"] = keep, page["offset"] + keep
         body["cut"] = {
             "note": CUT_NOTE,
@@ -194,7 +323,7 @@ def fit(body: dict[str, Any], room: int) -> str | None:
     return text
 
 
-def pack(result: dict[str, Any]) -> ToolOutput:
+def pack(result: dict[str, Any], room: int = MAX_RESULT_CHARS) -> ToolOutput:
     """``ToolResult`` dạng dict → chuỗi gọn cho model."""
     issues = result.get("issues") or []
     errors = [i for i in issues if i.get("severity") == "error"]
@@ -204,9 +333,9 @@ def pack(result: dict[str, Any]) -> ToolOutput:
         k: v for k, v in result.items() if k not in ("status", "data")
     })}  # fmt: skip
     whole = _dump(body)
-    text = fit(body, MAX_RESULT_CHARS)
+    text = fit(body, room)
     if text is None:  # không còn danh sách để bớt: một chuỗi quá dài
-        text = _dump({"cut": {"note": CUT_NOTE}, "partial": whole[:MAX_RESULT_CHARS]})
+        text = _dump({"cut": {"note": CUT_NOTE}, "partial": whole[:room]})
     if not ok:
         first = (errors or issues or [{}])[0]
         code = str(first.get("code") or ErrorCode.TOOL_FAILED)
@@ -245,6 +374,7 @@ class Toolbox:
         self.speaking, self.went_on = speaking, went_on
         self._registry = host_registry(host)
         self._stages = {stage}
+        self.room = MAX_RESULT_CHARS  # số ký tự kết quả tool kế tiếp được dùng; vòng lặp đặt
         self.open_sessions: set[str] = set()  # phiên lượt này mở mà chưa đóng
         self.changed = False  # có lời gọi ghi thành công
 
@@ -277,8 +407,8 @@ class Toolbox:
     def _visible(schema: dict[str, Any]) -> dict[str, Any]:
         """Schema cho model: không có ``project_id``; ``stage_continue`` đòi thêm câu trích."""
         shown = copy.deepcopy(schema)
-        parameters = shown["parameters"]
-        parameters.pop("title", None)
+        shown["description"] = brief_description(shown["description"])
+        parameters = shown["parameters"] = brief_schema(shown["parameters"])
         properties = parameters.get("properties", {})
         properties.pop("project_id", None)
         required = [r for r in parameters.get("required", []) if r != "project_id"]
@@ -329,11 +459,17 @@ class Toolbox:
             # kỹ sư đọc lại cả câu mình nói, không phải đoạn model chọn
             arguments["request_quote"] = self.speaking.content.strip()[:MAX_QUOTE_CHARS]
         arguments["project_id"] = self.project_id
-        token = engineer_message.set(self.speaking and self.speaking.message_id)
+        token = engineer_message.set(self.speaking.message_id if self.speaking else None)
         try:
-            output = pack(self._registry.execute(call.name, arguments))
+            result = self._registry.execute(call.name, arguments)
         finally:
             engineer_message.reset(token)
+        detailed = bool(arguments.get("entity_ids"))
+        if call.name == "routing_get_draft":
+            result = {**result, "data": brief_routes(result.get("data"), detailed=detailed)}
+        elif call.name == "sizing_get_draft" and not detailed:
+            result = {**result, "data": brief_lines(result.get("data"))}
+        output = pack(result, self.room)
         if output.ok:
             self._note(call.name, arguments, output.data)
         return output

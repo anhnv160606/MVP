@@ -27,6 +27,7 @@ from agent_core.providers.base import (
     UsageReport,
 )
 from agent_core.tools import (
+    MAX_RESULT_CHARS,
     STAGES,
     Toolbox,
     ToolOutput,
@@ -43,7 +44,11 @@ log = logging.getLogger(__name__)
 
 MAX_ROUNDS = 16
 MAX_SAME_ERROR = 3
+MAX_FAILED_IN_ROW = 6  # các việc khác nhau, nhưng không việc nào được
+MAX_SAME_READ = 3  # đọc đúng một thứ, bản nháp không đổi
 MAX_CALLS_PER_ROUND = 8
+MAX_ROUND_CHARS = 24_000  # tổng kết quả tool của một vòng
+MIN_RESULT_CHARS = 3_000  # lời gọi cuối vòng vẫn còn chừng này
 MAX_ATTEMPTS = 3  # một lần gọi model, kể cả lần đầu
 RETRY_DELAY_S = 2.0
 RATE_DELAY_S = 20.0  # giới hạn theo phút: hai lần chờ cộng lại đủ một phút
@@ -61,6 +66,10 @@ STAGE_TEXT = {
 
 # Model chạm max_output_tokens: chữ hoặc tham số tool dừng giữa chừng.
 CUT_TEXT = "Câu trả lời trên bị cắt vì quá dài. Bấm Tiếp tục để tôi làm nốt."
+SAME_READ_TEXT = (
+    f"Đã đọc đúng nội dung này {MAX_SAME_READ} lần mà bản nháp không đổi. Trả lời kỹ sư bằng những gì đã "
+    "biết, hoặc hỏi kỹ sư chỗ chưa rõ."
+)
 FILTERED_TEXT = "Nhà cung cấp model chặn câu trả lời này theo bộ lọc nội dung của họ. Bạn thử nói lại theo cách khác."
 CUT_CALL_TEXT = (
     "Lời gọi bị cắt giữa chừng vì quá dài nên không chạy. Gọi lại với ít thao tác hơn, "
@@ -169,6 +178,14 @@ def _spoken(history: Sequence[ChatMessage]) -> tuple[ChatMessage | None, bool]:
     return history[start], went_on
 
 
+def _same(call: ToolCall) -> str:
+    """Tham số ở dạng so sánh được, không phụ thuộc thứ tự khóa."""
+    try:
+        return json.dumps(json.loads(call.arguments), sort_keys=True)
+    except ValueError:
+        return call.arguments
+
+
 def _errors(overview: dict[str, Any]) -> dict[str, int]:
     return {
         str(s["stage"]): int(s["errors"] or 0)
@@ -208,6 +225,8 @@ class _Run:
         self.messages = list(turn.history)
         self.done: list[str] = []  # việc đã làm, để nêu khi phải dừng giữa chừng
         self.failures: dict[tuple[str, str], int] = {}
+        self.failed_in_row = 0
+        self.reads: dict[tuple[str, str], int] = {}  # đọc thành công, tính từ lần ghi gần nhất
         self.rounds = self.calls = 0
         self.stage = "questionnaire"
         self.context = ""
@@ -321,6 +340,14 @@ class _Run:
                         "bản nháp không mất."
                     ),
                     ErrorCode.AGENT_BUDGET_EXCEEDED,
+                )
+            if not self.budget.turn_allows(request):
+                raise _Stop(
+                    "limit",
+                    self._progress(
+                        f"Lượt này đã dùng {self.budget.turn_used:,} token, gần trần "
+                        f"{self.budget.turn_limit:,} mỗi lượt nên tôi dừng. Bấm Tiếp tục để tôi làm nốt."
+                    ),
                 )
             self.rounds += 1
             reply = await self._ask(request)
@@ -486,7 +513,9 @@ class _Run:
 
     async def _run_calls(self, calls: Sequence[ToolCall], *, cut: bool = False) -> None:
         """Chạy tuần tự. Dừng giữa chừng thì lời gọi chưa chạy vẫn có kết quả, để lịch sử không bị hỏng."""
+        assert self.toolbox is not None
         stop: _Stop | None = None
+        room = MAX_ROUND_CHARS
         for order, call in enumerate(calls):
             if stop is None and self.turn.cancel.is_set():
                 stop = _Stop("cancelled", self._progress("Đã dừng theo yêu cầu."))
@@ -496,7 +525,9 @@ class _Run:
                 continue
             # chỉ lời gọi cuối có thể dở dang; các lời gọi trước đã nhận đủ
             broken = cut and order == len(calls) - 1 and not _complete(call)
+            self.toolbox.room = max(MIN_RESULT_CHARS, min(MAX_RESULT_CHARS, room))
             stop = await self._run_call(call, broken=broken)
+            room -= len(self.messages[-1].content)
         if stop is not None:
             raise stop
 
@@ -520,10 +551,11 @@ class _Run:
         )
         # Lượt ghi DB đang chạy luôn được chờ xong, kể cả khi kỹ sư bấm Dừng (§6.4).
         # Lời gọi dở dang không được chạy: tham số rỗng sẽ bị hiểu là "không có tham số".
+        refused = CUT_CALL_TEXT if broken else SAME_READ_TEXT if self._read_enough(call) else None
         working = asyncio.create_task(
-            asyncio.to_thread(fail, ErrorCode.INVALID_TOOL_CALL, CUT_CALL_TEXT)
-            if broken
-            else asyncio.to_thread(self.toolbox.run, call)
+            asyncio.to_thread(self.toolbox.run, call)
+            if refused is None
+            else asyncio.to_thread(fail, ErrorCode.INVALID_TOOL_CALL, refused)
         )
         while not (await asyncio.wait({working}, timeout=self.loop._progress_every_s))[0]:
             await self._emit(
@@ -556,25 +588,33 @@ class _Run:
         if self.toolbox.is_write(call.name) or output.code == ErrorCode.VERSION_CONFLICT:
             self.outdated = True
         if output.ok:
+            self.failed_in_row = 0
             if call.name in RUNS_ENGINE:
                 self.must_review = True
-            if self.toolbox.is_write(call.name):
+            if not self.toolbox.is_write(call.name):
+                key = (call.name, _same(call))
+                self.reads[key] = self.reads.get(key, 0) + 1
+            else:
+                self.reads.clear()  # bản nháp đã đổi: đọc lại là đúng
                 self.done.append(f"{call.name} ({output.summary})")
             return None
         return self._count_failure(call, output)
 
+    def _read_enough(self, call: ToolCall) -> bool:
+        return self.reads.get((call.name, _same(call)), 0) >= MAX_SAME_READ
+
     def _count_failure(self, call: ToolCall, output: ToolOutput) -> _Stop | None:
-        try:
-            same = json.dumps(json.loads(call.arguments), sort_keys=True)
-        except ValueError:
-            same = call.arguments
-        key = (call.name, same)
+        key = (call.name, _same(call))
         self.failures[key] = self.failures.get(key, 0) + 1
-        if self.failures[key] < MAX_SAME_ERROR:
+        self.failed_in_row += 1
+        if self.failures[key] < MAX_SAME_ERROR and self.failed_in_row < MAX_FAILED_IN_ROW:
             return None
-        text = (
-            f"Tôi thử một việc {MAX_SAME_ERROR} lần đều không được nên dừng lại: {output.summary}"
+        tried = (
+            f"Tôi thử một việc {MAX_SAME_ERROR} lần"
+            if self.failures[key] >= MAX_SAME_ERROR
+            else f"{self.failed_in_row} việc liên tiếp"
         )
+        text = f"{tried} đều không được nên dừng lại: {output.summary}"
         return _Stop(
             "needs_engineer", self._progress(text + " Bạn muốn tôi làm thế nào?"), output.code
         )

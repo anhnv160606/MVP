@@ -47,7 +47,8 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_model: str | None = None
     # Trần token mỗi hội thoại; kỹ sư quyết định nâng khi chạm.
-    agent_max_session_tokens: int = Field(default=200_000, ge=1_000)
+    agent_max_session_tokens: int = Field(default=500_000, ge=1_000)
+    agent_max_turn_tokens: int = Field(default=120_000, ge=1_000)
 
     @property
     def llm_configured(self) -> bool:

@@ -13,8 +13,12 @@ WARN_AT = 0.8
 
 
 class TokenBudget:
-    def __init__(self, limit: int, used: int = 0):
+    """Hai trần: cả hội thoại (``limit``, kỹ sư nâng được) và một lượt (``turn_limit``, bấm Tiếp tục để đi tiếp).
+    Trần mỗi lượt giữ cho một lượt lạc hướng không dùng hết phần của cả hội thoại."""
+
+    def __init__(self, limit: int, used: int = 0, turn_limit: int | None = None):
         self.limit, self.used = limit, used
+        self.turn_limit, self.turn_used = turn_limit, 0
         self._chars_per_token = CHARS_PER_TOKEN
         self._warned = used >= limit * WARN_AT
 
@@ -30,8 +34,17 @@ class TokenBudget:
         images = sum(len(m.images) for m in request.messages)
         return round(self._chars(request) / self._chars_per_token) + images * IMAGE_TOKENS
 
+    def _next(self, request: ChatRequest) -> int:
+        return self.estimate_input(request) + request.max_output_tokens
+
     def allows(self, request: ChatRequest) -> bool:
-        return self.used + self.estimate_input(request) + request.max_output_tokens <= self.limit
+        return self.used + self._next(request) <= self.limit
+
+    def turn_allows(self, request: ChatRequest) -> bool:
+        """Lần gọi đầu của lượt luôn được phép, để đặt trần thấp không làm chat đứng hẳn."""
+        if self.turn_limit is None or not self.turn_used:
+            return True
+        return self.turn_used + self._next(request) <= self.turn_limit
 
     def add(self, request: ChatRequest, usage: TokenUsage | None, output_chars: int) -> TokenUsage:
         """Cộng một lần gọi; không có usage (API không trả, hoặc bị ngắt giữa chừng) thì ước tính."""
@@ -45,6 +58,7 @@ class TokenBudget:
             measured = self._chars(request) / usage.input_tokens
             self._chars_per_token = min(max(measured, 1.0), 4.0)
         self.used += usage.total
+        self.turn_used += usage.total
         return usage
 
     def crossed_warning(self) -> bool:

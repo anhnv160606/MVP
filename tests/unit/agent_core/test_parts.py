@@ -9,6 +9,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from agent_core.budget import TokenBudget
 from agent_core.context import (
     FULL_TURNS,
     OLD_TURNS,
@@ -20,7 +21,14 @@ from agent_core.context import (
 )
 from agent_core.providers.base import ChatRequest, Finished, ProviderError, TextDelta
 from agent_core.providers.openai_compatible import OpenAICompatibleProvider
-from agent_core.tools import MAX_RESULT_CHARS, pack, quote_is_real, slim, tells_to_go_on
+from agent_core.tools import (
+    MAX_RESULT_CHARS,
+    brief_routes,
+    pack,
+    quote_is_real,
+    slim,
+    tells_to_go_on,
+)
 from agent_core.trace import Scrubber
 from config.settings import Settings
 from contracts.agent import ChatMessage, ToolCall
@@ -210,12 +218,12 @@ def test_slim_keeps_zero_and_false():
     assert kept == {"b": 0, "c": False}
 
 
-def turn(n, result="x" * 3000):
+def turn(n):
     call = ToolCall(call_id=f"c{n}", name="placement_get_draft", arguments="{}")
     return [
         said(f"câu {n}"),
         ChatMessage(role="assistant", tool_calls=[call]),
-        ChatMessage(role="tool", content=result, tool_call_id=f"c{n}",
+        ChatMessage(role="tool", content=f"{n}" + "x" * 3000, tool_call_id=f"c{n}",
                     tool_name="placement_get_draft", ok=True, summary=f"bản nháp v{n}"),
         ChatMessage(role="assistant", content=f"trả lời {n}"),
     ]  # fmt: skip
@@ -267,7 +275,8 @@ def test_settings_need_all_three_values():
     full = Settings(
         _env_file=None, llm_base_url="https://llm.example/v1", llm_api_key=KEY, llm_model="m"
     )
-    assert full.llm_configured and full.agent_max_session_tokens == 200_000
+    assert full.llm_configured and full.agent_max_session_tokens == 500_000
+    assert full.agent_max_turn_tokens == 120_000
     assert KEY not in repr(full)
 
 
@@ -306,3 +315,61 @@ def test_reminder_does_not_count_as_a_turn():
     history.insert(-1, ChatMessage(role="user", origin="event", content=REVIEW_TEXT))
     assert compact(history)[0].content == "câu 0"
     assert sum("x" * 3000 in m.content for m in compact(history)) == FULL_TURNS
+
+
+# --- M52: gửi ít hơn ------------------------------------------------------------------------------
+
+
+def test_many_warnings_of_one_kind_are_counted_but_errors_are_all_shown():
+    def issue(severity, code, n):
+        return {"severity": severity, "code": code, "message": str(n)}
+
+    issues = [issue("warning", "A", n) for n in range(9)] + [issue("info", "I", 0)]
+    issues += [issue("error", "E", n) for n in range(7)]
+    shown = slim({"issues": issues})["issues"]
+    assert [i["code"] for i in shown[:7]] == ["E"] * 7
+    assert [i.get("code") for i in shown[7:]] == ["A"] * 3 + [None]
+    assert shown[-1]["more_of_same_code"] == {"A": 6}
+
+
+def test_only_what_the_engine_placed_loses_its_meta():
+    rows = [
+        {"id": 1, "meta": {"origin": "rule", "locked_fields": []}},
+        {"id": 2, "meta": {"origin": "rule", "locked_fields": ["name"]}},
+    ]
+    assert slim(rows) == [{"id": 1}, rows[1]]
+
+
+def test_routes_are_lengths_by_zone_until_asked_by_id():
+    def point(x):
+        return {"x": x, "y": 0.0, "z": 2.5}
+
+    segments = [
+        {"zone": "ceiling", "length_m": 1.0, "start": point(0.0), "end": point(1.0)},
+        {"zone": "ceiling", "length_m": 2.0, "start": point(1.0), "end": point(3.0)},
+    ]
+    data = {"items": [{"route_id": "r", "segments": segments}, {"riser_id": "t"}]}
+    brief = brief_routes(data, detailed=False)["items"]
+    assert brief == [{"route_id": "r", "length_by_zone_m": {"ceiling": 3.0}}, {"riser_id": "t"}]
+    path = brief_routes(data, detailed=True)["items"][0]["path_m"]
+    assert path == [[0.0, 0.0, 2.5], [1.0, 0.0, 2.5], [3.0, 0.0, 2.5]]
+
+
+def test_the_same_reading_is_sent_once():
+    def read(name, text):
+        call = ToolCall(call_id=name, name="placement_get_draft", arguments="{}")
+        result = ChatMessage(role="tool", tool_call_id=name, tool_name=call.name, content=text)
+        return [ChatMessage(role="assistant", tool_calls=[call]), result]
+
+    start = ChatMessage(role="user", content="xem", origin="engineer")
+    shown = compact([start, *read("a", "x" * 3000), *read("b", "x" * 3000), *read("c", "y" * 3000)])
+    texts = [m.content for m in shown if m.role == "tool"]
+    assert texts[0].startswith("[Đã rút gọn]") and texts[1:] == ["x" * 3000, "y" * 3000]
+
+
+def test_one_turn_cannot_spend_the_whole_conversation():
+    request = ChatRequest(system="x" * 2500, messages=[], max_output_tokens=100)
+    budget = TokenBudget(100_000, turn_limit=1_000)
+    assert budget.turn_allows(request)  # lần đầu của lượt luôn được gọi
+    budget.add(request, None, 0)
+    assert not budget.turn_allows(request) and budget.allows(request)

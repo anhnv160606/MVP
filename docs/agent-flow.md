@@ -434,11 +434,12 @@ class ChatProvider(Protocol):
 
 ### 6.5 Token
 
-- Trần mỗi hội thoại `AGENT_MAX_SESSION_TOKENS`, mặc định 200.000 **(tự quyết)**, tức khoảng một phần năm hạn mức miễn phí. Cảnh báo ở 80%.
+- Trần mỗi hội thoại `AGENT_MAX_SESSION_TOKENS`, mặc định 500.000, tức khoảng một nửa hạn mức miễn phí; trần mỗi lượt `AGENT_MAX_TURN_TOKENS`, mặc định 120.000 (M52, người dùng duyệt 2026-12-27). Cảnh báo ở 80% trần hội thoại. Hội thoại tạo trước M52 giữ trần cũ.
+- Chạm trần lượt: dừng với trạng thái `limit`, kỹ sư bấm Tiếp tục để đi tiếp. Lần gọi đầu của lượt không bị trần này chặn.
 - Đếm theo `usage` do API trả, gồm cả token suy luận. Không có `usage` thì ước tính theo số ký tự và ghi là ước tính.
 - Chạm trần: dừng gọn, nói đã làm tới đâu, kỹ sư quyết định nâng.
 - Mặc định **tắt suy luận** (`enable_thinking=false`) vì Qwen3.8-27B bật sẵn và token suy luận tính vào hạn mức. Chưa đánh giá lại vì chưa gọi model thật.
-- **Ước tính theo số ký tự (M48, chưa đo bằng model thật):** mỗi vòng gửi 10.000–13.000 token, gồm skill 12.000–16.000 ký tự và mô tả tool 13.000–17.000 ký tự. Trần 200.000 vì vậy chỉ đủ khoảng 15–18 vòng, ít hơn một lượt thiết kế đủ bốn giai đoạn có sửa và rà.
+- **Ước tính theo số ký tự (M48, chưa đo bằng model thật):** mỗi vòng gửi 10.000–13.000 token, gồm skill 12.000–16.000 ký tự và mô tả tool 13.000–17.000 ký tự. Trần cũ 200.000 vì vậy chỉ đủ khoảng 15–18 vòng.
 
 ### 6.6 Ghi vết và riêng tư
 
@@ -488,6 +489,13 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Dòng trả lời đứt giữa chừng (lỗi `httpx`, hoặc không có `finish_reason`) là lỗi mạng: bỏ phần chữ dở, phát sự kiện `retrying`, gọi lại. `agent_core/providers/` vì vậy import `httpx`, thư viện mạng của SDK `openai`.
 - Mất giữ chỗ (`Turn.lost` hoặc `AGENT_TURN_LOST`): không nộp phiên, không tính lại. Server tắt hoặc lỗi chương trình: chỉ nộp phiên.
 - Vết ghi qua hàng đợi ở luồng nền, đúng thứ tự.
+
+**M52, token.** Các ngưỡng dưới đây là **(tự quyết)**, chưa thử với model thật.
+
+- Một kết quả tool tối đa 10.000 ký tự, một vòng tối đa 24.000 (lời gọi cuối vẫn còn ít nhất 3.000). Kết quả đã đọc được giữ trong 12.000 ký tự, mới nhất trước; đọc lại đúng nội dung cũ thì chỉ gửi bản mới nhất.
+- Lõi agent rút gọn trước khi gửi model; kết quả cho host MCP không đổi: lỗi nêu đủ và đứng trước, cảnh báo cùng mã nêu 3 cái rồi đếm, bỏ mức `info`; tuyến cáp và sizing chỉ còn số chính, đọc với `entity_ids` thì có chi tiết; bỏ `meta` khi engine đặt và không khóa.
+- Đọc cùng một thứ quá 3 lần mà bản nháp không đổi thì bị từ chối. 6 lời gọi liên tiếp đều lỗi thì dừng lượt.
+- **Đo bằng LLM giả, IFC mẫu, token ước tính, so với trước M49:** lượt đọc sizing, tuyến rồi sizing: 98.158 → 72.003 (giảm 27%). Lượt mở cả bốn giai đoạn và đọc mọi bản nháp ba lần: 133.219 → 119.240 (giảm 10%). **Chưa đạt mục tiêu 30%.** Phần còn lại chủ yếu là skill và mô tả tool gửi mỗi vòng; cắt tiếp là bớt hướng dẫn, nên chờ đo bằng model thật.
 
 ## 7. Danh sách tự rà
 
