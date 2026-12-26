@@ -62,7 +62,6 @@ def test_settings_have_no_legacy_fields():
         "playbook_path",
         "enable_ifcmcp",
         "llm_provider",
-        "llm_model",
         "openrouter_api_key",
         "max_agent_rounds",
         "dev_tools_enabled",

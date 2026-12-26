@@ -5,7 +5,7 @@ import json
 from typing import Literal
 from uuid import UUID
 
-from pydantic import HttpUrl, SecretStr
+from pydantic import Field, HttpUrl, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +40,18 @@ class Settings(BaseSettings):
     workbench_state_poll_s: float = 3.0
     # Tên host (không kèm cổng) được nhận ở header Host/Origin của cả hai cổng; chống DNS rebinding.
     allowed_hosts: list[str] = ["127.0.0.1", "localhost", "[::1]"]
+
+    # docs/agent-flow.md §6: agent thiết kế trong Workbench, API kiểu OpenAI. Đổi nhà cung cấp hay vLLM tự
+    # host chỉ bằng ba giá trị này. Thiếu một trong ba: chat báo cách cấu hình, phần khác vẫn chạy.
+    llm_base_url: HttpUrl | None = None
+    llm_api_key: SecretStr | None = None
+    llm_model: str | None = None
+    # Trần token mỗi hội thoại; kỹ sư quyết định nâng khi chạm.
+    agent_max_session_tokens: int = Field(default=200_000, ge=1_000)
+
+    @property
+    def llm_configured(self) -> bool:
+        return bool(self.llm_base_url and self.llm_api_key and self.llm_model)
 
     @property
     def mcp_url(self) -> str:

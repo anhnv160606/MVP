@@ -26,7 +26,7 @@ run "ruff format --check" uv run ruff format --check .
 
 # Type check các package lõi và mcp_server (tự thêm khi M01 tạo package).
 TYPED_PACKAGES=()
-for pkg in contracts engines dxf_engine sld exports mcp_server; do
+for pkg in contracts engines dxf_engine sld exports mcp_server agent_core; do
   [ -d "$pkg" ] && TYPED_PACKAGES+=("$pkg")
 done
 if [ "${#TYPED_PACKAGES[@]}" -gt 0 ]; then

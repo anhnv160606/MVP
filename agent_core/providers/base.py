@@ -1,0 +1,53 @@
+"""Giao diện nhà cung cấp model: một lời gọi là một dòng sự kiện."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from contracts.agent import ChatMessage, TokenUsage, ToolCall
+from contracts.common import ErrorCode
+
+
+@dataclass(frozen=True)
+class ChatRequest:
+    system: str
+    messages: list[ChatMessage]
+    tools: list[dict[str, Any]] = field(default_factory=list)  # {name, description, parameters}
+    max_output_tokens: int = 4_096
+
+
+@dataclass(frozen=True)
+class TextDelta:
+    text: str
+
+
+@dataclass(frozen=True)
+class ToolCallReady:
+    call: ToolCall
+
+
+@dataclass(frozen=True)
+class UsageReport:
+    usage: TokenUsage
+
+
+@dataclass(frozen=True)
+class Finished:
+    reason: str  # stop | tool_calls | length
+
+
+ChatEvent = TextDelta | ToolCallReady | UsageReport | Finished
+
+
+class ProviderError(Exception):
+    """Lỗi gọi model. ``str()`` không bao giờ chứa lời của nhà cung cấp (có thể lộ khóa hay nội dung)."""
+
+    def __init__(self, code: ErrorCode, *, retryable: bool = False, status: int | None = None):
+        super().__init__(f"{code}" + (f" (HTTP {status})" if status else ""))
+        self.code, self.retryable, self.status = code, retryable, status
+
+
+class ChatProvider(Protocol):
+    def complete(self, request: ChatRequest) -> AsyncIterator[ChatEvent]: ...

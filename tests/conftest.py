@@ -42,6 +42,13 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_live)
 
 
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """Máy dev có thể đặt sẵn khóa model trong biến môi trường: test không bao giờ được dùng."""
+    for name in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(scope="session")
 def cloud_config(request):
     """Cấu hình project test đã qua guard. Lỗi guard → test FAIL (không skip ngầm)."""

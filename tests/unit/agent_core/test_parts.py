@@ -1,0 +1,199 @@
+"""M44 — phần rời của lõi agent: provider kiểu OpenAI, trích lời, rút gọn lịch sử, prompt."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from agent_core.context import (
+    FULL_TURNS,
+    SURVEY_SECTION,
+    compact,
+    skill_text,
+    system_prompt,
+)
+from agent_core.providers.base import ChatRequest, Finished, ProviderError, TextDelta
+from agent_core.providers.openai_compatible import OpenAICompatibleProvider
+from agent_core.tools import quote_is_real, slim
+from agent_core.trace import Scrubber
+from config.settings import Settings
+from contracts.agent import ChatMessage, ToolCall
+from contracts.common import ErrorCode
+from tests.support.agent import said
+
+KEY = "sk-khoa-gia-0123456789"
+
+
+def chunk(delta, *, finish=None, usage=None):
+    return {
+        "id": "x", "object": "chat.completion.chunk", "created": 1, "model": "m",
+        "choices": [] if delta is None else [{"index": 0, "delta": delta, "finish_reason": finish}],
+        "usage": usage,
+    }  # fmt: skip
+
+
+def answer(handler, request=None):
+    """Đọc hết một lần gọi qua HTTP giả."""
+    provider = OpenAICompatibleProvider(
+        "https://llm.example/v1", SecretStr(KEY), "qwen-thu",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )  # fmt: skip
+
+    async def read():
+        found = request or ChatRequest(system="S", messages=[said("Chào")])
+        return [event async for event in provider.complete(found)]
+
+    return asyncio.run(read())
+
+
+def test_openai_stream_is_translated():
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        call = {"index": 0, "id": "c1", "function": {"name": "design_changes", "arguments": '{"li'}}
+        rest = {"index": 0, "function": {"arguments": 'mit": 2}'}}
+        usage = {"prompt_tokens": 90, "completion_tokens": 12, "total_tokens": 102,
+                 "prompt_tokens_details": {"cached_tokens": 40}}  # fmt: skip
+        rows = [
+            chunk({"role": "assistant", "content": "Để tôi "}),
+            chunk({"content": "xem."}),
+            chunk({"tool_calls": [call]}),
+            chunk({"tool_calls": [rest]}, finish="tool_calls"),
+            chunk(None, usage=usage),
+        ]
+        body = "".join(f"data: {json.dumps(r)}\n\n" for r in rows) + "data: [DONE]\n\n"
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=body)
+
+    history = [
+        ChatMessage(role="user", content="Nhìn mặt bằng", images=["data:image/png;base64,AAAA"]),
+        ChatMessage(role="assistant", tool_calls=[ToolCall(call_id="a", name="t", arguments="{}")]),
+        ChatMessage(role="tool", content="{}", tool_call_id="a", tool_name="t"),
+    ]
+    tools = [{"name": "t", "description": "d", "parameters": {"type": "object"}}]
+    events = answer(handler, ChatRequest(system="S", messages=history, tools=tools))
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Để tôi xem."
+    call = next(e.call for e in events if hasattr(e, "call"))
+    assert (call.call_id, call.name, call.arguments) == ("c1", "design_changes", '{"limit": 2}')
+    usage = next(e.usage for e in events if hasattr(e, "usage"))
+    assert (usage.input_tokens, usage.output_tokens, usage.cached_tokens) == (90, 12, 40)
+    assert events[-1] == Finished("tool_calls")
+    assert seen["enable_thinking"] is False and seen["stream_options"] == {"include_usage": True}
+    system, picture, asked, result = seen["messages"]
+    assert system == {"role": "system", "content": "S"}
+    assert [p["type"] for p in picture["content"]] == ["image_url", "text"]
+    assert asked["tool_calls"][0]["function"] == {"name": "t", "arguments": "{}"}
+    assert result == {"role": "tool", "tool_call_id": "a", "content": "{}"}
+    assert seen["tools"] == [{"type": "function", "function": tools[0]}]
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code", "retryable"),
+    [
+        (401, {"code": "invalid_api_key"}, ErrorCode.LLM_AUTH_FAILED, False),
+        (403, {"code": "AllocationQuota.FreeTierOnly"}, ErrorCode.LLM_QUOTA_EXHAUSTED, False),
+        (429, {"code": "insufficient_quota"}, ErrorCode.LLM_QUOTA_EXHAUSTED, False),
+        (429, {"code": "rate_limit"}, ErrorCode.LLM_UNAVAILABLE, True),
+        (400, {"code": "bad"}, ErrorCode.LLM_BAD_REQUEST, False),
+        (503, {}, ErrorCode.LLM_UNAVAILABLE, True),
+    ],
+)
+def test_provider_errors_are_coded_and_hide_the_text(status, body, code, retryable):
+    error = {"error": {"message": f"Incorrect API key provided: {KEY}", **body}}
+    with pytest.raises(ProviderError) as caught:
+        answer(lambda _request: httpx.Response(status, json=error))
+    assert (caught.value.code, caught.value.retryable) == (code, retryable)
+    assert KEY not in str(caught.value) and caught.value.__cause__ is None
+
+
+def test_lost_connection_can_be_retried():
+    def handler(request):
+        raise httpx.ConnectError("mất mạng", request=request)
+
+    with pytest.raises(ProviderError) as caught:
+        answer(handler)
+    assert caught.value.code == ErrorCode.LLM_UNAVAILABLE and caught.value.retryable
+
+
+def test_quote_must_be_what_the_engineer_said():
+    messages = ["Dời ổ cắm bếp sang trái 30 cm giúp tôi", "Ừ"]
+    assert quote_is_real("dời ổ cắm bếp sang trái 30 cm", messages)
+    assert quote_is_real("“Dời ổ cắm bếp, sang trái”", messages)
+    assert quote_is_real("ừ", messages)  # câu ngắn: trọn tin nhắn mới nhất
+    assert not quote_is_real("dời ổ", messages)
+    assert not quote_is_real("dời ổ cắm phòng ngủ sang trái", messages)
+    assert not quote_is_real("cắm bếp sang trá", messages)  # cắt giữa từ
+    assert not quote_is_real("ừ", ["Ừ", "Khoan đã"])
+    assert not quote_is_real("...", messages) and not quote_is_real("ừ", [])
+
+
+def test_slim_keeps_zero_and_false():
+    kept = slim(
+        {"a": None, "b": 0, "c": False, "d": [], "project_name": "Nhà ông X", "e": {"f": None}}
+    )
+    assert kept == {"b": 0, "c": False}
+
+
+def turn(n, result="x" * 3000):
+    call = ToolCall(call_id=f"c{n}", name="placement_get_draft", arguments="{}")
+    return [
+        said(f"câu {n}"),
+        ChatMessage(role="assistant", tool_calls=[call]),
+        ChatMessage(role="tool", content=result, tool_call_id=f"c{n}",
+                    tool_name="placement_get_draft", ok=True, summary=f"bản nháp v{n}"),
+        ChatMessage(role="assistant", content=f"trả lời {n}"),
+    ]  # fmt: skip
+
+
+def test_old_turns_shrink_to_one_line_per_tool():
+    history = [m for n in range(8) for m in turn(n)]
+    shown = compact(history)
+    text = "\n".join(m.content for m in shown)
+    assert "câu 0" in text and "trả lời 0" in text and "placement_get_draft: bản nháp v0" in text
+    assert text.count("x" * 3000) == FULL_TURNS
+    for message in shown[: -4 * FULL_TURNS]:
+        assert message.role != "tool" and not message.tool_calls
+    assert sum(len(m.content) for m in shown) < sum(len(m.content) for m in history) / 2
+
+
+def test_every_tool_call_has_a_result_after_an_interruption():
+    broken = turn(1)[:2]
+    shown = compact([*broken, said("tiếp tục đi")])
+    assert [m.role for m in shown] == ["user", "assistant", "tool", "user"]
+    assert "Đọc lại tình trạng" in shown[2].content and shown[2].tool_call_id == "c1"
+
+
+def test_only_the_latest_image_is_sent():
+    pictures = [
+        ChatMessage(role="user", content=str(n), images=["data:image/png;base64,AA"])
+        for n in (1, 2)
+    ]
+    assert [len(m.images) for m in compact(pictures)] == [0, 1]
+
+
+def test_prompt_uses_the_shared_skills():
+    survey, sizing = system_prompt("questionnaire"), system_prompt("sizing")
+    assert f"## {SURVEY_SECTION}" in survey and f"## {SURVEY_SECTION}" not in sizing
+    assert skill_text("design-sizing") in sizing and skill_text("design-sizing") not in survey
+    assert "## Sửa bản nháp" in sizing and not sizing.startswith("---")
+
+
+def test_scrubber_hides_known_keys_and_pictures():
+    clean = Scrubber(["khoa-tu-host"]).value(
+        {"a": ["khoa-tu-host", "sk-abcdefgh"], "b": "data:image/png;base64," + "A" * 500, "c": 3}
+    )
+    assert clean["a"] == ["***", "***"] and clean["c"] == 3
+    assert clean["b"].startswith("[ảnh sha256:") and "AAAA" not in clean["b"]
+
+
+def test_settings_need_all_three_values():
+    assert not Settings(_env_file=None).llm_configured
+    full = Settings(
+        _env_file=None, llm_base_url="https://llm.example/v1", llm_api_key=KEY, llm_model="m"
+    )
+    assert full.llm_configured and full.agent_max_session_tokens == 200_000
+    assert KEY not in repr(full)

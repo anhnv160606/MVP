@@ -20,13 +20,14 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "mcp>=2.4,<3",
     "ezdxf>=1.4.5",
+    "openai>=1.60,<3",
 ]
 
 [project.scripts]
 electrical-mcp = "mcp_server.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["config", "contracts", "database", "workflow", "api", "tools", "ifc_engine", "dxf_engine", "engines", "sld", "exports", "mcp_server"]
+packages = ["config", "contracts", "database", "workflow", "api", "tools", "ifc_engine", "dxf_engine", "engines", "sld", "exports", "mcp_server", "agent_core"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
