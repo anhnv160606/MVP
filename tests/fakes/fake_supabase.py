@@ -12,7 +12,7 @@ import copy
 import itertools
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 STAGE_ORDER = ["questionnaire", "devices", "panels", "routing", "sizing", "export"]
@@ -32,6 +32,10 @@ NO_DELETE = {
     "questionnaire_drafts",
     "design_change_sets",
     "design_approvals",
+    "agent_conversations",
+    "agent_messages",
+    "agent_runs",
+    "agent_steps",
 }
 ID_TABLES = {
     "projects",
@@ -40,6 +44,7 @@ ID_TABLES = {
     "artifacts",
     "change_proposals",
     "design_approvals",
+    "agent_conversations",
 }
 
 # Giá trị mặc định cột (DEFAULT trong migration).
@@ -49,6 +54,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "decided_at": None,
         "consumed_run_id": None,
         "consumed_at": None,
+        "candidate": None,
+        "situation_hash": None,
+        "explanation": None,
+        "replaced_by": None,
     },
     "artifacts": {"status": "pending", "file_id": None, "content_hash": None, "error": None},
     "project_files": {"status": "pending", "bucket": "ifc-files"},
@@ -64,6 +73,10 @@ class FakeAPIError(Exception):
 
 def now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def later(seconds: float) -> str:
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
 
 
 @dataclass
@@ -296,8 +309,21 @@ class FakeSupabase:
 
     def check_update(self, table: str, row: dict[str, Any], values: dict[str, Any]) -> None:
         if table == "change_proposals":  # trigger change_proposals_guard
-            if row["status"] != "pending" and values.get("status", row["status"]) != row["status"]:
+            old, new = row["status"], values.get("status", row["status"])
+            onward = {"found": {"pending", "outdated"}, "pending": {"accepted", "rejected", "kept"}}
+            onward["pending"] |= {"replaced", "outdated", "note"}
+            if new != old and new not in onward.get(old, set()):
                 raise FakeAPIError("P0001", f"proposal đã {row['status']} không thể đổi trạng thái")
+            if {"candidate", "situation_hash"} & set(values):
+                raise FakeAPIError("P0001", "không sửa được phương án của đề xuất")
+            if (new in {"found", "pending"}) != (
+                values.get("decided_at", row["decided_at"]) is None
+            ):
+                raise FakeAPIError("23514", "change_proposals_decided_check")
+            if new == "pending" and old != "pending":
+                same = self._rows(table, situation_hash=row.get("situation_hash"), status="pending")
+                if any(r["project_id"] == row["project_id"] for r in same):
+                    raise FakeAPIError("23505", "change_proposals_one_pending")
             if row.get("consumed_at") is not None and "consumed_at" in values:
                 raise FakeAPIError("P0001", "feedback của proposal đã được dùng")
             if values.get("consumed_at") is not None and row["status"] != "accepted":
@@ -589,11 +615,16 @@ class FakeSupabase:
                 return conflict("INVALID_TOOL_CALL", reason="unknown_change_set")
             if self._rows("design_change_sets", undo_of=undone):
                 return conflict("INVALID_TRANSITION", reason="already_undone")
-        if undone is not None or p_change_set["basis"] == "recompute":
+        if undone is not None or p_change_set["basis"] in {"recompute", "proposal"}:
             for item in p_items:
                 state = self._stage(p_project_id, item["stage"])
                 if state is not None and state["status"] in {"running", "applying"}:
                     return conflict("INVALID_TRANSITION", reason="stage_busy", stage=item["stage"])
+        proposal = p_change_set.get("proposal_id")
+        if proposal is not None and not self._rows(
+            "change_proposals", id=proposal, project_id=p_project_id, status="pending"
+        ):
+            return conflict("INVALID_TRANSITION", reason="proposal_not_pending")
         before = copy.deepcopy(self.tables)
         saved = []
         for item in p_items:
@@ -619,6 +650,8 @@ class FakeSupabase:
                 **p_change_set,
             },
         )
+        for row in self._rows("change_proposals", id=proposal) if proposal else []:
+            row.update(status="accepted", decided_at=now())
         return {"status": "created", "change_set": change_set, "rows": saved}
 
     # --- M38: duyệt cuối (migration 20261229000000_design_approvals.sql) ------------------------
@@ -785,6 +818,94 @@ class FakeSupabase:
             status="applied" if p_error is None else "failed", error=p_error, finished_at=now()
         )
         return {"status": approval["status"], "approval": copy.deepcopy(approval)}
+
+    # --- agent (M45) ---------------------------------------------------------
+    def _agent_expire(self, project_id: str) -> None:
+        for row in self._rows("agent_conversations", project_id=project_id, status="running"):
+            if row["lease_until"] <= now():
+                for run in self._rows("agent_runs", id=row["run_id"], status="running"):
+                    run["status"] = "interrupted"
+                row.update(status="interrupted", lease_until=None, cancel_requested=False,
+                           last_finished_at=now())  # fmt: skip
+
+    def _agent_turn(self, run_id: str) -> dict[str, Any] | None:
+        return next(iter(self._rows("agent_conversations", run_id=run_id, status="running")), None)
+
+    def _rpc_agent_turn_begin(
+        self, p_project_id, p_conversation_id, p_run_id, p_message, p_lease_s, p_token_limit,
+        p_stage, p_model,
+    ):  # fmt: skip
+        self._agent_expire(p_project_id)
+        if self._rows("agent_conversations", project_id=p_project_id, status="running"):
+            return conflict("AGENT_BUSY", reason="turn_running")
+        if p_conversation_id is None:
+            made = self.insert_row("agent_conversations", {
+                "project_id": p_project_id, "status": "idle", "run_id": None, "lease_until": None,
+                "cancel_requested": False, "used_tokens": 0, "token_limit": p_token_limit,
+                "next_seq": 1, "last_outcome": None, "last_finished_at": None,
+            })  # fmt: skip
+            p_conversation_id = made["id"]
+        rows = self._rows("agent_conversations", id=p_conversation_id, project_id=p_project_id)
+        if not rows:
+            return conflict("INVALID_TOOL_CALL", reason="unknown_conversation")
+        row = rows[0]
+        self._agent_say(row, p_run_id, p_message)
+        self.insert_row("agent_runs", {
+            "id": p_run_id, "project_id": p_project_id, "conversation_id": row["id"],
+            "stage": p_stage, "model": p_model, "status": "running",
+            "user_message": p_message.get("content") or "",
+        })  # fmt: skip
+        row.update(status="running", run_id=p_run_id, cancel_requested=False,
+                   lease_until=later(p_lease_s))  # fmt: skip
+        return {"conversation": copy.deepcopy(row)}
+
+    def _agent_say(self, row, run_id, message):
+        self.insert_row("agent_messages", {
+            "conversation_id": row["id"], "project_id": row["project_id"], "seq": row["next_seq"],
+            "run_id": run_id, "content": message,
+        })  # fmt: skip
+        row["next_seq"] += 1
+
+    def _rpc_agent_turn_touch(self, p_run_id, p_lease_s):
+        row = self._agent_turn(p_run_id)
+        if row is None:
+            return conflict("AGENT_TURN_LOST", reason="lease_lost")
+        row["lease_until"] = later(p_lease_s)
+        return {"conversation": copy.deepcopy(row)}
+
+    def _rpc_agent_turn_append(self, p_run_id, p_message, p_tokens):
+        row = self._agent_turn(p_run_id)
+        if row is None:
+            return conflict("AGENT_TURN_LOST", reason="lease_lost")
+        if p_message is not None:
+            self._agent_say(row, p_run_id, p_message)
+        row["used_tokens"] += p_tokens or 0
+        return {"conversation": copy.deepcopy(row), "seq": row["next_seq"] - 1}
+
+    def _rpc_agent_turn_end(self, p_run_id, p_outcome):
+        row = self._agent_turn(p_run_id)
+        if row is None:
+            return conflict("AGENT_TURN_LOST", reason="lease_lost")
+        status = p_outcome["status"]
+        row.update(status="interrupted" if status == "interrupted" else "idle", lease_until=None,
+                   cancel_requested=False, last_outcome=p_outcome, last_finished_at=now())  # fmt: skip
+        for run in self._rows("agent_runs", id=p_run_id):
+            run.update(status=status, final_text=p_outcome["text"], error_code=p_outcome["code"])
+        return {"conversation": copy.deepcopy(row)}
+
+    def _rpc_agent_turn_cancel(self, p_project_id):
+        self._agent_expire(p_project_id)
+        rows = self._rows("agent_conversations", project_id=p_project_id, status="running")
+        for row in rows:
+            row["cancel_requested"] = True
+        return {"running": bool(rows)}
+
+    def _rpc_agent_set_limit(self, p_conversation_id, p_token_limit):
+        for row in self._rows("agent_conversations", id=p_conversation_id):
+            if p_token_limit >= row["used_tokens"]:
+                row["token_limit"] = p_token_limit
+                return {"conversation": copy.deepcopy(row)}
+        return conflict("INVALID_TOOL_CALL", reason="bad_limit")
 
     def _rpc_context_register(self, p_project_id, p_stage, p_context):
         context_id = p_context.get("context_id")
