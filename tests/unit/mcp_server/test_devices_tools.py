@@ -13,9 +13,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.app import create_app
-from contracts.common import Stage
+from contracts.common import Stage, canonical_hash
 from mcp_server.server import build_adapter, create_server
 from tests.support.mcp_harness import (
+    ASKED,
     HALL,
     LIVING,
     M03_TOOLS,
@@ -90,14 +91,14 @@ def first(world, device_type):
     return next(i for i in draft(world)["data"]["items"] if i["device_type"] == device_type)
 
 
-def modify(world, *operations, version=None):
+def modify(world, *operations, version=None, **why):
     version = version if version is not None else draft(world)["data"]["version"]
     ops = [{"entity_type": "device", "reason": "kỹ sư yêu cầu", **op} for op in operations]
     ((content, is_error),) = call(
         world,
         (
             "placement_modify_draft",
-            {"project_id": world.pid, "expected_version": version, "operations": ops},
+            {"project_id": world.pid, "expected_version": version, "operations": ops, **why},
         ),
     )
     return content, is_error
@@ -195,7 +196,7 @@ def test_host_adds_edits_and_removes_an_outlet_like_the_engineer(world):
     content, is_error = modify(world, {"op": "add", "value": value})
     assert not is_error, content
     (added,) = [i for i in draft(world)["data"]["items"] if i["device_id"] not in known]
-    assert added["name"] == "Ổ của AI" and "position_m" in added["agent_locked_fields"]
+    assert added["name"] == "Ổ của AI" and "position_m" not in added.get("locked_fields", [])
     edit = {"op": "set", "entity_id": added["device_id"], "path": "form"}
     content, is_error = modify(world, {**edit, "value": {"name": "Ổ TV"}})
     assert not is_error, content
@@ -216,7 +217,8 @@ def test_host_renames_engine_devices(world, device_type):
     assert after["name"] == "Tên AI" and after["agent_locked_fields"] == ["name"]
 
 
-def test_host_moves_a_light_and_the_edit_is_locked_as_its_own(world):
+def test_host_moves_a_light_on_its_own_without_locking_it(world):
+    """M40: AI tự chỉnh thì không khóa; kỹ sư yêu cầu thì thành khóa của kỹ sư (test dưới)."""
     before = draft(world)["data"]["version"]
     light = first(world, "light")
     content, is_error = modify(
@@ -230,9 +232,31 @@ def test_host_moves_a_light_and_the_edit_is_locked_as_its_own(world):
     assert [c["entity_id"] for c in data["changes"]] == [light["device_id"]]
     (after,) = draft(world, entity_ids=[light["device_id"]])["data"]["items"]
     assert after["position_m"]["x"] == pytest.approx(light["position_m"]["x"] + 0.05, abs=1e-3)
-    assert after["locked_fields"] == after["agent_locked_fields"] == ["position_m"]
+    assert "locked_fields" not in after and "agent_locked_fields" not in after
     stage = world.backend.revisions.stage_state(world.pid, Stage.DEVICES)
     assert (stage.status, stage.draft_version) == ("running", before + 1)
+
+
+def test_an_edit_the_engineer_asked_for_becomes_an_engineer_lock(world):
+    light = first(world, "light")
+    op = {"op": "set", "entity_id": light["device_id"], "path": "position_m",
+          "value": moved(light)}  # fmt: skip
+    content, is_error = modify(world, op, basis="engineer_request")
+    assert is_error and "request_quote" in content["issues"][0]["message"]
+    content, is_error = modify(world, op, **ASKED)
+    assert not is_error, content
+    (after,) = draft(world, entity_ids=[light["device_id"]])["data"]["items"]
+    assert after["locked_fields"] == ["position_m"] and "agent_locked_fields" not in after
+    row = world.backend.revisions.latest(world.pid, Stage.DEVICES)
+    assert row["payload_hash"] == canonical_hash(row["payload"])
+    assert row["validation"]["validated_payload_hash"] == row["payload_hash"]
+    ((listed, _),) = call(world, ("design_changes", {"project_id": world.pid, "limit": 1}))
+    [found] = listed["data"]
+    assert (found["basis"], found["request_quote"]) == tuple(ASKED.values())
+    # đã là khóa của kỹ sư: AI không đổi hay mở được nữa
+    for again in ({**op, "value": light["position_m"]}, {**op, "op": "unlock"}):
+        content, is_error = modify(world, again, **ASKED)
+        assert is_error and content["issues"][0]["code"] == "LOCK_CONFLICT"
 
 
 def test_stale_version_is_version_conflict(world):

@@ -11,11 +11,19 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
-from contracts.changes import ChangeActor, ChangeBasis, DesignChange, DesignChangeSet, VersionStep
+from contracts.changes import (
+    ChangeActor,
+    ChangeBasis,
+    DesignChange,
+    DesignChangeSet,
+    EditRequest,
+    VersionStep,
+)
 from contracts.common import Stage
 from database.change_store import ChangeSetStore
 from database.revision_overlay import RevisionOverlay, overlay
 from database.revision_store import RevisionStore
+from workflow.agent_locks import settle_agent_locks
 from workflow.change_list import StageCause, entity_names, stage_changes
 
 log = logging.getLogger(__name__)
@@ -46,18 +54,35 @@ class ChangeRecorder:
         *,
         actor: ChangeActor,
         touched: Mapping[str, str] | None = None,
+        request: EditRequest | None = None,
     ) -> T:
-        """Chạy ``write`` trên lớp tạm rồi lưu. ``write`` không lưu gì (chỉ kiểm tra) thì không ghi."""
+        """Chạy ``write`` trên lớp tạm rồi lưu. ``write`` không lưu gì (chỉ kiểm tra) thì không ghi.
+
+        ``request``: vì sao AI sửa; quyết định khóa của trường vừa sửa (§5.3)."""
+        request = request or EditRequest()
         with overlay(project_id) as layer:
             result = write()
         if layer.items:
+            if actor == "agent":
+                self._settle_locks(layer, stage, request.basis)
             self.commit(
                 layer,
                 actor=actor,
-                basis="own_initiative",
+                basis=request.basis,
                 causes={stage: StageCause(True, touched)},
+                request_message_id=request.request_message_id,
+                request_quote=request.request_quote,
             )
         return result
+
+    def _settle_locks(self, layer: RevisionOverlay, stage: Stage, basis: str) -> None:
+        base = layer.base_version(stage)
+        before = None if base is None else self.revisions.get(layer.project_id, stage, base)
+        after = layer.latest(stage)
+        assert after is not None
+        settled = settle_agent_locks(stage, before and before["payload"], after["payload"], basis)
+        if settled != after["payload"]:
+            layer.replace_payload(stage, settled)
 
     def describe(
         self, layer: RevisionOverlay, causes: Mapping[Stage, StageCause]
@@ -108,6 +133,7 @@ class ChangeRecorder:
         causes: Mapping[Stage, StageCause],
         base: Mapping[str, Any] | None = None,
         request_message_id: str | None = None,
+        request_quote: str | None = None,
         undo_of: str | None = None,
     ) -> DesignChangeSet:
         """Lưu cả đợt. Nguồn hoặc bản nháp đã đổi → ``VersionConflict``, không lưu gì."""
@@ -120,6 +146,7 @@ class ChangeRecorder:
                 actor=actor,
                 basis=basis,
                 request_message_id=request_message_id,
+                request_quote=request_quote,
                 versions=versions,
                 changes=changes,
                 undo_of=undo_of,

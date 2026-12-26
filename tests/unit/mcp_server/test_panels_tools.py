@@ -77,7 +77,9 @@ def world(tmp_path_factory):
     }
     w.tried = one(w, "panel_place_main", **spot)
     w.untouched = backend.revisions.latest(pid, Stage.PANELS)
-    w.placed = one(w, "panel_place_main", **spot, dry_run=False)
+    w.unasked = one(w, "panel_place_main", **spot, dry_run=False)
+    said = "đặt tủ tổng cạnh cửa phòng khách"
+    w.placed = one(w, "panel_place_main", **spot, dry_run=False, request_quote=said)
     w.agent_main = backend.revisions.latest(pid, Stage.PANELS)
     placed = api.post(
         f"/projects/{pid}/stages/panels/main-panel",
@@ -90,7 +92,9 @@ def world(tmp_path_factory):
         },
     )
     assert placed.status_code == 200, placed.text
-    w.refused = one(w, "panel_place_main", **spot, expected_version=2, dry_run=False)
+    w.refused = one(
+        w, "panel_place_main", **spot, expected_version=2, dry_run=False, request_quote=said
+    )
     w.start = one(w, "stage_start", stage="panels")
     yield w
     api.__exit__(None, None, None)
@@ -115,7 +119,10 @@ def test_host_places_the_main_panel_until_the_engineer_locks_it(world):
     placed, error = world.placed
     assert not error and placed["data"]["version"] == 1, placed
     (main,) = world.agent_main["payload"]["panels"]
-    assert main["meta"]["agent_locked_fields"] == ["location", "storey_id"]
+    # M40: vị trí tủ tổng là lời kỹ sư nên thành khóa của kỹ sư; thiếu câu trích thì không lưu.
+    assert world.unasked[1] and "request_quote" in world.unasked[0]["issues"][0]["message"]
+    assert main["meta"]["locked_fields"] == ["location", "storey_id"]
+    assert main["meta"]["agent_locked_fields"] == [] and main["meta"]["origin"] == "engineer"
     assert world.agent_main["created_by"] == "agent"
     refused, error = world.refused  # kỹ sư đã dời và khóa
     assert error and refused["issues"][0]["code"] == "LOCK_CONFLICT"
@@ -194,8 +201,9 @@ def test_host_adds_and_removes_a_storey_panel(world):
     panel = next(p for p in payload["panels"] if p["name"] == "Tủ AI")
     feeder = next(f for f in payload["feeders"] if f["downstream_panel_id"] == panel["panel_id"])
     for meta in (panel["meta"], feeder["meta"]):
-        assert meta["origin"] == "agent" and meta["agent_locked_fields"] == meta["locked_fields"]
-        assert meta["locked_fields"]
+        # M40: AI tự thêm nên không khóa (trừ tên AI đặt) và bỏ lại được
+        assert meta["origin"] == "agent" and set(meta["locked_fields"]) <= {"name"}
+        assert meta["agent_locked_fields"] == meta["locked_fields"]
     result, error = one(
         world,
         "panel_modify_draft",
@@ -251,8 +259,8 @@ def test_stale_version_is_a_version_conflict(world):
 def test_in_review_engineer_lock_wins_and_feedback_reaches_the_next_brief(world):
     submitted, error = one(world, "stage_submit", stage="panels")
     assert not error and submitted["data"]["status"] == "in_review"
-    circuits, _ = one(world, "panel_get_draft", section="circuits", limit=2)
-    assert circuits["issues"][0]["data"]["reason"] == "no_open_session"  # đọc chỉ trong phiên
+    circuits, error = one(world, "panel_get_draft", section="circuits", limit=2)
+    assert not error and len(circuits["data"]["items"]) == 2  # M40: đọc được ngoài phiên
     latest = world.backend.revisions.latest(world.pid, Stage.PANELS)
     circuit = latest["payload"]["circuits"][1]["circuit_id"]
     other = latest["payload"]["circuits"][2]["circuit_id"]

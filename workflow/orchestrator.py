@@ -24,7 +24,7 @@ from typing import Any, Literal, Protocol
 
 from config.logging import log_context
 from contracts.approval import DesignApproval, FinalizeInput
-from contracts.changes import ChangeActor, UndoOutput
+from contracts.changes import ChangeActor, EditRequest, UndoOutput
 from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage, ValidationReport
 from contracts.editing import DraftHistory
 from contracts.events import PipelineEvent
@@ -791,6 +791,7 @@ class Orchestrator:
         operations: Sequence[Mapping[str, Any]],
         *,
         actor: ChangeActor = "engineer",
+        request: EditRequest | None = None,
     ) -> dict[str, Any]:
         async with self._lock(project_id):
             check_transition(
@@ -804,7 +805,7 @@ class Orchestrator:
             if editor is None:
                 raise TransitionError(f"Chưa có editor cho stage {stage}", reason="no_editor")
             result = await asyncio.to_thread(
-                self.edit_now, project_id, stage, plan_id, version, operations, actor
+                self.edit_now, project_id, stage, plan_id, version, operations, actor, request
             )
             self._drafts_edited(project_id, [stage])
             return result
@@ -817,9 +818,11 @@ class Orchestrator:
         version: int,
         operations: Sequence[Mapping[str, Any]],
         actor: ChangeActor,
+        request: EditRequest | None = None,
     ) -> dict[str, Any]:
         """Sửa và lưu kèm danh sách thay đổi, không kiểm trạng thái stage. Dùng thẳng khi agent sửa
         trong phiên của chính nó (stage đang ``running``)."""
+        self.check_agent_scope(project_id, stage, actor, request)
         editor = self.editors[stage]
         return self.recorder.edit(
             project_id,
@@ -827,9 +830,34 @@ class Orchestrator:
             lambda: editor.modify(project_id, stage, plan_id, version, operations, actor),
             actor=actor,
             touched=touched_by(operations),
+            request=request,
         )
 
-    def place_riser_now(self, project_id: str, request: PlaceRiserInput, actor: ChangeActor) -> Any:
+    def check_agent_scope(
+        self, project_id: str, stage: Stage, actor: ChangeActor, request: EditRequest | None
+    ) -> None:
+        """AI tự ý chỉ sửa giai đoạn đang làm (§5.3); giai đoạn trước cần kỹ sư yêu cầu hoặc đề xuất."""
+        if actor != "agent" or (request or EditRequest()).basis != "own_initiative":
+            return
+        stored = self.projects.get_state(project_id).current_stage
+        current = current_stage(self._states(project_id), stored)
+        if current in DESIGN_STAGES and DESIGN_STAGES.index(stage) < DESIGN_STAGES.index(current):
+            raise TransitionError(
+                f"Đang làm giai đoạn {current}; không tự ý sửa giai đoạn trước ({stage})",
+                code=ErrorCode.PROPOSAL_REQUIRED,
+                reason="earlier_stage",
+                current_stage=str(current),
+            )
+
+    def place_riser_now(
+        self,
+        project_id: str,
+        request: PlaceRiserInput,
+        actor: ChangeActor,
+        edit: EditRequest | None = None,
+    ) -> Any:
+        if not request.dry_run:
+            self.check_agent_scope(project_id, Stage.ROUTING, actor, edit)
         editor: Any = self.editors[Stage.ROUTING]
         return self.recorder.edit(
             project_id,
@@ -837,6 +865,7 @@ class Orchestrator:
             lambda: editor.place_riser(project_id, request, actor),
             actor=actor,
             touched={},  # chỉ trục là đặt tay; tuyến qua trục là tính lại theo
+            request=edit,
         )
 
     def _drafts_edited(self, project_id: str, stages: Sequence[Stage], **patch: Any) -> None:
@@ -883,7 +912,12 @@ class Orchestrator:
         return True
 
     async def place_main_panel(
-        self, project_id: str, request: PlaceMainPanelInput, *, actor: ChangeActor = "engineer"
+        self,
+        project_id: str,
+        request: PlaceMainPanelInput,
+        *,
+        actor: ChangeActor = "engineer",
+        edit: EditRequest | None = None,
     ) -> PlaceMainPanelOutput:
         """M20, M25: kỹ sư hoặc host AI đặt hoặc dời tủ tổng. ``dry_run`` chỉ kiểm tra. Bản còn ghim
         thiết bị cũ vẫn là ``STALE`` để không duyệt được."""
@@ -896,7 +930,11 @@ class Orchestrator:
             check_transition(Action.PLACE_MAIN_PANEL, stage, states)
             result: PlaceMainPanelOutput = await asyncio.to_thread(
                 lambda: self.recorder.edit(
-                    project_id, stage, lambda: place(project_id, request, actor), actor=actor
+                    project_id,
+                    stage,
+                    lambda: place(project_id, request, actor),
+                    actor=actor,
+                    request=edit,
                 )
             )
             if result.saved:
@@ -909,7 +947,12 @@ class Orchestrator:
             return result
 
     async def place_riser(
-        self, project_id: str, request: PlaceRiserInput, *, actor: ChangeActor = "engineer"
+        self,
+        project_id: str,
+        request: PlaceRiserInput,
+        *,
+        actor: ChangeActor = "engineer",
+        edit: EditRequest | None = None,
     ) -> PlaceRiserOutput:
         """M24, M25: kỹ sư hoặc host AI đặt trục đứng trên bản nháp routing hiện tại."""
         stage = Stage.ROUTING
@@ -928,7 +971,7 @@ class Orchestrator:
                 version=request.expected_version,
             )
             result: PlaceRiserOutput = await asyncio.to_thread(
-                self.place_riser_now, project_id, request, actor
+                self.place_riser_now, project_id, request, actor, edit
             )
             if result.saved:
                 self._drafts_edited(project_id, [stage])

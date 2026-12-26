@@ -20,8 +20,8 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
    - Xóa: `op="remove"`. Engine chạy lại không đặt lại thiết bị đã xóa. Khôi phục thứ bạn xóa: `op="add"`, `value={"restore": proposed_id}`; thứ kỹ sư xóa thì chỉ kỹ sư khôi phục.
    - `expected_version` = `version` vừa đọc từ `placement_get_draft`. Mỗi thao tác cần `reason` ngắn.
    - Cần vị trí hợp lệ trong phòng: `ifc_get_placement_context(project_id, space_id, compact=true)` chỉ trả tường, cửa, nội thất. Cần thêm trần, mặt bằng phòng hoặc thiết bị đã đặt thì bỏ `compact`. Lần đầu trên nhà lớn có thể chậm.
-   - Chỗ bạn sửa tự khóa (`agent_locked_fields`), lần chạy engine sau giữ nguyên. `op="unlock"` để trả về cho engine.
-5. Xong: `stage_submit(project_id, stage)`, đưa `review_url`, rồi hỏi kỹ sư muốn sửa gì hay đi tiếp.
+   - Kỹ sư yêu cầu thì `basis="engineer_request"` kèm `request_quote`: chỗ sửa thành khóa của kỹ sư và engine giữ nguyên. Bạn tự chỉnh thì để mặc định: không khóa, engine chạy lại có thể đổi.
+5. Xong: `stage_submit(project_id, stage)`, báo kết quả, rồi hỏi kỹ sư muốn sửa gì hay đi tiếp. Đi tiếp thì `stage_continue(project_id, stage, expected_version)`.
 
 ## Không được
 
@@ -31,8 +31,8 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
 ## Kỹ sư phản hồi sau khi nộp
 
 Stage đã có bản nháp, kỹ sư sửa trên Workbench rồi nhờ bạn làm tiếp:
-- Chỉ cần sửa: `placement_modify_draft` vẫn chạy ngoài phiên (lấy `version` từ `placement_get_draft`). `placement_get_draft` và `ifc_get_placement_context` cũng vậy: đừng gọi `stage_start` chỉ để xem bản nháp hay hình học phòng. Không cần nộp lại.
-- Cần chạy lại engine (đổi bảng hỏi, thêm phòng): `stage_start(project_id, stage)` rồi làm lại từ bước 1. Chỗ kỹ sư hoặc bạn đã sửa được giữ nguyên.
+- Chỉ cần sửa: `placement_modify_draft` vẫn chạy ngoài phiên (lấy `version` từ `placement_get_draft`). `placement_get_draft` và `ifc_get_placement_context` cũng vậy: đừng gọi `stage_start` chỉ để xem bản nháp hay hình học phòng. Không cần nộp lại. Đã có stage sau thì gọi `design_recompute(project_id)` để cập nhật.
+- Cần chạy lại engine (đổi bảng hỏi, thêm phòng): `stage_start(project_id, stage)` rồi làm lại từ bước 1. Chỗ đã khóa được giữ nguyên.
 
 ## Khi giải thích
 

@@ -55,5 +55,7 @@ def test_registry_holds_read_only_m01_tools_and_m02_session_tools(tmp_path):
             "panel_place_main",  # M25: host sửa được mọi phần tử kỹ sư sửa được
             "routing_place_riser",
             "sizing_modify_draft",
+            "stage_continue",  # M40
+            "design_recompute",
         }
     )

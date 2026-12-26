@@ -5,16 +5,16 @@ description: Rà soát và giải thích kết quả chọn cáp, CB, RCD, vỏ 
 
 # Rà soát chọn cáp và thiết bị đóng cắt (stage sizing)
 
-Đọc quy tắc chung trong skill `electrical-design` trước. Kỹ sư bấm "Đồng ý, đi tiếp" ở routing thì sizing tự chạy; `stage_start(project_id, stage="sizing")` mở phiên và engine tính lại bản nháp. Không tính lại bằng tay.
+Đọc quy tắc chung trong skill `electrical-design` trước. Đi tiếp từ routing thì sizing tự chạy. Đọc và sửa bản nháp không cần mở phiên; `stage_start(project_id, stage="sizing")` cho engine tính lại cả bản nháp. Không tính lại bằng tay.
 
 1. `sizing_get_draft(project_id, section="unresolved")`, rồi `section="lines"` nếu cần.
 2. Với mỗi lỗi quan trọng hoặc câu hỏi của kỹ sư: `sizing_explain_entity(project_id, entity_type, entity_id)` để lấy các bước tính đã thế số, rồi giải thích nguyên nhân.
 3. Đổi cáp, CB, vỏ tủ, ống/máng khi kỹ sư yêu cầu hoặc đồng ý:
    - `draft_get_form(project_id, stage="sizing", entity_type, entity_id)` với `entity_type` là `line`, `panel` hoặc `containment`: lấy mã catalog hợp lệ. Không tự nghĩ ra mã, tiết diện hay In.
    - `sizing_modify_draft(project_id, expected_version, operations)` với `set` `cable.catalog_id`, `protection.catalog_id` (line), `cabinet_catalog_id` (panel), `catalog_id` (containment).
+   - Kỹ sư yêu cầu thì `basis="engineer_request"` kèm `request_quote`; bạn tự chỉnh thì để mặc định (không khóa).
    - Engine kiểm tra lại các tuyến bị ảnh hưởng. Lựa chọn tay không đạt thì vẫn được lưu kèm lỗi: đọc `issues`, báo kỹ sư, không để lỗi mới mà không nói.
-   - `op="unlock"` trên đúng `path` để engine tự chọn lại chỗ bạn đã sửa.
-4. Cần đổi ở stage trước (dời tủ, tách mạch, đổi tuyến): `pipeline_propose_change`.
-5. `stage_submit(project_id, stage="sizing")`, đưa `review_url`. Nếu bản nháp không đổi so với lần tính trước, `stage_submit` trả `NO_DRAFT_SAVED` và stage vẫn `in_review`: đưa link `workbench_open(project_id)` cho kỹ sư.
+4. Cần đổi ở stage trước (dời tủ, tách mạch, đổi tuyến): nói với kỹ sư; kỹ sư đồng ý thì sửa ở stage đó rồi `design_recompute(project_id)`. Chưa trả lời ngay thì ghi lại bằng `pipeline_propose_change`.
+5. Đã mở phiên thì `stage_submit(project_id, stage="sizing")`. Không còn lỗi và không stage nào `stale` thì mời kỹ sư bấm **Duyệt cuối** trên Workbench. Nếu bản nháp không đổi so với lần tính trước, `stage_submit` trả `NO_DRAFT_SAVED` và stage vẫn `in_review`: đưa link `workbench_open(project_id)` cho kỹ sư.
 
 Báo: số tuyến, ΔU lớn nhất, lỗi còn lại, đề xuất xử lý.

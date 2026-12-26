@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from contracts.changes import DesignChangeSet, VersionStep
+from contracts.changes import DesignChangeSet, EditRequest, VersionStep
 from contracts.common import Stage, canonical_hash
 from database.errors import VersionConflict
 from database.revision_overlay import overlay
@@ -100,11 +100,21 @@ def flow(env):  # noqa: F811
     return env
 
 
+# Đang ở sizing: agent chỉ sửa được devices khi kỹ sư yêu cầu (M40).
+ASKED = EditRequest(basis="engineer_request", request_quote="dời giúp tôi")
+
+
 def move(env, key: str, x: float, actor: str = "engineer"):  # noqa: F811
     latest = env.revisions.latest(env.pid, Stage.DEVICES)
     op = {"op": "set", "entity_id": key, "value": x, "reason": f"dời {key}"}
     return env.orch.modify_draft(
-        env.pid, Stage.DEVICES, latest["plan_id"], latest["version"], [op], actor=actor
+        env.pid,
+        Stage.DEVICES,
+        latest["plan_id"],
+        latest["version"],
+        [op],
+        actor=actor,
+        request=ASKED,
     )
 
 
@@ -124,11 +134,32 @@ def test_every_edit_saves_its_change_list_in_the_same_batch(flow):
     assert "design_save_batch" in flow.client.rpc_calls
     assert "design_save_revision" not in flow.client.rpc_calls
     [found] = flow.orch.changes.list(flow.pid)
-    assert (found.actor, found.basis) == ("agent", "own_initiative")
+    assert (found.actor, found.basis) == ("agent", "engineer_request")
+    assert found.request_quote == "dời giúp tôi"
     assert found.versions == {Stage.DEVICES: VersionStep(before=1, after=2)}
     [change] = found.changes
     assert (change.entity_id, change.cause, change.reason) == ("a", "direct", "dời a")
     assert [(f.path, f.before, f.after) for f in change.fields] == [("x", 1.0, 1.5)]
+
+
+def test_agent_on_its_own_only_edits_the_current_stage(flow):
+    latest = flow.revisions.latest(flow.pid, Stage.DEVICES)
+    op = {"op": "set", "entity_id": "a", "value": 1.5, "reason": "tôi thấy nên dời"}
+
+    def edit(actor: str):
+        return run(
+            flow.orch.modify_draft(
+                flow.pid, Stage.DEVICES, latest["plan_id"], latest["version"], [op], actor=actor
+            )
+        )
+
+    with pytest.raises(TransitionError) as refused:
+        edit("agent")
+    assert refused.value.code == "PROPOSAL_REQUIRED"
+    assert refused.value.details["current_stage"] == "sizing"
+    assert versions(flow) == [1, 1, 1, 1] and flow.orch.changes.list(flow.pid) == []
+    edit("engineer")
+    assert versions(flow) == [2, 1, 1, 1]
 
 
 def test_recompute_updates_the_stale_stages_in_one_batch(flow):
@@ -240,7 +271,13 @@ def test_undo_keeps_what_was_edited_afterwards(flow):
             for key, x in (("a", 1.5), ("b", 2.5))
         ]
         await flow.orch.modify_draft(
-            flow.pid, Stage.DEVICES, latest["plan_id"], latest["version"], ops, actor="agent"
+            flow.pid,
+            Stage.DEVICES,
+            latest["plan_id"],
+            latest["version"],
+            ops,
+            actor="agent",
+            request=ASKED,
         )
 
     run(both())

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from contracts.changes import EditRequest
 from contracts.common import Stage
 from tests.support.stage_api import (
     finalize,
@@ -21,6 +22,8 @@ from tests.support.stage_api import (
 )
 from tests.unit.dxf_engine.conftest import files
 
+# Kịch bản sửa ngược nhiều stage: agent chỉ làm được khi kỹ sư yêu cầu (M40).
+ASKED = EditRequest(basis="engineer_request", request_quote="sửa giúp tôi")
 STAGES = ("devices", "panels", "routing", "sizing")
 
 
@@ -240,7 +243,7 @@ def agent_edit(api: Any, backend: Any, pid: str, stage: str, op: dict[str, Any])
     latest = backend.revisions.latest(pid, stage)
     op = {"op": "set", "reason": "Agent chỉnh", **op}
     api.app.state.orchestrator.edit_now(
-        pid, Stage(stage), str(latest["plan_id"]), int(latest["version"]), [op], "agent"
+        pid, Stage(stage), str(latest["plan_id"]), int(latest["version"]), [op], "agent", ASKED
     )
     found = change_sets(api, pid)[0]
     assert found["actor"] == "agent" and set(found["versions"]) == {stage}

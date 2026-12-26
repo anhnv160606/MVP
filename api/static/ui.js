@@ -176,6 +176,7 @@ export function changeSetView(set) {
   const first = Object.values(set.versions).some((v) => v.before === null || v.before === undefined);
   let title = `${ACTORS[set.actor] || set.actor} sửa ${stages}`;
   if (set.basis === "recompute") title = `Tính lại ${stages}`;
+  if (set.actor === "agent" && set.basis === "engineer_request") title += " theo yêu cầu";
   if (set.undo_of) title = `Hoàn tác · ${stages}`;
   const lines = set.changes.map((c) => ({
     label: c.label,
@@ -188,6 +189,7 @@ export function changeSetView(set) {
     title,
     time: clock(set.created_at),
     lines,
+    quote: set.request_quote ? `“${set.request_quote}”` : "",
     empty: lines.length ? "" : "Kết quả thiết kế không đổi",
     undone: Boolean(set.undone),
     undo: !set.undone && set.basis !== "recompute" && !first,

@@ -17,10 +17,10 @@ CALL = re.compile(r"`(?P<name>[a-z][a-z0-9_]*)(?:\((?P<args>[^)`]*)\))?`")
 
 def skill_calls() -> list[tuple[str, str, list[str]]]:
     calls = []
-    for path in sorted(SKILLS.glob("*/SKILL.md")):
+    for path in sorted(SKILLS.glob("*/**/*.md")):
         for match in CALL.finditer(path.read_text(encoding="utf-8")):
             args = [a.split("=")[0].strip() for a in (match["args"] or "").split(",") if a.strip()]
-            calls.append((path.parent.name, match["name"], args))
+            calls.append((path.relative_to(SKILLS).as_posix(), match["name"], args))
     return calls
 
 
@@ -31,6 +31,17 @@ def test_skills_name_host_tools_with_existing_parameters(tmp_path):
     named = {n for _, n, _ in used}
     assert {"project_list", "workbench_open", "pipeline_get_status"} <= named
     assert {"stage_start", "stage_submit", "stage_cancel", "pipeline_propose_change"} <= named
+    assert {"stage_continue", "design_recompute", "design_changes"} <= named  # M40
     for skill, name, args in used:
         properties = schemas[name]["parameters"]["properties"]
         assert set(args) <= set(properties), (skill, name, args)
+
+
+def test_only_the_host_file_talks_about_links():
+    """M40: lõi agent đọc cùng SKILL.md nhưng không có ``review_url``; phần đó nằm ở file của host."""
+    with_link = {
+        p.relative_to(SKILLS).as_posix()
+        for p in SKILLS.glob("*/**/*.md")
+        if "review_url" in p.read_text(encoding="utf-8")
+    }
+    assert with_link == {"electrical-design/references/host-mcp.md"}

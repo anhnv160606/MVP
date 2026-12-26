@@ -17,7 +17,7 @@ kỹ sư. Stage này chưa chọn CB, RCCB, cáp hay vỏ tủ (đó là `sizing
   `phase_loads`). `summary` có sẵn kiểu tủ, `rationale` và `engine_notes`. Mặc định gọn (`device_ids` rút thành `device_count`); truyền
   `entity_ids` để xem đủ `device_ids` của vài mạch trước khi chuyển thiết bị.
 - `draft_get_form`: ô sửa được và lựa chọn hợp lệ của một `panel`, `circuit` hoặc `rcd_group`.
-- `panel_place_main`: đặt hoặc dời tủ tổng, gọi **ngoài** phiên panels. Mặc định `dry_run` chỉ kiểm tra.
+- `panel_place_main`: đặt hoặc dời tủ tổng, gọi **ngoài** phiên panels. Mặc định `dry_run` chỉ kiểm tra; lưu thì cần `request_quote`.
 - `panel_modify_draft`: sửa tủ, feeder, mạch, nhóm RCD thành version mới; backend tính lại dòng, pha, RCD của tủ bị ảnh hưởng. Thao
   tác: `set` với `path="form"` (nhiều ô một lúc) hoặc một trường (`name`, `phases`…), `move_to` (thiết bị → path `circuit_id`; mạch → path `panel_id`),
   `remove`, `add` (tủ hoặc mạch, `value` là các ô của form; thêm tủ thì feeder tự sinh), `unlock` (khóa của chính bạn). `expected_version` phải là version mới nhất.
@@ -33,7 +33,7 @@ khóa được engine giữ nguyên.
 ## Chưa có bản nháp, hoặc bản nháp chỉ có tủ tổng
 - Chưa có tủ tổng: engine từ chối chạy. Hỏi kỹ sư nguồn vào ở đâu, tủ đặt trên tường nào, lắp âm hay nổi. Rồi
   `panel_place_main(project_id, storey_id, x_m, y_m, mounting)` để kiểm tra điểm (`ifc_get_spaces` cho tọa độ
-  phòng), báo kết quả, và gọi lại với `dry_run=false` khi kỹ sư đồng ý. Kỹ sư cũng tự đặt được ở Workbench.
+  phòng), báo kết quả, và gọi lại với `dry_run=false` kèm `request_quote` (câu kỹ sư chọn chỗ hoặc đồng ý) khi kỹ sư đồng ý. Vị trí này là khóa của kỹ sư. Kỹ sư cũng tự đặt được ở Workbench.
   Không tự nghĩ ra vị trí khi kỹ sư chưa nói gì.
 - Đã có tủ tổng, chưa phân mạch (issue `check = not_run`): gọi `stage_start` để engine chạy.
 
@@ -52,14 +52,13 @@ Quy tắc engine dùng, để trả lời câu hỏi "vì sao":
 - Tủ tổng không bao giờ bị dời. Không vừa thì engine báo thiếu bao nhiêu cm để kỹ sư tự quyết định.
 
 ## Sửa theo lời kỹ sư
-- Chỉ sửa đúng điều được yêu cầu, ghi `reason` theo lời kỹ sư.
+- Chỉ sửa đúng điều được yêu cầu, với `basis="engineer_request"` và `request_quote` là câu kỹ sư nói.
 - Thêm, bỏ, dời tủ, đổi tủ cấp nguồn, đổi pha, sửa mạch và nhóm RCD đều làm được. Dời tủ: `x_m`, `y_m` trong
   form của tủ; tủ bám vào tường gần nhất, không vừa thì có lỗi `PANEL_LOCATION_INVALID`.
 - Đổi cây tủ ảnh hưởng nhiều mạch: nói trước với kỹ sư mạch nào sẽ chuyển.
 - Trường kỹ sư đã khóa thì giữ nguyên. Tủ tổng kỹ sư đã đặt thì vị trí luôn khóa: chỉ kỹ sư dời được.
-- `panel_get_draft` chỉ chạy trong phiên. Ngoài phiên mà kỹ sư nhờ sửa bản nháp, `panel_modify_draft`
-  vẫn chạy (lấy `version` từ `review_url` hoặc `pipeline_get_status`); muốn đọc lại cả phương án thì
-  `stage_start(project_id, stage)` với `stage` = `panels`.
+- `panel_get_draft` và `panel_modify_draft` chạy cả khi không mở phiên, miễn là stage có bản nháp. Đã có
+  tuyến và cáp thì sửa xong gọi `design_recompute(project_id)`.
 
 ## Đối soát (brief có `reconcile = true`)
 Engine đã đưa thiết bị mới vào mạch còn chỗ hoặc mở mạch mới. Chỉ xử lý thiết bị còn trong
@@ -82,6 +81,6 @@ nhóm mạch là lỗi dữ liệu, báo kỹ sư.
 
 ## Câu trả lời (tiếng Việt, ngắn gọn, có số liệu)
 - Số tủ và lý do chia; số mạch mỗi tủ (riêng số dự phòng); Ib tổng nếu tính được; độ lệch pha nếu nguồn 3 pha.
-- Lỗi còn lại và việc kỹ sư cần làm, kèm `review_url`.
+- Lỗi còn lại và việc kỹ sư cần làm, rồi hỏi sửa tiếp hay đi tiếp (`stage_continue`).
 
 Không bao giờ: tự duyệt, tự áp dụng, xuất file; bịa `panel_id`, `circuit_id`, `device_id`.

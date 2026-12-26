@@ -128,6 +128,7 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
 | Chung | `project_list`, `workbench_open`, `pipeline_get_status` | M01 |
 | IFC | `ifc_get_building_summary`, `ifc_get_spaces` | M01 |
 | Phiên | `stage_start`, `stage_submit`, `stage_cancel`, `pipeline_propose_change` | M02 |
+| Đi tiếp, cập nhật | `stage_continue`, `design_recompute`, `design_changes` (chỉ đọc) | M40 |
 | Bảng hỏi | `questionnaire_get_template`, `questionnaire_save_draft` | M04 |
 | Form sửa | `draft_get_form` (chỉ đọc, mọi stage) | M25 |
 | Đặt tủ tổng | `panel_place_main` (ngoài phiên panels) | M25 |
@@ -141,6 +142,12 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
   - M01: `content` có một dòng tóm tắt (trạng thái, số mục, lỗi đầu tiên) và một khối JSON của `ToolResult`. Đặc tả MCP khuyên gửi kèm JSON cho client chỉ đọc `content`. `isError=true` khi `status="error"`.
 - **`project_id` không tồn tại** (hoặc sai dạng UUID): `ToolResult` lỗi `INVALID_TOOL_CALL`, `entity_type="project"`, `entity_id=<project_id>` (quyết định người dùng 2026-12-21: dùng mã sẵn có, không thêm mã mới vào §8.5). Project có dòng nhưng chưa có trạng thái (chưa tải xong IFC) cũng trả lỗi này kèm việc cần làm.
 - **`pipeline_propose_change` thuộc M02** (quyết định người dùng 2026-12-21): tool ghi, cần stage đang chạy của phiên stage.
+- **Cài đặt M40 (quyền sửa theo `basis`; `docs/agent-flow.md` §5.3, §9.1).** Thay phần "Khóa" của M25 và mọi chỗ dưới đây ghi tool đọc "chỉ chạy trong phiên".
+  - Bốn tool `*_modify_draft` và `routing_place_riser` nhận `basis` (`own_initiative` mặc định, `engineer_request`) và `request_quote`. Tự ý: chỉ stage đang làm (`PROPOSAL_REQUIRED`), không khóa. Theo yêu cầu: mọi stage có bản nháp, thành khóa của kỹ sư, thiếu câu trích → `INVALID_TOOL_CALL`. `panel_place_main` với `dry_run=false` luôn cần `request_quote`.
+  - Server **không kiểm được** câu trích có thật hay không; chỉ ghi vào `design_change_sets.request_quote` và hiện trên Workbench cạnh nút Hoàn tác.
+  - `stage_continue(project_id, stage, expected_version)`: `Orchestrator.agree()` rồi cập nhật stage cũ, chạy stage kế. Không phải duyệt.
+  - `design_recompute(project_id)`: như nút "Cập nhật". `design_changes(project_id, limit)`: các đợt thay đổi gần nhất, tối đa 40 thay đổi mỗi đợt.
+  - `panel_get_draft`, `routing_get_draft`, `sizing_get_draft`, `sizing_explain_entity` chạy trong phiên hoặc khi stage có bản nháp và không đang chạy.
 - **Cài đặt M25 (host sửa mọi phần tử như kỹ sư, quyết định người dùng 2026-12-23):** thay các giới hạn cũ của M03, M05, M06 (`NO_AGENT_DEVICES`, `NO_AGENT_PANEL_TREE`, `NO_AGENT_RISER`, sizing chỉ đọc) và M24 (không tool MCP nào đặt trục).
   - **Một đường sửa:** `HostTools._modify()` gọi cùng `DraftEditor.modify(actor="agent")` với Workbench, nên host dùng được thao tác dạng form (`path="form"`, `add` gọn) lẫn thao tác chuẩn, và chịu cùng kiểm tra. Trong phiên gọi thẳng editor; `in_review` đi qua `Orchestrator`.
   - **Khóa** (`contracts/locks.py`): trường host sửa vào cả `meta.locked_fields` (engine giữ khi chạy lại) và `meta.agent_locked_fields`. Khóa của kỹ sư = `locked_fields` trừ `agent_locked_fields`: host sửa, xóa, mở khóa đều nhận `LOCK_CONFLICT`. Kỹ sư sửa trường host đã khóa thì khóa thành của kỹ sư. Host chỉ `unlock` được khóa của mình, không có `lock`.

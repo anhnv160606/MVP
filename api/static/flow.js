@@ -82,7 +82,9 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
       }
       const shown = opened.has(set.id) ? set.lines : set.lines.slice(0, SHOWN_LINES);
       const lines = el("ul", {}, ...shown.map(changeLine));
-      const item = el("li", { className: set.undone ? "undone" : "" }, head, lines);
+      const item = el("li", { className: set.undone ? "undone" : "" }, head);
+      if (set.quote) item.append(el("p", { className: "sub change-quote", textContent: set.quote }));
+      item.append(lines);
       if (set.empty) item.append(el("p", { className: "sub", textContent: set.empty }));
       if (shown.length < set.lines.length) {
         const more = el("button", {

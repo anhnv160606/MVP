@@ -1287,7 +1287,7 @@
           "mở Workbench bằng trình duyệt"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
       "notes": "Code và unit xong 2026-12-26; kiểm bằng Edge trên Workbench thử (Supabase giả, engine thật): đi hết luồng, cập nhật, hoàn tác, duyệt cuối, xuất bằng nút, console không lỗi. Chờ lượt integration đầy đủ cuối đợt 1."
     },
@@ -1319,7 +1319,7 @@
           "tests/e2e/test_mcp_*"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
       "notes": ""
     },

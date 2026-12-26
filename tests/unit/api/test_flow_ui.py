@@ -52,7 +52,9 @@ console.log(JSON.stringify({
     { path: "trường_lạ", before: "a", after: "b" },
   ].map(ui.changeText),
   mine: ui.changeSetView(set({ changes: [change({ fields: [{ path: "name", before: "A", after: "B" }] })] })),
-  agent: ui.changeSetView(set({ actor: "agent" })),
+  agent: ui.changeSetView(set({ actor: "agent", basis: "own_initiative" })),
+  asked: ui.changeSetView(set({ actor: "agent", basis: "engineer_request",
+    request_quote: "dời ổ cắm <b>này</b>" })),
   recomputed: ui.changeSetView(set({ actor: "system", basis: "recompute",
     versions: { sizing: { before: 1, after: 2 }, panels: { before: 1, after: 2 } },
     changes: [change({ kind: "kept_locked" }), change({ kind: "added" })] })),
@@ -129,6 +131,9 @@ def test_change_sets_say_who_and_offer_undo_only_when_possible(out):
     assert mine["lines"][0]["text"] == "tên: A → B"
     assert mine["lines"][0]["reason"] == "vì devices đổi"
     assert out["agent"]["title"] == "AI sửa Thiết bị" and out["agent"]["empty"]
+    assert out["agent"]["quote"] == ""
+    assert out["asked"]["title"] == "AI sửa Thiết bị theo yêu cầu"  # M40
+    assert out["asked"]["quote"] == "“dời ổ cắm <b>này</b>”"
     recomputed = out["recomputed"]
     assert recomputed["title"] == "Tính lại Tủ & mạch, Tiết diện" and not recomputed["undo"]
     assert [line["kept"] for line in recomputed["lines"]] == [True, False]

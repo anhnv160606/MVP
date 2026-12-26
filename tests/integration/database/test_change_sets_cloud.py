@@ -58,6 +58,16 @@ def test_batch_saves_revisions_and_change_set_together_and_is_idempotent(env):  
     assert [c.change_set_id for c in store.list(env.pid)] == [saved.change_set_id]
 
 
+def test_the_quoted_request_is_kept_with_the_change_set(env):  # noqa: F811
+    store = ChangeSetStore(env.revisions.client)
+    env.save(Stage.DEVICES, "v1")
+    layer, change_set = batch(env, Stage.DEVICES, basis="engineer_request")
+    asked = change_set.model_copy(update={"actor": "agent", "request_quote": "dời ổ cắm này"})
+    assert store.save_batch(layer, asked, {}).request_quote == "dời ổ cắm này"
+    [listed] = store.list(env.pid)
+    assert (listed.basis, listed.request_quote) == ("engineer_request", "dời ổ cắm này")
+
+
 def test_changed_source_or_stale_item_saves_nothing(env):  # noqa: F811
     store = ChangeSetStore(env.revisions.client)
     env.save(Stage.DEVICES, "v1")

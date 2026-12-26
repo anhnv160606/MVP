@@ -7,7 +7,7 @@ Kịch bản cố định trên nhà mẫu, playbook giả đủ bốn engine, M
 2. Kỹ sư khóa vị trí một công tắc trên Workbench (stage ``in_review``; khi phiên đang chạy Workbench
    không sửa được draft — docs/mcp-architecture.md §4).
 3. Host sửa đúng trường đó → ``LOCK_CONFLICT``, chỗ khóa còn nguyên.
-4. Host làm tiếp: ``stage_start`` chạy lại engine → công tắc khóa và đèn AI đã dời đều giữ nguyên (M25)
+4. Host làm tiếp: ``stage_start`` chạy lại engine → công tắc khóa và đèn AI dời theo lời kỹ sư đều giữ nguyên (M40)
    → ``stage_submit``.
 5. Không còn duyệt từng stage; layer IFC thiết bị (ghi lúc duyệt cuối) có công tắc đó.
 """
@@ -21,6 +21,7 @@ from contracts.common import Stage
 from database.project_store import get_file_record
 from mcp_server.server import build_adapter, create_server
 from tests.support.mcp_harness import (
+    ASKED,
     create_project,
     full_playbook_backend,
     run_client,
@@ -73,6 +74,7 @@ def test_host_runs_devices_through_mcp_and_engineer_lock_survives(tmp_path):
                             "reason": "Kỹ sư muốn đèn lệch về phía cửa sổ",
                         }
                     ],
+                    **ASKED,
                 },
             ),
             ("stage_submit", {"stage": "devices"}),
@@ -139,9 +141,10 @@ def test_host_runs_devices_through_mcp_and_engineer_lock_survives(tmp_path):
         kept = rows[switch["device_id"]]
         assert kept["locked_fields"] == ["position_m"]
         assert kept["position_m"] == switch["position_m"]  # chỗ khóa còn nguyên
-        # M25: sửa của AI tự khóa, giữ nguyên khi engine chạy lại.
+        # M40: kỹ sư đã yêu cầu nên thành khóa của kỹ sư, giữ nguyên khi engine chạy lại.
         assert rows[light["device_id"]]["position_m"] == moved
-        assert rows[light["device_id"]]["agent_locked_fields"] == ["position_m"]
+        assert rows[light["device_id"]]["locked_fields"] == ["position_m"]
+        assert "agent_locked_fields" not in rows[light["device_id"]]
         assert resubmit["data"]["status"] == "in_review"
 
         # 5. Không có đường duyệt riêng một stage; layer IFC ghi từ bản nháp có đúng công tắc đã khóa.

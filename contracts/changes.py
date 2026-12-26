@@ -8,13 +8,32 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_validator
 
 from contracts.common import Contract, Stage
 
 ChangeActor = Literal["engineer", "agent", "system"]
 ChangeBasis = Literal["own_initiative", "engineer_request", "proposal", "recompute"]
 ChangeCause = Literal["direct", "dependency", "shared_containment"]
+
+
+class EditRequest(Contract):
+    """AI sửa vì đâu (§5.3). ``own_initiative``: chỉ giai đoạn hiện tại, không khóa. ``engineer_request``:
+    mọi giai đoạn, trường sửa thành khóa của kỹ sư, phải kèm lời kỹ sư hoặc mã tin nhắn."""
+
+    basis: Literal["own_initiative", "engineer_request", "proposal"] = "own_initiative"
+    request_quote: str | None = Field(default=None, max_length=2000)
+    request_message_id: str | None = None
+
+    @model_validator(mode="after")
+    def _needs_the_words(self) -> EditRequest:
+        if self.request_quote is not None and not self.request_quote.strip():
+            raise ValueError("request_quote không được để trống")
+        if self.basis == "engineer_request" and not (self.request_quote or self.request_message_id):
+            raise ValueError(
+                "Sửa theo yêu cầu của kỹ sư phải kèm request_quote: đúng câu kỹ sư đã nói"
+            )
+        return self
 
 
 class ValueChange(Contract):
@@ -45,6 +64,7 @@ class DesignChangeSet(Contract):
     actor: ChangeActor
     basis: ChangeBasis
     request_message_id: str | None = None  # tin nhắn của kỹ sư khi agent sửa theo yêu cầu
+    request_quote: str | None = None  # câu host MCP trích lời kỹ sư; server không kiểm được
     versions: dict[Stage, VersionStep]
     changes: list[DesignChange] = Field(default_factory=list)
     undo_of: str | None = None

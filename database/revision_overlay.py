@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from contracts.common import Stage
+from contracts.common import Stage, canonical_hash
 from database.errors import VersionConflict
 
 
@@ -79,6 +79,15 @@ class RevisionOverlay:
         self.rows.setdefault(stage, []).append(saved)
         self.items.append({"stage": str(stage), "row": params, "expected_version": current or None})
         return {"status": "created", "row": copy.deepcopy(saved)}
+
+    def replace_payload(self, stage: Stage, payload: Mapping[str, Any]) -> None:
+        """Đổi nội dung bản vừa lưu vào lớp tạm mà kết quả kiểm tra vẫn đúng (chỉ khóa, nguồn)."""
+        digest = canonical_hash(payload)
+        item = next(i for i in reversed(self.items) if i["stage"] == str(stage))
+        for row in (self.rows[stage][-1], item["row"]):
+            row["payload"] = copy.deepcopy(dict(payload))
+            row["payload_hash"] = digest
+            row["validation"] = {**row["validation"], "validated_payload_hash": digest}
 
 
 _ACTIVE: ContextVar[RevisionOverlay | None] = ContextVar("revision_overlay", default=None)

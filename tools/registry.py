@@ -27,13 +27,13 @@ KNOWN_CODES = frozenset(code.value for code in ErrorCode)
 
 
 def is_forbidden_agent_tool(name: str) -> bool:
-    """Tên khớp ``*_approve``, ``*_apply``, ``export_*``, ``stage_reopen`` (§7.2).
+    """Tên khớp ``*_approve``, ``*_apply``, ``*_finalize``, ``export_*``, ``stage_reopen`` (§7.2).
 
     So khớp theo từ (tách bằng ``_``) để bắt cả biến thể như ``ifc_apply_placements_batch``.
     """
     words = name.lower().split("_")
     return (
-        bool({"approve", "apply"} & set(words))
+        bool({"approve", "apply", "finalize"} & set(words))
         or words[0] == "export"
         or name.lower() == "stage_reopen"
     )

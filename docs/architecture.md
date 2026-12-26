@@ -441,7 +441,7 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 |---|---|
 | `project_state_save(p_project_id, p_expected_revision, p_patch)` | Cập nhật `project_state` nếu `state_revision` khớp; trả state mới hoặc `{conflict}`. |
 | `design_save_revision(p_project_id, p_stage, p_row, p_expected_version)` | Kiểm tra version kế tiếp, idempotent theo `request_id` (cùng `request_id` + cùng hash → trả lại bản cũ; khác hash → conflict), chèn revision, đánh dấu revision `pending_review` trước đó là `superseded`, cập nhật `stage_states.draft_*`. |
-| `design_save_batch(p_project_id, p_base, p_items, p_change_set)` | **M37** (migration `20261228000000_design_change_sets.sql`). Lưu nhiều revision (gọi `design_save_revision` theo thứ tự) và một dòng `design_change_sets` trong một transaction; một phần tử bị từ chối thì bỏ cả đợt. `p_base` (version mỗi stage, model, bảng hỏi) đã đổi → `VERSION_CONFLICT` (`source_changed`). Tính lại hoặc hoàn tác khi stage đang chạy → `INVALID_TRANSITION` (`stage_busy`). Gọi lại cùng `id` → trả đợt đã lưu. |
+| `design_save_batch(p_project_id, p_base, p_items, p_change_set)` | **M37** (migration `20261228000000_design_change_sets.sql`). Lưu nhiều revision (gọi `design_save_revision` theo thứ tự) và một dòng `design_change_sets` trong một transaction; một phần tử bị từ chối thì bỏ cả đợt. M40 (`20261230000000_change_request_quote.sql`) thêm `request_quote`. `p_base` (version mỗi stage, model, bảng hỏi) đã đổi → `VERSION_CONFLICT` (`source_changed`). Tính lại hoặc hoàn tác khi stage đang chạy → `INVALID_TRANSITION` (`stage_busy`). Gọi lại cùng `id` → trả đợt đã lưu. |
 | `stage_advance(p_project_id, p_stage, p_version, p_current_stage)` | **M33** (migration `20261227000000_agreed_version.sql`). "Đồng ý, đi tiếp": `p_version` phải là `draft_version` hiện tại (`VERSION_CONFLICT`), ghi `stage_states.agreed_version` và `project_state.current_stage`. `p_version` null: chỉ đổi `current_stage`. Không đổi `status`, không khóa gì. |
 | `design_finalize(p_project_id, p_bundle, p_reviewer, p_request_id, p_acknowledged)` | **M38** (migration `20261229000000_design_approvals.sql`). Duyệt cuối: kiểm bộ bốn version theo `docs/agent-flow.md` §3.4, chèn `design_approvals` (`applying`), bốn stage → `applying`. Cùng bộ đang ghi dở hoặc đã ghi xong → `existing`. |
 | `design_finalize_done(p_project_id, p_approval_id, p_files, p_error)` | **M38**. Ghi artifact, bốn revision và stage → `approved`, `approved_version`, dòng duyệt → `applied`. Có `p_error`: dòng duyệt → `failed`, stage trở lại bản nháp, bộ đã duyệt trước đó giữ nguyên. |
@@ -513,6 +513,7 @@ class EntityMeta(Contract):
 - Kỹ sư có thể mở khóa bằng thao tác `unlock`.
 - Agent **không được** sửa trường kỹ sư đã khóa: tool trả lỗi `LOCK_CONFLICT`.
 - **M25 (quyết định người dùng 2026-12-23):** Agent sửa được mọi phần tử như kỹ sư. Trường Agent sửa cũng tự khóa, và được ghi thêm vào `EntityMeta.agent_locked_fields` (tập con của `locked_fields`), nên engine giữ khi chạy lại còn Agent vẫn sửa tiếp được. Khóa của kỹ sư = `locked_fields` trừ `agent_locked_fields`. Agent chỉ `unlock` khóa của mình. Quy tắc nằm ở `contracts/locks.py`; chi tiết ở [mcp-architecture.md](mcp-architecture.md) §5, "Cài đặt M25".
+- **M40:** Agent tự chỉnh thì không khóa; sửa theo yêu cầu của kỹ sư thì thành khóa của kỹ sư. Quy tắc và ngoại lệ ở [agent-flow.md](agent-flow.md) §5.3.
 
 ### 5.3 Đồ thị phụ thuộc và fingerprint
 
@@ -998,6 +999,7 @@ Từ M37, engine và editor ghi vào lớp revision tạm rồi `design_save_bat
 | `TOOL_FAILED` | error | Lỗi backend không mong đợi |
 | `VERSION_CONFLICT` | error | Version mong đợi không khớp |
 | `INVALID_TRANSITION` | error | Hành động không hợp lệ ở trạng thái stage hiện tại (bảng §3.4); API trả `409` |
+| `PROPOSAL_REQUIRED` | error | Agent tự ý sửa stage đứng trước stage đang làm (M40); cần kỹ sư yêu cầu hoặc đồng ý |
 | `STALE_SOURCE` | error | Nguồn ghim (model/questionnaire/playbook/upstream) đã thay đổi |
 | `LOCK_CONFLICT` | error | Sửa trường bị khóa hoặc khóa mâu thuẫn upstream |
 | `IFC_SCHEMA_UNSUPPORTED` | error | File không phải IFC4 |

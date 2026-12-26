@@ -301,7 +301,13 @@ Trong lõi agent, "kỹ sư yêu cầu" phải kèm mã tin nhắn của kỹ s�
 
 Qua MCP, server không thấy hội thoại nên **không kiểm được** lời khai này; chỉ ghi lại câu host trích.
 
-`agent_locked_fields` cũ giữ nguyên ý nghĩa, không tạo mới.
+`agent_locked_fields` cũ giữ nguyên ý nghĩa, không tạo mới, trừ hai chỗ ở dưới.
+
+**Đã làm (M40).** `EditRequest` (`contracts/changes.py`) mang `basis`, `request_quote`, `request_message_id`. `Orchestrator.check_agent_scope()` chặn sửa tự ý ở phase trước. Trong lúc tính, chỗ agent sửa vẫn khóa tạm để engine giữ; `settle_agent_locks()` (`workflow/agent_locks.py`) chốt lại một chỗ lúc lưu.
+
+- **Hai ngoại lệ vẫn vào `agent_locked_fields` (tự quyết):** trục đứng agent chọn (engine phải giữ, còn `RISER_UNCONFIRMED` chỉ kỹ sư xác nhận được, kể cả khi kỹ sư nhờ trong chat) và tên agent tự đặt (engine đặt lại tên ở mọi lần lưu).
+- **Hệ quả:** sửa theo yêu cầu xong là khóa của kỹ sư, nên lời nhờ tiếp theo trên đúng trường đó nhận `LOCK_CONFLICT` tới khi kỹ sư mở khóa hoặc hoàn tác trên Workbench.
+- **Tủ tổng:** `panel_place_main` chỉ lưu khi có `request_quote`; vị trí là khóa của kỹ sư.
 
 ### 5.4 Đề xuất
 
@@ -490,6 +496,7 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 - `stage_start` chạy được khi phase trước chỉ có nháp. `stage_submit` kết thúc lượt và trả link, không còn nghĩa "chờ duyệt". Phiên stage giữ lại để nối lại khi mất chat.
 - Tool sửa dùng được ở mọi phase có nháp, theo quyền ở §5.3; thêm tham số `basis` và `request_quote`.
 - Thêm `design_recompute`, `design_changes`, `proposal_find`, `proposal_present`, `stage_continue`. `pipeline_propose_change` bỏ, thay bằng hai tool `proposal_*`.
+- **Đã làm (M40):** `basis`, `request_quote`, `design_recompute`, `design_changes`, `stage_continue`; tool đọc bản nháp chạy ngoài phiên. Hai tool `proposal_*` và việc bỏ `pipeline_propose_change` để ở M42. Phần chỉ cho host nằm ở `plugin/skills/electrical-design/references/host-mcp.md`.
 - Lõi agent và MCP đọc **cùng file** trong `plugin/skills/`. Phần chỉ dành cho host ngoài (link, `review_url`) tách thành file riêng.
 - `plugin/skills` đã về một bố cục `<tên>/SKILL.md` (làm sớm ở T01). M40 chỉ còn sửa nội dung theo luồng mới.
 

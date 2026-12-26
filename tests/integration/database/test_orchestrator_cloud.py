@@ -15,6 +15,8 @@ from database.event_store import EventStore
 from database.project_store import ProjectStore, create_file_record
 from database.revision_rows import revision_to_row
 from database.revision_store import RevisionStore
+from database.supabase_client import ThreadLocalClient
+from supabase import create_client
 from workflow.orchestrator import Orchestrator, RunOutcome
 from workflow.pipeline import Phase
 
@@ -91,7 +93,9 @@ class Applier:
 
 
 @pytest.fixture
-def env(cloud_client, cloud_project):
+def env(cloud_config, cloud_project):
+    # như app: mỗi luồng một client (client HTTP/2 dùng chung giữa các luồng làm đứt kết nối)
+    cloud_client = ThreadLocalClient(lambda: create_client(cloud_config.url, cloud_config.key))
     pid = cloud_project["id"]
     file_row = create_file_record(
         cloud_client,
