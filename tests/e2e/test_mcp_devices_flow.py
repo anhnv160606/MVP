@@ -1,4 +1,4 @@
-"""M03 — stage ``devices`` qua MCP bằng client giả lập (không gọi LLM), kỹ sư duyệt ở Workbench.
+"""M03 — stage ``devices`` qua MCP bằng client giả lập (không gọi LLM), kỹ sư sửa ở Workbench.
 
 Kịch bản cố định trên nhà mẫu, playbook giả đủ bốn engine, MCP và Workbench mỗi bên một
 ``Orchestrator`` trên cùng store (như hai tiến trình):
@@ -9,7 +9,7 @@ Kịch bản cố định trên nhà mẫu, playbook giả đủ bốn engine, M
 3. Host sửa đúng trường đó → ``LOCK_CONFLICT``, chỗ khóa còn nguyên.
 4. Host làm tiếp: ``stage_start`` chạy lại engine → công tắc khóa và đèn AI đã dời đều giữ nguyên (M25)
    → ``stage_submit``.
-5. Kỹ sư duyệt qua API → stage ``approved``, layer IFC thiết bị được ghi và có công tắc đó.
+5. Không còn duyệt từng stage; layer IFC thiết bị (ghi lúc duyệt cuối) có công tắc đó.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from api.app import create_app
+from contracts.common import Stage
+from database.project_store import get_file_record
 from mcp_server.server import build_adapter, create_server
 from tests.support.mcp_harness import (
     create_project,
@@ -142,20 +144,15 @@ def test_host_runs_devices_through_mcp_and_engineer_lock_survives(tmp_path):
         assert rows[light["device_id"]]["agent_locked_fields"] == ["position_m"]
         assert resubmit["data"]["status"] == "in_review"
 
-        # 5. Kỹ sư duyệt → approved, layer thiết bị được ghi.
+        # 5. Không có đường duyệt riêng một stage; layer IFC ghi từ bản nháp có đúng công tắc đã khóa.
         final = api.get(f"{base}/draft").json()
-        approved = api.post(
-            f"{base}/approve", json={"plan_id": final["plan_id"], "version": final["version"]}
-        )
-        assert approved.status_code == 200, approved.text
-        ((status, _),) = host(("pipeline_get_status", {}))
-        devices = next(s for s in status["data"]["stages"] if s["stage"] == "devices")
-        assert devices["status"] == "approved" and devices["approved_version"] == final["version"]
-
-        artifacts = api.get(f"/projects/{pid}/artifacts", params={"stage": "devices"}).json()
-        layer = next(a for a in artifacts["items"] if a["kind"] == "ifc_layer")
-        assert layer["status"] == "ready"
-        content = api.get(layer["download_url"]).content
+        body = {"plan_id": final["plan_id"], "version": final["version"]}
+        assert api.post(f"{base}/approve", json=body).status_code in (404, 405)
+        row = backend.revisions.latest(pid, Stage.DEVICES)
+        applier = api.app.state.orchestrator.appliers[Stage.DEVICES]
+        [layer] = applier.apply(pid, Stage.DEVICES, row, "eng")
+        record = get_file_record(backend.client, pid, layer["file_id"])
+        content = backend._cached_file(pid, record).read_bytes()
         assert content.startswith(b"ISO-10303-21")
         full = api.get(f"{base}/draft", params={"section": "devices", "limit": 200}).json()["items"]
         gid = next(d["ifc_global_id"] for d in full if d["device_id"] == switch["device_id"])

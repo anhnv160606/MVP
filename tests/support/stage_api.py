@@ -7,6 +7,7 @@ TestClient(app)``); helper chờ lượt chạy kết thúc rồi đọc lại t
 from __future__ import annotations
 
 import time
+import uuid
 from typing import Any
 
 WAIT_S = 120.0
@@ -63,11 +64,20 @@ def draft(api, project_id: str, stage: str) -> dict[str, Any] | None:  # noqa: A
     return {**row.json(), "plan_id": str(row.json()["plan_id"])}
 
 
-def approve(api, project_id: str, stage: str, plan_id: str, version: int):  # noqa: ANN001, ANN201
-    return api.post(
-        f"/projects/{project_id}/stages/{stage}/approve",
-        json={"plan_id": str(plan_id), "version": version},
-    )
+def finalize_body(view: dict[str, Any]) -> dict[str, Any]:
+    """Thân ``POST /finalize``: đúng bộ đang hiện, đã tick mọi cảnh báo cần xác nhận."""
+    stages = view["bundle"]["stages"]
+    keys = ("plan_id", "version", "payload_hash")
+    return {
+        "request_id": str(uuid.uuid4()),
+        "bundle": {s["stage"]: {k: s[k] for k in keys} for s in stages},
+        "acknowledged": sorted({code for s in stages for code in s["confirm"]}),
+    }
+
+
+def finalize(api, project_id: str):  # noqa: ANN001, ANN201
+    body = finalize_body(project_state(api, project_id))
+    return api.post(f"/projects/{project_id}/finalize", json=body)
 
 
 def operate(api, project_id: str, stage: str, expected_version: int, operations: list[dict]):  # noqa: ANN001, ANN201
@@ -75,7 +85,3 @@ def operate(api, project_id: str, stage: str, expected_version: int, operations:
         f"/projects/{project_id}/stages/{stage}/draft/operations",
         json={"expected_version": expected_version, "operations": operations},
     )
-
-
-def reopen(api, project_id: str, stage: str, **body: Any):  # noqa: ANN001, ANN201
-    return api.post(f"/projects/{project_id}/stages/{stage}/reopen", json=body)

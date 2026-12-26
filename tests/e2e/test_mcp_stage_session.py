@@ -58,21 +58,16 @@ def test_host_runs_devices_session_and_engineer_approves_in_workbench(tmp_path):
         assert submit["status"] == "in_review" and submit["saved"]
         assert stage_of(api, pid, "devices")["status"] == "in_review"
 
-        # Kỹ sư mở review_url (trang Workbench, không token) rồi duyệt.
+        # Kỹ sư mở review_url (trang Workbench, không token) để xem bản nháp.
         path = submit["review_url"].removeprefix(settings.workbench_url.rstrip("/"))
         assert path == f"/?project={pid}&stage=devices&version=1"  # M07: kèm version
         assert api.get(path).status_code == 200
         draft = api.get(f"/projects/{pid}/stages/devices/draft").json()
         assert draft["version"] == 1  # phiên chỉ lưu bản nháp của engine
-        approved = api.post(
-            f"/projects/{pid}/stages/devices/approve",
-            json={"plan_id": draft["plan_id"], "version": draft["version"]},
-        )
-        assert approved.status_code == 200, approved.text
 
         async def confirm(client):
             result = await client.call_tool("pipeline_get_status", {"project_id": pid})
             return result.structured_content["data"]
 
         status = run_client(server, confirm)
-        assert next(s for s in status["stages"] if s["stage"] == "devices")["status"] == "approved"
+        assert next(s for s in status["stages"] if s["stage"] == "devices")["status"] == "in_review"

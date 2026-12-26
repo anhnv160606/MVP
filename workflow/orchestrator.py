@@ -4,8 +4,8 @@
 - Nguồn sự thật là ``stage_states`` (Supabase); ``project_state.phase`` = ``derive_phase(...)``
   được ghi lại sau mỗi chuyển trạng thái (optimistic ``state_revision``).
 - Chỉ sang ``IN_REVIEW`` khi ``stage_states.draft_version`` tăng (đọc từ DB, không tin text LLM).
-- Duyệt: RPC ghi ``APPLYING`` trước tác dụng phụ; applier idempotent; gọi lại ``approve`` sau
-  crash cho cùng kết quả.
+- Duyệt một lần ở cuối: RPC ghi ``APPLYING`` trước tác dụng phụ; applier idempotent; gọi lại
+  ``finalize`` sau crash cho cùng kết quả.
 
 Runner/applier/editor/exporter là giao diện để Phase 2/3 cắm vào sau.
 """
@@ -23,12 +23,14 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 from config.logging import log_context
+from contracts.approval import DesignApproval, FinalizeInput
 from contracts.changes import ChangeActor, UndoOutput
 from contracts.common import ErrorCode, RevisionRef, SourceRefs, Stage, ValidationReport
 from contracts.editing import DraftHistory
 from contracts.events import PipelineEvent
 from contracts.panels import PlaceMainPanelInput, PlaceMainPanelOutput
 from contracts.routing import PlaceRiserInput, PlaceRiserOutput
+from database.approval_store import ApprovalStore
 from database.change_store import ChangeSetStore
 from database.errors import StoreConflict, VersionConflict
 from database.event_store import EventStore
@@ -85,8 +87,8 @@ class StageApplier(Protocol):
     def apply(
         self, project_id: str, stage: Stage, revision: dict[str, Any], reviewer: str
     ) -> Sequence[Mapping[str, Any]]:
-        """Tác dụng phụ sau duyệt (layer IFC, artifact). Phải idempotent; trả file cho
-        ``stage_mark_applied`` dạng ``{kind, file_id, content_hash?}``."""
+        """Ghi layer IFC sau duyệt cuối. Phải idempotent; trả file cho
+        ``design_finalize_done`` dạng ``{kind, file_id, content_hash?}``."""
         ...
 
 
@@ -160,6 +162,7 @@ class Orchestrator:
         self.sessions = sessions
         # M37: mọi lần sửa và lượt tính lại lưu cả đợt kèm danh sách thay đổi.
         self.changes = ChangeSetStore(revisions.client)
+        self.approvals = ApprovalStore(revisions.client)
         self.recorder = ChangeRecorder(revisions, self.changes, self._redraw)
         self.recomputer = Recomputer(self)
         self.locks: dict[str, asyncio.Lock] = {}
@@ -224,7 +227,9 @@ class Orchestrator:
                 current in (StageStatus.APPROVED, StageStatus.NOT_STARTED)
                 and state.has_pending_draft
             ):
-                target = StageStatus.IN_REVIEW if state.has_pending_draft else StageStatus.APPROVED
+                # Hồ sơ xuất không có bước duyệt riêng: xuất xong là "đã xuất".
+                pending = state.has_pending_draft and stage is not Stage.EXPORT
+                target = StageStatus.IN_REVIEW if pending else StageStatus.APPROVED
             else:
                 continue
             if target is current and state.stale_reason == reason:
@@ -252,6 +257,7 @@ class Orchestrator:
             "last_error": record.last_error,
             "current_stage": str(current_stage(stages, record.current_stage)),
             "bundle": self.bundle(project_id),
+            "approval": self._approval_view(project_id),
             # Bản nháp devices hiện tại (tương thích frontend Phase 1).
             "plan": None
             if latest is None
@@ -277,6 +283,11 @@ class Orchestrator:
                 for s in sorted(self.open_sessions(project_id), key=lambda s: str(s.stage))
             ],
         }
+
+    def _approval_view(self, project_id: str) -> dict[str, Any] | None:
+        """Lượt duyệt gần nhất: ``applying`` là đang ghi dở, bấm duyệt lại để chạy tiếp."""
+        latest = self.approvals.latest(project_id)
+        return None if latest is None else latest.model_dump(mode="json")
 
     def bundle(self, project_id: str) -> dict[str, Any]:
         """Bộ bốn bản nháp hiện tại: version, cần cập nhật, số lỗi, lý do chưa duyệt cuối được."""
@@ -591,8 +602,8 @@ class Orchestrator:
 
     def recover(self, project_id: str) -> list[Stage]:
         """Sau khi khởi động lại: stage kẹt ``RUNNING`` về trạng thái hợp lệ với
-        ``last_error = INTERRUPTED`` (RELIABILITY §6.2). ``APPLYING`` giữ nguyên để gọi lại
-        ``approve`` (idempotent, §6.3). Stage có phiên host đang mở (M02) giữ ``RUNNING``: host
+        ``last_error = INTERRUPTED`` (RELIABILITY §6.2). ``APPLYING`` giữ nguyên để bấm
+        duyệt cuối lại (idempotent, §6.3). Stage có phiên host đang mở (M02) giữ ``RUNNING``: host
         gọi lại ``stage_start`` để làm tiếp, hoặc kỹ sư bấm Hủy ở Workbench."""
         if project_id in self.running:
             return []
@@ -1016,107 +1027,77 @@ class Orchestrator:
                 "history": self.draft_history(project_id, stage).model_dump(mode="json"),
             }
 
-    async def approve(
-        self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str
+    async def finalize(
+        self, project_id: str, request: FinalizeInput, reviewer: str
     ) -> dict[str, Any]:
-        run_id = str(uuid.uuid4())
-        with log_context(project_id=project_id, run_id=run_id, stage=str(stage)):
+        """Duyệt cuối (docs/agent-flow.md §3.4): chốt bộ bốn version rồi ghi IFC. Chỉ API của Workbench gọi.
+
+        Tiến trình chết hay mất mạng giữa lúc ghi: bốn stage giữ ``applying``, bấm lại thì chạy tiếp
+        và cho cùng kết quả. Lỗi chắc chắn lặp lại (tủ thiếu vị trí, IFC không hợp lệ): đóng lượt
+        duyệt để kỹ sư sửa tiếp; bộ đã duyệt trước đó giữ nguyên."""
+        with log_context(project_id=project_id, run_id=str(request.request_id)):
             async with self._lock(project_id):
-                check_transition(
-                    Action.APPROVE,
-                    stage,
-                    self._states(project_id),
-                    plan_id=plan_id,
-                    version=version,
+                self._require_acknowledged(project_id, request)
+                approval = self.approvals.finalize(
+                    project_id,
+                    request.bundle,
+                    reviewer=reviewer,
+                    request_id=str(request.request_id),
+                    acknowledged=[str(code) for code in request.acknowledged],
                 )
-                # RPC kiểm tra draft mới nhất + validation + hash + SourceRefs, ghi APPLYING.
-                approved = self.revisions.approve(project_id, stage, plan_id, version, reviewer)
                 self._sync_phase(project_id)
-                applier = self.appliers.get(stage)
-                started = time.perf_counter()
-                try:
-                    files = (
-                        await asyncio.to_thread(
-                            applier.apply, project_id, stage, approved["row"], reviewer
-                        )
-                        if applier is not None
-                        else []
-                    )
-                    self.revisions.mark_applied(project_id, stage, plan_id, version, files)
-                except Exception as error:
-                    log.error(
-                        "apply failed",
-                        exc_info=True,
-                        extra={"error_code": ErrorCode.IFC_WRITE_FAILED.value},
-                    )
-                    self._sync_phase(
-                        project_id, last_error={"code": _error_code(error), "stage": str(stage)}
-                    )
-                    raise
-                log.info(
-                    "stage approved",
-                    extra={"duration_ms": round((time.perf_counter() - started) * 1000)},
-                )
+                if approval.status == "applying":
+                    await self._apply_bundle(project_id, approval)
                 self._sync_phase(project_id, last_error=None)
-                view = self.state_view(project_id)
-        sizing = self._states(project_id)[Stage.SIZING]
-        if stage == Stage.ROUTING and sizing.status == StageStatus.IN_REVIEW:
-            pass  # sizing đã tính trên đúng bản routing này: giữ bản nháp, không chạy lại
-        elif stage == Stage.ROUTING and Stage.SIZING in self.runners:
-            # §3.4: duyệt routing tự kích hoạt sizing (engine tự chạy). Lỗi sizing (ví dụ playbook
-            # thiếu dữ liệu) không hủy việc duyệt: sizing giữ trạng thái cũ, last_error ghi mã lỗi.
-            try:
-                result = await self.run_stage(
-                    project_id, Stage.SIZING, "auto: sizing sau khi duyệt routing"
-                )
-                view = result["state"]
-            except Exception:
-                log.warning("auto sizing failed", exc_info=True, extra={"stage": "sizing"})
-                view = self.state_view(project_id)
-        elif stage == Stage.ROUTING:
-            # Chưa có runner sizing (F024+): duyệt vẫn thành công, sizing chờ được cắm vào.
-            log.warning("no sizing runner; auto sizing skipped", extra={"project_id": project_id})
-        else:
-            view = await self._auto_reconcile(project_id, stage, view)
-        return view
+                return self.state_view(project_id)
 
-    async def _auto_reconcile(
-        self, project_id: str, stage: Stage, view: dict[str, Any]
-    ) -> dict[str, Any]:
-        """§5.4: duyệt stage X → đối soát stage ngay sau nếu nó đang ``STALE`` và có runner.
-
-        Lỗi đối soát không hủy việc duyệt: stage về trạng thái cũ, ``last_error`` ghi mã lỗi.
-        """
-        index = STAGE_ORDER.index(stage)
-        if index + 1 >= len(STAGE_ORDER):
-            return view
-        target = STAGE_ORDER[index + 1]
-        if target not in self.runners or self._states(project_id)[target].status != (
-            StageStatus.STALE
-        ):
-            return view
-        try:
-            result = await self.reconcile(
-                project_id, target, message=f"auto: đối soát {target} sau khi duyệt {stage}"
+    def _require_acknowledged(self, project_id: str, request: FinalizeInput) -> None:
+        """Cảnh báo trục chưa xác nhận và số liệu playbook chưa duyệt: kỹ sư phải tick mới duyệt được.
+        Bộ chưa đủ điều kiện hoặc đang ghi dở thì để RPC trả đúng lý do."""
+        bundle = self.bundle(project_id)
+        if not bundle["can_finalize"]:
+            return
+        codes = {code for item in bundle["stages"] for code in item["confirm"]}
+        missing = sorted(codes - {str(code) for code in request.acknowledged})
+        if missing:
+            raise TransitionError(
+                f"Cần xác nhận đã đọc các cảnh báo: {', '.join(missing)}",
+                reason="warnings_not_acknowledged",
+                codes=missing,
             )
-        except Exception:
-            log.warning("auto reconcile failed", exc_info=True, extra={"stage": str(target)})
-            return self.state_view(project_id)
-        return dict(result["state"])
 
-    async def reopen(
-        self, project_id: str, stage: Stage, from_version: int | None = None, reason: str = ""
-    ) -> dict[str, Any]:
-        async with self._lock(project_id):
-            return self._reopen_locked(project_id, stage, from_version, reason)
-
-    def _reopen_locked(
-        self, project_id: str, stage: Stage, from_version: int | None, reason: str
-    ) -> dict[str, Any]:
-        check_transition(Action.REOPEN, stage, self._states(project_id))
-        self.revisions.reopen(project_id, stage, from_version, reason)
-        self._sync_phase(project_id, last_error=None)
-        return self.state_view(project_id)
+    async def _apply_bundle(self, project_id: str, approval: DesignApproval) -> None:
+        """Ghi IFC theo thứ tự xuôi: layer của sizing gộp trên layer devices."""
+        started = time.perf_counter()
+        stage = Stage.DEVICES
+        try:
+            files: dict[Stage, Sequence[Mapping[str, Any]]] = {}
+            for stage in DESIGN_STAGES:
+                applier = self.appliers.get(stage)
+                if applier is None:
+                    continue
+                row = self.revisions.get(project_id, stage, approval.bundle[stage].version)
+                if row is None:
+                    raise KeyError(f"{stage} v{approval.bundle[stage].version}")
+                files[stage] = await asyncio.to_thread(
+                    applier.apply, project_id, stage, row, approval.reviewer
+                )
+            self.approvals.done(project_id, approval.approval_id, files=files)
+        except Exception as error:
+            failure = {
+                "code": _error_code(error),
+                "stage": str(stage),
+                "message": _error_message(error),
+            }
+            log.error("finalize failed", exc_info=True, extra={"error_code": failure["code"]})
+            if isinstance(error, _PERMANENT_ERRORS):
+                self.approvals.done(project_id, approval.approval_id, error=failure)
+            self._sync_phase(project_id, last_error=failure)
+            raise
+        log.info(
+            "design finalized",
+            extra={"duration_ms": round((time.perf_counter() - started) * 1000)},
+        )
 
     async def reconcile(self, project_id: str, stage: Stage, **kwargs: Any) -> dict[str, Any]:
         """Đối soát stage ``STALE`` (§5.4): runner chạy với ``RunContext.reconcile=True``
@@ -1147,7 +1128,7 @@ class Orchestrator:
         self.proposals.mark_consumed(project_id, [str(p["id"]) for p in accepted], run_id, _now())
 
     async def accept_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:
-        """§3.4 ``accept_proposal(P)``: P ``pending`` → reopen ``P.target_stage`` → ``accepted``.
+        """§3.4 ``accept_proposal(P)``: P ``pending`` → ``accepted``; không đổi bản nháp nào.
 
         ``P.suggested_actions`` thành feedback cho lượt ``run_stage(P.target_stage)`` kế tiếp
         (``proposal_feedback``), đánh dấu đã dùng khi lượt đó lưu được draft.
@@ -1163,13 +1144,12 @@ class Orchestrator:
                 self._states(project_id),
                 proposal_status=proposal["status"],
             )
-            view = self._reopen_locked(project_id, target, None, f"proposal:{proposal_id}")
             self.proposals.decide(project_id, proposal_id, "accepted", _now())
             log.info(
                 "proposal accepted",
                 extra={"project_id": project_id, "proposal_id": proposal_id, "stage": str(target)},
             )
-            return view
+            return self.state_view(project_id)
 
     async def reject_proposal(self, project_id: str, proposal_id: str) -> dict[str, Any]:
         """Kỹ sư từ chối proposal ``pending``; không đổi ``stage_states``."""
@@ -1186,11 +1166,13 @@ class Orchestrator:
             return self.proposals.decide(project_id, proposal_id, "rejected", _now())
 
     async def export(self, project_id: str) -> dict[str, Any]:
-        """``export`` → RUNNING → APPROVED khi ``sizing`` đã duyệt (§3.4); exporter (``export_build``)
+        """``export`` → RUNNING → APPROVED từ bộ đã duyệt gần nhất, không từ bản nháp; exporter (``export_build``)
         lỗi → FAILED + ``last_error``. Trả state view kèm ``export`` (manifest) nếu exporter trả dict."""
         async with self._lock(project_id):
             states = self._states(project_id)
             check_transition(Action.EXPORT, Stage.EXPORT, states)
+            if self.approvals.latest(project_id, "applied") is None:
+                raise TransitionError("Duyệt cuối trước khi xuất hồ sơ", reason="not_finalized")
             if self.exporter is None:
                 raise TransitionError("Chưa cấu hình exporter", reason="no_exporter")
             self.revisions.set_stage_status(
@@ -1227,6 +1209,10 @@ def proposal_feedback(feedback: str, accepted: Sequence[Mapping[str, Any]]) -> s
             f"nhận. Lý do: {proposal['reason']}\nHành động cần làm:\n{actions}"
         )
     return "\n\n".join(parts)
+
+
+# Chạy lại vẫn lỗi như cũ: đóng lượt duyệt thay vì khóa bốn stage ở ``applying``.
+_PERMANENT_ERRORS = (StoreConflict, ValueError, LookupError, TypeError)
 
 
 def _error_code(error: BaseException) -> str:

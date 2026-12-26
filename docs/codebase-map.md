@@ -70,7 +70,7 @@ Quy tắc import giữa các tầng nằm ở `AGENTS.md` §3 và được `scri
 4. Kết quả lưu thành **bản nháp** qua `PlacementService` (`tools/phase1/placement_drafts.py`) → `RevisionStore` (`database/revision_store.py`) → RPC Supabase, bảng `design_revisions`. Trạng thái → `in_review`.
 5. Sự kiện tiến độ đi qua `EventBus` (`api/events.py`) → WebSocket `/projects/{id}/events` → giao diện.
 6. Kỹ sư kéo thả/sửa form → `POST .../draft/operations` hoặc `.../draft/form` → `DevicesEditor`. Hoàn tác: `.../draft/undo|redo` (`workflow/draft_history.py`).
-7. Kỹ sư **Duyệt** → `POST .../approve` → `Orchestrator.approve()` → `DevicesApplier` → `placement_apply` (`tools/phase1/placement_apply.py`) ghi layer IFC (`ifc_engine/writers/devices.py`) lên Storage.
+7. Kỹ sư **Duyệt cuối** (đủ bốn stage) → `POST /projects/{id}/finalize` → `Orchestrator.finalize()` → `DevicesApplier` → `placement_apply` (`tools/phase1/placement_apply.py`) ghi layer IFC (`ifc_engine/writers/devices.py`) lên Storage.
 
 Stage khác tương tự: `PanelsRunner/Editor/Applier` (`workflow/runtime_panels.py`), `SizingRunner/...` (`workflow/runtime_sizing.py`), `RoutingEditor` (`workflow/runtime_routing.py` — **chưa có runner**, Workbench trả `409 no_runner`), `ProjectExporter` (`workflow/runtime_export.py`).
 
@@ -266,7 +266,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | File | Vai trò |
 |---|---|
 | `pipeline.py` | Định nghĩa stage, `TOOLSETS` (tool AI được dùng ở mỗi stage), bảng chuyển trạng thái, `check_transition()` |
-| `orchestrator.py` | `Orchestrator`: `run_stage`, `cancel`, `modify_draft`, `restore_draft`, `approve`, `reopen`, `reconcile`, `export`. Khóa theo project |
+| `orchestrator.py` | `Orchestrator`: `run_stage`, `cancel`, `modify_draft`, `restore_draft`, `finalize`, `recompute`, `undo_changes`, `reconcile`, `export`. Khóa theo project |
 | `runtime.py` | Stage devices: `DevicesRunner`, `DevicesEditor`, `DevicesApplier` |
 | `runtime_panels.py` | Stage panels: `PanelsRunner/Editor/Applier` |
 | `runtime_routing.py` | Stage routing: chỉ có `RoutingEditor`, **chưa có runner** |
@@ -287,7 +287,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 | `app.py` | `create_app()`: dựng FastAPI, ghép store/orchestrator/router. Điểm vào của `uvicorn` |
 | `routes/project.py` | `POST/GET /projects`, `/readiness`, `POST /projects/{id}/export`, tải IFC |
 | `routes/questionnaire.py` | `.../questionnaire/template`, `submit`, `custom-devices`, `load-context` |
-| `routes/stages.py` | `.../stages/{stage}/run`, `main-panel`, `riser`, `cancel`, `draft`, `draft/operations|form|undo|redo`, `approve`, `reopen`, `reconcile`, `revisions` |
+| `routes/stages.py` | `.../stages/{stage}/run`, `main-panel`, `riser`, `cancel`, `draft`, `draft/operations|form|undo|redo`, `agree`, `reconcile`, `revisions` |
 | `routes/proposals.py` | Xem / chấp nhận / từ chối đề xuất của AI |
 | `routes/artifacts.py` | Liệt kê, tải, render lại artifact |
 | `frontend.py` | Phục vụ trang tĩnh + endpoint chỉ đọc: `floor-plan`, `device-shapes`, `architecture-ifc`, hình học phòng |

@@ -15,9 +15,10 @@ from contracts.common import (
 from database.revision_rows import revision_to_row
 from tests.unit.workflow.test_pipeline_transitions import (  # noqa: F401
     FILE_ID,
-    approve_latest,
     env,
+    finalize,
     run,
+    run_through,
 )
 from workflow.draft_history import draft_history, payload_diff
 from workflow.pipeline import TransitionError
@@ -81,12 +82,7 @@ def engineer_edit(env, stage, payload):  # noqa: F811
         request_id=f"modify:{latest['version']}",
         payload=payload,
         schema_version=1,
-        source_refs=SourceRefs(
-            project_id=env.pid,
-            architecture_file_id=FILE_ID,
-            model_revision="m1",
-            playbook_revision="c" * 64,
-        ),
+        source_refs=SourceRefs.model_validate(latest["source_refs"]),
         validation=ValidationReport(valid=True, validated_payload_hash=canonical_hash(payload)),
         diff=RevisionDiff(base_version=latest["version"]),
         created_by="engineer",
@@ -108,7 +104,6 @@ class RestoringEditor:
 
 def test_restore_works_for_other_stages_and_rerenders_sld(env):  # noqa: F811
     run(env.orch.run_stage(env.pid, Stage.DEVICES, "go"))
-    approve_latest(env, Stage.DEVICES)
     run(env.orch.run_stage(env.pid, Stage.PANELS, "go"))
     original = env.revisions.latest(env.pid, Stage.PANELS)["payload"]
     edited = {"circuits": [{"circuit_id": "c1", "name": "Đèn"}]}
@@ -133,7 +128,8 @@ def test_restore_works_for_other_stages_and_rerenders_sld(env):  # noqa: F811
         run(env.orch.restore_draft(env.pid, Stage.PANELS, 2, "undo"))
     assert stale.value.code == ErrorCode.VERSION_CONFLICT
     # Đã duyệt vẫn hoàn tác được bản nháp; bản đã duyệt giữ nguyên (docs/agent-flow.md §2.3).
-    approve_latest(env, Stage.PANELS)
+    run_through(env, Stage.SIZING)
+    finalize(env)
     run(env.orch.restore_draft(env.pid, Stage.PANELS, 4, "undo"))
     assert env.revisions.stage_state(env.pid, Stage.PANELS).status == "in_review"
     assert env.revisions.get(env.pid, Stage.PANELS, 4)["review_status"] == "approved"

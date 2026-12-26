@@ -126,11 +126,6 @@ def env(cloud_client, cloud_project):
     return environment
 
 
-def approve_latest(env, stage):
-    latest = env.revisions.latest(env.pid, stage)
-    return run(env.orch.approve(env.pid, stage, latest["plan_id"], latest["version"], "eng"))
-
-
 def status(env, stage):
     return env.revisions.stage_state(env.pid, stage).status
 
@@ -150,38 +145,14 @@ def test_run_without_draft_does_not_enter_review(env):
     assert result["state"]["last_error"]["code"] == "NO_DRAFT_SAVED"
 
 
-def test_approve_after_crash_in_applying_is_idempotent(env):
-    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
-    env.fail_apply_once = True
-    with pytest.raises(OSError):
-        approve_latest(env, Stage.DEVICES)
-    assert status(env, Stage.DEVICES) == "applying"
-    view = approve_latest(env, Stage.DEVICES)
-    assert view["phase"] == Phase.DEVICES_APPROVED and env.applier_calls == 2
-    revisions = (
-        env.client.table("design_revisions").select("id").eq("project_id", env.pid).execute()
-    )
-    artifacts = env.client.table("artifacts").select("id").eq("project_id", env.pid).execute()
-    assert len(revisions.data) == 1 and len(artifacts.data) == 1
-
-
-def test_routing_approval_triggers_sizing_and_reopen_marks_stale(env):
-    for stage in (Stage.DEVICES, Stage.PANELS, Stage.ROUTING):
+def test_four_stages_run_without_approval_and_export_waits_for_the_final_one(env):
+    for stage in (Stage.DEVICES, Stage.PANELS, Stage.ROUTING, Stage.SIZING):
         run(env.orch.run_stage(env.pid, stage, "go"))
-        view = approve_latest(env, stage)
-    assert env.sizing_runs == 1
-    assert status(env, Stage.SIZING) == "in_review"
-    assert view["phase"] == Phase.REVIEW_SIZING
-
+        assert status(env, stage) == "in_review"
+    assert env.sizing_runs == 1 and env.applier_calls == 0
     with pytest.raises(StoreConflict) as info:
-        run(env.orch.run_stage(env.pid, Stage.EXPORT, "x"))
-    assert info.value.code == "INVALID_TRANSITION"
-
-    run(env.orch.reopen(env.pid, Stage.PANELS, reason="đổi tủ"))
-    assert status(env, Stage.PANELS) == "in_review"
-    assert status(env, Stage.ROUTING) == "stale"
-    assert status(env, Stage.DEVICES) == "approved"
-    assert env.projects.get_state(env.pid).phase == Phase.REVIEW_PANELS
+        run(env.orch.export(env.pid))
+    assert info.value.details["reason"] == "not_finalized"
 
 
 def test_restart_running_resets_with_interrupted(env):

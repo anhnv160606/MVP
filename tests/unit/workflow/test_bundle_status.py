@@ -8,10 +8,10 @@ from contracts.common import ErrorCode, Stage
 from database.errors import StoreConflict
 from tests.unit.workflow.test_pipeline_transitions import (  # noqa: F401
     KeepSources,
-    approve_through,
     edit_devices,
     env,
     run,
+    run_through,
     save_revision,
 )
 from workflow.pipeline import DESIGN_STAGES, UPSTREAM, TransitionError, current_stage
@@ -151,9 +151,9 @@ def test_agreeing_sizing_stays_on_sizing(env):  # noqa: F811
 
 
 def test_old_revision_without_pins_is_not_proven_consistent(env):  # noqa: F811
-    approve_through(env, Stage.PANELS)
+    run_through(env, Stage.PANELS)
     rows(env, Stage.PANELS)[-1]["source_refs"]["upstream"] = []
     assert "panels" in outdated(env)
     save_revision(env.revisions, env.pid, Stage.DEVICES)
     env.orch._sync_phase(env.pid)
-    assert env.revisions.stage_state(env.pid, Stage.PANELS).status == "approved"
+    assert env.revisions.stage_state(env.pid, Stage.PANELS).status == "in_review"

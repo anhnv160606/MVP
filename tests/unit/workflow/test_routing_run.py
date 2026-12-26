@@ -26,7 +26,7 @@ from engines.routing.run import assign_risers, locked_orders, routable_circuits
 from tests.unit.engines.test_route_circuits import all_params
 from tests.unit.engines.test_routing_graph import META, RULES, T1, T2, D, model, p
 from tests.unit.tools.test_panel_drafts import FakeRevisions
-from tests.unit.workflow.test_pipeline_transitions import approve_through, env  # noqa: F401
+from tests.unit.workflow.test_pipeline_transitions import env, run_through  # noqa: F401
 from tools.phase1.placement_drafts import LockConflict
 from tools.phase3 import routing_drafts as drafts
 from tools.phase3.routing_drafts import RoutingDraftService
@@ -529,7 +529,7 @@ class RiserEditor:
 
 
 def test_orchestrator_places_riser_on_any_routing_draft_but_not_while_running(env):  # noqa: F811
-    approve_through(env, Stage.PANELS)
+    run_through(env, Stage.PANELS)
     svc = service(revisions=env.revisions)
     svc.project_id = env.pid
     env.orch.editors[Stage.ROUTING] = RiserEditor(svc)

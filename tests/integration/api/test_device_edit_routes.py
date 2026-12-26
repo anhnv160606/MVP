@@ -12,7 +12,7 @@ from tests.support.stage_api import draft, run_stage
 from tools.phase1.placement_drafts import device_id_for
 
 
-def test_form_edit_undo_redo_and_approve(app):  # noqa: F811
+def test_form_edit_undo_and_redo(app):  # noqa: F811
     api, client, _settings = app
     project_id = create_project(api)
     submit_questionnaire(api, project_id)
@@ -83,16 +83,10 @@ def test_form_edit_undo_redo_and_approve(app):  # noqa: F811
     assert [r["version"] for r in rows] == list(range(1, v0 + 6))
     assert rows[-1]["restored_from"]["version"] == v0 + 1
 
-    # Cao độ khác playbook chỉ cảnh báo → vẫn duyệt được; duyệt xong không undo được nữa.
+    # Cao độ khác playbook chỉ cảnh báo: bản nháp vẫn hợp lệ.
     latest = api.get(f"{base}/draft").json()
     errors = [i for i in latest["validation"]["issues"] if i["severity"] == "error"]
     assert latest["validation"]["valid"], [(i["code"], i["message"], i.get("data")) for i in errors]
-    approved = api.post(
-        f"{base}/approve", json={"plan_id": latest["plan_id"], "version": latest["version"]}
-    )
-    assert approved.status_code == 200, approved.text
-    late = api.post(f"{base}/draft/undo", json={"expected_version": latest["version"]})
-    assert late.status_code == 409
 
 
 def test_form_errors(app):  # noqa: F811

@@ -183,9 +183,8 @@ def test_propose_change_runs_inside_the_session(world):
     (_, _), (content, is_error) = call(
         world, ("stage_start", args), ("pipeline_propose_change", propose)
     )
-    # Qua được cổng phiên; PipelineTools từ chối vì devices chưa từng được duyệt.
-    assert is_error and code(content) == "INVALID_TOOL_CALL"
-    assert "chưa từng được duyệt" in content["issues"][0]["message"]
+    # Qua được cổng phiên; M38: có bản nháp là đề xuất được, không đợi duyệt, và không đổi gì.
+    assert not is_error and content["data"]["status"] == "pending"
 
 
 def test_wrong_stage_and_stage_without_runner_are_coded(world):

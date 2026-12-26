@@ -59,7 +59,7 @@ console.log(JSON.stringify({
   keys: [key("z"), key("y"), key("Z", { shiftKey: true }), key("z", { target: { tagName: "INPUT" } }), key("z", { ctrlKey: false })],
   history: ui.historyState(draft, "in_review"),
   historyApproved: ui.historyState(draft, "approved"),
-  blocks: ["in_review", "approved", "stale", "running"].map((s) => ui.editBlock(s)?.canReopen ?? null),
+  blocks: ["in_review", "approved", "stale", "running"].map((s) => ui.editBlock(s)?.text ?? null),
 }));
 """
 
@@ -124,8 +124,9 @@ def test_undo_redo_buttons_and_shortcuts(tmp_path):
     assert out["keys"] == ["undo", "redo", "redo", None, None]
     assert out["history"]["undo"] == {"disabled": False, "count": 2}
     assert out["history"]["redo"]["disabled"] is True
-    assert out["historyApproved"]["undo"]["disabled"] is True
-    assert out["blocks"] == [None, True, False, False]
+    # M38: đã duyệt cuối hay cần cập nhật vẫn sửa và hoàn tác được; chỉ stage đang chạy bị chặn.
+    assert out["historyApproved"]["undo"]["disabled"] is False
+    assert out["blocks"][:3] == [None, None, None] and "đang chạy" in out["blocks"][3]
 
 
 def test_pages_wire_form_remove_and_history():

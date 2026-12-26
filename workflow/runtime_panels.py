@@ -14,7 +14,7 @@ import asyncio
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,7 @@ from contracts.placement import PlacedDevice, PlacementPayload
 from contracts.playbook import PlaybookSnapshot
 from database.context_store import ContextStore
 from database.project_store import get_file_record
+from database.revision_store import RevisionStore
 from engines.circuits.common import PlaybookBlocked
 from engines.location.panel_location import StoreyGeometry
 from engines.panels.attach import attach_to_reconcile
@@ -69,6 +70,18 @@ def _blocked(error: PlaybookBlocked) -> TransitionError:
     )
 
 
+def pinned_devices(
+    revisions: RevisionStore, project_id: str, panels_row: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Revision ``devices`` mà một bản panels ghim (``source_refs.upstream``)."""
+    upstream = (panels_row.get("source_refs") or {}).get("upstream") or []
+    version = next((int(r["version"]) for r in upstream if r["stage"] == Stage.DEVICES), None)
+    row = None if version is None else revisions.get(project_id, Stage.DEVICES, version)
+    if row is None:
+        raise TransitionError("Bản panels không ghim bản devices nào", reason="no_devices")
+    return row
+
+
 class PanelBackend:
     """Dịch vụ stage ``panels`` dùng chung store/provider của ``PlacementBackend``."""
 
@@ -88,17 +101,6 @@ class PanelBackend:
             raise TransitionError(
                 "Chưa có bản nháp devices; hãy chạy devices trước khi phân tủ", reason="no_devices"
             )
-        return row
-
-    def approved_devices(self, project_id: str) -> dict[str, Any]:
-        state = self.base.revisions.stage_state(project_id, Stage.DEVICES)
-        row = (
-            None
-            if state.approved_version is None
-            else self.base.revisions.get(project_id, Stage.DEVICES, state.approved_version)
-        )
-        if row is None:
-            raise TransitionError("Duyệt bố trí thiết bị trước khi phân tủ", reason="no_devices")
         return row
 
     def devices_of(self, project_id: str, context: PanelDesignContext) -> list[PlacedDevice]:
@@ -547,8 +549,8 @@ class PanelsApplier:
 
     def apply(self, project_id, stage, revision, reviewer):  # noqa: ANN001, ANN201
         base = self.backend.base
-        state = base.runtime_state(project_id)
-        devices = self.backend.approved_devices(project_id)
+        state = base.state_for_revision(project_id, revision)
+        devices = pinned_devices(base.revisions, project_id, revision)
         layer_id = _file_id(
             project_id, "layer_devices", str(devices["plan_id"]), int(devices["version"])
         )

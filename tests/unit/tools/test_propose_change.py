@@ -10,7 +10,7 @@ from database.errors import StoreConflict
 from database.proposal_store import ProposalStore
 from tests.fakes.fake_supabase import FakeAPIError
 from tests.unit.workflow import test_pipeline_transitions as transitions
-from tests.unit.workflow.test_pipeline_transitions import approve_through, run, status
+from tests.unit.workflow.test_pipeline_transitions import run, run_through, status
 from tools.common.pipeline_tools import PipelineTools, register_pipeline_tools
 from tools.registry import ToolRegistry
 from workflow.orchestrator import proposal_feedback
@@ -60,7 +60,7 @@ def test_common_tools_in_every_agent_toolset():
 
 
 def test_propose_change_creates_pending_without_state_change(env):
-    approve_through(env, Stage.ROUTING)
+    run_through(env, Stage.ROUTING)
     before = {stage: status(env, stage) for stage in Stage}
     result = propose(env)
     assert result["status"] == "ok", result
@@ -90,33 +90,33 @@ def test_propose_change_creates_pending_without_state_change(env):
     ],
 )
 def test_propose_change_rejects_invalid_input(env, stage, overrides):
-    approve_through(env, Stage.ROUTING)
+    run_through(env, Stage.ROUTING)
     result = propose(env, stage, **overrides)
     assert result["status"] == "error"
     assert result["issues"][0]["code"] == "INVALID_TOOL_CALL"
     assert ProposalStore(env.client).list(env.pid) == []
 
 
-def test_propose_change_rejects_never_approved_target(env):
-    approve_through(env, Stage.DEVICES)
+def test_propose_change_rejects_target_without_a_draft(env):
+    run_through(env, Stage.DEVICES)
     result = propose(env, Stage.PANELS, target_stage="panels")
     assert result["issues"][0]["code"] == "INVALID_TOOL_CALL"
-    assert "chưa từng được duyệt" in result["issues"][0]["message"]
+    assert "chưa có bản nháp" in result["issues"][0]["message"]
 
 
 def test_get_status_counts_pending_proposals(env):
-    approve_through(env, Stage.ROUTING)
+    run_through(env, Stage.ROUTING)
     propose(env)
     result = registry_for(env).execute("pipeline_get_status", {})
     assert result["status"] == "ok"
     data = result["data"]
     assert data["pending_proposals"] == 1
     views = {view["stage"]: view for view in data["stages"]}
-    assert views["panels"]["status"] == "approved" and views["panels"]["approved_version"] == 1
+    assert views["panels"]["status"] == "in_review" and views["panels"]["draft_version"] == 1
 
 
 def test_decided_proposal_cannot_change_again(env):
-    approve_through(env, Stage.ROUTING)
+    run_through(env, Stage.ROUTING)
     proposal_id = propose(env)["data"]["proposal_id"]
     run(env.orch.reject_proposal(env.pid, proposal_id))
     store = ProposalStore(env.client)
@@ -133,15 +133,15 @@ def test_decided_proposal_cannot_change_again(env):
             "id", proposal_id
         ).execute()
     assert store.get(env.pid, proposal_id)["status"] == "rejected"
-    assert status(env, Stage.PANELS) == "approved"
+    assert status(env, Stage.PANELS) == "in_review"
 
 
-def test_accept_reopens_target_and_feeds_next_run(env):
-    approve_through(env, Stage.ROUTING)
+def test_accept_changes_no_draft_and_feeds_next_run(env):
+    run_through(env, Stage.ROUTING)
     proposal_id = propose(env)["data"]["proposal_id"]
     run(env.orch.accept_proposal(env.pid, proposal_id))
     assert status(env, Stage.PANELS) == "in_review"
-    assert status(env, Stage.ROUTING) == "stale"
+    assert status(env, Stage.ROUTING) == "in_review"
     store = ProposalStore(env.client)
     assert store.get(env.pid, proposal_id)["status"] == "accepted"
 
@@ -165,8 +165,8 @@ def test_accept_reopens_target_and_feeds_next_run(env):
     assert store.mark_consumed(env.pid, [proposal_id], "x", "2026-12-02T00:00:00+00:00") == 0
 
 
-def test_accept_rejects_never_approved_target(env):
-    approve_through(env, Stage.DEVICES)
+def test_accept_rejects_target_without_a_draft(env):
+    run_through(env, Stage.DEVICES)
     proposal = ProposalStore(env.client).create(
         env.pid,
         created_by="agent",
@@ -176,7 +176,7 @@ def test_accept_rejects_never_approved_target(env):
         evidence=[ISSUE],
         suggested_actions=["Thêm hộp kỹ thuật"],
     )
-    with pytest.raises(TransitionError, match="chưa từng được duyệt"):
+    with pytest.raises(TransitionError, match="chưa có bản nháp"):
         run(env.orch.accept_proposal(env.pid, proposal["id"]))
     assert ProposalStore(env.client).get(env.pid, proposal["id"])["status"] == "pending"
 

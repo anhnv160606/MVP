@@ -47,7 +47,7 @@ def one(world, name, **arguments):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    """devices đã duyệt → host gọi panels khi chưa có tủ tổng → kỹ sư đặt tủ tổng → phiên panels mở."""
+    """devices có bản nháp → host gọi panels khi chưa có tủ tổng → kỹ sư đặt tủ tổng → phiên panels mở."""
     settings, client, backend = full_playbook_backend(tmp_path_factory.mktemp("m05"))
     add_full_panel_playbook(client)
     api = TestClient(create_app(settings, backend=backend))
@@ -65,12 +65,6 @@ def world(tmp_path_factory):
     for name in ("stage_start", "stage_submit"):
         result, error = one(w, name, stage="devices")
         assert not error, result
-    latest = backend.revisions.latest(pid, Stage.DEVICES)
-    approved = api.post(
-        f"/projects/{pid}/stages/devices/approve",
-        json={"plan_id": str(latest["plan_id"]), "version": latest["version"]},
-    )
-    assert approved.status_code == 200, approved.text
     w.missing = one(w, "stage_start", stage="panels")
     spaces, _ = one(w, "ifc_get_spaces")
     living = next(s for s in spaces["data"] if s["space_id"] == LIVING)

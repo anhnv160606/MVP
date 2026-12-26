@@ -62,13 +62,6 @@ def test_dxf_runs_through_devices_panels_and_routing(tmp_path, panel_mode):
             assert stage_of(api, pid, stage)["status"] == "in_review", stage_of(api, pid, stage)
             return backend.revisions.latest(pid, stage)
 
-        def approve(row, stage):
-            done = api.post(
-                f"/projects/{pid}/stages/{stage}/approve",
-                json={"plan_id": str(row["plan_id"]), "version": row["version"]},
-            )
-            assert done.status_code == 200, done.text
-
         # 2. Khảo sát và thiết bị.
         template = api.get(f"/projects/{pid}/questionnaire/template").json()["data"]
         submitted = api.post(
@@ -90,7 +83,6 @@ def test_dxf_runs_through_devices_panels_and_routing(tmp_path, panel_mode):
         living = next(r["space_id"] for r in rooms if r["long_name"] == "PHÒNG KHÁCH")
         living_lights = [d for d in lights if d.get("space_id") == living]
         assert living_lights and all(d["position_m"]["z"] < 3.3 for d in living_lights)
-        approve(devices, "devices")
 
         # 3. Tủ điện.
         storey = next(d["storey_id"] for d in placed if d.get("space_id") == living)
@@ -101,7 +93,6 @@ def test_dxf_runs_through_devices_panels_and_routing(tmp_path, panel_mode):
         assert panel.status_code == 200, panel.text
         panels = run("panels", panel_tree_mode=panel_mode)
         assert panels["payload"]["circuits"]
-        approve(panels, "panels")
 
         # 4. Đi tuyến.
         routing = run("routing")

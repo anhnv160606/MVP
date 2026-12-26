@@ -13,12 +13,14 @@ from tests.support.free_flow import (
     check_flow_without_locks,
     create_dxf_project,
     rename_outlet,
+    run_all_stages,
     start,
 )
 from tests.support.mcp_harness import full_playbook_backend
 from tests.support.panel_playbook import add_full_panel_playbook
 from tests.support.routing_playbook import add_routing_playbook
 from tests.support.sizing_playbook import add_sizing_playbook
+from tests.support.stage_api import finalize, project_state
 from workflow.runtime import PlacementBackend
 
 
@@ -59,3 +61,21 @@ def test_devices_to_sizing_without_approval_then_edit_devices(tmp_path, monkeypa
         start(api, pid, "panels", "reconcile")
         start(api, pid, "routing", "reconcile")
     assert opened == []
+
+
+def test_a_design_with_remaining_errors_cannot_be_finalized(tmp_path):
+    """Hệ TT đòi RCD cho mọi mạch: bản engine còn lỗi, vẫn đi hết bốn stage nhưng chưa duyệt được."""
+    settings, client, backend = full_playbook_backend(tmp_path)
+    add_full_panel_playbook(client)
+    add_routing_playbook(client)
+    add_sizing_playbook(client)
+    with TestClient(create_app(settings, backend=backend)) as api:
+        pid = create_dxf_project(api, "Còn lỗi", earthing="TT")
+        run_all_stages(api, backend, pid)
+        bundle = project_state(api, pid)["bundle"]
+        assert bundle["blockers"] == [{"stage": "sizing", "reason": "validation_invalid"}]
+        refused = finalize(api, pid)
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "INVALID_TRANSITION"
+        assert client.tables.get("design_approvals", []) == []
+        assert [a for a in client.tables["artifacts"] if a["kind"] == "ifc_layer"] == []

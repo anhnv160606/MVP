@@ -15,4 +15,4 @@ description: Đọc, giải thích và sửa tuyến cáp feeder và mạch nhá
 5. Cần đổi ở stage trước (dời tủ, tách mạch): `pipeline_propose_change`.
 6. `stage_submit(project_id, stage="routing")`, đưa `review_url`. Chạy lại mà tuyến không đổi thì engine không lưu bản mới: `NO_DRAFT_SAVED`, stage về trạng thái trước; đưa link `workbench_open(project_id)`.
 
-Báo: trục đang dùng và trạng thái của nó (kỹ sư đã khóa hay còn chờ xác nhận), số route, tổng chiều dài, `NO_ROUTE` và cảnh báo còn lại. Nhắc kỹ sư rằng duyệt routing sẽ tự chạy tính sizing.
+Báo: trục đang dùng và trạng thái của nó (kỹ sư đã khóa hay còn chờ xác nhận), số route, tổng chiều dài, `NO_ROUTE` và cảnh báo còn lại. Nhắc kỹ sư rằng bấm "Đồng ý, đi tiếp" ở routing sẽ chạy sizing.

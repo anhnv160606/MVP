@@ -17,6 +17,7 @@ import {
   dragOperation,
   drawSequence,
   editBlock,
+  isEditable,
   MOUNTING_LABELS,
   mainPanelOf,
   mainPanelRequest,
@@ -152,7 +153,7 @@ function drawSymbol(g, kind) {
   S("circle", { r: 1.9, class: "hit" }, g);
 }
 
-export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
+export function createPlan({ api, report, onEdited, onOverlay }) {
   const $ = (id) => document.getElementById(id);
   const svg = $("plan");
   const info = $("info");
@@ -258,7 +259,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   const riserBtn = $("plan-riser");
   const deviceStatus = () => st.drafts.devices && st.drafts.devices.stage_status;
   function updateAddButton() {
-    addBtn.disabled = deviceStatus() !== "in_review";
+    addBtn.disabled = !isEditable(deviceStatus());
     if (addBtn.disabled) setAddMode(false);
   }
   function setAddMode(on) {
@@ -888,9 +889,6 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       "div",
       { class: "entity-actions" },
       h("p", { class: "sub warn-text" }, block.text),
-      block.canReopen && onReopen
-        ? h("button", { type: "button", "data-act": "reopen", onclick: () => onReopen("devices") }, "Mở lại để sửa")
-        : null,
     );
   }
 
@@ -904,9 +902,6 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
         "div",
         { class: "entity-actions" },
         h("p", { class: "sub warn-text" }, block.text),
-        block.canReopen && onReopen
-          ? h("button", { type: "button", "data-act": "reopen", onclick: () => onReopen(stage) }, "Mở lại để sửa")
-          : null,
       );
     }
     const { entity_type: type, entity_id: id } = entityOf(section, item);
@@ -923,7 +918,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   function sizingButton(route) {
     const draft = st.drafts.sizing;
     const line = (st.overlay.lines || []).find((l) => l.owner_id === route.owner_id);
-    if (!line || !draft || draft.stage_status !== "in_review") return [];
+    if (!line || !draft || !isEditable(draft.stage_status)) return [];
     return [h("button", { type: "button", "data-act": "sizing", onclick: () => openEntity("sizing", "line", line.owner_id) }, "Chọn cáp, CB")];
   }
 
@@ -1312,8 +1307,8 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
       h("label", { class: "field" }, "Lý do", reason),
       h("div", { class: "actions" }, save, cancel),
       draft ? null : h("p", { class: "sub error-text" }, "Stage chưa có draft để sửa."),
-      draft && draft.stage_status !== "in_review"
-        ? h("p", { class: "sub warn-text" }, `Stage ${STAGE_LABELS[stage]} đang ở trạng thái "${draft.stage_status}": thường phải bấm "Mở lại" stage này trước khi sửa.`)
+      draft && editBlock(draft.stage_status)
+        ? h("p", { class: "sub warn-text" }, editBlock(draft.stage_status).text)
         : null,
       msg,
     );
@@ -1514,8 +1509,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     mainBtn.hidden = st.stage !== "panels";
     mainBtn.textContent = main ? "Dời tủ tổng" : "Đặt tủ tổng";
     const status = panelStatus();
-    const block = status && status !== "in_review" && status !== "stale" && status !== "failed" && status !== "not_started"
-      ? editBlock(status) : null;
+    const block = status && status !== "not_started" ? editBlock(status) : null;
     mainBtn.disabled = Boolean(block);
     mainBtn.title = block ? block.text : "Bấm nút này rồi bấm sát mặt tường để đặt hoặc dời tủ tổng";
     if ((mainBtn.hidden || mainBtn.disabled) && st.place && !st.place.riser) cancelPending();
@@ -1523,7 +1517,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
   const addPanelBtn = $("plan-add-panel");
   function updateAddPanelButton() {
     addPanelBtn.hidden = st.stage !== "panels" || !mainPanelOf(st.overlay.panels);
-    addPanelBtn.disabled = panelStatus() !== "in_review";
+    addPanelBtn.disabled = !isEditable(panelStatus());
   }
   addPanelBtn.addEventListener("click", () => openEntity("panels", "panel", null, "add"));
   mainBtn.addEventListener("click", () => {
@@ -1647,7 +1641,7 @@ export function createPlan({ api, report, onEdited, onReopen, onOverlay }) {
     const draft = st.drafts.routing;
     riserBtn.hidden = st.stage !== "routing" || !draft;
     riserBtn.textContent = placedRiserOf(st.overlay.risers) ? "Dời trục đứng" : "Đặt trục đứng";
-    riserBtn.disabled = !draft || draft.stage_status !== "in_review";
+    riserBtn.disabled = !draft || !isEditable(draft.stage_status);
     riserBtn.title = riserBtn.disabled && draft
       ? editBlock(draft.stage_status).text
       : "Bấm nút này rồi bấm chỗ muốn cho cáp đi lên tầng trên";

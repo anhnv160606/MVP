@@ -98,17 +98,19 @@ Sửa phase trước mà nội dung phase sau không đổi (ví dụ đổi tê
 
 ### 3.4 Duyệt cuối
 
-RPC mới `design_finalize(project_id, bundle, reviewer, request_id)`, với `bundle` là `(plan_id, version, payload_hash)` của bốn phase mà kỹ sư đang nhìn thấy. Trong một transaction, dưới `runtime_lock`:
+RPC mới `design_finalize(project_id, bundle, reviewer, request_id, acknowledged)`, với `bundle` là `(plan_id, version, payload_hash)` của bốn phase mà kỹ sư đang nhìn thấy. Trong một transaction, dưới `runtime_lock`:
 
 1. Mỗi phần tử là bản nháp mới nhất, đúng hash. Sai → `VERSION_CONFLICT`.
 2. Bộ khớp theo §3.2. Sai → `STALE_SOURCE`, kèm phase cần cập nhật.
 3. `validation.valid = true` ở cả bốn. Sai → `INVALID_TRANSITION` (`reason=validation_invalid`, mã đang dùng) kèm số lỗi từng phase.
 4. Không có phase `running` hay lượt tính lại đang chạy.
-5. Ghi một dòng `design_approvals` (bốn version, người duyệt, thời điểm, trạng thái `applying`), đặt bốn `approved_version`.
+5. Ghi một dòng `design_approvals` (bốn version, người duyệt, thời điểm, trạng thái `applying`). `approved_version` chỉ đặt khi IFC đã ghi xong, nên "đã duyệt" luôn là bộ có đủ file.
 
-Sau đó ứng dụng ghi IFC theo thứ tự devices → panels → sizing, vì `SizingApplier` cần layer của devices. Xong thì gọi `design_finalize_done`. Lỗi giữa chừng: giữ `applying`, bấm lại chạy tiếp cùng `request_id` và cho cùng kết quả (GlobalId tất định). Xuất hồ sơ đọc `design_approvals` mới nhất đã ghi xong.
+Sau đó ứng dụng ghi IFC theo thứ tự devices → panels → sizing, vì `SizingApplier` cần layer của devices. Xong thì gọi `design_finalize_done`. Đứt giữa chừng (mất mạng, tiến trình chết): giữ `applying`, bấm lại với cùng bộ thì chạy tiếp và cho cùng kết quả (GlobalId tất định). Lỗi chắc chắn lặp lại (tủ thiếu vị trí, IFC không hợp lệ): đóng lượt duyệt thành `failed`, trả bốn phase về bản nháp để sửa; bộ đã duyệt trước đó giữ nguyên. Xuất hồ sơ đọc `design_approvals` mới nhất đã ghi xong.
 
-Cảnh báo không chặn duyệt. Hộp thoại liệt kê cảnh báo và bắt tick xác nhận cho `RISER_UNCONFIRMED` và `PLAYBOOK_UNVERIFIED` **(tự quyết)**.
+Cảnh báo không chặn duyệt. Hộp thoại liệt kê cảnh báo và bắt tick xác nhận cho `RISER_UNCONFIRMED` và `PLAYBOOK_UNVERIFIED` **(tự quyết)**; server cũng kiểm (`warnings_not_acknowledged`) và lưu mã đã xác nhận.
+
+**Đã làm (M38).** `POST /projects/{id}/finalize` → `Orchestrator.finalize()` → `ApprovalStore`. Hồ sơ xuất chỉ thành "cần cập nhật" khi có bộ duyệt mới, không phải khi bản nháp đổi. Ba RPC cũ (duyệt, ghi nhận, mở lại từng stage) bị rút quyền gọi. Chấp nhận đề xuất kiểu cũ chỉ ghi nhận và chuyển ý kiến cho lượt chạy sau.
 
 ## 4. Phụ thuộc và tính lại
 

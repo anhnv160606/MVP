@@ -2,10 +2,10 @@
 
 1. Trang ``/`` và tài nguyên tĩnh được phục vụ (không cần token), có đủ 4 khu vực; M07: dải phiên,
    dải link review, hướng dẫn nối chat, không còn ô feedback của vòng lặp Agent cũ.
-2. Chạy luồng thật qua API (IFC mẫu, fake Supabase, engine đặt thiết bị) tới draft ``devices``, sửa, duyệt,
+2. Chạy luồng thật qua API (IFC mẫu, fake Supabase, engine đặt thiết bị) tới draft ``devices``, sửa,
    rồi nộp lại bảng hỏi → ``devices`` stale.
-3. Logic hiển thị của ``api/static/ui.js`` (chạy bằng node trên dữ liệu thật của API): nút Duyệt
-   khóa khi ``validation.valid=false``; hiển thị stale và ``lock_conflict``; thay đổi + khóa.
+3. Logic hiển thị của ``api/static/ui.js`` (chạy bằng node trên dữ liệu thật của API): nút Duyệt cuối
+   tắt kèm lý do; hiển thị "cần cập nhật" và ``lock_conflict``; thay đổi + khóa.
 """
 
 from __future__ import annotations
@@ -54,10 +54,14 @@ const rows = (d) => {
   return input.items.map((item) => ui.rowView("devices", item, changes));
 };
 console.log(JSON.stringify({
-  approve_valid: ui.approveState(draft, "in_review"),
-  approve_invalid: ui.approveState(invalid, "in_review"),
-  approve_not_in_review: ui.approveState(draft, "approved"),
-  approve_none: ui.approveState(null, "in_review"),
+  finalize_ready: ui.finalizeState(input.ready),
+  finalize_blocked: ui.finalizeState({ bundle: { stages: input.ready.bundle.stages.map((s) => ({ ...s, errors: 2 })),
+    blockers: [{ stage: "devices", reason: "needs_update" }, { stage: "sizing", reason: "validation_invalid" }] } }),
+  finalize_resume: ui.finalizeState({ ...input.ready, approval: { status: "applying" } }),
+  finalize_done: ui.finalizeState({ ...input.ready, approval: { status: "applied",
+    bundle: Object.fromEntries(input.ready.bundle.stages.map((s) => [s.stage, s])) } }),
+  finalize_none: ui.finalizeState(null),
+  finalize_body: ui.finalizeBody(input.ready, "r1", ui.confirmCodes(input.ready)),
   stale: input.stages.map((s) => ui.staleNotice(s)),
   stale_class: ui.statusClass("stale"),
   rows: rows(draft),
@@ -106,7 +110,6 @@ def test_frontend_smoke(tmp_path):
             'id="create-form"',
             'id="stage-bar"',
             'id="btn-run"',
-            'id="btn-reopen"',
             'id="btn-reconcile"',
             'id="btn-export"',
             'id="event-log"',
@@ -139,9 +142,9 @@ def test_frontend_smoke(tmp_path):
             "/stages/",
             "/draft`",
             "/operations`",
-            "/approve",
+            "/finalize`",
             "/events",
-            "approveState(",
+            "finalizeState(",
         ):
             assert snippet in app_js, snippet
         plan_js = api.get("/static/plan.js").text
@@ -179,12 +182,10 @@ def test_frontend_smoke(tmp_path):
         draft = api.get(f"{base}/draft").json()
         items = api.get(f"{base}/draft", params={"section": "devices"}).json()["items"]
 
-        # Duyệt rồi nộp lại bảng hỏi → devices stale (stale_reason thật từ stage_states).
+        # Nộp lại bảng hỏi → devices cần cập nhật (stale_reason thật từ stage_states).
         # M07: review_url của bản nháp v2 mở trang Workbench; trạng thái project có danh sách phiên.
         assert api.get(f"/?project={project_id}&stage=devices&version=2").status_code == 200
         assert api.get(f"/projects/{project_id}").json()["sessions"] == []
-        approved = api.post(f"{base}/approve", json={"plan_id": draft["plan_id"], "version": 2})
-        assert approved.status_code == 200, approved.text
         template = api.get(f"/projects/{project_id}/questionnaire/template").json()["data"]
         again = api.post(
             f"/projects/{project_id}/questionnaire/submit",
@@ -202,18 +203,36 @@ def test_frontend_smoke(tmp_path):
         assert stage_of(api, project_id, "devices")["status"] == "stale"
 
     # 3. Logic hiển thị trên dữ liệu thật.
+    ready = [
+        {"stage": s, "plan_id": "p", "version": n, "payload_hash": "h", "confirm": [], "errors": 0}
+        for n, s in enumerate(("devices", "panels", "routing", "sizing"), start=1)
+    ]
+    ready[2]["confirm"] = ["RISER_UNCONFIRMED"]
     out = run_ui(
         tmp_path,
-        {"draft": draft, "items": items, "stages": stages, "conflict_id": op["entity_id"]},
+        {
+            "draft": draft,
+            "items": items,
+            "stages": stages,
+            "conflict_id": op["entity_id"],
+            "ready": {"bundle": {"stages": ready, "blockers": []}},
+        },
     )
     assert draft["validation"]["valid"] is True
-    assert out["approve_valid"] == {"disabled": False, "reason": ""}
-    assert out["approve_invalid"]["disabled"] is True
-    assert "chưa hợp lệ" in out["approve_invalid"]["reason"]
-    assert out["approve_not_in_review"]["disabled"] is True
-    assert out["approve_none"]["disabled"] is True
+    assert out["finalize_ready"] == {"disabled": False, "resume": False, "reason": ""}
+    blocked = out["finalize_blocked"]
+    assert blocked["disabled"] and "Thiết bị cần cập nhật" in blocked["reason"]
+    assert "Tiết diện còn 2 lỗi" in blocked["reason"]
+    assert out["finalize_resume"]["resume"] and not out["finalize_resume"]["disabled"]
+    assert out["finalize_done"]["disabled"] and out["finalize_none"]["disabled"]
+    assert out["finalize_body"]["acknowledged"] == ["RISER_UNCONFIRMED"]
+    assert out["finalize_body"]["bundle"]["sizing"] == {
+        "plan_id": "p",
+        "version": 4,
+        "payload_hash": "h",
+    }
     notices = [n for n in out["stale"] if n]
-    assert len(notices) == 1 and "stale" in notices[0] and "Bảng hỏi" in notices[0]
+    assert len(notices) == 1 and "cần cập nhật" in notices[0] and "Bảng hỏi" in notices[0]
     assert out["stale_class"] == "status-stale"
     by_id = {r["entity_id"]: r for r in out["rows"]}
     edited_row = by_id[op["entity_id"]]

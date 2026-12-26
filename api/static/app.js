@@ -4,7 +4,10 @@ import {
   STAGE_LABELS,
   PANEL_TREE_MODES,
   STATUS_LABELS,
-  approveState,
+  confirmCodes,
+  CONFIRM_LABELS,
+  finalizeBody,
+  finalizeState,
   changeStatusMap,
   deepLink,
   contentFields,
@@ -12,6 +15,7 @@ import {
   groupIssues,
   historyKey,
   historyState,
+  isEditable,
   isOverlayEvent,
   linkNotice,
   mainPanelMoved,
@@ -96,10 +100,6 @@ const plan = createPlan({
   onEdited: (stage) => {
     selectStage(stage);
     return refresh();
-  },
-  onReopen: (stage) => {
-    selectStage(stage);
-    reopenStage().catch(report);
   },
   onOverlay: () => {
     renderRunGate();
@@ -294,16 +294,6 @@ function renderRunGate() {
 $("btn-run").addEventListener("click", () =>
   stageAction("run", runBody(state.stage, $("panel-tree-mode").value)).catch(report),
 );
-async function reopenStage() {
-  const reason = prompt(
-    `Mở lại ${STAGE_LABELS[state.stage]} để sửa? Các giai đoạn phía sau sẽ cần đối soát lại.\nLý do mở lại:`,
-    "Kỹ sư chỉnh sửa",
-  );
-  if (reason === null) return; // bấm Hủy
-  await stageAction("reopen", { reason });
-}
-$("btn-reopen").addEventListener("click", () => reopenStage().catch(report));
-
 // --- Hoàn tác / Làm lại (§8.3.2) --------------------------------------------------------------
 
 let restoring = false;
@@ -540,7 +530,7 @@ async function renderRemoved() {
   $("removed-box").hidden = !total;
   list.replaceChildren();
   if (!total) return;
-  const open = (stageInfo(state.stage) || {}).status === "in_review";
+  const open = isEditable((stageInfo(state.stage) || {}).status);
   const base = `/projects/${state.projectId}/stages/${state.stage}/draft`;
   const { items } = await api(`${base}?section=removed_ids&limit=1000`);
   list.replaceChildren();
@@ -581,7 +571,7 @@ function openEntity(type, id, action) {
 function renderAdd() {
   const box = $("draft-add");
   box.replaceChildren();
-  if (!state.draft || state.stage !== "panels" || (stageInfo(state.stage) || {}).status !== "in_review") return;
+  if (!state.draft || state.stage !== "panels" || !isEditable((stageInfo(state.stage) || {}).status)) return;
   for (const [type, text] of [["panel", "Thêm tủ"], ["circuit", "Thêm mạch"]]) {
     const button = el("button", { type: "button", textContent: text });
     button.addEventListener("click", () => openEntity(type, null, "add"));
@@ -591,7 +581,7 @@ function renderAdd() {
 
 /** Nút Sửa/Xóa trên từng dòng của mọi giai đoạn. */
 function rowActions(row, item) {
-  if ((stageInfo(state.stage) || {}).status !== "in_review") return "";
+  if (!isEditable((stageInfo(state.stage) || {}).status)) return "";
   if (row.entity_type !== "device") {
     const can = sectionActions(state.stage, state.section, item);
     const buttons = [];
@@ -680,18 +670,21 @@ function renderIssues() {
 }
 
 function renderApprove() {
-  const { disabled, reason } = approveState(state.draft, (stageInfo(state.stage) || {}).status);
+  const { disabled, resume, reason } = finalizeState(state.view);
   $("btn-approve").disabled = disabled;
+  $("btn-approve").textContent = resume ? "Ghi IFC tiếp" : "Duyệt cuối";
   $("approve-reason").textContent = reason;
 }
 
 $("btn-approve").addEventListener("click", async () => {
-  const draft = state.draft;
-  if (!draft || approveState(draft, (stageInfo(state.stage) || {}).status).disabled) return;
+  if (finalizeState(state.view).disabled) return;
+  const codes = confirmCodes(state.view);
+  const notes = codes.map((code) => `- ${CONFIRM_LABELS[code] || code}`).join("\n");
+  if (!confirm(`Duyệt cuối cả bốn giai đoạn và ghi IFC?${notes ? `\n\nXác nhận đã đọc:\n${notes}` : ""}`)) return;
   try {
-    await api(`/projects/${state.projectId}/stages/${state.stage}/approve`, {
+    await api(`/projects/${state.projectId}/finalize`, {
       method: "POST",
-      json: { plan_id: draft.plan_id, version: draft.version },
+      json: finalizeBody(state.view, crypto.randomUUID(), codes),
     });
     await refresh();
   } catch (error) {

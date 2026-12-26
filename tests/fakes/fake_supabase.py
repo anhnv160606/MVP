@@ -30,6 +30,8 @@ NO_DELETE = {
     "project_custom_devices",
     "stage_sessions",
     "questionnaire_drafts",
+    "design_change_sets",
+    "design_approvals",
 }
 ID_TABLES = {
     "projects",
@@ -37,6 +39,7 @@ ID_TABLES = {
     "design_revisions",
     "artifacts",
     "change_proposals",
+    "design_approvals",
 }
 
 # Giá trị mặc định cột (DEFAULT trong migration).
@@ -618,191 +621,170 @@ class FakeSupabase:
         )
         return {"status": "created", "change_set": change_set, "rows": saved}
 
-    def _rpc_design_approve_revision(self, p_project_id, p_stage, p_plan_id, p_version, p_reviewer):
-        state = self._stage(p_project_id, p_stage)
-        targets = self._rows(
-            "design_revisions",
-            project_id=p_project_id,
-            stage=p_stage,
-            plan_id=p_plan_id,
-            version=p_version,
-        )
-        if not targets or state is None:
-            return conflict("VERSION_CONFLICT", reason="revision_not_found")
-        target = targets[0]
-        if (
-            target["review_status"] == "approved"
-            and str(state["approved_plan_id"]) == str(p_plan_id)
-            and state["approved_version"] == p_version
-        ):
-            return {
-                "status": "already_approved",
-                "row": copy.deepcopy(target),
-                "stage_state": copy.deepcopy(state),
-            }
-        latest = self._latest(p_project_id, p_stage)
-        assert latest is not None
-        if p_version != latest["version"] or target["review_status"] != "pending_review":
-            return conflict(
-                "VERSION_CONFLICT", reason="not_latest_draft", current_version=latest["version"]
-            )
-        if state["status"] != "in_review":
-            return conflict(
-                "INVALID_TRANSITION", reason="stage_not_in_review", status=state["status"]
-            )
-        if not target["validation"].get("valid"):
-            return conflict("INVALID_TRANSITION", reason="validation_invalid")
-        if target["validation"].get("validated_payload_hash") != target["payload_hash"]:
-            return conflict("STALE_SOURCE", reason="validation_hash_mismatch")
-        project_rows = self._rows("project_state", project_id=p_project_id)
-        refs = target["source_refs"]
-        if project_rows:
-            project = project_rows[0]
-            if refs.get("model_revision") != project["model_revision"]:
-                return conflict("STALE_SOURCE", reason="model_revision")
-            if (
-                refs.get("questionnaire_revision") is not None
-                and refs["questionnaire_revision"] != project["questionnaire_revision"]
-            ):
-                return conflict("STALE_SOURCE", reason="questionnaire_revision")
-        for ref in refs.get("upstream") or []:
-            upstream = self._stage(p_project_id, ref["stage"])
-            if (
-                upstream is None
-                or upstream["status"] != "approved"
-                or str(upstream["approved_plan_id"]) != str(ref["plan_id"])
-                or upstream["approved_version"] != ref["version"]
-            ):
-                return conflict("STALE_SOURCE", reason="upstream", stage=ref["stage"])
-        target.update(review_status="approved", reviewed_by=p_reviewer, reviewed_at=now())
-        state.update(
-            status="applying",
-            approved_plan_id=str(p_plan_id),
-            approved_version=p_version,
-            stale_reason=None,
-        )
-        return {
-            "status": "approved",
-            "row": copy.deepcopy(target),
-            "stage_state": copy.deepcopy(state),
-        }
+    # --- M38: duyệt cuối (migration 20261229000000_design_approvals.sql) ------------------------
 
-    def _rpc_stage_mark_applied(self, p_project_id, p_stage, p_plan_id, p_version, p_files):
-        state = self._stage(p_project_id, p_stage)
-        targets = self._rows(
-            "design_revisions",
-            project_id=p_project_id,
-            stage=p_stage,
-            plan_id=p_plan_id,
-            version=p_version,
-        )
-        if (
-            not targets
-            or targets[0]["review_status"] != "approved"
-            or state is None
-            or str(state["approved_plan_id"]) != str(p_plan_id)
-            or state["approved_version"] != p_version
-        ):
-            return conflict("VERSION_CONFLICT", reason="not_current_approved")
-        if state["status"] not in {"applying", "approved"}:
-            return conflict(
-                "INVALID_TRANSITION", reason="stage_not_applying", status=state["status"]
-            )
-        for item in p_files or []:
-            match = self._rows(
-                "artifacts",
-                project_id=p_project_id,
-                stage=p_stage,
-                plan_id=p_plan_id,
-                version=p_version,
-                kind=item["kind"],
-                file_id=item["file_id"],
-            )
-            if match:
-                match[0].update(status="ready", content_hash=item.get("content_hash"), error=None)
-            else:
-                self.insert_row(
-                    "artifacts",
-                    {
-                        "project_id": p_project_id,
-                        "stage": p_stage,
-                        "plan_id": str(p_plan_id),
-                        "version": p_version,
-                        "kind": item["kind"],
-                        "file_id": item["file_id"],
-                        "status": "ready",
-                        "content_hash": item.get("content_hash"),
-                        "error": None,
-                    },
-                )
-        target = targets[0]
-        if target["applied_at"] is None:
-            target["applied_at"] = now()
-        state["status"] = "approved"
-        return {
-            "status": "applied",
-            "row": copy.deepcopy(target),
-            "stage_state": copy.deepcopy(state),
-        }
-
-    def _rpc_stage_reopen(self, p_project_id, p_stage, p_from_version, p_reason):
-        state = self._stage(p_project_id, p_stage)
-        if state is None or state["approved_version"] is None:
-            return conflict("INVALID_TRANSITION", reason="never_approved")
-        if state["status"] in {"running", "applying"}:
-            return conflict("INVALID_TRANSITION", reason="stage_busy", status=state["status"])
-        version = p_from_version or state["approved_version"]
-        sources = self._rows(
-            "design_revisions", project_id=p_project_id, stage=p_stage, version=version
-        )
-        if not sources:
-            return conflict("VERSION_CONFLICT", reason="from_version_not_found")
-        source = sources[0]
-        latest = self._latest(p_project_id, p_stage)
-        assert latest is not None
-        for row in self._rows("design_revisions", project_id=p_project_id, stage=p_stage):
-            if row["review_status"] in {"draft", "pending_review"}:
-                row["review_status"] = "superseded"
-        saved = self.insert_row(
-            "design_revisions",
-            {
-                **{k: copy.deepcopy(v) for k, v in source.items() if k not in {"id", "created_at"}},
-                "version": latest["version"] + 1,
-                "parent_version": latest["version"],
-                "restored_from": {
-                    "stage": source["stage"],
-                    "plan_id": source["plan_id"],
-                    "version": source["version"],
-                    "payload_hash": source["payload_hash"],
-                },
-                "request_id": f"reopen:{uuid.uuid4()}",
-                "diff": {"base_version": latest["version"], "changes": []},
-                "created_by": "engineer",
-                "review_status": "pending_review",
-                "reviewed_by": None,
-                "reviewed_at": None,
-                "applied_at": None,
-            },
-        )
-        state.update(
-            status="in_review",
-            draft_plan_id=saved["plan_id"],
-            draft_version=saved["version"],
-            stale_reason=None,
-        )
-        index = STAGE_ORDER.index(p_stage)
-        for later in STAGE_ORDER[index + 1 :]:
-            row = self._stage(p_project_id, later)
-            if row is not None and row["approved_version"] is not None:
-                row.update(
-                    status="stale", stale_reason={"changed_stage": p_stage, "reason": p_reason}
-                )
-        states = [
-            copy.deepcopy(s)
-            for stage in STAGE_ORDER
-            if (s := self._stage(p_project_id, stage)) is not None
+    def _approval(self, project_id, *statuses):
+        rows = [
+            r
+            for r in self._rows("design_approvals", project_id=project_id)
+            if r["status"] in statuses
         ]
-        return {"status": "reopened", "row": saved, "stage_states": states}
+        return max(rows, key=lambda r: r["seq"]) if rows else None
+
+    def _rpc_design_finalize(
+        self, p_project_id, p_bundle, p_reviewer, p_request_id, p_acknowledged
+    ):
+        reads = {
+            "devices": (),
+            "panels": ("devices",),
+            "routing": ("devices", "panels"),
+            "sizing": ("panels", "routing"),
+        }
+        for stage in reads:
+            item = p_bundle.get(stage) or {}
+            if not all(item.get(k) for k in ("plan_id", "version", "payload_hash")):
+                return conflict("INVALID_TOOL_CALL", reason="incomplete_bundle", stage=stage)
+        bundle = {
+            stage: {k: p_bundle[stage][k] for k in ("plan_id", "version", "payload_hash")}
+            for stage in reads
+        }
+        own = self._rows("design_approvals", project_id=p_project_id, request_id=p_request_id)
+        if own and own[0]["bundle"] != bundle:
+            return conflict("INVALID_TOOL_CALL", reason="request_id_reused")
+        found = own[0] if own and own[0]["status"] != "failed" else None
+        found = found or self._approval(p_project_id, "applying", "applied")
+        if found is not None and found["bundle"] == bundle:
+            return {"status": "existing", "approval": copy.deepcopy(found)}
+        if found is not None and found["status"] == "applying":
+            return conflict("INVALID_TRANSITION", reason="finalize_in_progress")
+        targets = {}
+        for stage, item in bundle.items():
+            rows = self._rows(
+                "design_revisions",
+                project_id=p_project_id,
+                stage=stage,
+                plan_id=item["plan_id"],
+                version=item["version"],
+            )
+            state = self._stage(p_project_id, stage) or {"status": None, "draft_version": None}
+            if (
+                not rows
+                or rows[0]["payload_hash"] != item["payload_hash"]
+                or state["draft_version"] != item["version"]
+            ):
+                return conflict(
+                    "VERSION_CONFLICT",
+                    reason="not_latest_draft",
+                    stage=stage,
+                    current_version=state["draft_version"],
+                )
+            if state["status"] in {"running", "applying"}:
+                return conflict(
+                    "INVALID_TRANSITION", reason="stage_busy", stage=stage, status=state["status"]
+                )
+            targets[stage] = rows[0]
+        projects = self._rows("project_state", project_id=p_project_id)
+        if not projects:
+            return conflict("STALE_SOURCE", reason="model_revision")
+        failed = []
+        for stage, target in targets.items():
+            refs, validation = target["source_refs"], target["validation"]
+            for key in ("model_revision", "questionnaire_revision"):
+                if refs.get(key) != projects[0].get(key):
+                    return conflict("STALE_SOURCE", reason=key, stage=stage)
+            if refs.get("playbook_revision") != targets["devices"]["source_refs"].get(
+                "playbook_revision"
+            ):
+                return conflict("STALE_SOURCE", reason="playbook_revision", stage=stage)
+            for source in reads[stage]:
+                if not any(
+                    ref["stage"] == source
+                    and str(ref["plan_id"]) == str(bundle[source]["plan_id"])
+                    and ref["version"] == bundle[source]["version"]
+                    for ref in refs.get("upstream") or []
+                ):
+                    return conflict("STALE_SOURCE", reason="upstream", stage=stage, source=source)
+            if self._stage(p_project_id, stage)["status"] == "stale":
+                return conflict("STALE_SOURCE", reason="needs_update", stage=stage)
+            if validation.get("validated_payload_hash") != target["payload_hash"]:
+                return conflict("STALE_SOURCE", reason="validation_hash_mismatch", stage=stage)
+            if not validation.get("valid"):
+                issues = validation.get("issues") or []
+                errors = sum(i.get("severity") == "error" for i in issues)
+                failed.append({"stage": stage, "errors": errors})
+        if failed:
+            return conflict("INVALID_TRANSITION", reason="validation_invalid", stages=failed)
+        values = {
+            "bundle": bundle,
+            "reviewer": p_reviewer,
+            "acknowledged": list(p_acknowledged or []),
+            "status": "applying",
+            "error": None,
+            "finished_at": None,
+        }
+        if own:
+            own[0].update(values)
+            approval = own[0]
+        else:
+            row = {"project_id": p_project_id, "request_id": p_request_id, **values}
+            self.insert_row("design_approvals", {"seq": next(self._ids), **row})
+            approval = self._approval(p_project_id, "applying")
+        for stage in reads:
+            self._stage(p_project_id, stage).update(status="applying", stale_reason=None)
+        return {"status": "created", "approval": copy.deepcopy(approval)}
+
+    def _rpc_design_finalize_done(self, p_project_id, p_approval_id, p_files, p_error):
+        rows = self._rows("design_approvals", project_id=p_project_id, id=p_approval_id)
+        if not rows:
+            return conflict("INVALID_TOOL_CALL", reason="unknown_approval")
+        approval = rows[0]
+        if approval["status"] == "applied":
+            return {"status": "existing", "approval": copy.deepcopy(approval)}
+        if approval["status"] != "applying":
+            return conflict("INVALID_TRANSITION", reason="approval_closed")
+        for stage, item in approval["bundle"].items():
+            state = self._stage(p_project_id, stage)
+            if p_error is None:
+                for found in p_files.get(stage) or []:
+                    key = {
+                        "project_id": p_project_id,
+                        "stage": stage,
+                        "plan_id": item["plan_id"],
+                        "version": item["version"],
+                        "kind": found["kind"],
+                        "file_id": found["file_id"],
+                    }
+                    values = {
+                        "status": "ready",
+                        "content_hash": found.get("content_hash"),
+                        "error": None,
+                    }
+                    match = self._rows("artifacts", **key)
+                    if match:
+                        match[0].update(values)
+                    else:
+                        self.insert_row("artifacts", {**key, **values})
+                [target] = self._rows(
+                    "design_revisions",
+                    project_id=p_project_id,
+                    stage=stage,
+                    version=item["version"],
+                )
+                if target["review_status"] != "approved":
+                    target.update(
+                        review_status="approved",
+                        reviewed_by=approval["reviewer"],
+                        reviewed_at=now(),
+                        applied_at=now(),
+                    )
+                state.update(approved_plan_id=item["plan_id"], approved_version=item["version"])
+            if state["status"] == "applying":
+                same = state["draft_version"] == state["approved_version"]
+                state["status"] = "approved" if same else "in_review"
+        approval.update(
+            status="applied" if p_error is None else "failed", error=p_error, finished_at=now()
+        )
+        return {"status": approval["status"], "approval": copy.deepcopy(approval)}
 
     def _rpc_context_register(self, p_project_id, p_stage, p_context):
         context_id = p_context.get("context_id")

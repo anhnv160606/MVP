@@ -16,7 +16,7 @@ from api.app import create_app
 from config.settings import Settings
 from database.questionnaire_store import QuestionnaireStore
 from tests.support.playbook_fixture import fake_playbook_client
-from tests.support.stage_api import TESTCLIENT_HOSTS, approve, run_stage
+from tests.support.stage_api import TESTCLIENT_HOSTS, run_stage
 from tools.phase1.placement_drafts import device_id_for
 from workflow.runtime import PlacementBackend
 
@@ -90,7 +90,7 @@ def collect_until_done(ws) -> list[dict]:
             return events
 
 
-def test_stage_run_events_draft_and_approve(app):
+def test_stage_run_events_draft_and_history(app):
     api, client, settings = app
     project_id = create_project(api)
     listed = api.get("/projects").json()["items"]
@@ -157,43 +157,25 @@ def test_stage_run_events_draft_and_approve(app):
     stale = api.post(f"{base}/draft/operations", json={"expected_version": 1, "operations": [op]})
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "VERSION_CONFLICT"
 
-    # Duyệt: bản cũ → 409; bản hiện tại → approved, người duyệt = settings.local_reviewer_id.
-    plan_id = draft["plan_id"]
-    old = api.post(f"{base}/approve", json={"plan_id": plan_id, "version": 1})
-    assert old.status_code == 409
-    approved = api.post(f"{base}/approve", json={"plan_id": plan_id, "version": 2})
-    assert approved.status_code == 200, approved.text
-    assert stage_of(api, project_id, "devices")["status"] == "approved"
-    row = next(
-        r
-        for r in client.tables["design_revisions"]
-        if r["stage"] == "devices" and r["version"] == 2
-    )
-    assert row["reviewed_by"] == str(settings.local_reviewer_id)
-    again = api.post(f"{base}/approve", json={"plan_id": plan_id, "version": 2})
-    assert again.status_code == 409 and again.json()["error"]["code"] == "INVALID_TRANSITION"
+    # M38: không còn duyệt hay mở lại từng stage; duyệt cuối cần đủ bốn bản nháp.
+    for gone in ("approve", "reopen"):
+        body = {"plan_id": draft["plan_id"], "version": 2}
+        assert api.post(f"{base}/{gone}", json=body).status_code in (404, 405)
+    latest = client.tables["design_revisions"][-1]
+    item = {k: latest[k] for k in ("plan_id", "version", "payload_hash")}
+    part = {"request_id": str(uuid.uuid4()), "bundle": {"devices": item}}
+    assert api.post(f"/projects/{project_id}/finalize", json=part).status_code == 400
+    part["bundle"] = dict.fromkeys(("devices", "panels", "routing", "sizing"), item)
+    refused = api.post(f"/projects/{project_id}/finalize", json=part)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "VERSION_CONFLICT"
+    assert api.post(f"/projects/{project_id}/export").status_code == 409
 
     # Lịch sử revision.
     history = api.get(f"{base}/revisions").json()["items"]
     assert [h["version"] for h in history] == [2, 1]
-    assert history[0]["review_status"] == "approved" and history[1]["changes"] >= 0
+    assert history[0]["review_status"] == "pending_review" and history[1]["changes"] >= 0
     assert api.get(f"{base}/revisions/1").json()["payload"]["devices"]
     assert api.get(f"{base}/revisions/99").status_code == 404
-
-    # Artifact: layer IFC tải được qua API.
-    items = api.get(f"/projects/{project_id}/artifacts", params={"stage": "devices"}).json()
-    layer = next(a for a in items["items"] if a["kind"] == "ifc_layer")
-    assert layer["status"] == "ready" and layer["download_url"]
-    downloaded = api.get(layer["download_url"])
-    assert downloaded.status_code == 200
-    assert downloaded.content.startswith(b"ISO-10303-21")
-    retry = api.post(f"/projects/{project_id}/artifacts/{layer['id']}/retry")
-    assert retry.status_code == 409  # chỉ SLD lỗi mới render lại
-
-    # Mở lại: devices → in_review.
-    reopened = api.post(f"{base}/reopen", json={"reason": "đổi vị trí"})
-    assert reopened.status_code == 200, reopened.text
-    assert stage_of(api, project_id, "devices")["status"] == "in_review"
 
 
 def test_stage_route_errors(app):
@@ -248,9 +230,6 @@ def test_panels_refuse_to_run_without_a_main_panel(app):
     project_id = create_project(api)
     submit_questionnaire(api, project_id)
     run_stage(api, project_id)
-    draft = api.get(f"/projects/{project_id}/stages/devices/draft").json()
-    done = approve(api, project_id, "devices", draft["plan_id"], draft["version"])
-    assert done.status_code == 200, done.text
     refused = api.post(f"/projects/{project_id}/stages/panels/run", json={})
     assert refused.status_code == 409 and "tủ tổng" in refused.json()["error"]["message"]
     assert stage_of(api, project_id, "panels")["status"] == "not_started"

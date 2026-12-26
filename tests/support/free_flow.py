@@ -9,15 +9,25 @@ import json
 import uuid
 from typing import Any
 
+import pytest
+
 from contracts.common import Stage
-from tests.support.stage_api import operate, project_state, wait_idle
+from tests.support.stage_api import (
+    finalize,
+    finalize_body,
+    operate,
+    project_state,
+    wait_idle,
+)
 from tests.unit.dxf_engine.conftest import files
 
 STAGES = ("devices", "panels", "routing", "sizing")
 
 
-def create_dxf_project(api: Any, name: str) -> str:
-    """``POST /projects/from-dxf`` với mặt bằng tổng hợp mẫu, rồi nộp bảng hỏi tối thiểu."""
+def create_dxf_project(api: Any, name: str, earthing: str = "TN-C-S") -> str:
+    """``POST /projects/from-dxf`` với mặt bằng tổng hợp mẫu, rồi nộp bảng hỏi tối thiểu.
+
+    Mặc định TN-C-S: hệ TT đòi RCD cho mọi mạch nên bản engine còn lỗi, chưa duyệt cuối được."""
     [(file_name, data)] = files("00_mat_bang_tong_hop.dxf")
     parts = [("files", (file_name, data, "application/octet-stream"))]
     analysis = api.post("/dxf/analyze", files=parts).json()
@@ -41,7 +51,7 @@ def create_dxf_project(api: Any, name: str) -> str:
             "expected_revision": None,
             "answers": [
                 {"question_id": "supply.phases", "value": "1"},
-                {"question_id": "supply.earthing_system", "value": "TT"},
+                {"question_id": "supply.earthing_system", "value": earthing},
             ],
         },
     )
@@ -421,3 +431,66 @@ def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
     assert agreed.status_code == 200, agreed.text
     assert agreed.json()["current_stage"] == "panels"
     assert [statuses(api, pid)[s] for s in STAGES] == ["in_review"] * 4
+
+    check_finalize_and_export(api, backend, pid)
+
+
+def interrupt_after_sizing_layers(api: Any, pid: str) -> dict[str, Any]:
+    """Đứt đúng lúc file IFC đã lên Storage mà DB chưa ghi nhận; trả lượt duyệt đang dở."""
+    applier = api.app.state.orchestrator.appliers[Stage.SIZING]
+    apply = applier.apply
+
+    def cut(*args: Any) -> Any:
+        apply(*args)
+        raise OSError("mất kết nối")
+
+    applier.apply = cut
+    try:
+        with pytest.raises(OSError, match="mất kết nối"):
+            finalize(api, pid)
+    finally:
+        applier.apply = apply
+    approval = project_state(api, pid)["approval"]
+    assert approval["status"] == "applying"
+    return approval
+
+
+def check_finalize_and_export(api: Any, backend: Any, pid: str) -> None:
+    """M38: duyệt cuối ghi IFC cho cả bộ; sửa sau duyệt không đổi bộ đó và hồ sơ xuất từ nó."""
+    early = api.post(f"/projects/{pid}/export")
+    assert early.status_code == 409, early.text
+    view = project_state(api, pid)
+    assert view["bundle"]["can_finalize"], view["bundle"]
+    stale = finalize_body(view)
+    stale["bundle"]["routing"]["version"] += 1
+    refused = api.post(f"/projects/{pid}/finalize", json=stale)
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "VERSION_CONFLICT"
+    assert [statuses(api, pid)[s] for s in STAGES] == ["in_review"] * 4
+
+    first_try = interrupt_after_sizing_layers(api, pid)
+    assert [statuses(api, pid)[s] for s in STAGES] == ["applying"] * 4
+    done = finalize(api, pid)
+    assert done.status_code == 200, done.text
+    approval = done.json()["approval"]
+    assert approval["approval_id"] == first_try["approval_id"]
+    assert approval["status"] == "applied"
+    assert [statuses(api, pid)[s] for s in STAGES] == ["approved"] * 4
+    items = api.get(f"/projects/{pid}/artifacts").json()["items"]
+    layers = [a for a in items if a["kind"] == "ifc_layer"]
+    assert sorted(a["stage"] for a in layers) == ["devices", "panels", "sizing", "sizing"]
+    devices = backend.revisions.latest(pid, "devices")
+    layer = api.get(next(a for a in layers if a["stage"] == "devices")["download_url"])
+    assert layer.content.startswith(b"ISO-10303-21")
+    outlet = next(d for d in devices["payload"]["devices"] if d["device_type"] == "outlet")
+    assert outlet["ifc_global_id"].encode() in layer.content
+    retry = api.post(f"/projects/{pid}/artifacts/{layers[0]['id']}/retry")
+    assert retry.status_code == 409  # chỉ SLD lỗi mới render lại
+
+    rename_outlet(api, backend, pid, "Đổi tên sau duyệt cuối")
+    assert statuses(api, pid)["devices"] == "in_review"
+    assert project_state(api, pid)["approval"] == approval
+    exported = api.post(f"/projects/{pid}/export")
+    assert exported.status_code == 200, exported.text
+    sources = {s["stage"]: s["version"] for s in exported.json()["export"]["sources"]}
+    assert sources == {s: approval["bundle"][s]["version"] for s in STAGES}
+    assert statuses(api, pid)["export"] == "approved"

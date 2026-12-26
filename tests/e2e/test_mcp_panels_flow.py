@@ -46,20 +46,11 @@ def test_host_runs_panels_through_mcp_and_engineer_approves(tmp_path):
 
             return run_client(server, scenario)
 
-        def approve(stage):
-            latest = backend.revisions.latest(pid, stage)
-            done = api.post(
-                f"/projects/{pid}/stages/{stage}/approve",
-                json={"plan_id": str(latest["plan_id"]), "version": latest["version"]},
-            )
-            assert done.status_code == 200, done.text
-
-        # 1. devices: host chạy và nộp, kỹ sư duyệt.
+        # 1. devices: host chạy và nộp; panels không đợi duyệt.
         (start, e1), (submit, e2) = host(
             ("stage_start", {"stage": "devices"}), ("stage_submit", {"stage": "devices"})
         )
         assert not (e1 or e2), (start, submit)
-        approve("devices")
 
         # 2. Chưa có tủ tổng: engine không chạy, host được bảo nhờ kỹ sư đặt tủ.
         ((missing, e3),) = host(("stage_start", {"stage": "panels"}))
@@ -135,13 +126,12 @@ def test_host_runs_panels_through_mcp_and_engineer_approves(tmp_path):
         assert not e9 and submitted["data"]["status"] == "in_review", submitted
         assert submitted["data"]["review_url"].endswith(f"stage=panels&version={version + 1}")
 
-        # 5. SLD sơ bộ và duyệt.
+        # 5. SLD sơ bộ.
         latest = backend.revisions.latest(pid, "panels")
         names = {c["circuit_id"]: c["name"] for c in latest["payload"]["circuits"]}
         assert names[circuit["circuit_id"]] == "Mạch đèn khách"
         artifacts = api.get(f"/projects/{pid}/artifacts", params={"stage": "panels"}).json()
         assert any(a["status"] == "ready" for a in artifacts["items"]), artifacts
-        approve("panels")
         ((status, _),) = host(("pipeline_get_status", {}))
         stages = {s["stage"]: s["status"] for s in status["data"]["stages"]}
-        assert stages["panels"] == "approved"
+        assert stages["panels"] == "in_review"

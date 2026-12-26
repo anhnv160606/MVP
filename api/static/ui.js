@@ -11,15 +11,15 @@ export const STAGE_LABELS = {
   export: "Xuất",
 };
 
-// Màu theo §16.2: chưa bắt đầu, đang chạy, chờ duyệt, đã duyệt, stale, lỗi.
+// Nhãn theo docs/agent-flow.md §2.1; màu theo docs/architecture.md §16.2.
 export const STATUS_LABELS = {
-  not_started: "Chưa bắt đầu",
+  not_started: "Chưa làm",
   running: "Đang chạy",
-  in_review: "Chờ duyệt",
-  applying: "Đang áp dụng",
-  approved: "Đã duyệt",
-  stale: "Lỗi thời (stale)",
-  failed: "Lỗi",
+  in_review: "Có bản nháp",
+  applying: "Đang ghi IFC",
+  approved: "Đã duyệt cuối",
+  stale: "Cần cập nhật",
+  failed: "Lỗi khi chạy",
 };
 
 export function statusClass(status) {
@@ -27,26 +27,60 @@ export function statusClass(status) {
   return STATUS_LABELS[status] ? `status-${status.replace("_", "-")}` : "status-not-started";
 }
 
-/** Nút Duyệt: chỉ bật khi stage chờ duyệt và validation.valid === true. */
-export function approveState(draft, stageStatus) {
-  if (!draft) return { disabled: true, reason: "Chưa có bản nháp" };
-  if (stageStatus !== "in_review") {
-    return { disabled: true, reason: `Stage đang ${STATUS_LABELS[stageStatus] || stageStatus}` };
+const BLOCKER_TEXT = {
+  no_draft: () => "chưa có bản nháp",
+  busy: () => "đang chạy",
+  needs_update: () => "cần cập nhật",
+  validation_invalid: (s) => `còn ${s.errors} lỗi`,
+};
+
+/** Nút Duyệt cuối (docs/agent-flow.md §3.4): bật khi cả bốn bản nháp khớp nhau và không còn lỗi.
+ * `resume`: lượt duyệt trước đứt giữa lúc ghi IFC, bấm để chạy tiếp. */
+export function finalizeState(view) {
+  const bundle = (view && view.bundle) || { stages: [], blockers: [] };
+  const approval = view && view.approval;
+  if (approval && approval.status === "applying") {
+    return { disabled: false, resume: true, reason: "Lượt duyệt trước chưa ghi xong IFC. Bấm để chạy tiếp." };
   }
-  const validation = draft.validation || {};
-  if (validation.valid !== true) {
-    const errors = (validation.issues || []).filter((i) => i.severity === "error").length;
-    return { disabled: true, reason: `Bản nháp chưa hợp lệ (${errors} lỗi)` };
+  if (!bundle.stages.length) return { disabled: true, resume: false, reason: "Chưa có bản nháp" };
+  if (bundle.blockers.length) {
+    const byStage = Object.fromEntries(bundle.stages.map((s) => [s.stage, s]));
+    const parts = bundle.blockers.map((b) => `${STAGE_LABELS[b.stage]} ${BLOCKER_TEXT[b.reason](byStage[b.stage])}`);
+    return { disabled: true, resume: false, reason: `Chưa duyệt được: ${parts.join("; ")}` };
   }
-  return { disabled: false, reason: "" };
+  const approved = approval && approval.status === "applied" ? approval.bundle : null;
+  if (approved && bundle.stages.every((s) => approved[s.stage] && approved[s.stage].version === s.version)) {
+    return { disabled: true, resume: false, reason: "Bản hiện tại đã duyệt cuối" };
+  }
+  return { disabled: false, resume: false, reason: "" };
+}
+
+/** Thân `POST /finalize`: đúng bốn version đang hiện trên màn hình. */
+export function finalizeBody(view, requestId, acknowledged) {
+  const bundle = Object.fromEntries(
+    view.bundle.stages.map(({ stage, plan_id, version, payload_hash }) => [stage, { plan_id, version, payload_hash }]),
+  );
+  return { request_id: requestId, bundle, acknowledged };
+}
+
+export const CONFIRM_LABELS = {
+  RISER_UNCONFIRMED: "Trục đứng do engine chọn, kỹ sư chưa xác nhận",
+  PLAYBOOK_UNVERIFIED: "Có số liệu playbook chưa được phê duyệt",
+};
+
+/** Mã cảnh báo kỹ sư phải tick xác nhận trước khi duyệt cuối. */
+export function confirmCodes(view) {
+  return [...new Set(((view && view.bundle && view.bundle.stages) || []).flatMap((s) => s.confirm || []))];
 }
 
 /** Thông báo stale của một stage (stale_reason từ stage_states), null nếu không stale. */
 export function staleNotice(stage) {
   if (!stage || stage.status !== "stale") return null;
   const reason = stage.stale_reason || {};
-  const source = reason.changed_stage ? ` do stage ${STAGE_LABELS[reason.changed_stage] || reason.changed_stage} thay đổi` : "";
-  return `${STAGE_LABELS[stage.stage] || stage.stage}: lỗi thời (stale)${source}. Bấm Đối soát để cập nhật.`;
+  const names = { ...STAGE_LABELS, model: "Mô hình IFC", playbook: "Playbook" };
+  const source = reason.changed_stage ? ` vì ${names[reason.changed_stage] || reason.changed_stage} đã đổi` : "";
+  if (stage.stage === "export") return `Hồ sơ xuất cũ hơn bộ đã duyệt${source}. Bấm Xuất để tạo lại.`;
+  return `${STAGE_LABELS[stage.stage] || stage.stage}: cần cập nhật${source}.`;
 }
 
 const SECTION_ENTITY = {
@@ -731,7 +765,7 @@ export function removeOperation(entityType, entityId, reason) {
 /** Trạng thái nút Undo/Redo theo draft (`history` của GET draft) và trạng thái stage. */
 export function historyState(draft, stageStatus) {
   const history = (draft && draft.history) || {};
-  const open = stageStatus === "in_review";
+  const open = isEditable(stageStatus);
   return {
     undo: { disabled: !open || !history.undo_version, count: history.undo_count || 0 },
     redo: { disabled: !open || !history.redo_version, count: history.redo_count || 0 },
@@ -748,16 +782,15 @@ export function historyKey(event) {
   return key === "y" && !event.shiftKey ? "redo" : null;
 }
 
-/** Vì sao chưa sửa được draft của stage; `canReopen`: có thể bấm "Mở lại để sửa". */
+/** Stage có bản nháp và không bận thì sửa được, kể cả khi cần cập nhật hoặc đã duyệt cuối. */
+export const isEditable = (stageStatus) => ["in_review", "stale", "approved", "failed"].includes(stageStatus);
+
+/** Vì sao chưa sửa được draft của stage, null nếu sửa được. */
 export function editBlock(stageStatus) {
-  if (stageStatus === "in_review") return null;
-  if (stageStatus === "approved") {
-    return { canReopen: true, text: "Giai đoạn này đã duyệt. Mở lại để sửa; các giai đoạn sau sẽ cần đối soát lại." };
-  }
-  if (stageStatus === "stale") return { canReopen: false, text: "Giai đoạn đang lỗi thời: bấm Đối soát trước khi sửa." };
-  if (stageStatus === "running" || stageStatus === "applying")
-    return { canReopen: false, text: "Giai đoạn đang chạy, chờ chạy xong rồi sửa." };
-  return { canReopen: false, text: `Chưa sửa được (${STATUS_LABELS[stageStatus] || stageStatus || "chưa có bản nháp"}).` };
+  if (isEditable(stageStatus)) return null;
+  if (stageStatus === "running") return { text: "Giai đoạn đang chạy, chờ chạy xong rồi sửa." };
+  if (stageStatus === "applying") return { text: "Đang ghi IFC của bộ đã duyệt, chờ xong rồi sửa." };
+  return { text: "Chưa có bản nháp để sửa." };
 }
 
 /** Mạch chứa một thiết bị (từ draft panels), null nếu chưa phân mạch. */

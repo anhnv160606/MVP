@@ -46,7 +46,7 @@ def build_runtime(backend: Any) -> Runtime:
             Stage.ROUTING: RoutingRunner(routing),  # M22: engine đi tuyến, không LLM
             Stage.SIZING: SizingRunner(sizing),
         },
-        # routing: duyệt chỉ ghi DB (§12.4) → không có applier; sizing: design_apply (§12.6)
+        # Chạy sau duyệt cuối. routing không có file riêng: design_apply của sizing ghi layer_routing (§12.6)
         appliers={
             Stage.DEVICES: devices_applier,
             Stage.PANELS: PanelsApplier(panels),

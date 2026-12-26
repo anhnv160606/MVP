@@ -669,7 +669,7 @@ class HostTools:
         evidence: list[Issue],
         suggested_actions: list[str],
     ) -> ToolResult[Any]:
-        """Inside an open stage session: propose reopening an earlier (or the current) APPROVED stage when a problem cannot be solved in this stage, e.g. VOLTAGE_DROP_UNRESOLVABLE or no valid panel location. Creates a pending change proposal only; nothing changes until the engineer accepts it in the Workbench. evidence = the original issues (1-50), suggested_actions = concrete changes for the target stage (1-20), reason 10-1000 chars. Calling again with the same target and reason returns the existing pending proposal."""
+        """Inside an open stage session: propose changing an earlier (or the current) stage when a problem cannot be solved in this stage, e.g. VOLTAGE_DROP_UNRESOLVABLE or no valid panel location. Creates a pending change proposal only; nothing changes until the engineer accepts it in the Workbench. evidence = the original issues (1-50), suggested_actions = concrete changes for the target stage (1-20), reason 10-1000 chars. Calling again with the same target and reason returns the existing pending proposal."""
 
         def call() -> ToolResult[Any]:
             session = self._session_for(project_id, "pipeline_propose_change")

@@ -25,7 +25,7 @@ def create_proposal_router():
 
     @router.post("/{proposal_id}/accept")
     async def accept(project_id: str, proposal_id: UUID, request: Request):
-        """``reopen(target_stage)`` + gắn ``suggested_actions`` làm feedback lượt chạy kế tiếp."""
+        """Ghi nhận đồng ý và gắn ``suggested_actions`` làm feedback lượt chạy kế tiếp; không tự sửa gì."""
         orchestrator = request.app.state.orchestrator
         state = await orchestrator.accept_proposal(project_id, str(proposal_id))
         return {

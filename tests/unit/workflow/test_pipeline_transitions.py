@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from contracts.approval import FinalizeInput
 from contracts.common import (
     ErrorCode,
     RevisionDiff,
@@ -17,7 +18,6 @@ from contracts.common import (
     ValidationReport,
     canonical_hash,
 )
-from database.errors import StoreConflict
 from database.event_store import EventStore
 from database.project_store import ProjectStore
 from database.proposal_store import ProposalStore
@@ -191,19 +191,21 @@ def status(env, stage):
     return env.revisions.stage_state(env.pid, stage).status
 
 
-def approve_latest(env, stage):
-    latest = env.revisions.latest(env.pid, stage)
-    return run(env.orch.approve(env.pid, stage, latest["plan_id"], latest["version"], "eng"))
+def run_through(env, last):
+    """Chạy lần lượt tới stage ``last``; không duyệt gì (M38: chỉ duyệt một lần ở cuối)."""
+    for stage in DESIGN_STAGES[: DESIGN_STAGES.index(last) + 1]:
+        if status(env, stage) == "not_started":
+            run(env.orch.run_stage(env.pid, stage, "go"))
 
 
-def approve_through(env, last):
-    for stage in (Stage.DEVICES, Stage.PANELS, Stage.ROUTING, Stage.SIZING):
-        if status(env, stage) != "approved":
-            if status(env, stage) != "in_review":
-                run(env.orch.run_stage(env.pid, stage, "go"))
-            approve_latest(env, stage)
-        if stage == last:
-            return
+def finalize_request(env, **over):
+    stages = env.orch.bundle(env.pid)["stages"]
+    bundle = {s["stage"]: {k: s[k] for k in ("plan_id", "version", "payload_hash")} for s in stages}
+    return FinalizeInput.model_validate({"request_id": uuid.uuid4(), "bundle": bundle, **over})
+
+
+def finalize(env, request=None):
+    return run(env.orch.finalize(env.pid, request or finalize_request(env), "eng"))
 
 
 # --- derive_phase --------------------------------------------------------------
@@ -280,8 +282,9 @@ def test_four_stages_run_without_any_approval(env):
     )
 
 
-def test_rerun_after_approval_makes_a_new_draft_and_keeps_the_approved_one(env):
-    approve_through(env, Stage.DEVICES)
+def test_rerun_after_final_approval_makes_a_new_draft_and_keeps_the_approved_one(env):
+    run_through(env, Stage.SIZING)
+    finalize(env)
     run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
     state = env.revisions.stage_state(env.pid, Stage.DEVICES)
     assert (state.status, state.draft_version, state.approved_version) == ("in_review", 2, 1)
@@ -312,10 +315,11 @@ def test_editing_an_early_stage_marks_every_later_stage_stale(env):
         assert env.revisions.stage_state(env.pid, stage).stale_reason is None
 
 
-def test_editing_an_approved_stage_reopens_only_the_draft(env):
-    approve_through(env, Stage.PANELS)
+def test_editing_after_final_approval_needs_no_reopen(env):
+    run_through(env, Stage.SIZING)
+    finalize(env)
     edit_devices(env)
-    assert status(env, Stage.DEVICES) == "in_review" and status(env, Stage.PANELS) == "stale"
+    assert [status(env, s) for s in DESIGN_STAGES] == ["in_review", "stale", "stale", "stale"]
     assert env.revisions.get(env.pid, Stage.DEVICES, 1)["review_status"] == "approved"
 
 
@@ -427,118 +431,22 @@ def test_modify_draft_negative_not_in_review(env):
         run(env.orch.modify_draft(env.pid, Stage.DEVICES, str(uuid.uuid4()), 1, []))
 
 
-# --- approve -------------------------------------------------------------------
-
-
-def test_approve_positive(env):
-    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
-    view = approve_latest(env, Stage.DEVICES)
-    assert view["phase"] == Phase.DEVICES_APPROVED
-    assert status(env, Stage.DEVICES) == "approved"
-    assert env.appliers[Stage.DEVICES].calls == 1
-    assert env.revisions.latest(env.pid, Stage.DEVICES)["applied_at"]
-
-
-def test_approve_rejects_invalid_validation(env):
-    env.runners[Stage.DEVICES].valid = False
-    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
-    with pytest.raises(StoreConflict) as info:
-        approve_latest(env, Stage.DEVICES)
-    assert info.value.details["reason"] == "validation_invalid"
-    assert status(env, Stage.DEVICES) == "in_review"
-    assert env.appliers[Stage.DEVICES].calls == 0
-
-
-def test_approve_rejects_hash_mismatch(env):
-    env.runners[Stage.DEVICES].bad_hash = True
-    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
-    with pytest.raises(StoreConflict) as info:
-        approve_latest(env, Stage.DEVICES)
-    assert info.value.code == ErrorCode.STALE_SOURCE
-
-
-def test_approve_rejects_non_latest_version(env):
-    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
-    run(env.orch.run_stage(env.pid, Stage.DEVICES, "y"))
-    latest = env.revisions.latest(env.pid, Stage.DEVICES)
-    with pytest.raises(TransitionError) as info:
-        run(env.orch.approve(env.pid, Stage.DEVICES, latest["plan_id"], 1, "eng"))
-    assert info.value.code == ErrorCode.VERSION_CONFLICT
-    assert status(env, Stage.DEVICES) == "in_review"
-
-
-def test_approve_negative_when_not_in_review(env):
-    with pytest.raises(TransitionError):
-        run(env.orch.approve(env.pid, Stage.DEVICES, str(uuid.uuid4()), 1, "eng"))
-
-
-def test_approve_after_crash_in_applying_is_idempotent(env):
-    env.appliers[Stage.DEVICES].fail_times = 1
-    run(env.orch.run_stage(env.pid, Stage.DEVICES, "x"))
-    with pytest.raises(OSError):
-        approve_latest(env, Stage.DEVICES)
-    assert status(env, Stage.DEVICES) == "applying"
-    assert env.projects.get_state(env.pid).phase == Phase.APPLYING_DEVICES
-    view = approve_latest(env, Stage.DEVICES)  # gọi lại sau "crash"
-    assert view["phase"] == Phase.DEVICES_APPROVED
-    assert env.appliers[Stage.DEVICES].calls == 2
-    assert len(env.client.tables["design_revisions"]) == 1
-    assert len(env.client.tables["artifacts"]) == 1
-
-
-def test_approve_routing_triggers_sizing_run(env):
-    approve_through(env, Stage.PANELS)
-    run(env.orch.run_stage(env.pid, Stage.ROUTING, "tuyến"))
-    view = approve_latest(env, Stage.ROUTING)
-    assert status(env, Stage.ROUTING) == "approved"
-    assert len(env.runners[Stage.SIZING].calls) == 1
-    assert status(env, Stage.SIZING) == "in_review"
-    assert view["phase"] == Phase.REVIEW_SIZING
-
-
-# --- reopen --------------------------------------------------------------------
-
-
-def test_reopen_positive_marks_downstream_stale(env):
-    approve_through(env, Stage.PANELS)
-    view = run(env.orch.reopen(env.pid, Stage.DEVICES, reason="thêm ổ cắm"))
-    assert status(env, Stage.DEVICES) == "in_review"
-    assert status(env, Stage.PANELS) == "stale"
-    assert status(env, Stage.ROUTING) == "not_started"  # chưa từng duyệt
-    assert view["phase"] == Phase.REVIEW_DEVICES
-    assert env.revisions.latest(env.pid, Stage.DEVICES)["restored_from"]["version"] == 1
-
-
-def test_reopen_negative_never_approved(env):
-    with pytest.raises(TransitionError) as info:
-        run(env.orch.reopen(env.pid, Stage.PANELS))
-    assert info.value.details["reason"] == "never_approved"
-
-
 # --- reconcile -----------------------------------------------------------------
 
 
-def test_reconcile_positive_after_upstream_reapproved(env):
-    approve_through(env, Stage.PANELS)
-    run(env.orch.reopen(env.pid, Stage.DEVICES))
+def test_reconcile_positive_after_upstream_changed(env):
+    run_through(env, Stage.PANELS)
+    edit_devices(env)
     assert status(env, Stage.PANELS) == "stale"
-    # F018 (§5.4): duyệt lại devices → Orchestrator tự đối soát panels đang STALE.
-    approve_latest(env, Stage.DEVICES)
-    assert status(env, Stage.PANELS) == "in_review"
+    run(env.orch.reconcile(env.pid, Stage.PANELS))
+    assert (status(env, Stage.DEVICES), status(env, Stage.PANELS)) == ("in_review", "in_review")
     assert env.runners[Stage.PANELS].calls[-1].reconcile is True
 
 
 def test_reconcile_negative_not_stale(env):
-    approve_through(env, Stage.DEVICES)
+    run_through(env, Stage.DEVICES)
     with pytest.raises(TransitionError):
         run(env.orch.reconcile(env.pid, Stage.PANELS))
-
-
-def test_reconcile_does_not_wait_for_upstream_approval(env):
-    approve_through(env, Stage.PANELS)
-    run(env.orch.reopen(env.pid, Stage.DEVICES))
-    run(env.orch.reconcile(env.pid, Stage.PANELS))
-    assert (status(env, Stage.DEVICES), status(env, Stage.PANELS)) == ("in_review", "in_review")
 
 
 # --- accept_proposal -----------------------------------------------------------
@@ -556,39 +464,21 @@ def make_proposal(env, target=Stage.DEVICES):
     )
 
 
-def test_accept_proposal_positive_reopens_target(env):
-    approve_through(env, Stage.PANELS)
+def test_accept_proposal_changes_no_draft(env):
+    run_through(env, Stage.PANELS)
     proposal = make_proposal(env)
     run(env.orch.accept_proposal(env.pid, proposal["id"]))
-    assert status(env, Stage.DEVICES) == "in_review"
-    assert status(env, Stage.PANELS) == "stale"
+    assert (status(env, Stage.DEVICES), status(env, Stage.PANELS)) == ("in_review", "in_review")
+    assert env.revisions.latest(env.pid, Stage.DEVICES)["version"] == 1
     assert ProposalStore(env.client).get(env.pid, proposal["id"])["status"] == "accepted"
 
 
 def test_accept_proposal_negative_not_pending(env):
-    approve_through(env, Stage.DEVICES)
+    run_through(env, Stage.DEVICES)
     proposal = make_proposal(env)
     run(env.orch.accept_proposal(env.pid, proposal["id"]))
     with pytest.raises(TransitionError, match="proposal"):
         run(env.orch.accept_proposal(env.pid, proposal["id"]))
-
-
-# --- export --------------------------------------------------------------------
-
-
-def test_export_positive_after_sizing_approved(env):
-    approve_through(env, Stage.SIZING)
-    view = run(env.orch.export(env.pid))
-    assert status(env, Stage.EXPORT) == "approved"
-    assert view["phase"] == Phase.EXPORTED
-    assert env.exported == [env.pid]
-
-
-def test_export_negative_sizing_not_approved(env):
-    approve_through(env, Stage.PANELS)
-    with pytest.raises(TransitionError):
-        run(env.orch.export(env.pid))
-    assert status(env, Stage.EXPORT) == "not_started"
 
 
 # --- cancel / restart ----------------------------------------------------------
@@ -633,16 +523,13 @@ def test_restart_running_without_draft_returns_to_not_started(env):
 
 
 def test_check_transition_table_is_data_driven():
-    states = {stage: SimpleNamespace(status="approved", approved_version=1) for stage in Stage}
-    states[Stage.SIZING] = SimpleNamespace(
-        status=StageStatus.IN_REVIEW,
-        approved_version=None,
-        draft_plan_id="p",
-        draft_version=2,
-        approved_plan_id=None,
-    )
-    check_transition(Action.APPROVE, Stage.SIZING, states, plan_id="p", version=2)
+    draft = {"draft_plan_id": "p", "draft_version": 2}
+    states = {stage: SimpleNamespace(status="in_review", **draft) for stage in Stage}
+    check_transition(Action.MODIFY_DRAFT, Stage.SIZING, states, plan_id="p", version=2)
     with pytest.raises(TransitionError):
-        check_transition(Action.APPROVE, Stage.SIZING, states, plan_id="p", version=1)
-    with pytest.raises(TransitionError):
-        check_transition(Action.EXPORT, Stage.EXPORT, states)
+        check_transition(Action.MODIFY_DRAFT, Stage.SIZING, states, plan_id="p", version=1)
+    states[Stage.SIZING] = SimpleNamespace(status=StageStatus.APPLYING, **draft)
+    for action in (Action.MODIFY_DRAFT, Action.RUN_STAGE, Action.AGREE):
+        with pytest.raises(TransitionError):
+            check_transition(action, Stage.SIZING, states)
+    assert {"approve", "reopen"} & {str(a) for a in Action} == set()

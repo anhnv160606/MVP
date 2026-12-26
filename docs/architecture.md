@@ -260,7 +260,7 @@ stateDiagram-v2
     end note
 ```
 
-**Rollback (reopen)** có thể xảy ra từ bất kỳ trạng thái nào sau khi stage đích đã có approved revision: `reopen(stage=X)` đưa X về `IN_REVIEW` (draft = bản sao approved mới nhất hoặc version được chọn), mọi stage sau X chuyển `STALE`. Chi tiết ở [§5](#5-phiên-bản-rollback-và-chạy-lại-một-phần).
+**M38 (thay mục này):** không còn duyệt từng stage, `reopen` hay tự chạy sizing khi duyệt routing. Bản nháp nào cũng sửa được trực tiếp; các stage sau thành `stale`. Duyệt một lần ở cuối: `docs/agent-flow.md` §2.3, §3.4.
 
 ### 3.4 Bảng transition (Orchestrator PHẢI kiểm tra)
 
@@ -269,9 +269,8 @@ stateDiagram-v2
 | `run_stage(S)` | **M32:** bảng hỏi đã nộp; mọi stage trước S có bản nháp và không bận (`questionnaire_missing`, `upstream_missing`, `upstream_busy`); S không `RUNNING`/`APPLYING` | S → `RUNNING` → `IN_REVIEW` nếu có draft hợp lệ, ngược lại về trạng thái cũ (`last_error` được ghi) |
 | `modify_draft(S, ops)` | **M32:** S có bản nháp (`no_draft`), không `RUNNING`/`APPLYING`; `plan_id`/`version` khớp draft hiện tại | Version mới, S → `IN_REVIEW`; stage sau có bản nháp → `STALE` |
 | `approve(S, plan_id, version)` | S ở `IN_REVIEW`; version là draft mới nhất; `validation.valid`; `validated_payload_hash == payload_hash`; `SourceRefs` còn khớp | S → `APPLYING` → `APPROVED`; nếu S = `routing` thì tự kích hoạt `run_stage(sizing)` |
-| `reopen(S, from_version?)` | S có ít nhất một approved revision | S → `IN_REVIEW`; mọi stage sau S có approved revision → `STALE`; stage sau chưa từng duyệt giữ nguyên `NOT_STARTED` |
 | `reconcile(S)` | S ở `STALE`; stage trước S có bản nháp (M32: không đợi duyệt) | Tạo draft đối soát (chạy lại một phần), S → `IN_REVIEW` |
-| `accept_proposal(P)` | Proposal `pending` | Gọi `reopen(P.target_stage)` và gắn `P.suggested_actions` làm feedback cho lượt chạy tiếp theo |
+| `accept_proposal(P)` | Proposal `pending`, stage đích có bản nháp | Ghi `accepted`, gắn `P.suggested_actions` làm feedback cho lượt chạy tiếp theo; không đổi bản nháp (M38) |
 | `export()` | `sizing` ở `APPROVED` | `export` → `RUNNING` → `APPROVED` |
 
 Quy tắc chung:
@@ -444,9 +443,9 @@ agent_turns(id bigint identity pk, project_id uuid, stage text, role text, conte
 | `design_save_revision(p_project_id, p_stage, p_row, p_expected_version)` | Kiểm tra version kế tiếp, idempotent theo `request_id` (cùng `request_id` + cùng hash → trả lại bản cũ; khác hash → conflict), chèn revision, đánh dấu revision `pending_review` trước đó là `superseded`, cập nhật `stage_states.draft_*`. |
 | `design_save_batch(p_project_id, p_base, p_items, p_change_set)` | **M37** (migration `20261228000000_design_change_sets.sql`). Lưu nhiều revision (gọi `design_save_revision` theo thứ tự) và một dòng `design_change_sets` trong một transaction; một phần tử bị từ chối thì bỏ cả đợt. `p_base` (version mỗi stage, model, bảng hỏi) đã đổi → `VERSION_CONFLICT` (`source_changed`). Tính lại hoặc hoàn tác khi stage đang chạy → `INVALID_TRANSITION` (`stage_busy`). Gọi lại cùng `id` → trả đợt đã lưu. |
 | `stage_advance(p_project_id, p_stage, p_version, p_current_stage)` | **M33** (migration `20261227000000_agreed_version.sql`). "Đồng ý, đi tiếp": `p_version` phải là `draft_version` hiện tại (`VERSION_CONFLICT`), ghi `stage_states.agreed_version` và `project_state.current_stage`. `p_version` null: chỉ đổi `current_stage`. Không đổi `status`, không khóa gì. |
-| `design_approve_revision(p_project_id, p_stage, p_plan_id, p_version, p_reviewer)` | Kiểm tra draft mới nhất + validation + source refs, chuyển `approved`, cập nhật `stage_states.approved_*`, status `applying`. |
-| `stage_mark_applied(p_project_id, p_stage, p_plan_id, p_version, p_files)` | Ghi `applied_at`, gắn artifact/layer, status `approved`. |
-| `stage_reopen(p_project_id, p_stage, p_from_version, p_reason)` | Tạo draft copy từ version chọn, đánh dấu downstream `stale`. |
+| `design_finalize(p_project_id, p_bundle, p_reviewer, p_request_id, p_acknowledged)` | **M38** (migration `20261229000000_design_approvals.sql`). Duyệt cuối: kiểm bộ bốn version theo `docs/agent-flow.md` §3.4, chèn `design_approvals` (`applying`), bốn stage → `applying`. Cùng bộ đang ghi dở hoặc đã ghi xong → `existing`. |
+| `design_finalize_done(p_project_id, p_approval_id, p_files, p_error)` | **M38**. Ghi artifact, bốn revision và stage → `approved`, `approved_version`, dòng duyệt → `applied`. Có `p_error`: dòng duyệt → `failed`, stage trở lại bản nháp, bộ đã duyệt trước đó giữ nguyên. |
+| `design_approve_revision`, `stage_mark_applied`, `stage_reopen` | Bỏ từ M38: hàm còn trong DB nhưng `service_role` không còn quyền gọi. |
 | `context_register(p_project_id, p_stage, p_context)` | Ghim context mới, bỏ `is_current` của context cũ. |
 | `artifact_set(p_project_id, p_artifact)` | Tạo (không có `id`) hoặc cập nhật trạng thái artifact. |
 | `questionnaire_save(p_project_id uuid, p_expected_revision, p_submission, p_context)` | Lưu questionnaire revision (thay `phase1_save_questionnaire`; hàm cũ còn là shim gọi sang, xóa ở F010). |
@@ -458,10 +457,10 @@ Chi tiết hiện thực (migration `20261201000000_runtime_schema.sql`, F001):
 - Mọi RPC `security definer`, `set search_path = ''`, khóa `pg_advisory_xact_lock` theo project; chỉ `service_role` được `execute`. Kết quả: `{status, row, ...}` hoặc `{conflict: {code, reason, ...}}` với mã §8.5.
 - `project_state_save` với `p_expected_revision = 0` và chưa có dòng → **tạo** `project_state` (revision 1) cùng 6 dòng `stage_states` (`not_started`).
 - `design_save_revision`: `p_expected_version` = version mới nhất mà caller biết (`null`/0 khi chưa có). Một plan cho mỗi stage: unique `(project_id, stage, version)`.
-- `design_approve_revision`: gọi lại khi revision đã `approved` và `stage_states.approved_*` khớp → `already_approved` (idempotent sau crash ở `APPLYING`). Lỗi: `VERSION_CONFLICT` (không phải draft mới nhất), `INVALID_TRANSITION` (stage không `in_review`, `validation.valid=false`), `STALE_SOURCE` (hash validation lệch, `model_revision`/`questionnaire_revision`/upstream không khớp).
+- `design_approvals` (M38): `service_role` chỉ đọc; tối đa một dòng `applying` mỗi project; unique `(project_id, request_id)`.
 - Quyền `service_role`: chỉ `select` trên bảng ghi qua RPC; `update(status, stale_reason)` trên `stage_states` (đổi trạng thái có điều kiện `status in (...)`); `insert` trên `pipeline_events`, `agent_turns`; `insert/update` trên `change_proposals`. **Không** có `DELETE`.
 - Trigger `design_revisions_guard`: nội dung revision bất biến; `approved`/`rejected`/`superseded` không đổi `review_status`. Trigger `change_proposals_guard`: proposal đã quyết định không đổi trạng thái.
-- `artifacts`: unique `(project_id, stage, plan_id, version, kind, file_id)` khi có `file_id` (để `stage_mark_applied` idempotent).
+- `artifacts`: unique `(project_id, stage, plan_id, version, kind, file_id)` khi có `file_id` (để `design_finalize_done` idempotent).
 - `project_files`: thêm cột `content_type`; `ifc_schema` cho phép null; `file_kind` giữ thêm `'electrical'` cho IFC Phase 1 cũ (TODO F011).
 
 ### 4.4 Storage
@@ -493,7 +492,7 @@ Bucket đều private. Đường dẫn tất định để apply idempotent (`up
 - Mỗi lần Agent lưu, kỹ sư sửa, hoặc hệ thống đối soát đều tạo **version mới** với `diff` so với version trước.
 - Duyệt chỉ áp dụng cho **draft mới nhất**. Các draft cũ chưa duyệt chuyển `superseded`.
 - Approved revisions **bất biến**. Lịch sử đầy đủ xem qua `GET /projects/{id}/stages/{stage}/revisions`.
-- **Khôi phục bản cũ** (`reopen(stage, from_version=N)`): tạo version mới có payload = payload của version N, `restored_from = {plan_id, version: N}`. Không xóa gì.
+- **Khôi phục bản cũ**: hoàn tác tạo version mới mang payload của version nguồn, ghi `restored_from`. Không xóa gì.
 
 ### 5.2 Metadata thực thể (dùng chung mọi payload)
 
@@ -546,8 +545,8 @@ sequenceDiagram
     participant EN as Engines
     participant SB as Supabase
 
-    K->>OR: reopen(devices)  (hoặc accept change_proposal)
-    OR->>SB: stage_reopen → devices IN_REVIEW; panels/routing/sizing/export STALE
+    K->>OR: sửa devices (hoặc accept change_proposal rồi chạy lại)
+    OR->>SB: design_save_batch → devices có bản nháp mới; panels/routing/sizing STALE
     K->>OR: sửa thiết bị, approve(devices)
     OR->>SB: devices APPROVED (version mới)
     OR->>RC: reconcile(panels)
@@ -593,8 +592,8 @@ Agent dùng tool `pipeline_propose_change` (xem [§8.6](#86-tool-dùng-chung)) k
 **Hiện thực (F019)**
 
 - Contract `contracts/pipeline.py` (`ProposeChangeInput/Output`, `PipelineStatusOutput`, `StageStateView`). Tool chung `tools/common/pipeline_tools.py` (`PipelineTools`: `pipeline_get_status`, `pipeline_propose_change`), đăng ký cho mọi stage qua `PlacementBackend.add_pipeline_tools`.
-- `pipeline_propose_change`: `target_stage` ∈ {devices, panels, routing, sizing}, đứng trước hoặc bằng stage đang chạy và **đã từng được duyệt** (nếu không → `INVALID_TOOL_CALL`, vì `accept` sẽ không reopen được). Gọi lại cùng `(source_stage, target_stage, reason)` khi proposal cũ còn `pending` → trả proposal cũ (idempotent).
-- `Orchestrator.accept_proposal`: kiểm transition → RPC `stage_reopen(target, reason="proposal:<id>")` → `accepted`. `Orchestrator.reject_proposal`: chỉ proposal `pending`. Quyết định lần hai → `409 INVALID_TRANSITION` (store có điều kiện `status=pending` + trigger `change_proposals_guard`).
+- `pipeline_propose_change`: `target_stage` ∈ {devices, panels, routing, sizing}, đứng trước hoặc bằng stage đang chạy và **có bản nháp** (nếu không → `INVALID_TOOL_CALL`). Gọi lại cùng `(source_stage, target_stage, reason)` khi proposal cũ còn `pending` → trả proposal cũ (idempotent).
+- `Orchestrator.accept_proposal`: kiểm transition → `accepted` (M38: không đổi bản nháp). `Orchestrator.reject_proposal`: chỉ proposal `pending`. Quyết định lần hai → `409 INVALID_TRANSITION` (store có điều kiện `status=pending` + trigger `change_proposals_guard`).
 - Feedback: `run_stage(S)` đọc proposal `accepted` nhắm S có `consumed_at is null` (`ProposalStore.pending_feedback`), ghép `reason` + `suggested_actions` vào `RunContext.feedback` (`proposal_feedback`); chỉ khi lượt chạy lưu được draft mới thì đánh dấu `consumed_run_id/consumed_at` (migration `20261202000004_change_proposal_feedback.sql`; đặt một lần, trigger chặn sửa).
 - API: `GET /projects/{id}/proposals?status=`, `POST /projects/{id}/proposals/{pid}/accept` (trả `{state, proposal}`), `POST .../reject` (`api/routes/proposals.py`). Chưa phát sự kiện WebSocket `type="proposal"` (F030/F031).
 
@@ -605,9 +604,8 @@ Agent dùng tool `pipeline_propose_change` (xem [§8.6](#86-tool-dùng-chung)) k
 - `PanelDraftService.stamp` ghi `inputs_fingerprint` = hash đầu vào phụ thuộc (§5.3), không còn là hash của chính thực thể. Để tương thích revision lưu trước F018, `classify` coi thực thể là "không đổi" khi fingerprint mới bằng `meta.inputs_fingerprint` **hoặc** bằng fingerprint tính trên context cũ đã ghim.
 - `PanelDraftService.save_reconciled` lưu draft `created_by="system"`; tính lại dòng/cân pha/RCD chỉ cho tủ bị ảnh hưởng, thực thể `unchanged` được ghim tạm để không đổi; issue `LOCK_CONFLICT` của đối soát gộp vào validation (chặn duyệt); `diff.removed` có `reason`.
 - Vị trí tủ có tâm tải đổi: giữ vị trí cũ + issue `STALE_SOURCE` mức `warning` (chưa tự tính lại vị trí — cần hình học tầng).
-- `Orchestrator.approve(X)` tự gọi `reconcile` cho stage ngay sau nếu stage đó `STALE` và có runner (trừ `routing` → `sizing` giữ §3.4); lỗi đối soát không hủy việc duyệt.
-- API: `POST /projects/{id}/stages/{stage}/reopen` body `{from_version?, reason}` → RPC `stage_reopen`; đối soát qua `POST /projects/{id}/stages/{stage}/reconcile` (§16.1).
-- `stage_reopen` chỉ đánh dấu `stale` các stage sau **đã từng duyệt**; stage chưa từng duyệt giữ nguyên.
+- Stage sau không tự đối soát khi stage trước được duyệt (bỏ ở M38); "Cập nhật" và "Đồng ý, đi tiếp" tính lại phần cần cập nhật (`docs/agent-flow.md` §4.3).
+- API: đối soát qua `POST /projects/{id}/stages/{stage}/reconcile` hoặc `POST /projects/{id}/recompute` (§16.1).
 
 ---
 
@@ -1135,7 +1133,7 @@ class QueryCatalogOutput(Contract):
 3. Kỹ sư mở bảng hỏi → `questionnaire_get_template` (phiếu khảo sát, điền sẵn từ IFC — §9.4 F036); khai báo thiết bị tùy chỉnh nếu cần → `questionnaire_create_custom_device`; nộp → `questionnaire_submit`. Bảng hỏi **bắt buộc** có câu về nguồn cấp (1 pha / 3 pha, hệ nối đất nếu biết) để chọn `supply_profile_id`.
 4. `stage_states(questionnaire) = approved` khi submit thành công; phase `QUESTIONNAIRE` → sẵn sàng chạy `devices`.
 
-Sửa bảng hỏi sau này = `reopen(questionnaire)` → mọi stage sau `STALE`.
+Nộp lại bảng hỏi → mọi stage sau `STALE`.
 
 **Chưa có IFC: dựng từ mặt bằng DXF (M26–M30).** Chi tiết và quyết định ở `docs/dxf-import-plan.md`.
 
@@ -1614,7 +1612,7 @@ class PreliminaryLoadOutput(Contract):
 
 #### `placement_apply` — system
 
-Gọi khi duyệt: sinh `layer_devices` (`ifc_engine/writers/devices.py`), kiểm tra từng thiết bị (`verify_device`), upload, gọi `stage_mark_applied`, làm mới working model. Idempotent.
+Gọi khi duyệt: sinh `layer_devices` (`ifc_engine/writers/devices.py`), kiểm tra từng thiết bị (`verify_device`), upload, gọi `design_finalize_done`, làm mới working model. Idempotent.
 
 ```python
 class ApplyOutput(Contract):
@@ -1639,7 +1637,7 @@ class ApplyOutput(Contract):
 - `device_id = uuid5(project_id, "devices", proposed_id)` (ổn định giữa các lần lưu); `ifc_global_id = deterministic_global_id(project_id, "devices", device_id, "element")`. `p_w`, `power_factor`, `phases_required` lấy từ yêu cầu bảng hỏi (`requirement_id`), không có thì từ `LoadClass`.
 - Khóa trường: kỹ sư `set` qua `POST /projects/{id}/stages/{stage}/draft/operations` (§8.3) → `meta.locked_fields += path`, `origin="engineer"`; Agent `set`/`remove`/lưu toàn bộ làm đổi trường khóa hoặc xóa thiết bị có trường khóa → `LOCK_CONFLICT`; `lock` chỉ kỹ sư, Agent chỉ `unlock` khóa của mình (M25).
 - Kiểm tra (`placement_validate` và mỗi lần lưu): trong phòng (dung sai hình học 0,05 m), host là tường bao (điểm trong bề dày tường) hoặc trần/sàn trên, cao độ ± dung sai quy tắc, không trùng hộp bao cửa đi/cửa sổ, công tắc chỉ điều khiển đèn, `requirement_id` tồn tại → `PLACEMENT_INVALID` (error); khoảng cách tối thiểu (khi có `rules.min_separation_m`) → `PLACEMENT_INVALID` (warning); yêu cầu chưa đủ thiết bị → `REQUIREMENT_UNPLACED` (warning); quy tắc playbook chưa phê duyệt → `PLAYBOOK_UNVERIFIED`; thiếu quy tắc → `PLAYBOOK_MISSING_DATA`.
-- Apply (`DevicesApplier` → `placement_apply`): `ifc_engine/layers.py::build_layer` → `ifc-files/{project_id}/layers/devices/{plan_id}-v{version}.ifc` (`project_files.file_kind = layer_devices`), `ifc_engine/merger.py::merge_layers` → working model `{project_id}/working/devices-{plan_id}-v{version}.ifc` (`working_model`), `ifc_engine/validator.py::validate_model`; `file_id = uuid5(project, kind, plan, version)`; RPC `stage_mark_applied` nhận artifact `ifc_layer`. `GET /projects/{id}/ifc` trả working model mới nhất.
+- Apply (`DevicesApplier` → `placement_apply`): `ifc_engine/layers.py::build_layer` → `ifc-files/{project_id}/layers/devices/{plan_id}-v{version}.ifc` (`project_files.file_kind = layer_devices`), `ifc_engine/merger.py::merge_layers` → working model `{project_id}/working/devices-{plan_id}-v{version}.ifc` (`working_model`), `ifc_engine/validator.py::validate_model`; `file_id = uuid5(project, kind, plan, version)`; RPC `design_finalize_done` nhận artifact `ifc_layer`. `GET /projects/{id}/ifc` trả working model mới nhất.
 - Đã xóa code Phase 1 cũ: `tools/{ifc_write,validation,calculation,playbook,ifcmcp_read}.py`, cầu nối `phien_ban_phuong_an_bo_tri`/`legacy_plan_id`. Còn lại vì code Phase 2/3 cũ import: `tools/ifc_read.py` (bởi `tools/panel_calc.py`), `tools/calc_preliminary_load.py` (bởi `tools/panel_*`), `ifc_engine/writer.py` (bởi `tools/routing.py`) — dọn ở F017/F032.
 
 ### 10.5 Tính toán chiếu sáng (F038)
@@ -2274,7 +2272,7 @@ Sinh `layer_panels`: mỗi panel một `IfcElectricDistributionBoard` hình hộ
 
 - Context §11.2: `tools/phase2/panel_context.py::build_panel_design_context()` (hàm thuần) từ approved `devices`, tầng/loại phòng của IFC kiến trúc, `project_state.supply_profile_id` và snapshot playbook; `source_refs.upstream` = revision `devices` đã duyệt; `context_id = "ctx-panels-" + canonical_hash(nội dung)[:32]`; ghim qua RPC `context_register` (`ContextStore.register`, thêm `ContextStore.get` theo `context_id`). `circuit_group` = `lop_dau_cuoi.nhom_mach` của `terminal_class_id`; không có thì lấy lớp đầu cuối **duy nhất** của `load_class_id`; không xác định → `missing_data(field="circuit_group", source="playbook")`. Không có nguồn cấp trong snapshot → `PLAYBOOK_MISSING_DATA` (409).
 - Runtime `workflow/runtime_panels.py`: `PanelBackend` (dùng chung store của `PlacementBackend`), `PanelsRunner` (chạy chuỗi §11.1 hoặc đối soát), `PanelsEditor` (sửa draft với context ghim theo `payload.context_id`), `PanelsApplier`. `panel_save_draft` render SLD sơ bộ qua `PanelSldRenderer`.
-- `tools/phase2/panel_apply.py::panel_apply()`: tủ chưa có `location` → `PANEL_LOCATION_INVALID`; `ifc_engine/writers/panels.py::write_panels()` — `position_m` là tâm mặt sau, `yaw_deg` là pháp tuyến ra phòng, hộp đùn theo chiều cao; `PredefinedType` `SWITCHBOARD` (main) / `DISTRIBUTIONBOARD`; `Pset_MVP_Link`, `Pset_MVP_Design`; GlobalId `deterministic_global_id("{project_id}:panels", panel_id, "element")`. Layer → `ifc-files/{project_id}/layers/panels/{plan_id}-v{version}.ifc` (`layer_panels`); working model = base + `layer_devices` đã duyệt + `layer_panels` → `{project_id}/working/panels-{plan_id}-v{version}.ifc`; `stage_mark_applied` nhận artifact `ifc_layer`. Idempotent như `placement_apply`.
+- `tools/phase2/panel_apply.py::panel_apply()`: tủ chưa có `location` → `PANEL_LOCATION_INVALID`; `ifc_engine/writers/panels.py::write_panels()` — `position_m` là tâm mặt sau, `yaw_deg` là pháp tuyến ra phòng, hộp đùn theo chiều cao; `PredefinedType` `SWITCHBOARD` (main) / `DISTRIBUTIONBOARD`; `Pset_MVP_Link`, `Pset_MVP_Design`; GlobalId `deterministic_global_id("{project_id}:panels", panel_id, "element")`. Layer → `ifc-files/{project_id}/layers/panels/{plan_id}-v{version}.ifc` (`layer_panels`); working model = base + `layer_devices` đã duyệt + `layer_panels` → `{project_id}/working/panels-{plan_id}-v{version}.ifc`; `design_finalize_done` nhận artifact `ifc_layer`. Idempotent như `placement_apply`.
 - API: `/projects/{id}/stages/panels/run|draft|draft/operations|approve` (§16.1).
 
 ---
@@ -2862,7 +2860,7 @@ Khi duyệt `sizing`:
    - Mỗi điểm đổi hướng → `IfcCableFitting(JUNCTION)` nhỏ.
    - Mỗi `ContainmentRun` → chuỗi `IfcCableCarrierSegment` theo `path` + `IfcCableCarrierFitting(BEND/TEE)` tại góc/nhánh, kích thước theo `ContainmentSizing`.
    - Mỗi circuit/feeder → `IfcDistributionCircuit`, gán thiết bị, cáp, CB qua `IfcRelAssignsToGroup`; port của CB ↔ cáp ↔ thiết bị nối bằng `IfcRelConnectsPorts`.
-3. Kiểm tra từng layer (`ifc_engine/validator.py`), upload, `stage_mark_applied`.
+3. Kiểm tra từng layer (`ifc_engine/validator.py`), upload, `design_finalize_done`.
 
 Chi tiết F028 (`tools/phase3/design_apply.py::design_apply`, `ifc_engine/layers.py::build_design_layers`, `ifc_engine/writers/panels.py`, `ifc_engine/writers/routing.py::write_routing`; applier `workflow/runtime_sizing.py::SizingApplier`):
 
@@ -2870,7 +2868,7 @@ Chi tiết F028 (`tools/phase3/design_apply.py::design_apply`, `ifc_engine/layer
 - Thiết bị bảo vệ: CB tổng (`PanelSelection.main_protection`), CB mạch nhánh (tủ của mạch), CB đầu feeder (tủ phía trên; feeder từ điểm đấu nối nguồn → tủ phía dưới), RCCB của nhóm có `RcdSelection.protection`. Mỗi thiết bị cũng chứa trong tầng của tủ (quy tắc "đúng một tầng"); hình học là lát cắt hộp tủ theo bề rộng, tỉ lệ `modules` (không thêm kích thước nào ngoài catalog tủ). Port `in` (SINK) / `out` (SOURCE).
 - Cáp: profile `IfcCircleProfileDef`; cáp chung ống/máng xếp cạnh nhau theo `route_id` (cụm cân giữa trục). Ống: `IfcCircleHollowProfileDef` (có `inner_diameter_mm`); máng/trunking: `IfcRectangleProfileDef`. Fitting (`IfcCableFitting(JUNCTION)` tại điểm đổi hướng giữa hai đoạn liên tiếp; `IfcCableCarrierFitting` BEND/TEE/CROSS theo số nhánh tại điểm nối) là khối lập phương `IfcTriangulatedFaceSet` cạnh bằng đường kính cáp / cạnh lớn của ống/máng.
 - `IfcRelConnectsPorts`: CB(out) → đoạn đầu → (junction) → … → đoạn cuối → port thiết bị cuối `stops` (mạch) hoặc CB tổng tủ phía dưới (in, feeder). Thiết bị dừng giữa tuyến chỉ được gán vào mạch (port IFC nối 1–1). Tuyến không có `LineSizing` → bỏ qua, cảnh báo `NO_ROUTE`.
-- File: `{project}/layers/panels/sizing-{plan}-v{ver}.ifc` (`layer_panels`), `{project}/layers/routing/sizing-{plan}-v{ver}.ifc` (`layer_routing`), working model `{project}/working/sizing-{plan}-v{ver}.ifc`; `stage_mark_applied` nhận hai artifact `ifc_layer`. GlobalId của tủ/CB giữ nguyên khóa `{project}:panels` nên layer cuối thay thế bản sơ bộ khi export.
+- File: `{project}/layers/panels/sizing-{plan}-v{ver}.ifc` (`layer_panels`), `{project}/layers/routing/sizing-{plan}-v{ver}.ifc` (`layer_routing`), working model `{project}/working/sizing-{plan}-v{ver}.ifc`; `design_finalize_done` nhận hai artifact `ifc_layer`. GlobalId của tủ/CB giữ nguyên khóa `{project}:panels` nên layer cuối thay thế bản sơ bộ khi export.
 
 #### `export_build` — system · `exports/`
 
@@ -3529,8 +3527,7 @@ FastAPI, chạy `uv run python -m api` tại `127.0.0.1`. Token đơn giản `AP
 | GET | `/projects/{id}/changes?limit` | Các đợt thay đổi, mới nhất trước (M37) |
 | POST | `/projects/{id}/recompute` | "Cập nhật": tính lại mọi stage đang cần cập nhật, chỉ phần bị ảnh hưởng (M37) |
 | POST | `/projects/{id}/changes/{change_set_id}/undo` | Hoàn tác một đợt sửa của kỹ sư hoặc agent (M37) |
-| POST | `/projects/{id}/stages/{stage}/approve` `{plan_id, version}` | Duyệt |
-| POST | `/projects/{id}/stages/{stage}/reopen` `{from_version?, reason}` | Rollback |
+| POST | `/projects/{id}/finalize` `{request_id, bundle, acknowledged}` | Duyệt cuối bộ bốn version (M38). `409` kèm lý do khi chưa đủ điều kiện; bấm lại để chạy tiếp khi đứt giữa lúc ghi IFC |
 | POST | `/projects/{id}/stages/{stage}/reconcile` `{mode: "partial"\|"full"}` | Đối soát stage stale |
 | GET | `/projects/{id}/stages/{stage}/revisions` | Lịch sử |
 | GET | `/projects/{id}/stages/{stage}/revisions/{version}` | Một revision |

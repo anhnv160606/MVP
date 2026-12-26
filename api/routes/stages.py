@@ -1,12 +1,11 @@
-"""API stage chuẩn (docs/architecture.md §16.1): chạy nền, huỷ, đọc/sửa draft, duyệt, mở lại,
-đối soát, lịch sử revision. Duyệt/áp dụng chỉ là hành động của kỹ sư, không bao giờ là tool Agent.
+"""API stage chuẩn (docs/architecture.md §16.1): chạy nền, huỷ, đọc/sửa draft, đồng ý
+đi tiếp, đối soát, lịch sử revision. Duyệt cuối nằm ở ``api/routes/approval.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
 from typing import Literal
-from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
@@ -24,25 +23,11 @@ class RunRequest(BaseModel):
     panel_tree_mode: PanelTreeMode | None = None  # chỉ stage panels (M20); bỏ trống = auto
 
 
-class StageApproveRequest(BaseModel):
-    """Người duyệt lấy từ ``settings.local_reviewer_id`` (§16.1), không do client gửi."""
-
-    model_config = ConfigDict(extra="forbid")
-    plan_id: UUID
-    version: int = Field(ge=1, strict=True)
-
-
 class AgreeRequest(BaseModel):
     """Version bản nháp kỹ sư đang nhìn thấy khi bấm "Đồng ý, đi tiếp" (M33)."""
 
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1, strict=True)
-
-
-class StageReopenRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    from_version: int | None = Field(default=None, ge=1, strict=True)
-    reason: str = Field(default="", max_length=500)
 
 
 class ReconcileRequest(BaseModel):
@@ -208,21 +193,6 @@ def create_stage_router() -> APIRouter:
         view = await orchestrator(request).agree(project_id, stage, payload.version)
         orchestrator(request).start_proceed(project_id, Stage(view["current_stage"]))
         return view
-
-    @router.post("/approve")
-    async def approve(
-        project_id: str, stage: Stage, payload: StageApproveRequest, request: Request
-    ):
-        reviewer = str(request.app.state.settings.local_reviewer_id)
-        return await orchestrator(request).approve(
-            project_id, stage, str(payload.plan_id), payload.version, reviewer
-        )
-
-    @router.post("/reopen")
-    async def reopen(project_id: str, stage: Stage, payload: StageReopenRequest, request: Request):
-        return await orchestrator(request).reopen(
-            project_id, stage, payload.from_version, payload.reason
-        )
 
     @router.post("/reconcile", status_code=202)
     async def reconcile(project_id: str, stage: Stage, payload: ReconcileRequest, request: Request):

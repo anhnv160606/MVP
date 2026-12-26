@@ -1258,9 +1258,9 @@
           "luồng tới file xuất"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Code, unit, e2e tới file xuất và test RPC trên project test xong 2026-12-26 (test_finalize_cloud.py, free_flow.check_finalize_and_export); chờ lượt integration đầy đủ cuối đợt 1. Nhà hệ TT chưa duyệt được khi còn mạch không có RCD (lỗi DISCONNECTION_NOT_ASSURED có từ trước)."
     },
     {
       "id": "M39",

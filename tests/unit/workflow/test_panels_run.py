@@ -23,8 +23,8 @@ from tests.unit.engines.plan_fixture import breakers, cabinet, geometry_of, hous
 from tests.unit.tools.test_panel_drafts import FakeRevisions
 from tests.unit.workflow.test_pipeline_transitions import (  # noqa: F401
     FakeRunner,
-    approve_through,
     env,
+    run_through,
     save_revision,
     status,
 )
@@ -243,7 +243,7 @@ class FakeEditor:
 
 
 def test_orchestrator_places_the_main_panel_then_allows_the_run(env):  # noqa: F811
-    approve_through(env, Stage.DEVICES)
+    run_through(env, Stage.DEVICES)
     runner = PanelsFakeRunner(env.revisions)
     env.orch.runners[Stage.PANELS] = runner
     env.orch.editors[Stage.PANELS] = FakeEditor(env.revisions)

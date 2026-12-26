@@ -229,58 +229,6 @@ class RevisionStore:
         )
         return (rows[0]["source_refs"] or {}).get("playbook_revision") if rows else None
 
-    def approve(
-        self, project_id: str, stage: Stage, plan_id: str, version: int, reviewer: str
-    ) -> dict[str, Any]:
-        refuse_in_overlay(project_id, "Duyệt revision")
-        return self._rpc(
-            "design_approve_revision",
-            {
-                "p_project_id": project_id,
-                "p_stage": str(stage),
-                "p_plan_id": plan_id,
-                "p_version": version,
-                "p_reviewer": reviewer,
-            },
-            "Duyệt revision",
-        )
-
-    def mark_applied(
-        self,
-        project_id: str,
-        stage: Stage,
-        plan_id: str,
-        version: int,
-        files: Iterable[Mapping[str, JsonValue]] = (),
-    ) -> dict[str, Any]:
-        refuse_in_overlay(project_id, "Ghi nhận apply")
-        return self._rpc(
-            "stage_mark_applied",
-            {
-                "p_project_id": project_id,
-                "p_stage": str(stage),
-                "p_plan_id": plan_id,
-                "p_version": version,
-                "p_files": [dict(item) for item in files],
-            },
-            "Ghi nhận apply",
-        )
-
-    def reopen(
-        self, project_id: str, stage: Stage, from_version: int | None, reason: str
-    ) -> dict[str, Any]:
-        refuse_in_overlay(project_id, "Mở lại stage")
-        return self._rpc(
-            "stage_reopen",
-            {
-                "p_project_id": project_id,
-                "p_stage": str(stage),
-                "p_from_version": from_version,
-                "p_reason": reason,
-            },
-            "Mở lại stage",
-        )
-
     # --- stage_states ------------------------------------------------------
 
     def advance(

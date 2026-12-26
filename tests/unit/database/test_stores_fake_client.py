@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 
+from contracts.approval import BUNDLE_STAGES, BundleItem
 from contracts.common import (
     ErrorCode,
     RevisionDiff,
@@ -12,6 +13,7 @@ from contracts.common import (
     ValidationReport,
     canonical_hash,
 )
+from database.approval_store import ApprovalStore
 from database.artifact_store import ArtifactStore
 from database.context_store import ContextStore
 from database.errors import StoreConflict, VersionConflict
@@ -100,14 +102,15 @@ def test_revision_save_is_idempotent_and_conflicts(client, project_id):
     assert state.draft_version == 1 and state.has_pending_draft
 
 
-def test_approve_conflict_carries_code(client, project_id):
-    store = RevisionStore(client)
-    saved = store.save(project_id, Stage.DEVICES, row(project_id, {"a": 1}, valid=False), None)
-    store.set_stage_status(project_id, Stage.DEVICES, "in_review", expected="not_started")
-    with pytest.raises(StoreConflict) as info:
-        store.approve(project_id, Stage.DEVICES, saved["row"]["plan_id"], 1, "eng")
-    assert info.value.code == ErrorCode.INVALID_TRANSITION
-    assert info.value.details["reason"] == "validation_invalid"
+def test_finalize_conflict_carries_code_and_stage(client, project_id):
+    ProjectStore(client).create_state(project_id, architecture_file_id="f", model_revision="m1")
+    item = BundleItem(plan_id=uuid.uuid4(), version=1, payload_hash="a" * 64)
+    with pytest.raises(VersionConflict) as info:
+        ApprovalStore(client).finalize(
+            project_id, dict.fromkeys(BUNDLE_STAGES, item), reviewer="eng", request_id="r"
+        )
+    assert info.value.details["reason"] == "not_latest_draft"
+    assert info.value.details["stage"] == "devices"
 
 
 def test_set_stage_status_conflict(client, project_id):

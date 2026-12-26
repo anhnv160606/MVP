@@ -1,6 +1,6 @@
 """``panel_apply`` — system (docs/architecture.md §11.1 bước 2.12, §11.4). Không có trong toolset Agent.
 
-Gọi từ ``Orchestrator.approve`` (stage ``APPLYING``): sinh ``layer_panels`` (mỗi tủ một
+Gọi từ ``Orchestrator.finalize`` (stage ``APPLYING``): sinh ``layer_panels`` (mỗi tủ một
 ``IfcElectricDistributionBoard`` hình hộp theo ``envelope_m``, ``Pset_MVP_Design.Status =
 "preliminary"``), gộp base + layer đã duyệt của stage trước (``layer_devices``) + ``layer_panels``
 thành working model, ``ifcopenshell.validate``. Đường dẫn và ``file_id`` tất định, upload
@@ -36,7 +36,7 @@ def panel_apply(
     upstream_layers: Sequence[Path],
     workdir: Path,
 ) -> tuple[ToolResult[ApplyOutput], list[dict[str, Any]]]:
-    """Trả (kết quả, danh sách file cho RPC ``stage_mark_applied``).
+    """Trả (kết quả, danh sách file cho RPC ``design_finalize_done``).
 
     ``upstream_layers``: layer đã duyệt của stage trước theo thứ tự gộp (``devices``)."""
     plan_id, version = str(revision["plan_id"]), int(revision["version"])

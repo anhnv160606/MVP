@@ -1,6 +1,6 @@
 """``placement_apply`` — system (docs/architecture.md §10.3, §6). Không có trong toolset Agent.
 
-Gọi từ ``Orchestrator.approve`` (stage ``APPLYING``): sinh ``layer_devices`` từ approved revision,
+Gọi từ ``Orchestrator.finalize`` (stage ``APPLYING``): sinh ``layer_devices`` từ approved revision,
 upload (đường dẫn + ``file_id`` tất định, ``upsert=false`` + so SHA-256), gộp base + layer thành
 working model, ``ifcopenshell.validate``. Chạy lại sau crash cho cùng kết quả (idempotent).
 """
@@ -91,7 +91,7 @@ def placement_apply(
     workdir: Path,
     walls: WallSource | None = None,
 ) -> tuple[ToolResult[ApplyOutput], list[dict[str, Any]]]:
-    """Trả (kết quả, danh sách file cho RPC ``stage_mark_applied``)."""
+    """Trả (kết quả, danh sách file cho RPC ``design_finalize_done``)."""
     plan_id, version = str(revision["plan_id"]), int(revision["version"])
     payload = PlacementPayload.model_validate(revision["payload"])
     sizes = representation_sizes(payload, snapshot, space_types)

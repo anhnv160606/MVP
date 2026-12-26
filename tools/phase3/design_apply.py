@@ -1,13 +1,13 @@
 """``design_apply`` (3.10) — system (docs/architecture.md §12.6). Không có trong toolset Agent.
 
-Gọi từ ``Orchestrator.approve`` khi duyệt ``sizing`` (stage ``APPLYING``):
+Gọi từ ``Orchestrator.finalize`` cho ``sizing`` (stage ``APPLYING``):
 
 1. Sinh lại ``layer_panels`` với kích thước tủ thật (``PanelSelection.cabinet_dimensions_m``) và
    ``IfcProtectiveDevice`` cho mọi CB/RCCB/RCBO (aggregate vào tủ), ``Status="final"``.
 2. Sinh ``layer_routing``: cáp, fitting, ống/máng (kích thước theo ``ContainmentSizing`` + catalog đã
    ghim), ``IfcDistributionCircuit``, quan hệ port.
 3. Gộp base + ``layer_devices`` + hai layer mới, ``ifcopenshell.validate`` (lỗi ở phần tử hệ thống →
-   ``IFC_VALIDATION_FAILED``), upload; trả danh sách file cho ``stage_mark_applied``.
+   ``IFC_VALIDATION_FAILED``), upload; trả danh sách file cho ``design_finalize_done``.
 
 Đường dẫn và ``file_id`` tất định theo (plan_id, version) của revision sizing, upload ``upsert=false``
 + so SHA-256 → chạy lại sau crash cho cùng kết quả (idempotent).
@@ -95,7 +95,7 @@ def design_apply(
     snapshot: PlaybookSnapshot,
     workdir: Path,
 ) -> tuple[ToolResult[ApplyOutput], list[dict[str, Any]]]:
-    """Trả (kết quả, danh sách file cho RPC ``stage_mark_applied``)."""
+    """Trả (kết quả, danh sách file cho RPC ``design_finalize_done``)."""
     plan_id, version = str(revision["plan_id"]), int(revision["version"])
     payload = SizingPayload.model_validate(revision["payload"])
     unlocated = sorted(p.name for p in panels.panels if p.location is None)

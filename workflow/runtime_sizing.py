@@ -32,6 +32,7 @@ from tools.phase3.sizing_form import SizingForms
 from tools.registry import ToolRegistry
 from workflow.pipeline import TransitionError
 from workflow.runtime import PlacementBackend
+from workflow.runtime_panels import pinned_devices
 
 log = logging.getLogger(__name__)
 
@@ -236,33 +237,12 @@ class SizingApplier:
     def __init__(self, backend: SizingBackend):
         self.backend = backend
 
-    def devices_row(self, project_id: str, panels_row: Mapping[str, Any]) -> dict[str, Any]:
-        """Revision ``devices`` mà bản panels đã ghim; thiếu tham chiếu → bản devices đã duyệt."""
-        revisions = self.backend.base.revisions
-        ref = next(
-            (
-                r
-                for r in (panels_row.get("source_refs") or {}).get("upstream") or []
-                if r.get("stage") == Stage.DEVICES
-            ),
-            None,
-        )
-        version = (
-            int(ref["version"])
-            if ref is not None
-            else revisions.stage_state(project_id, Stage.DEVICES).approved_version
-        )
-        row = None if version is None else revisions.get(project_id, Stage.DEVICES, version)
-        if row is None:
-            raise TransitionError("Chưa có bố trí thiết bị đã duyệt", reason="no_devices")
-        return row
-
     def apply(self, project_id, stage, revision, reviewer):  # noqa: ANN001, ANN201
         backend = self.backend
         base = backend.base
         state = base.state_for_revision(project_id, revision)
         rows = backend.pinned_rows(project_id, revision["source_refs"])
-        devices = self.devices_row(project_id, rows[Stage.PANELS])
+        devices = pinned_devices(base.revisions, project_id, rows[Stage.PANELS])
         layer_id = _file_id(
             project_id, "layer_devices", str(devices["plan_id"]), int(devices["version"])
         )

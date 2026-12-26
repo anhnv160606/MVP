@@ -1,7 +1,7 @@
 """Exporter cho stage ``export`` (docs/architecture.md §12.6 ``export_build``, §3.4 ``export()``).
 
-Nguồn: revision ``sizing`` đã duyệt + đúng revision ``panels``/``routing`` nó ghim, revision ``devices`` mà
-panels ghim, layer IFC do các bước apply sinh (``layer_devices``, ``layer_panels``/``layer_routing`` cuối
+Nguồn: bộ bốn revision của lượt duyệt cuối gần nhất đã ghi IFC xong (``design_approvals``), không phải bản
+nháp hiện tại; layer IFC do các bước apply sinh (``layer_devices``, ``layer_panels``/``layer_routing`` cuối
 của revision sizing), playbook đã ghim. Lưu ``ExportManifest`` làm payload của revision stage ``export``
 (``created_by="system"``, ``request_id = "export:{export_id}"``): xuất lại cùng nguồn trả đúng revision cũ.
 """
@@ -27,6 +27,7 @@ from contracts.panels import PanelPlanPayload
 from contracts.placement import PlacementPayload
 from contracts.routing import RoutingPayload
 from contracts.sizing import SizingPayload
+from database.approval_store import ApprovalStore
 from database.artifact_store import ArtifactStore
 from database.project_store import get_file_record
 from database.revision_rows import revision_to_row
@@ -34,7 +35,7 @@ from tools.phase1.placement_apply import _file_id
 from tools.phase2.panel_sld import SLD_FINAL_KIND, PanelSldRenderer
 from tools.phase3.export_build import ExportInputs, export_build, export_id_for, export_plan_id
 from workflow.pipeline import TransitionError
-from workflow.runtime_sizing import SizingApplier, SizingBackend, _ref
+from workflow.runtime_sizing import SizingBackend, _ref
 
 log = logging.getLogger(__name__)
 
@@ -75,12 +76,16 @@ class ProjectExporter:
     def __call__(self, project_id: str) -> dict[str, Any]:
         base = self.sizing.base
         revisions = base.revisions
-        approved = revisions.stage_state(project_id, Stage.SIZING).approved_version
-        sizing_row = None if approved is None else revisions.get(project_id, Stage.SIZING, approved)
-        if sizing_row is None:
-            raise TransitionError("Duyệt sizing trước khi xuất", reason="no_sizing")
-        rows = self.sizing.pinned_rows(project_id, sizing_row["source_refs"])
-        devices_row = SizingApplier(self.sizing).devices_row(project_id, rows[Stage.PANELS])
+        approval = ApprovalStore(base.client).latest(project_id, "applied")
+        if approval is None:
+            raise TransitionError("Duyệt cuối trước khi xuất hồ sơ", reason="not_finalized")
+        rows: dict[Stage, dict[str, Any]] = {}
+        for stage, item in approval.bundle.items():
+            row = revisions.get(project_id, stage, item.version)
+            if row is None:
+                raise ValueError(f"Không tìm thấy {stage} v{item.version} của bộ đã duyệt")
+            rows[stage] = row
+        devices_row, sizing_row = rows[Stage.DEVICES], rows[Stage.SIZING]
         state = base.state_for_revision(project_id, sizing_row)
         if base.playbook is None:
             raise ValueError("Chưa cấu hình playbook cho export")
