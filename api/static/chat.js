@@ -61,6 +61,18 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
       );
       return el("li", { className: "chat-tools" }, el("details", {}, el("summary", { textContent: entry.title }), el("ul", {}, ...rows)));
     }
+    if (entry.role === "review") {
+      const rows = entry.rows.map((row) =>
+        el(
+          "li",
+          {},
+          el("span", { className: row.result === "needs_engineer" ? "warn-text" : "muted", textContent: `${row.label} · ` }),
+          el("span", { textContent: row.title }),
+          ...(row.note ? [el("span", { className: "sub", textContent: row.note })] : []),
+        ),
+      );
+      return el("li", { className: "chat-tools chat-review" }, el("details", { open: entry.open }, el("summary", { textContent: entry.title }), el("ul", {}, ...rows)));
+    }
     const who = { engineer: "Bạn", assistant: "Trợ lý", event: "" }[entry.role];
     const item = el("li", { className: `chat-${entry.role}` });
     if (who) item.append(el("span", { className: "muted chat-who", textContent: who }));

@@ -9,6 +9,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
 from agent_core.conversation import RESUME_TEXT, AgentRunner
+from agent_core.loop import REVIEW_TEXT
+from agent_core.tools import review_of
 from contracts.agent import ChatMessage, Conversation, StoredMessage
 from contracts.common import Contract
 from database.conversation_store import ConversationStore
@@ -64,6 +66,9 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
     message = stored.message
     row: dict[str, Any] = {"seq": stored.seq, "at": stored.created_at}
     if message.role == "tool":
+        review = review_of(message)
+        if review is not None:
+            return {**row, "role": "review", "review": review}
         return {
             **row,
             "role": "tool",
@@ -71,7 +76,7 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
             "ok": message.ok,
             "text": message.summary or "",
         }
-    if not message.content:
+    if not message.content or message.content == REVIEW_TEXT:
         return None
     role = "assistant" if message.role == "assistant" else message.origin
     text = (

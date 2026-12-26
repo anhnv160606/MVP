@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from agent_core.budget import TokenBudget
-from agent_core.loop import AgentLoop, Recorder, Turn
+from agent_core.loop import RESUME_TEXT, AgentLoop, Recorder, Turn
 from agent_core.trace import Trace
 from contracts.agent import (
     AgentEvent,
@@ -30,7 +30,6 @@ log = logging.getLogger(__name__)
 
 LEASE_S = 45
 BEAT_S = 5.0  # gia hạn và đọc yêu cầu dừng
-RESUME_TEXT = "Kỹ sư bấm Tiếp tục. Lượt trước dừng giữa chừng: đọc lại tình trạng rồi làm nốt việc kỹ sư đã yêu cầu."
 CRASH_TEXT = (
     "Có lỗi trong chương trình nên lượt này dừng. Bản nháp đã lưu vẫn còn; bấm Tiếp tục để thử lại."
 )

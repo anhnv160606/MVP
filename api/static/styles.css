@@ -144,6 +144,8 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .chat-list > .chat-event { color: var(--muted); font-size: 12px; text-align: center; }
 .change-list.chat-list > .chat-change { padding: 8px 10px; border-left: 3px solid var(--line-2); background: var(--panel-2); border-radius: 0 6px 6px 0; }
 .chat-tools summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.chat-review .sub { display: block; }
+.chat-review li + li { margin-top: 6px; }
 .chat-progress { color: var(--accent); }
 .chat:has(.survey-card:not([hidden])) #agree-box { display: none; }
 .chat #btn-agree { width: 100%; }

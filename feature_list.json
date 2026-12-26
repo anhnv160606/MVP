@@ -1526,9 +1526,9 @@
           "kịch bản từ bảng hỏi tới duyệt cuối"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Đã làm, chờ lượt integration đầy đủ. workflow/review.py (CATALOGUE, build, ReviewService), contracts/review.py, tool design_review, lõi nhắc rà một lần (agent_core/loop.py), thẻ rà trong chat. Test: tests/unit/workflow/test_review.py, tests/unit/agent_core/test_loop.py, tests/e2e/test_agent_full_flow.py."
     },
     {
       "id": "M48",

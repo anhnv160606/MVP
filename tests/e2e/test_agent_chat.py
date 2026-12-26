@@ -129,7 +129,8 @@ def test_progress_and_text_reach_the_page_and_stop_works(world):
 
 
 def test_button_events_are_server_text_and_never_engineer_words(world):
-    provider = ScriptedProvider([Step(text="Tôi xem giai đoạn tủ điện.")])
+    # M47: lượt do nút bấm mở mà chưa rà thì bị nhắc một lần; lời nhắc không hiện trong chat
+    provider = ScriptedProvider([Step(text="Tôi xem giai đoạn tủ điện.")] * 2)
     url = f"/projects/{world.project_id}/agent"
     with client(world, provider) as api:
         assert api.post(f"{url}/events", json={"kind": "duyệt đi"}).status_code == 400
@@ -138,6 +139,7 @@ def test_button_events_are_server_text_and_never_engineer_words(world):
         body = finished(api, url)
         shown = body["items"][0]
         assert (shown["role"], shown["text"]) == ("event", "Bạn đã bấm Đồng ý, đi tiếp")
+        assert not any("Nhắc của hệ thống" in i["text"] for i in body["items"])
         limit = body["conversation"]["token_limit"]
         raised = api.post(f"{url}/limit", json={"token_limit": limit + 1})
         assert raised.json()["token_limit"] == limit + 1

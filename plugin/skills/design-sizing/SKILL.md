@@ -15,6 +15,6 @@ description: Rà soát và giải thích kết quả chọn cáp, CB, RCD, vỏ 
    - Kỹ sư yêu cầu thì `basis="engineer_request"` kèm `request_quote`; bạn tự chỉnh thì để mặc định (không khóa).
    - Engine kiểm tra lại các tuyến bị ảnh hưởng. Lựa chọn tay không đạt thì vẫn được lưu kèm lỗi: đọc `issues`, báo kỹ sư, không để lỗi mới mà không nói.
 4. Cần đổi ở stage trước (dời tủ, tách mạch, đổi tuyến): nói với kỹ sư; kỹ sư đồng ý thì sửa ở stage đó rồi `design_recompute(project_id)`. Cần phương án có số liệu thì nộp phiên rồi `proposal_find(project_id)`.
-5. Đã mở phiên thì `stage_submit(project_id, stage="sizing")`. Không còn lỗi và không stage nào `stale` thì mời kỹ sư bấm **Duyệt cuối** trên Workbench. Nếu bản nháp không đổi so với lần tính trước, `stage_submit` trả `NO_DRAFT_SAVED` và stage vẫn `in_review`: đưa link `workbench_open(project_id)` cho kỹ sư.
+5. Đã mở phiên thì `stage_submit(project_id, stage="sizing")`. Tự rà bằng `design_review` (mục `unusual`: tiết diện hoặc CB lớn bất thường so với tải thì giải thích từ `sizing_explain_entity`). Không còn lỗi và không stage nào `stale` thì mời kỹ sư bấm **Duyệt cuối** trên Workbench. Nếu bản nháp không đổi so với lần tính trước, `stage_submit` trả `NO_DRAFT_SAVED` và stage vẫn `in_review`: đưa link `workbench_open(project_id)` cho kỹ sư.
 
 Báo: số tuyến, ΔU lớn nhất, lỗi còn lại, đề xuất xử lý.

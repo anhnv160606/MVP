@@ -199,7 +199,7 @@ def test_shutdown_marks_the_turn_and_its_session_is_picked_up_again(world, clien
     assert state.status in ("running", "in_review")
 
     async def back():
-        agent, _provider, _events = runner(world, client, [Step(text="Đã xong thiết bị.")])
+        agent, _provider, _events = runner(world, client, [Step(text="Đã xong thiết bị.")] * 2)
         await agent.resume(world.project_id)
         await agent.wait(world.project_id)
 

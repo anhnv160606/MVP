@@ -204,6 +204,7 @@ const TOOL_LABELS = {
   draft_get_form: "Xem các trường sửa được",
   design_changes: "Xem các thay đổi gần đây",
   design_recompute: "Cập nhật các giai đoạn cũ",
+  design_review: "Rà bản nháp",
   stage_start: "Chạy engine",
   stage_submit: "Nộp bản nháp",
   stage_cancel: "Hủy phiên",
@@ -234,10 +235,32 @@ export function toolText(name, stage = null) {
   return stage ? `${label} · ${STAGE_LABELS[stage] || stage}` : label;
 }
 
+const REVIEW_RESULTS = { passed: "Đạt", adjusted: "Đã chỉnh", proposed: "Có đề xuất", needs_engineer: "Cần bạn xem" };
+
+/** Danh sách tự rà (M47): mục cần kỹ sư đứng trước, mục đạt gộp phía sau. */
+export function reviewCard(review) {
+  const order = ["needs_engineer", "proposed", "adjusted", "passed"];
+  const rows = [...review.items]
+    .sort((a, b) => order.indexOf(a.result) - order.indexOf(b.result))
+    .map((item) => ({
+      result: item.result,
+      label: REVIEW_RESULTS[item.result] || item.result,
+      title: item.title,
+      note: [item.note, item.result === "passed" ? "" : (item.issues || []).join("; ")].filter(Boolean).join(" · "),
+    }));
+  const open = rows.filter((r) => r.result === "needs_engineer" || r.result === "proposed").length;
+  const stage = STAGE_LABELS[review.stage] || review.stage;
+  return { title: `Đã rà ${stage} v${review.version}: ${rows.length} mục, ${open ? `${open} mục cần bạn xem` : "đạt hết"}`, open: open > 0, rows };
+}
+
 /** Tin nhắn → dòng trong chat; các lời gọi công cụ liền nhau gộp thành một dòng mở ra được. */
 export function chatEntries(items) {
   const entries = [];
   for (const item of items) {
+    if (item.role === "review") {
+      entries.push({ at: item.at, role: "review", ...reviewCard(item.review) });
+      continue;
+    }
     if (item.role !== "tool") {
       entries.push({ at: item.at, role: item.role, text: item.text });
       continue;

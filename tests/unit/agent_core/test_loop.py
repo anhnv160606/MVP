@@ -10,6 +10,7 @@ import time
 import pytest
 
 from agent_core.budget import TokenBudget
+from agent_core.loop import REVIEW_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
 from contracts.agent import ChatMessage, TokenUsage
@@ -305,8 +306,9 @@ def test_stop_during_a_write_keeps_the_saved_draft(world, monkeypatch):
 
 def test_forgotten_session_is_submitted_by_the_server(world):
     steps = [Step(calls=[("stage_start", {"stage": "devices"})]), Step(text="Đã chạy lại.")]
+    steps.append(Step(text="Đã chạy lại."))  # M47: bị nhắc rà một lần mà vẫn không rà
     outcome, _heard, _ = world.run(steps, world.turn(said("Chạy lại thiết bị")))
-    assert outcome.status == "done"
+    assert outcome.status == "done" and "chưa rà đủ" in outcome.text
     state = world.backend.revisions.stage_state(world.project_id, Stage.DEVICES)
     assert state.status == "in_review" and not world.host.orchestrator.open_sessions(
         world.project_id
@@ -350,3 +352,55 @@ def test_key_never_reaches_log_trace_or_error(world, caplog):
 def test_call_outside_the_script_fails_the_test(world):
     with pytest.raises(ScriptError):
         world.run(ScriptedProvider([Step(calls=[("design_changes", {})])]), world.turn(said("Xem")))
+
+
+def judged(request) -> dict:
+    """Tham số ``design_review``: trả lời mọi mục còn thiếu trong kết quả vừa đọc."""
+    data = json.loads(request.messages[-1].content)["data"]
+    return {
+        "stage": data["stage"],
+        "findings": [
+            {"item_id": i, "result": "needs_engineer", "note": "kỹ sư xem giúp"}
+            for i in data["missing"]
+        ],
+    }
+
+
+PRESSED = ChatMessage(role="user", origin="event", content="Kỹ sư đã nộp bảng hỏi.")
+READ = Step(calls=[("design_review", {"stage": "devices"})])
+
+
+def test_a_stage_the_engine_ran_is_reviewed_before_reporting(world):
+    """Model báo xong mà chưa rà: lõi nhắc một lần, rồi lượt kết thúc với danh sách đủ mục."""
+    steps = [
+        Step(text="Đã xong."),
+        Step(
+            calls=READ.calls,
+            expect=lambda r: (
+                r.messages[-1].content == REVIEW_TEXT and r.messages[-1].role == "user"
+            ),
+        ),
+        Step(calls=[("design_review", judged)]),
+        Step(text="Đã rà xong, còn vài mục bạn xem giúp."),
+    ]
+    outcome, heard, provider = world.run(steps, world.turn(PRESSED))
+    assert outcome.status == "done" and provider.finished
+    assert [n for n, _ in heard.results()] == ["design_review"] * 2
+    assert heard.results()[-1][1]["data"]["complete"] is True
+
+    # Đã rà đúng version này rồi thì lượt sau không nhắc nữa.
+    again = world.turn(PRESSED, *heard.messages, PRESSED)
+    outcome, _heard, provider = world.run([Step(text="Vẫn vậy.")], again)
+    assert outcome.text == "Vẫn vậy." and provider.finished
+
+
+def test_a_model_that_never_reviews_is_not_hidden(world):
+    steps = [Step(text="Đã xong."), Step(text="Mọi thứ đều đạt.")]
+    outcome, heard, provider = world.run(steps, world.turn(PRESSED))
+    assert outcome.status == "done" and provider.finished
+    assert "chưa rà đủ" in outcome.text and "chưa rà đủ" in heard.messages[-1].content
+
+
+def test_small_request_does_not_force_a_review(world):
+    outcome, _heard, provider = world.run([Step(text="Có 12 đèn.")], world.turn(said("Mấy đèn?")))
+    assert outcome.text == "Có 12 đèn." and provider.finished

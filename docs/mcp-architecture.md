@@ -129,6 +129,7 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
 | IFC | `ifc_get_building_summary`, `ifc_get_spaces` | M01 |
 | Phiên | `stage_start`, `stage_submit`, `stage_cancel` | M02 |
 | Đi tiếp, cập nhật | `stage_continue`, `design_recompute`, `design_changes` (chỉ đọc) | M40 |
+| Tự rà | `design_review` (chỉ đọc, ngoài hoặc trong phiên) | M47 |
 | Đề xuất | `proposal_find`, `proposal_present` (ngoài phiên; không có tool đồng ý) | M42 |
 | Bảng hỏi | `questionnaire_get_template`, `questionnaire_save_draft` | M04 |
 | Form sửa | `draft_get_form` (chỉ đọc, mọi stage) | M25 |

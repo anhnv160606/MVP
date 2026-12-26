@@ -69,7 +69,7 @@ class ProposalService:
                 "Cần có phương án tủ và mạch trước khi tìm đề xuất", reason="no_draft"
             )
         rows = await asyncio.to_thread(orch.dry_runner.rows, project_id, ready)
-        limits = await asyncio.to_thread(self._limits, rows)
+        limits = await asyncio.to_thread(self.limits, rows)
         design = design_of(rows)
         known = {
             p.situation_hash
@@ -105,7 +105,7 @@ class ProposalService:
             for c in found[:MAX_PROPOSALS]
         ]
 
-    def _limits(self, rows: Mapping[Stage, Mapping[str, Any]]) -> Thresholds:
+    def limits(self, rows: Mapping[Stage, Mapping[str, Any]]) -> Thresholds:
         revision = str(rows[Stage.DEVICES]["source_refs"]["playbook_revision"])
         try:
             return Thresholds.of(self._parameters(revision))
@@ -200,7 +200,7 @@ class ProposalService:
         reasons = result.new_issues
         if result.feasible:
             rows = await asyncio.to_thread(dry.rows, project_id, (Stage.DEVICES,))
-            limits = await asyncio.to_thread(self._limits, rows)
+            limits = await asyncio.to_thread(self.limits, rows)
             reasons = _not_where_clicked(result, point, limits.move_radius_m)
         if not result.feasible or reasons:
             return ProposalDecision(result="not_possible", proposal=shown, reasons=reasons)

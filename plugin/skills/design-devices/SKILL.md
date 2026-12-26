@@ -21,7 +21,13 @@ description: Chạy và giải thích bước đặt thiết bị điện (đèn
    - `expected_version` = `version` vừa đọc từ `placement_get_draft`. Mỗi thao tác cần `reason` ngắn.
    - Cần vị trí hợp lệ trong phòng: `ifc_get_placement_context(project_id, space_id, compact=true)` chỉ trả tường, cửa, nội thất. Cần thêm trần, mặt bằng phòng hoặc thiết bị đã đặt thì bỏ `compact`. Lần đầu trên nhà lớn có thể chậm.
    - Kỹ sư yêu cầu thì `basis="engineer_request"` kèm `request_quote`: chỗ sửa thành khóa của kỹ sư và engine giữ nguyên. Bạn tự chỉnh thì để mặc định: không khóa, engine chạy lại có thể đổi.
-5. Xong: `stage_submit(project_id, stage)`, báo kết quả, rồi hỏi kỹ sư muốn sửa gì hay đi tiếp. Đi tiếp thì `stage_continue(project_id, stage, expected_version)`.
+5. Xong: `stage_submit(project_id, stage)`, tự rà theo skill chung (`design_review`), báo kết quả, rồi hỏi kỹ sư muốn sửa gì hay đi tiếp. Đi tiếp thì `stage_continue(project_id, stage, expected_version)`.
+
+## Khi tự rà
+
+- `hand_placed`: ổ cắm, công tắc có người chọn chỗ thì engine không kiểm nội thất che hay cánh cửa. Xem `ifc_get_placement_context(project_id, space_id, compact=true)` của phòng đó.
+- `room_use`: đọc tên phòng và thiết bị theo phòng. Phòng tên lạ (kho, thờ, giặt…) có bị coi như phòng khác không, có thiếu thứ người ở cần không.
+- `survey_notes`: `issues` của mục này là các ghi chú kỹ sư viết trong bảng hỏi (theo mã mục). Đối chiếu từng yêu cầu với bản nháp.
 
 ## Không được
 

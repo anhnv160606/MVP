@@ -150,7 +150,9 @@ def test_get_draft_pages_sections_compactly(world):
         "device_count" in c and "device_ids" not in c and "meta" not in c for c in data["items"]
     )
     assert data["summary"]["rationale"] and "panel_tree_mode" in data["summary"]
-    wanted = data["items"][0]["circuit_id"]
+    # thứ tự theo id ngẫu nhiên: mạch dự phòng (không thiết bị) có thể đứng đầu
+    every, _ = one(world, "panel_get_draft", section="circuits", limit=50)
+    wanted = next(c["circuit_id"] for c in every["data"]["items"] if c["device_count"])
     full, _ = one(world, "panel_get_draft", section="circuits", entity_ids=[wanted])
     assert [c["circuit_id"] for c in full["data"]["items"]] == [wanted]
     assert full["data"]["items"][0]["device_ids"]  # entity_ids → đủ device_ids

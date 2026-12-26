@@ -38,6 +38,7 @@ def test_skills_name_host_tools_with_existing_parameters(tmp_path):
         "proposal_present",
     } <= named
     assert {"stage_continue", "design_recompute", "design_changes"} <= named  # M40
+    assert "design_review" in named  # M47
     for skill, name, args in used:
         properties = schemas[name]["parameters"]["properties"]
         assert set(args) <= set(properties), (skill, name, args)

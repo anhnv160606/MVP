@@ -486,6 +486,16 @@ class ChatProvider(Protocol):
 
 Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần kỹ sư`. Agent phải trả đủ danh sách; code kiểm phần E đã chạy, không dựa vào lời LLM.
 
+**Đã làm (M47).** Danh sách nằm ở `workflow/review.py` (`CATALOGUE`), contract `contracts/review.py`, tool chỉ đọc `design_review(project_id, stage, findings)` dùng chung cho MCP và lõi agent.
+
+- Gọi không có `findings`: mục E đã có kết quả lấy từ kiểm tra lưu cùng bản nháp và số đo của §5.4; `missing` là mục agent phải đánh giá. Gọi lại với `findings` đủ mục thì `complete=true`. Danh sách gắn với một version; sửa thêm thì phải rà lại.
+- Code không nhận: `passed` hay `adjusted` khi engine còn báo vấn đề; `adjusted` khi danh sách thay đổi không có lần agent tự chỉnh nào chưa hoàn tác; `proposed` khi không có thẻ đang chờ.
+- Mục chỉ kỹ sư xử lý được (số liệu playbook, trục chưa khóa, điều kiện duyệt cuối) do code ghi "cần kỹ sư". Tình huống kỹ sư đã giữ nguyên không bị nêu lại.
+- So với bảng trên: thêm mục chiếu sáng, mục số liệu playbook và mục "khác" (nhận mọi mã lỗi chưa xếp chỗ, để không lỗi nào bị bỏ sót). "Ổ cắm bị che, công tắc sau cánh cửa": engine chỉ tránh khi tự đặt, không kiểm lại chỗ đặt tay, nên thiết bị đặt tay chuyển thành mục L. "Bảng hỏi có yêu cầu bằng lời" chỉ thành mục L khi phiếu có ghi chú; ghi chú gửi kèm trong mục. Đèn không có công tắc do `unswitched()` kiểm, chỉ là cảnh báo.
+- Lõi agent (`agent_core/loop.py`): lượt do nút bấm mở, hoặc có gọi `stage_start`/`stage_continue`, mà bản nháp hiện tại chưa rà đủ thì được nhắc một lần. Vẫn không rà thì code tự thêm câu "Tôi chưa rà đủ danh sách…". Sửa nhỏ theo lời kỹ sư không bắt rà. Host MCP không có lớp nhắc này, chỉ có skill.
+- Rà xong sizing mà bộ bản nháp đủ điều kiện: `next_step` bảo dừng và mời kỹ sư bấm Duyệt cuối.
+- Chat hiện mỗi lần rà đủ thành một dòng mở ra được, mục cần kỹ sư đứng trước.
+
 ## 8. Giao diện
 
 ```

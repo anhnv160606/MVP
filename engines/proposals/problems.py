@@ -293,18 +293,22 @@ def _off_center(design: Design, limits: Thresholds) -> list[Problem]:
     return found
 
 
-def find_problems(design: Design, limits: Thresholds) -> list[Problem]:
-    """Nặng trước: lỗi, rồi sụt áp, tuyến vòng, tủ lệch tâm. Một mạch chỉ nêu vấn đề nặng nhất."""
-    found: list[Problem] = []
-    seen: set[str] = set()
-    ordered = [
+def measure(design: Design, limits: Thresholds) -> list[Problem]:
+    """Mọi vấn đề, nặng trước; một mạch có thể có nhiều vấn đề (danh sách tự rà cần đủ, M47)."""
+    return [
         *_no_route(design),
         *_overloaded(design),
         *sorted(_voltage(design, limits), key=lambda p: p.issue.severity != Severity.ERROR),
         *_detours(design, limits),
         *_off_center(design, limits),
     ]
-    for problem in ordered:
+
+
+def find_problems(design: Design, limits: Thresholds) -> list[Problem]:
+    """Nặng trước: lỗi, rồi sụt áp, tuyến vòng, tủ lệch tâm. Một mạch chỉ nêu vấn đề nặng nhất."""
+    found: list[Problem] = []
+    seen: set[str] = set()
+    for problem in measure(design, limits):
         key = problem.circuit_id or problem.panel_id or ""
         if key not in seen:
             seen.add(key)

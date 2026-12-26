@@ -28,6 +28,7 @@ FLOW = (
     "stage_cancel",
     "stage_continue",
     "design_recompute",
+    "design_review",
     "proposal_find",
     "proposal_present",
 )
@@ -147,6 +148,8 @@ def pack(result: dict[str, Any]) -> ToolOutput:
             notes.append("hợp lệ" if data["valid"] else "còn lỗi")
         if data.get("result"):
             notes.append(str(data["result"]))
+        if data.get("complete") is not None:
+            notes.append("đã rà đủ" if data["complete"] else "chưa rà đủ")
     elif isinstance(data, list):
         notes.append(f"{len(data)} mục")
     return ToolOutput(True, text, ", ".join(notes) or "xong", None, data)
@@ -292,6 +295,22 @@ class Toolbox:
 
 def engineer_words(history: Sequence[ChatMessage]) -> list[str]:
     return [m.content for m in history if m.role == "user" and m.origin == "engineer"]
+
+
+def review_of(message: ChatMessage) -> dict[str, Any] | None:
+    """Danh sách rà đã đủ mục trong một kết quả ``design_review``; ``None`` nếu không phải hoặc còn thiếu."""
+    if message.role != "tool" or message.tool_name != "design_review" or not message.ok:
+        return None
+    try:
+        data = json.loads(message.content)["data"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return data if isinstance(data, dict) and data.get("complete") is True else None
+
+
+def reviewed_versions(history: Sequence[ChatMessage]) -> set[tuple[str, int]]:
+    found = [review_of(m) for m in history]
+    return {(str(r["stage"]), int(r["version"])) for r in found if r is not None}
 
 
 def unclosed_sessions(history: Sequence[ChatMessage]) -> set[str]:

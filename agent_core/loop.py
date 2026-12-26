@@ -26,7 +26,14 @@ from agent_core.providers.base import (
     ToolCallReady,
     UsageReport,
 )
-from agent_core.tools import Toolbox, ToolOutput, engineer_words, unclosed_sessions
+from agent_core.tools import (
+    STAGES,
+    Toolbox,
+    ToolOutput,
+    engineer_words,
+    reviewed_versions,
+    unclosed_sessions,
+)
 from agent_core.trace import Scrubber, Trace
 from contracts.agent import AgentEvent, ChatMessage, TokenUsage, ToolCall, TurnOutcome, TurnStatus
 from contracts.common import ErrorCode
@@ -41,6 +48,19 @@ MAX_ATTEMPTS = 3  # một lần gọi model, kể cả lần đầu
 RETRY_DELAY_S = 2.0
 PROGRESS_EVERY_S = 15.0
 CHANGES_READ = 10
+RESUME_TEXT = "Kỹ sư bấm Tiếp tục. Lượt trước dừng giữa chừng: đọc lại tình trạng rồi làm nốt việc kỹ sư đã yêu cầu."
+RUNS_ENGINE = frozenset({"stage_start", "stage_continue"})
+STAGE_TEXT = {
+    "devices": "thiết bị",
+    "panels": "tủ điện",
+    "routing": "đi tuyến",
+    "sizing": "chọn cáp, CB",
+}
+# Nhắc một lần khi giai đoạn vừa chạy engine mà chưa rà đủ danh sách (§7). Không hiện trong chat.
+REVIEW_TEXT = (
+    "[Nhắc của hệ thống, không phải lời kỹ sư] Bản nháp của giai đoạn đang làm (current_stage) chưa được rà "
+    "đủ. Gọi design_review cho giai đoạn đó, đánh giá mọi mục còn thiếu rồi mới báo kỹ sư."
+)
 
 MESSAGES: dict[str, str] = {
     ErrorCode.LLM_QUOTA_EXHAUSTED: "Nhà cung cấp model báo đã hết hạn mức. Bản nháp vẫn còn nguyên; bạn vẫn sửa, "
@@ -107,6 +127,15 @@ class AgentLoop:
         return await run.go()
 
 
+def _needs_review(history: Sequence[ChatMessage]) -> bool:
+    """Lượt "Tiếp tục" theo việc của lượt bị ngắt: chỉ rà khi lượt đó do nút bấm mở hoặc đã chạy engine."""
+    asked = [i for i, m in enumerate(history) if m.role == "user" and m.content != RESUME_TEXT]
+    if not asked:
+        return False
+    ran = {c.name for m in history[asked[-1] :] for c in m.tool_calls}
+    return history[asked[-1]].origin == "event" or bool(ran & RUNS_ENGINE)
+
+
 class _Run:
     def __init__(self, loop: AgentLoop, turn: Turn, recorder: Recorder, trace: Trace):
         self.loop, self.turn, self.recorder, self.trace = loop, turn, recorder, trace
@@ -118,6 +147,9 @@ class _Run:
         self.stage = "questionnaire"
         self.context = ""
         self.toolbox: Toolbox | None = None
+        # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
+        self.must_review = _needs_review(turn.history)
+        self.reminded = False
 
     async def go(self) -> TurnOutcome:
         try:
@@ -206,8 +238,39 @@ class _Run:
                 ChatMessage(role="assistant", content=reply.text, tool_calls=reply.calls)
             )
             if not reply.calls:
-                return reply.text
+                if not await self._review_missing():
+                    return reply.text
+                if self.reminded:
+                    return reply.text + "\n\n" + await self._own_up()
+                self.reminded = True
+                await self._record(ChatMessage(role="user", origin="event", content=REVIEW_TEXT))
+                continue
             await self._run_calls(reply.calls)
+
+    async def _review_missing(self) -> bool:
+        """Code tự kiểm agent đã rà đúng bản nháp hiện tại chưa, không dựa vào lời model."""
+        if not self.must_review:
+            return False
+        overview = await asyncio.to_thread(self.loop.host.overview, self.turn.project_id)
+        stage = str(overview.get("current_stage"))
+        entry = next((s for s in overview.get("stages") or [] if s["stage"] == stage), None)
+        if entry is None or entry["version"] is None or entry["needs_update"]:
+            return False
+        if (stage, int(entry["version"])) in reviewed_versions(self.messages):
+            return False
+        assert self.toolbox is not None
+        if stage in STAGES:
+            self.toolbox.open_stage(stage)
+        self.stage, self.context = stage, situation(overview, [])
+        return True
+
+    async def _own_up(self) -> str:
+        text = (
+            f"Tôi chưa rà đủ danh sách của giai đoạn {STAGE_TEXT.get(self.stage, self.stage)}. "
+            "Bạn xem kỹ bản nháp trước khi đi tiếp."
+        )
+        await self._record(ChatMessage(role="assistant", content=text))
+        return text
 
     def _with_context(self, messages: list[ChatMessage]) -> list[ChatMessage]:
         """Tình trạng đứng ngay trước tin nhắn mới nhất của lượt, không lưu vào lịch sử."""
@@ -363,6 +426,8 @@ class _Run:
             duration_ms=duration_ms,
         )
         if output.ok:
+            if call.name in RUNS_ENGINE:
+                self.must_review = True
             if self.toolbox.is_write(call.name):
                 self.done.append(f"{call.name} ({output.summary})")
             return None

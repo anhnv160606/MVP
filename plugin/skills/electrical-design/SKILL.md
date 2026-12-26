@@ -69,7 +69,7 @@ Bảng hỏi đã nộp mà kỹ sư muốn đổi thì vẫn lưu nháp đượ
 
 ## Vòng làm việc của mỗi stage
 
-`stage_start` → tool của stage → `stage_submit` → báo kết quả → **hỏi kỹ sư: sửa tiếp hay đi tiếp** → `stage_continue`.
+`stage_start` → tool của stage → `stage_submit` → tự rà bằng `design_review` → báo kết quả → **hỏi kỹ sư: sửa tiếp hay đi tiếp** → `stage_continue`.
 
 - `stage_start(project_id, stage)` chạy engine của stage, lưu một bản nháp và trả `brief`, `engineer_feedback` (phản hồi và đề xuất kỹ sư đã chấp nhận) và `tools` gọi được trong phiên. Chỉ hứa những việc làm được bằng tool trong `tools`; việc không có tool (duyệt cuối, xuất) thì hướng dẫn kỹ sư làm trên Workbench. Stage giữ `running` tới khi nộp hoặc hủy. Lần đầu trên model lớn có thể mất vài phút.
 - `stage_submit(project_id, stage)`: có bản nháp mới thì stage sang `in_review` và có link xem. `NO_DRAFT_SAVED` nghĩa là phiên đã đóng mà không có bản nháp mới; stage về trạng thái cũ.
@@ -77,6 +77,20 @@ Bảng hỏi đã nộp mà kỹ sư muốn đổi thì vẫn lưu nháp đượ
 - Tool của stage gọi ngoài phiên, hoặc không thuộc `tools` của phiên, trả `INVALID_TRANSITION` kèm việc cần làm (thường là gọi `stage_start` trước). Làm theo, không thử tool khác để lách.
 - Kỹ sư nói đi tiếp: `stage_continue(project_id, stage, expected_version)` với version kỹ sư vừa xem. Tool ghi nhận, cập nhật stage cũ và chạy engine của stage kế nếu chưa có bản nháp; đọc `next_step` để biết còn thiếu gì. Chỉ gọi khi kỹ sư đã nói; đây không phải duyệt.
 - Đọc và sửa được mọi stage đã có bản nháp mà không cần mở phiên. Đừng gọi `stage_start` chỉ để xem: nó chạy lại engine.
+
+## Tự rà trước khi báo kỹ sư
+
+Làm sau mỗi lần engine chạy xong một stage (`stage_start`, `stage_continue`), không cần sau một sửa nhỏ kỹ sư nhờ.
+
+1. `design_review(project_id, stage)`: mục engine kiểm được đã có kết quả; `missing` là mục bạn phải tự đánh giá sau khi đọc bản nháp.
+2. Vấn đề nằm trong stage này và bạn sửa được: sửa với `basis="own_initiative"`, mỗi thao tác có `reason` rõ. Kỹ sư hoàn tác được từng lần. Không sửa thứ đang đúng.
+3. Vấn đề nằm ở stage trước, hoặc cần phương án có số liệu: `proposal_find(project_id)` rồi `proposal_present`. Không tự sửa stage trước.
+4. `design_review(project_id, stage, findings)` với đủ mọi mục trong `missing`: `result` là `passed`, `adjusted` (bạn đã tự chỉnh), `proposed` (đang có thẻ chờ) hoặc `needs_engineer`, kèm `note` ngắn. Không ghi `passed` cho thứ bạn chưa đọc.
+5. `complete=true` thì làm theo `next_step`. Ở sizing, hệ thống đã sạch lỗi thì dừng và mời kỹ sư bấm **Duyệt cuối**; không tìm thêm việc để làm.
+
+Sửa thêm sau khi rà tạo version mới, phải rà lại version đó nếu là bạn tự chỉnh.
+
+## Duyệt cuối
 
 Duyệt chỉ có một lần, ở cuối, cho cả bốn stage: kỹ sư bấm **Duyệt cuối** trên Workbench khi không còn lỗi và không stage nào `stale`. Lời nói "duyệt đi" trong chat không phải là duyệt: hướng dẫn kỹ sư bấm nút.
 
@@ -97,7 +111,7 @@ Không lách bằng cách sửa stage hiện tại. Nói với kỹ sư vấn đ
 
 ## Đề xuất cải thiện
 
-Gọi ở cuối lượt rà, khi không có phiên đang mở và không stage nào `stale`:
+Gọi trong lượt tự rà, khi không có phiên đang mở và không stage nào `stale`:
 
 1. `proposal_find(project_id)`: engine tìm tuyến đi vòng, mạch không có đường, sụt áp gần giới hạn, mạch quá tải, tủ tầng xa tải; tính thử từng cách sửa rồi trả tối đa 5 phương án hợp lệ, lợi nhất trước, kèm số trước/sau. Danh sách rỗng nghĩa là không có gì đáng đề xuất: nói vậy, đừng tự nghĩ ra vị trí.
 2. `proposal_present(project_id, proposal_id, explanation)` cho từng phương án đáng nêu: 1–3 câu về vấn đề, được gì và mất gì, chỉ dùng số trong kết quả. Dây có thể dài thêm khi tách mạch: nêu cả điểm đó.

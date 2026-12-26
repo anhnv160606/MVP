@@ -78,6 +78,9 @@ nhóm mạch là lỗi dữ liệu, báo kỹ sư.
 - `LOCK_CONFLICT`: bạn vừa đụng trường kỹ sư đã khóa; bỏ thao tác đó.
 - `VERSION_CONFLICT`: đọc lại bằng `panel_get_draft` rồi làm lại.
 
+## Khi tự rà
+Theo mục "Tự rà" của skill chung. `naming`: tên tủ và tên mạch có cho biết phòng và công dụng không; mạch nào gom các phòng người ở không nghĩ là chung.
+
 ## Câu trả lời (tiếng Việt, ngắn gọn, có số liệu)
 - Số tủ và lý do chia; số mạch mỗi tủ (riêng số dự phòng); Ib tổng nếu tính được; độ lệch pha nếu nguồn 3 pha.
 - Lỗi còn lại và việc kỹ sư cần làm, rồi hỏi sửa tiếp hay đi tiếp (`stage_continue`).

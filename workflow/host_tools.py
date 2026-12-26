@@ -77,6 +77,7 @@ from contracts.questionnaire import (
     QuestionnaireHostView,
     QuestionnaireTemplateInput,
 )
+from contracts.review import ReviewFinding
 from contracts.routing import PlaceRiserInput
 from contracts.views import DesignView
 from database.artifact_store import ArtifactStore
@@ -109,6 +110,7 @@ from tools.views.design_view import build_design_view, view_rooms
 from workflow.assembly import Runtime, build_runtime
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
 from workflow.proposals import ProposalService
+from workflow.review import ReviewService
 from workflow.runtime import DevicesEditor, PlacementBackend
 from workflow.stage_briefs import StageBriefs
 
@@ -132,6 +134,7 @@ NEXT_STEP: dict[str, str] = {
     "earlier_stage": "Kỹ sư đã yêu cầu đúng việc này trong chat thì gọi lại với basis='engineer_request' và request_quote; không thì nêu đề xuất và chờ kỹ sư trả lời.",
     "stage_busy": "Nộp hoặc hủy phiên đang mở, hoặc chờ chạy xong, rồi thử lại.",
     "devices_outdated": "Gọi stage_start(project_id, 'devices', reconcile=true), nộp phiên, rồi gọi lại design_recompute.",
+    "needs_update": "Gọi design_recompute rồi thử lại.",
     "no_draft": "Stage chưa có bản nháp: gọi stage_start(project_id, stage).",
     "circuits_missing": "Panels mới có tủ tổng, chưa chia mạch: gọi stage_start(project_id, 'panels') trước.",
     "invalid_status": "Gọi pipeline_get_status để xem trạng thái hiện tại.",
@@ -157,6 +160,7 @@ READ_ONLY_TOOLS = frozenset(
         "design_view",
         "draft_get_form",
         "design_changes",
+        "design_review",
     }
 )
 # Tool sửa draft chạy được khi stage có bản nháp mà không có phiên (docs/mcp-architecture.md §4).
@@ -813,6 +817,26 @@ class HostTools:
 
         return self._stage_call(project_id, "devices", call)
 
+    # --- tự rà (M47) ------------------------------------------------------------------------
+
+    def design_review(
+        self,
+        project_id: str,
+        stage: SessionStage,
+        findings: list[ReviewFinding] | None = None,
+    ) -> ToolResult[Any]:
+        """Checklist for reviewing one stage's current draft before reporting to the engineer. Call it without findings first: items the engine can check already have a result; missing lists the item_ids you must judge yourself after reading the draft. Fix what you can in this stage, or use proposal_find for an earlier stage, then call again with findings for every remaining item: result = passed (not possible while the engine still reports issues for it), adjusted (you changed this stage on your own initiative), proposed (a proposal card is waiting for the engineer) or needs_engineer, plus a short Vietnamese note. complete=true means the review of this draft version is done; a later edit creates a new version. Follow next_step. Read-only: findings are not saved, so always send all of them."""
+
+        def call() -> ToolResult[Any]:
+            found = ReviewService(self.orchestrator, self.backend.questionnaires).review(
+                project_id,
+                Stage(stage),
+                [ReviewFinding.model_validate(f) for f in findings or []],  # registry đưa dict
+            )
+            return ToolResult[Any](status="ok", data=found.model_dump(mode="json"))
+
+        return self._stage_call(project_id, stage, call)
+
     # --- đề xuất (M42) ----------------------------------------------------------------------
 
     def _advisor(self) -> ProposalService:
@@ -1435,6 +1459,7 @@ class HostTools:
             self.stage_continue,
             self.design_recompute,
             self.design_changes,
+            self.design_review,
             self.proposal_find,
             self.proposal_present,
             self.placement_get_draft,

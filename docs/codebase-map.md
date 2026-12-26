@@ -135,6 +135,7 @@ Mọi dữ liệu đi giữa các tầng đều là model Pydantic ở đây. Đ
 | `reconcile.py` | Đối soát khi stage trước bị mở lại: `ChangeSet`, `ReconcileReport` |
 | `pipeline.py` | Trạng thái pipeline |
 | `proposals.py` | Đề xuất có thao tác: `ProposalCandidate`, `Proposal`, `ProposalDecision` (M42) |
+| `review.py` | M47: danh sách tự rà mỗi giai đoạn, ghép kết quả engine với đánh giá của agent |
 | `agent.py` | Tin nhắn, lượt, sự kiện, token của lõi agent (M44) |
 | `events.py` | `PipelineEvent` (WebSocket + bảng `pipeline_events`) |
 
