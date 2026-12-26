@@ -2,6 +2,13 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Câu trả lời của model bị cắt (M44) — 2026-12-27
+
+- **Lỗi:** vòng lặp nhận `finish_reason="length"` nhưng bỏ qua, nên câu trả lời bị cắt vẫn được ghi là xong; lời gọi tool bị cắt ngay sau tên tool chạy như không có tham số.
+- **Đã sửa:** `_Run._converse()`, `_run_calls()`, `_run_call()` (`agent_core/loop.py`). Câu trả lời dở kết thúc lượt với trạng thái `limit`, chat có nút Tiếp tục. Lời gọi dở không chạy, model được báo gọi lại với ít thao tác hơn. Vết lưu thêm `reason`. `Step.reason` của LLM giả dùng để thử.
+- **Kiểm chứng:** unit 1604 đạt; ruff, format, mypy, kiến trúc, `feature_list.json` đạt. E2e 16 đạt. Integration `--run-cloud` không chạy: không đổi DB. M44 vẫn `in_progress`. Chưa thử với model thật.
+- **File:** `agent_core/loop.py`, `agent_core/providers/scripted.py`, `tests/unit/agent_core/test_loop.py`, `docs/agent-flow.md` §6.8.
+
 ## Phần B: T01, M32 → M48 — 2026-12-26
 
 - **Đã làm** (nhánh `feat/agent-flow`, mỗi feature một commit, chưa push): không khóa giữa các giai đoạn, "cần cập nhật" và tính lại từng phần, danh sách thay đổi và hoàn tác, duyệt cuối một lần, tính thử và đề xuất, lõi agent có chat trong Workbench, tự rà, bộ 22 tình huống tiếng Việt. Chi tiết từng feature: `notes` trong `feature_list.json` và các mục "Đã làm" của `docs/agent-flow.md`.

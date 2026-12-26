@@ -31,6 +31,7 @@ from agent_core.tools import (
     Toolbox,
     ToolOutput,
     engineer_words,
+    fail,
     reviewed_versions,
     unclosed_sessions,
 )
@@ -60,6 +61,13 @@ STAGE_TEXT = {
 REVIEW_TEXT = (
     "[Nhắc của hệ thống, không phải lời kỹ sư] Bản nháp của giai đoạn đang làm (current_stage) chưa được rà "
     "đủ. Gọi design_review cho giai đoạn đó, đánh giá mọi mục còn thiếu rồi mới báo kỹ sư."
+)
+
+# Model chạm max_output_tokens: chữ hoặc tham số tool dừng giữa chừng.
+CUT_TEXT = "Câu trả lời trên bị cắt vì quá dài. Bấm Tiếp tục để tôi làm nốt."
+CUT_CALL_TEXT = (
+    "Lời gọi bị cắt giữa chừng vì quá dài nên không chạy. Gọi lại với ít thao tác hơn, "
+    "chia thành nhiều lần."
 )
 
 MESSAGES: dict[str, str] = {
@@ -105,6 +113,10 @@ class _Reply:
     usage: TokenUsage | None = None
     reason: str = "stop"
 
+    @property
+    def cut(self) -> bool:
+        return self.reason == "length"
+
 
 class AgentLoop:
     def __init__(
@@ -134,6 +146,15 @@ def _needs_review(history: Sequence[ChatMessage]) -> bool:
         return False
     ran = {c.name for m in history[asked[-1] :] for c in m.tool_calls}
     return history[asked[-1]].origin == "event" or bool(ran & RUNS_ENGINE)
+
+
+def _complete(call: ToolCall) -> bool:
+    """Tham số đã nhận đủ: object JSON chỉ đọc được khi có dấu đóng cuối cùng."""
+    try:
+        json.loads(call.arguments)
+    except ValueError:
+        return False
+    return True
 
 
 class _Run:
@@ -238,14 +259,18 @@ class _Run:
                 ChatMessage(role="assistant", content=reply.text, tool_calls=reply.calls)
             )
             if not reply.calls:
-                if not await self._review_missing():
-                    return reply.text
-                if self.reminded:
-                    return reply.text + "\n\n" + await self._own_up()
+                missing = await self._review_missing()
+                if not missing or self.reminded:
+                    text = reply.text
+                    if missing:
+                        text += "\n\n" + await self._own_up()
+                    if reply.cut:
+                        raise _Stop("limit", self._progress(CUT_TEXT))
+                    return text
                 self.reminded = True
                 await self._record(ChatMessage(role="user", origin="event", content=REVIEW_TEXT))
                 continue
-            await self._run_calls(reply.calls)
+            await self._run_calls(reply.calls, cut=reply.cut)
 
     async def _review_missing(self) -> bool:
         """Code tự kiểm agent đã rà đúng bản nháp hiện tại chưa, không dựa vào lời model."""
@@ -303,6 +328,7 @@ class _Run:
                 text=reply.text,
                 calls=reply.calls,
                 usage=reply.usage,
+                reason=reply.reason,
                 code=str(error.code) if error else None,
                 duration_ms=round((time.perf_counter() - started) * 1000),
             )
@@ -363,7 +389,7 @@ class _Run:
 
     # --- tool ---------------------------------------------------------------------------------
 
-    async def _run_calls(self, calls: Sequence[ToolCall]) -> None:
+    async def _run_calls(self, calls: Sequence[ToolCall], *, cut: bool = False) -> None:
         """Chạy tuần tự. Dừng giữa chừng thì lời gọi chưa chạy vẫn có kết quả, để lịch sử không bị hỏng."""
         stop: _Stop | None = None
         for order, call in enumerate(calls):
@@ -373,7 +399,9 @@ class _Run:
                 skipped = "Chưa chạy: lượt đã dừng." if stop else "Chưa chạy: quá nhiều lời gọi."
                 await self._record(self._tool_message(call, ToolOutput(False, skipped, skipped)))
                 continue
-            stop = await self._run_call(call)
+            # chỉ lời gọi cuối có thể dở dang; các lời gọi trước đã nhận đủ
+            broken = cut and order == len(calls) - 1 and not _complete(call)
+            stop = await self._run_call(call, broken=broken)
         if stop is not None:
             raise stop
 
@@ -388,7 +416,7 @@ class _Run:
             summary=output.summary,
         )
 
-    async def _run_call(self, call: ToolCall) -> _Stop | None:
+    async def _run_call(self, call: ToolCall, *, broken: bool = False) -> _Stop | None:
         assert self.toolbox is not None
         self.calls += 1
         started = time.perf_counter()
@@ -396,7 +424,12 @@ class _Run:
             "tool_start", call_id=call.call_id, name=call.name, stage=self.toolbox.stage_of(call)
         )
         # Lượt ghi DB đang chạy luôn được chờ xong, kể cả khi kỹ sư bấm Dừng (§6.4).
-        working = asyncio.create_task(asyncio.to_thread(self.toolbox.run, call))
+        # Lời gọi dở dang không được chạy: tham số rỗng sẽ bị hiểu là "không có tham số".
+        working = asyncio.create_task(
+            asyncio.to_thread(fail, ErrorCode.INVALID_TOOL_CALL, CUT_CALL_TEXT)
+            if broken
+            else asyncio.to_thread(self.toolbox.run, call)
+        )
         while not (await asyncio.wait({working}, timeout=self.loop._progress_every_s))[0]:
             await self._emit(
                 "tool_progress",

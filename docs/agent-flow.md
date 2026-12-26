@@ -459,6 +459,7 @@ class ChatProvider(Protocol):
 - Khác §6.4: không có trạng thái `waiting`, không lưu bản tóm tắt, không có `request_id` cho từng lời gọi. Lượt bị ngắt thì lời gọi không rõ kết quả được báo là không rõ; `expected_version` chặn ghi hai lần.
 - `enable_thinking=false` gửi ở cấp cao nhất của yêu cầu theo tài liệu Alibaba. vLLM: **chưa kiểm**.
 - Vết chỉ lưu số tin nhắn và tên tool của mỗi lần gọi, không lưu cả prompt.
+- Model chạm giới hạn độ dài đầu ra (`finish_reason="length"`): câu trả lời dở kết thúc lượt với trạng thái `limit`, chat báo bị cắt và có nút Tiếp tục; lời gọi tool dở dang không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
 - Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào.
 
 ## 7. Danh sách tự rà

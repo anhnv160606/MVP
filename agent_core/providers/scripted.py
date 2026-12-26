@@ -36,6 +36,7 @@ class Step:
     )
     error: ProviderError | None = None  # phát sau phần chữ
     expect: Callable[[ChatRequest], bool] | None = None
+    reason: str | None = None  # "length": bị cắt vì chạm max_output_tokens
     hold: asyncio.Event | None = None  # đứng chờ sau phần chữ, để thử nút Dừng
 
 
@@ -68,4 +69,4 @@ class ScriptedProvider:
             yield ToolCallReady(ToolCall(call_id=f"c{index}-{order}", name=name, arguments=raw))
         if step.usage is not None:
             yield UsageReport(step.usage)
-        yield Finished("tool_calls" if step.calls else "stop")
+        yield Finished(step.reason or ("tool_calls" if step.calls else "stop"))

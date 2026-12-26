@@ -10,9 +10,10 @@ import time
 import pytest
 
 from agent_core.budget import TokenBudget
-from agent_core.loop import REVIEW_TEXT
+from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT, REVIEW_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
+from agent_core.tools import Toolbox
 from contracts.agent import ChatMessage, TokenUsage
 from contracts.common import ErrorCode, Stage
 from tests.support.agent import FAKE_KEY, Heard, devices_world, said, set_form
@@ -329,6 +330,55 @@ def test_engineer_edits_since_the_last_turn_are_told(world, outlet):
         assert done.status_code == 200, done.text
     _outcome, _heard, provider = world.run([Step(text="Bạn đổi tên.")], turn)
     assert "Kỹ sư vừa đổi" in provider.requests[0].messages[0].content
+
+
+def test_answer_cut_by_the_output_limit_is_not_reported_as_done(world):
+    steps = [Step(text="Phòng khách có ba", reason="length")]
+    outcome, heard, _ = world.run(steps, world.turn(said("Liệt kê ổ cắm")))
+    assert (outcome.status, outcome.text) == ("limit", CUT_TEXT)
+    assert [m.content for m in heard.messages] == ["Phòng khách có ba", CUT_TEXT]
+
+
+@pytest.mark.parametrize("cut", ["", '{"expected_version": 1, "operations": [{"op'])
+def test_cut_call_is_not_run_and_the_model_is_told_why(world, monkeypatch, cut):
+    ran = []
+    run = Toolbox.run
+    monkeypatch.setattr(Toolbox, "run", lambda self, c: (ran.append(c.name), run(self, c))[1])
+    steps = [
+        Step(
+            calls=[("placement_get_draft", {"limit": 1}), ("design_recompute", cut)],
+            reason="length",
+        ),
+        Step(text="Tôi chia nhỏ ra."),
+    ]
+    outcome, heard, _ = world.run(steps, world.turn(said("Cập nhật giúp")))
+    whole, broken = heard.results()
+    assert whole[1]["status"] == "ok" and ran == ["placement_get_draft"]
+    assert broken[1]["issues"][0] == {
+        "code": ErrorCode.INVALID_TOOL_CALL,
+        "message": CUT_CALL_TEXT,
+    }
+    assert outcome.status == "done"
+
+
+def test_whole_call_at_the_output_limit_still_runs(world):
+    steps = [
+        Step(calls=[("placement_get_draft", {"limit": 1})], reason="length"),
+        Step(text="Xong."),
+    ]
+    outcome, heard, _ = world.run(steps, world.turn(said("Xem thiết bị")))
+    assert outcome.status == "done" and heard.results()[0][1]["status"] == "ok"
+
+
+def test_cut_answer_after_a_missed_review_says_both(world):
+    steps = [
+        Step(text="Đã xong"),
+        Step(text="Vẫn chưa", reason="length"),
+    ]
+    event = ChatMessage(role="user", origin="event", content="Kỹ sư đã bấm Đồng ý.")
+    outcome, heard, _ = world.run(steps, world.turn(event))
+    assert outcome.status == "limit"
+    assert "chưa rà đủ" in heard.messages[-2].content and heard.messages[-1].content == CUT_TEXT
 
 
 def test_too_many_rounds_stop(world):
