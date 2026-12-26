@@ -699,7 +699,7 @@ $("btn-approve").addEventListener("click", async () => {
   }
 });
 
-// Đề xuất của Agent (change proposals)
+// Đề xuất sửa stage trước (change proposals)
 async function loadProposals() {
   const list = $("proposal-list");
   list.replaceChildren();

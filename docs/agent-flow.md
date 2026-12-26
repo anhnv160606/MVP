@@ -463,7 +463,7 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 - Tool sửa dùng được ở mọi phase có nháp, theo quyền ở §5.3; thêm tham số `basis` và `request_quote`.
 - Thêm `design_recompute`, `design_changes`, `proposal_find`, `proposal_present`, `stage_continue`. `pipeline_propose_change` bỏ, thay bằng hai tool `proposal_*`.
 - Lõi agent và MCP đọc **cùng file** trong `plugin/skills/`. Phần chỉ dành cho host ngoài (link, `review_url`) tách thành file riêng.
-- `plugin/skills` đang lẫn hai kiểu bố cục (`design-devices/SKILL.md` và `SKILL_panel.md`…), làm 8 trong 9 unit test đang lỗi. M40 đưa về một kiểu.
+- `plugin/skills` đã về một bố cục `<tên>/SKILL.md` (làm sớm ở T01). M40 chỉ còn sửa nội dung theo luồng mới.
 
 ### 9.2 Dữ liệu cũ
 

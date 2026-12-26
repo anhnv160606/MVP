@@ -135,7 +135,14 @@ def test_frontend_smoke(tmp_path):
         assert "javascript" in api.get("/static/ui.js").headers["content-type"]
         app_js = api.get("/static/app.js").text
         # app.js nối các endpoint §16.1 và dùng logic đã kiểm ở ui.js.
-        for snippet in ("/stages/", "/draft/operations", "/approve", "/events", "approveState("):
+        for snippet in (
+            "/stages/",
+            "/draft`",
+            "/operations`",
+            "/approve",
+            "/events",
+            "approveState(",
+        ):
             assert snippet in app_js, snippet
         plan_js = api.get("/static/plan.js").text
         for snippet in ("/floor-plan", "/draft/operations", "dragOperation(", "planOverlay("):

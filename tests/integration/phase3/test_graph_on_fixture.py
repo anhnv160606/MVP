@@ -16,6 +16,7 @@ from database.playbook_store import PlaybookRepository
 from engines.circuits.common import PlaybookBlocked
 from engines.routing.graph import (
     CEILING_GAP,
+    COORD_EPS_M,
     OBSTACLE_CLEARANCE,
     ROUTING_PARAMETERS,
     SLAB_GAP,
@@ -116,7 +117,7 @@ def test_sample_house_graph_orthogonal_with_crossings_over_doors(snapshot):
     assert sorted(again.graph.edges) == sorted(graph.edges)
 
 
-def test_ctr_without_ceilings_falls_back_and_avoids_beams_and_columns(snapshot):
+def test_ctr_mixed_ceilings_fallback_and_avoids_beams_and_columns(snapshot):
     snap = completed(snapshot)
     ifc = reader(CTR)
     model = routing_model(ifc)
@@ -130,8 +131,26 @@ def test_ctr_without_ceilings_falls_back_and_avoids_beams_and_columns(snapshot):
         for i in result.issues
         if i.code == ErrorCode.GEOMETRY_MISSING.value and i.entity_type == "space"
     }
-    assert missing == set(model.geometries)  # không phòng nào có trần
-    for storey_id, z in result.z_route_m.items():
+    # File mẫu từ 2026-12-26 có trần ở phần lớn phòng: chỉ phòng thiếu trần mới bị báo.
+    bare_rooms = {k for k, g in model.geometries.items() if g.ceiling_z_m is None}
+    assert bare_rooms and bare_rooms < set(model.geometries)
+    assert missing == bare_rooms
+
+    # Dự phòng khi cả nhà không có trần: cùng hình học, bỏ trần.
+    plain = routing_model(ifc)
+    plain.geometries = {
+        k: g.model_copy(update={"ceiling_z_m": None}) for k, g in plain.geometries.items()
+    }
+    plain.obstacles = []  # không có dầm hạ mặt phẳng đi tuyến
+    fallback = build_routing_graph(plain, list(snap.parameters.values()), snap.routing_rules)
+    assert {
+        i.entity_id
+        for i in fallback.issues
+        if i.code == ErrorCode.GEOMETRY_MISSING.value
+        and i.entity_type == "space"
+        and i.severity == "warning"
+    } == set(plain.geometries)
+    for storey_id, z in fallback.z_route_m.items():
         slabs = [
             g.slab_above_bottom_z_m
             for s in model.spaces
@@ -149,8 +168,10 @@ def test_ctr_without_ceilings_falls_back_and_avoids_beams_and_columns(snapshot):
     hit_in_bare = 0
     for ref in routing_model(ifc).obstacles:
         assert ref.bbox is not None
-        lo = (ref.bbox.min.x - clearance, ref.bbox.min.y - clearance, ref.bbox.min.z - clearance)
-        hi = (ref.bbox.max.x + clearance, ref.bbox.max.y + clearance, ref.bbox.max.z + clearance)
+        # Nút đồ thị làm tròn 1 mm (COORD_EPS_M); M23 hạ tuyến xuống đúng mép hộp nên trừ sai số đó.
+        gap = clearance - COORD_EPS_M
+        lo = (ref.bbox.min.x - gap, ref.bbox.min.y - gap, ref.bbox.min.z - gap)
+        hi = (ref.bbox.max.x + gap, ref.bbox.max.y + gap, ref.bbox.max.z + gap)
         assert not any(segment_hits_box(a, b, lo, hi) for a, b in graph.edges), ref.element_id
         hit_in_bare += sum(segment_hits_box(a, b, lo, hi) for a, b in bare.edges)
     assert hit_in_bare > 0

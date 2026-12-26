@@ -107,8 +107,12 @@ def circuit_scene_of(ctr, snapshot, feeder_scene):  # noqa: ANN001, ANN201, F811
     ok.sort(key=lambda d: -abs(d.position_m.x - panel_xy[0]) - abs(d.position_m.y - panel_xy[1]))
     n = int(value(snapshot, TRAY_MIN))
     assert len(ok) >= n + 3
-    far = [d.model_copy(update={"device_id": f"far-{k}"}) for k, d in enumerate(ok[:n])]
-    sw_spot, light_spots = ok[n], ok[-2:]
+    # n điểm cạnh nhau ở đầu xa tủ nhất: các mạch này phải đi chung một đoạn dài (máng)
+    head = ok[0].position_m
+    near = sorted(ok, key=lambda d: abs(d.position_m.x - head.x) + abs(d.position_m.y - head.y))[:n]
+    far = [d.model_copy(update={"device_id": f"far-{k}"}) for k, d in enumerate(near)]
+    rest = [d for d in ok if d not in near]
+    sw_spot, light_spots = rest[0], rest[-2:]
     lights = [
         d.model_copy(
             update={
@@ -133,13 +137,15 @@ def circuit_scene_of(ctr, snapshot, feeder_scene):  # noqa: ANN001, ANN201, F811
     lonely = device(
         "out-tank", "outlet", tank, Point3(x=centre.x, y=centre.y, z=gt.floor_z_m + 0.3), wall_id
     )
-    devices = [*far, switch, *lights, lonely]
+    away = lonely.model_copy(update={"device_id": "out-away", "space_id": "phong-khong-co"})
+    devices = [*far, switch, *lights, lonely, away]
     circuits = [
         *(circuit(f"c-far-{k}", main.panel_id, [d.device_id]) for k, d in enumerate(far)),
         circuit(
             "c-light", main.panel_id, [lights[0].device_id, "sw-1", lights[1].device_id], "lighting"
         ),
         circuit("c-tank", main.panel_id, ["out-tank", "far-0"]),
+        circuit("c-away", main.panel_id, ["out-away", "far-0"]),
         circuit("c-spare", main.panel_id, [], "spare"),
     ]
     assert tank_panel.panel_id
@@ -158,12 +164,12 @@ def test_route_circuits_orders_switch_and_groups_tray(ctr, snapshot, scene):  # 
     panels, devices, circuits = scene
     tools = RoutingTools(ctr, snapshot, devices=devices, panels=panels, circuits=circuits)
     result = tools.routing_route_circuits()
-    assert result.status == "partial"  # c-tank: thiết bị ở phòng BỂ không có đường
+    assert result.status == "partial"  # c-away: phòng của thiết bị không có trong đồ thị
     (issue,) = result.issues
-    assert (issue.code, issue.entity_id) == (ErrorCode.NO_ROUTE.value, "c-tank")
+    assert (issue.code, issue.entity_id) == (ErrorCode.NO_ROUTE.value, "c-away")
     routes = {r.owner_id: r for r in result.data.routes}
     n = int(value(snapshot, TRAY_MIN))
-    assert set(routes) == {*(f"c-far-{k}" for k in range(n)), "c-light"}  # spare bỏ qua
+    assert set(routes) == {*(f"c-far-{k}" for k in range(n)), "c-light", "c-tank"}  # spare bỏ qua
 
     light = routes["c-light"]
     i = light.stops.index("sw-1")

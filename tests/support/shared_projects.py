@@ -42,8 +42,7 @@ def cloud_settings(cloud_config: Any, workspace: Path, **overrides: Any) -> Sett
         supabase_url=cloud_config.url,
         supabase_key=cloud_config.key,
         workspace_dir=str(workspace),
-        allowed_hosts=TESTCLIENT_HOSTS,
-        **overrides,
+        **{"allowed_hosts": TESTCLIENT_HOSTS, **overrides},
     )
 
 

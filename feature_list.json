@@ -1042,9 +1042,9 @@
           "uv run pytest tests/e2e"
         ]
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Bố cục skill làm sớm (dự kiến M40). Kỳ vọng đổi: (1) test_stage_run_events bỏ qua state_changed (M07, không có run_id). (2) cloud_settings cho ghi đè allowed_hosts. (3) Bốn test phase3: commit 9cb67b3 thay IFC mẫu, file mới có trần ở 9/13 phòng, có 2 hộp kỹ thuật, lưới mỗi tầng liền một khối; ca không trần thử bằng cách bỏ trần của cùng hình học, NO_ROUTE thử bằng tủ ngoài nhà và thiết bị ở phòng không có trong đồ thị; hộp vật cản trừ 1 mm làm tròn. (4) smoke test tìm /operations theo cách app.js đang ghép. Còn lỗi: test_assumed_values_are_flagged, vì dòng thiet_bi_cap_dien CD-TIVI-TREO đã bị xóa trực tiếp trên project test (không do migration); chờ người dùng quyết định thêm lại hay bỏ hẳn."
     },
     {
       "id": "M32",

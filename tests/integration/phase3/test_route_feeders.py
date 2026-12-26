@@ -96,6 +96,15 @@ def panel(panel_id, space, geometry, k, wall_id) -> Panel:
     )
 
 
+def outside_panel(source: Panel) -> Panel:
+    """Tủ ngoài mọi phòng (cách nhà 50 m): không nối được vào đồ thị đi tuyến."""
+    point = source.location.position_m
+    away = point.model_copy(update={"x": point.x + 50.0})
+    return source.model_copy(
+        update={"location": source.location.model_copy(update={"position_m": away})}
+    )
+
+
 def feeder(feeder_id: str, up: str, down: str) -> Feeder:
     return Feeder(
         feeder_id=feeder_id,
@@ -122,7 +131,7 @@ def feeder_scene_of(ctr: BuildingReader, snapshot):  # noqa: ANN001, ANN201
     t1, t2 = storeys["TẦNG 1"], storeys["TẦNG 2"]
     kitchen, gk = found[("BẾP + ĂN", "TẦNG 1")]
     bedroom, gb = found[("P. NGỦ 01", "TẦNG 2")]
-    tank, gt = found[("BỂ", "TẦNG 1")]  # phòng riêng, không nối với bếp (không có tường chung)
+    tank, gt = found[("BỂ", "TẦNG 1")]  # phòng riêng; lưới tầng 1 liền một khối nên vẫn tới được
     wall_id = ctr.search("IfcWall", offset=0, limit=1)[0][0].element_id
     # dò một lần: tủ tại trung điểm mọi cạnh phòng; dầm/cột của ctr_tran_gia_hop_ky_thuat.ifc chặn một số cạnh
     rooms_ = {"main": (kitchen, gk), "t2": (bedroom, gb), "tank": (tank, gt)}
@@ -147,6 +156,7 @@ def feeder_scene_of(ctr: BuildingReader, snapshot):  # noqa: ANN001, ANN201
         panel("panel-t2a", bedroom, gb, t2_edges[0], wall_id),
         panel("panel-t2b", bedroom, gb, t2_edges[-1], wall_id),
         panel("panel-tank", tank, gt, edges("tank")[0], wall_id),
+        outside_panel(panel("panel-out", tank, gt, 0, wall_id)),
     ]
     assert len(t2_edges) >= 2
     overlap = Polygon([(p.x, p.y) for p in gk.footprint]).intersection(
@@ -168,17 +178,21 @@ def feeder_scene_of(ctr: BuildingReader, snapshot):  # noqa: ANN001, ANN201
         feeder("f-t2a", "panel-main", "panel-t2a"),
         feeder("f-t2b", "panel-main", "panel-t2b"),
         feeder("f-tank", "panel-main", "panel-tank"),
+        feeder("f-out", "panel-main", "panel-out"),
     ]
     return panels, feeders, riser
 
 
-def test_list_riser_candidates_on_ctr_reports_no_candidate(ctr, snapshot, scene):
+def test_list_riser_candidates_on_ctr_includes_the_real_shaft(ctr, snapshot, scene):
     panels, feeders, _riser = scene
     tools = RoutingTools(ctr, snapshot, panels=panels, feeders=feeders)
     result = tools.routing_list_riser_candidates(max_candidates=5)
     assert result.status == "ok"
-    assert result.data.candidates == []
-    assert [i.code for i in result.issues] == [ErrorCode.NO_ROUTE.value]
+    found = result.data.candidates
+    assert found and result.issues == []
+    assert "shaft_space" in {c.kind for c in found}  # HỘP KỸ THUẬT chồng thẳng hai tầng
+    assert all(len(c.storey_ids) == 2 for c in found)
+    assert [c.score for c in found] == sorted(c.score for c in found)
     with pytest.raises(ValueError, match="routing_list_riser_candidates"):
         tools.routing_route_feeders("khong-co-truc")
     with pytest.raises(ValueError, match="feeder_id"):
@@ -193,13 +207,15 @@ def test_route_feeders_share_riser_containment_and_report_no_route(
     monkeypatch.setattr(tools, "_candidates", lambda _max: ([riser], []))
 
     result = tools.routing_route_feeders(riser.riser_id)
-    assert result.status == "partial"  # f-tank: tủ trong phòng BỂ không có đường từ bếp
-    routes = {r.owner_id: r for r in result.data.routes}
-    assert set(routes) == {"f-t2a", "f-t2b"}
+    assert result.status == "partial"  # f-out: tủ ngoài nhà không nối được vào đồ thị
+    every = {r.owner_id: r for r in result.data.routes}
+    assert set(every) == {"f-t2a", "f-t2b", "f-tank"}
+    assert every["f-tank"].riser_id is None  # cùng tầng: không qua trục
+    routes = {k: v for k, v in every.items() if k != "f-tank"}
     (issue,) = result.issues
     assert (issue.code, issue.entity_id, issue.severity) == (
         ErrorCode.NO_ROUTE.value,
-        "f-tank",
+        "f-out",
         "error",
     )
 

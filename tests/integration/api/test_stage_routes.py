@@ -104,7 +104,12 @@ def test_stage_run_events_draft_and_approve(app):
         )
         assert started.status_code == 202, started.text
         run_id = started.json()["run_id"]
-        live = [e for e in collect_until_done(ws) if not e.get("replayed")]
+        # ``state_changed`` (M07) là tín hiệu tải lại, không thuộc lượt chạy: không có run_id, seq.
+        live = [
+            e
+            for e in collect_until_done(ws)
+            if not e.get("replayed") and e["type"] != "state_changed"
+        ]
     assert {e["run_id"] for e in live} == {run_id}
     assert [e["seq"] for e in live] == list(range(len(live)))
     types = [e["type"] for e in live]
