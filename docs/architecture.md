@@ -145,6 +145,8 @@ Xem [mcp-architecture.md §8](mcp-architecture.md#8-cấu-trúc-repo). Ranh gi�
 
 ## 3. Pipeline và state machine
 
+> **Đang đổi (M32–M38):** trạng thái, chuyển trạng thái, đối soát (§5.4), đề xuất (§5.5) và duyệt theo [agent-flow.md](agent-flow.md). Mỗi feature cập nhật mục tương ứng ở đây khi xong.
+
 ### 3.1 Các stage và phase
 
 | Phase | Stage | Mục tiêu | Ai làm chính | Kết quả được duyệt | Layer IFC |

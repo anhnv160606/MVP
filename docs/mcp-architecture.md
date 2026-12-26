@@ -1,17 +1,19 @@
 # Kiến trúc MCP: thiết kế điện từ IFC qua Claude và ChatGPT
 
 > **Trạng thái:** kiến trúc đích của nhánh `MCP_SERVER`, quyết định người dùng 2026-12-16.
+> **Luồng mới (người dùng duyệt 2026-12-26):** [agent-flow.md](agent-flow.md) thắng tài liệu này về trạng thái phase, duyệt, tính lại, đề xuất, khóa và lõi agent. Phần nào thuộc feature chưa làm (M32–M48) thì mô tả ở đây vẫn đúng với code.
 > **Thứ tự ưu tiên:** tài liệu này thắng `docs/architecture.md` về Agent, tool lộ ra ngoài, giao diện và cách chạy. `docs/architecture.md` vẫn là chuẩn cho miền điện, contract, engine, IFC, Supabase.
 > Mục ghi *(Mxx)* là phần chưa có code, thuộc feature đó trong `feature_list.json`.
 
 ## 1. Thay đổi cốt lõi
 
-Trước: backend tự chạy vòng lặp LLM (provider, prompt, trace, ngân sách token). Nay: **host thương mại** (Claude, ChatGPT) chạy vòng lặp đó. Dự án chỉ còn ba thứ:
+Trước: backend tự chạy vòng lặp LLM (provider, prompt, trace, ngân sách token). Nay vòng lặp chạy ở **host thương mại** (Claude, ChatGPT) **hoặc** ở `agent_core/` trong Workbench *(M44)*; cả hai dùng chung `HostTools` và skill. Các phần chính:
 
 | Phần | Vai trò |
 |---|---|
 | **MCP server** (`mcp_server/`, M01) | Lộ tool có kiểu dữ liệu, ép quy tắc stage, trả lỗi có mã |
 | **Skill** (`plugin/skills/`) | Dạy host quy trình từng stage. Thay cho `agent/prompts/` |
+| **Lõi agent** (`agent_core/`, *M44*) | Chat trong Workbench: vòng lặp LLM, provider, ngân sách token. Chỉ nhận `HostTools`, không có quyền duyệt, áp dụng, xuất |
 | **Workbench** (`api/`) | Trang web cho kỹ sư: tải IFC, xem mặt bằng và SLD, sửa, **duyệt**, xuất hồ sơ |
 
 Giữ nguyên: `engines/`, `ifc_engine/`, `contracts/`, `database/`, `sld/`, `exports/`, `tools/`, state machine và playbook.
@@ -45,14 +47,14 @@ flowchart LR
 - **Một process, hai cổng.** Chung một `Orchestrator` nên khóa theo project có tác dụng. Tách cổng để tunnel chỉ mở `/mcp`; trang duyệt không bao giờ ra Internet.
   - *Hiện trạng M01 (quyết định người dùng 2026-12-21):* MCP chạy process riêng (`electrical-mcp serve`), Workbench vẫn chạy bằng `uvicorn` như trước. Lý do: theo AGENTS.md §3, `mcp_server/` và `api/` không import được nhau, nên chưa có chỗ nào được phép dựng cả hai cổng. Tool M01 chỉ đọc nên chưa cần khóa chung. Việc gộp một process (cần một module ghép mới) quyết ở M02.
   - *M02:* vẫn hai process. Phiên stage an toàn giữa hai tiến trình nhờ Supabase (§4), nên chưa cần gộp. Nếu muốn gộp thì người dùng quyết ở feature sau (cần một module ghép mới, ngoài bảng tầng của AGENTS.md §3).
-- **Không gọi LLM ở server.** Không dùng MCP sampling, không cần khóa API LLM.
+- **MCP server không gọi LLM**, không dùng MCP sampling. Chỉ `agent_core/` gọi, qua API kiểu OpenAI cấu hình bằng `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` *(M44, M48)*.
 
 ## 3. Giao diện giữa người dùng và hệ thống
 
 | Lớp | Dùng để | Không dùng để |
 |---|---|---|
 | **1. Chat** (host) | Ra yêu cầu, trả lời bảng hỏi, hỏi "vì sao chọn CB này", yêu cầu sửa bằng lời | Duyệt |
-| **2. Workbench** (trình duyệt, `127.0.0.1:8000`) | Tải IFC, nộp bảng hỏi, mặt bằng 2D, SLD, kéo thả, form, hoàn tác, **duyệt, mở lại, xuất**, quyết định đề xuất | Chạy AI |
+| **2. Workbench** (trình duyệt, `127.0.0.1:8000`) | Tải IFC, nộp bảng hỏi, mặt bằng 2D, SLD, kéo thả, form, hoàn tác, **duyệt, mở lại, xuất**, quyết định đề xuất, chat với Agent thiết kế *(M46)* | – |
 | **3. MCP App** (khung trong chat, M09) | Xem nhanh mặt bằng, SLD, lỗi ngay trong hội thoại | Duyệt (chỉ có nút mở Workbench) |
 
 Workbench là lớp bắt buộc vì nó chạy như nhau với mọi host. MCP App là phần làm thêm: host không hỗ trợ thì tool vẫn trả chữ và link.
@@ -170,7 +172,7 @@ Nguyên tắc: ít tool, tham số gọn, kết quả có trang. `ToolRegistry` 
 
 ## 6. Quyền duyệt và bảo mật
 
-**Bất biến: không có tool MCP nào duyệt, áp dụng, mở lại stage hay xuất.** `ToolRegistry.add()` từ chối tên đặc quyền và `scripts/check_architecture.py` quét mã nguồn.
+**Bất biến: không có tool nào của MCP hay `agent_core/` duyệt (kể cả duyệt cuối), áp dụng, mở lại stage hay xuất.** `ToolRegistry.add()` từ chối tên đặc quyền và `scripts/check_architecture.py` quét mã nguồn.
 
 Không dựa vào `_meta.ui.visibility=["app"]` để giấu nút duyệt: đặc tả có quy định, nhưng [Cursor đã xác nhận vẫn lộ tool đó cho model](https://forum.cursor.com/t/mcp-apps-tools-with-meta-ui-visibility-app-still-exposed-to-the-agent/177395). Elicitation cũng không thay cho duyệt: kỹ sư phải nhìn thấy mặt bằng và SLD.
 
@@ -179,6 +181,7 @@ Không dựa vào `_meta.ui.visibility=["app"]` để giấu nút duyệt: đặ
 | Tunnel lộ trang duyệt | Hai cổng; tunnel chỉ trỏ 8001; Workbench chỉ bind `127.0.0.1` (M01) |
 | Người lạ gọi `/mcp` qua tunnel | Bắt buộc xác thực khi không phải localhost; từ chối khởi động nếu thiếu (M08: `mcp_server/auth.py`, xem §7) |
 | Trang web khác gọi vào localhost | Kiểm tra `Host` và `Origin` ở cả hai cổng (M01): Workbench dùng `api/host_guard.py` (HTTP và WebSocket; 421/403, WebSocket đóng mã 1008), MCP dùng `TransportSecuritySettings` của SDK. Tên host được phép: `ALLOWED_HOSTS` (mặc định `127.0.0.1`, `localhost`, `[::1]`, mọi cổng). `electrical-mcp serve` chỉ bind ngoài localhost khi có `MCP_AUTH_TOKEN` (M08) |
+| Host khai sai là "kỹ sư yêu cầu" *(M40)* | Server MCP không thấy hội thoại nên không kiểm được: ghi lại câu trích, hoàn tác được, duyệt cuối vẫn của kỹ sư |
 | Chữ trong IFC chứa lệnh cho AI | Skill ghi rõ là dữ liệu; kỹ sư vẫn phải duyệt |
 | **Host có shell (Claude Code) tự gọi API duyệt** | **Không chặn tuyệt đối được** khi cùng máy, cùng tài khoản. Giảm thiểu: skill cấm, ghi log mọi lần duyệt, khuyên dùng Claude Desktop khi thiết kế thật |
 

@@ -1017,6 +1017,547 @@
       "status": "in_progress",
       "evidence": "flights(), beam_depths(), furniture_name() trong dxf_engine/details.py và _Writer._details() trong ifc_engine/building_writer.py dựng 2 IfcStair, 32 IfcBeam, 31 đồ đạc giữ tên, IfcCovering khi có chiều cao; ceiling_zones() trả thong_tang ở phòng khách, không đèn nào ở đó (tests/unit/ifc_engine/test_building_writer.py::test_living_room_void_is_thong_tang_and_has_no_light). Từ DXF tới bản nháp routing hợp lệ, trục shaft_space (tests/e2e/test_dxf_flow.py::test_dxf_runs_through_devices_panels_and_routing). Trường hợp biên: thang không rõ chiều không dựng (tests/unit/dxf_engine/test_details.py::test_flight_without_label_or_direction_is_not_guessed).",
       "notes": "Mọi test của mục này đạt trong lượt đầy đủ ngày 2026-12-26. Chưa đặt pass vì AGENTS.md §4 đòi ba mức test đạt, mà bộ test chung còn lỗi có sẵn trước đợt này: 9 unit, 7 integration, 1 e2e (danh sách ở session-handoff.md). E2e chọn mỗi tầng một tủ; với kiểu tủ auto (một tủ cho 2 tầng) mạch tầng 2 chưa có tuyến do hạn chế có sẵn của assign_risers()."
+    },
+    {
+      "id": "T01",
+      "title": "Dọn các test lỗi có sẵn trước đợt M32",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §13"
+      ],
+      "depends_on": [],
+      "description": "Đưa plugin/skills về một bố cục <tên>/SKILL.md, sửa 1 unit test giao diện, 7 integration và 1 e2e lỗi từ trước đợt này. Không xóa, không nới test chỉ để xanh.",
+      "acceptance_criteria": [
+        "Unit, integration --run-cloud và e2e không còn lỗi có sẵn, hoặc lỗi còn lại có nguyên nhân ghi rõ",
+        "Mỗi kỳ vọng test phải đổi có lý do trong notes"
+      ],
+      "verification": {
+        "unit": [
+          "uv run pytest tests/unit"
+        ],
+        "integration": [
+          "uv run pytest tests/integration --run-cloud"
+        ],
+        "e2e": [
+          "uv run pytest tests/e2e"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M32",
+      "title": "Phase sau đọc bản nháp hiện tại",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §2",
+        "docs/agent-flow.md §3.1"
+      ],
+      "depends_on": [
+        "T01"
+      ],
+      "description": "Bỏ điều kiện phase trước phải duyệt; chạy và sửa được mọi phase có nháp; phase sau thành stale khi phase trước đổi. Duyệt từng phase kiểu cũ còn tới M38.",
+      "acceptance_criteria": [
+        "Chạy devices tới sizing không duyệt lần nào",
+        "Sửa devices khi đang ở sizing được chấp nhận và ba phase sau báo cần cập nhật",
+        "Thiếu tủ tổng trả lỗi có việc cần làm"
+      ],
+      "verification": {
+        "unit": [
+          "bảng chuyển trạng thái và Orchestrator"
+        ],
+        "integration": [
+          "chạy bốn phase không duyệt trên project test"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M33",
+      "title": "Mốc đi tiếp và kiểm bộ version",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §2.2",
+        "docs/agent-flow.md §3.2"
+      ],
+      "depends_on": [
+        "M32"
+      ],
+      "description": "agreed_version, current_stage, bundle_status().",
+      "acceptance_criteria": [
+        "Đi tiếp không khóa gì; còn lỗi vẫn đi tiếp được",
+        "Lệch một version bất kỳ thì chỉ đúng phase cần cập nhật"
+      ],
+      "verification": {
+        "unit": [
+          "mọi tổ hợp lệch version"
+        ],
+        "integration": [
+          "migration và RPC"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M34",
+      "title": "Cache hình học kiến trúc dùng chung",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §4.4",
+        "docs/agent-flow.md §4.5"
+      ],
+      "depends_on": [
+        "M32"
+      ],
+      "description": "Cache theo (model_revision, playbook_revision) dùng chung cho panels và routing, lưu được vào workspace_dir.",
+      "acceptance_criteria": [
+        "Đổi devices hoặc panels không mở lại IFC (đếm số lần đọc)",
+        "Kết quả giống hệt khi không có cache; xóa cache thì tự tạo lại",
+        "Ghi thời gian trước và sau trên IFC lớn"
+      ],
+      "verification": {
+        "unit": [
+          "khóa cache, đếm lần đọc"
+        ],
+        "integration": [
+          "ctr_tran_gia_hop_ky_thuat.ifc"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M35",
+      "title": "Tính lại từng phần cho tủ điện và sizing",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §4.1",
+        "docs/agent-flow.md §4.2",
+        "docs/agent-flow.md §4.3"
+      ],
+      "depends_on": [
+        "M33"
+      ],
+      "description": "Đối soát theo bản nháp hiện tại; feeder phía trên tới tủ tổng.",
+      "acceptance_criteria": [
+        "Đổi công suất: mạch và mọi feeder phía trên được tính lại, mạch khác giữ lựa chọn",
+        "Trường khóa được giữ, xung đột báo LOCK_CONFLICT",
+        "Kiểm tra toàn hệ thống chạy mỗi lần"
+      ],
+      "verification": {
+        "unit": [
+          "từng dòng bảng §4.2, cây tủ ba cấp"
+        ],
+        "integration": [
+          "đối soát trên project test"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M36",
+      "title": "Đi lại từng mạch",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §4.5"
+      ],
+      "depends_on": [
+        "M34",
+        "M35"
+      ],
+      "description": "Cách B: giữ đường lưới của tuyến cũ, chỉ đi lại mạch bị ảnh hưởng, gom máng và kiểm tra toàn hệ thống.",
+      "acceptance_criteria": [
+        "Dời ổ cắm: chỉ mạch đó đổi tuyến, tuyến khác giống từng đoạn",
+        "Dời tủ hoặc trục: mọi tuyến qua đó đổi",
+        "Cùng đầu vào cho cùng kết quả; NO_ROUTE không làm mất tuyến khác"
+      ],
+      "verification": {
+        "unit": [
+          "hai nhà mẫu; đo lại bảng §4.4, thêm dời tủ và trục"
+        ],
+        "integration": [
+          "routing trên project test"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M37",
+      "title": "Tính lại theo đợt, danh sách thay đổi, hoàn tác",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §4.3",
+        "docs/agent-flow.md §5.2"
+      ],
+      "depends_on": [
+        "M35",
+        "M36"
+      ],
+      "description": "ChangeSet, RPC design_save_batch, hoàn tác cả sửa của agent.",
+      "acceptance_criteria": [
+        "Dời ổ cắm khi đang ở sizing: chỉ mạch đó đổi tuyến, cáp, CB",
+        "Danh sách thay đổi đúng và có nguyên nhân; hoàn tác được sửa của agent",
+        "Nguồn đổi giữa lượt thì không lưu kết quả cũ"
+      ],
+      "verification": {
+        "unit": [
+          "ChangeSet, hoàn tác"
+        ],
+        "integration": [
+          "RPC design_save_batch, hai người ghi cùng lúc"
+        ],
+        "e2e": [
+          "luồng dời ổ cắm"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M38",
+      "title": "Duyệt cuối và xuất hồ sơ",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §3.4",
+        "docs/agent-flow.md §9.2"
+      ],
+      "depends_on": [
+        "M37"
+      ],
+      "description": "RPC design_finalize, design_finalize_done; bỏ duyệt từng phase và reopen.",
+      "acceptance_criteria": [
+        "Từ chối khi còn lỗi, còn cần cập nhật, hoặc lệch version; mỗi trường hợp một mã",
+        "Đứt giữa lúc ghi IFC thì chạy tiếp cho cùng kết quả",
+        "Sửa sau duyệt không đổi bộ đã duyệt; xuất lấy đúng bộ đã duyệt",
+        "Project cũ duyệt đủ vẫn xuất được"
+      ],
+      "verification": {
+        "unit": [
+          "điều kiện và phục hồi"
+        ],
+        "integration": [
+          "từng điều kiện của RPC"
+        ],
+        "e2e": [
+          "luồng tới file xuất"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M39",
+      "title": "Workbench theo luồng mới",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §8"
+      ],
+      "depends_on": [
+        "M38"
+      ],
+      "description": "Thanh phase, đi tiếp, cập nhật, danh sách thay đổi, duyệt cuối; chưa có chat.",
+      "acceptance_criteria": [
+        "Đi hết luồng bằng nút",
+        "Nút duyệt cuối tắt kèm lý do",
+        "Danh sách thay đổi và hoàn tác dùng được"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/api giao diện"
+        ],
+        "integration": [],
+        "e2e": [
+          "mở Workbench bằng trình duyệt"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M40",
+      "title": "MCP, skill và quy tắc khóa mới",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §5.3",
+        "docs/agent-flow.md §9.1"
+      ],
+      "depends_on": [
+        "M38"
+      ],
+      "description": "Quyền sửa theo basis; tool mới; skill theo luồng mới.",
+      "acceptance_criteria": [
+        "Host giả lập chạy hết luồng",
+        "Sửa tự ý không khóa, theo yêu cầu thì khóa; sửa tự ý phase trước trả PROPOSAL_REQUIRED",
+        "Không tool nào duyệt, áp dụng, xuất"
+      ],
+      "verification": {
+        "unit": [
+          "tests/unit/mcp_server"
+        ],
+        "integration": [
+          "tests/integration/mcp"
+        ],
+        "e2e": [
+          "tests/e2e/test_mcp_*"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M41",
+      "title": "Tính thử",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §5.1"
+      ],
+      "depends_on": [
+        "M37"
+      ],
+      "description": "Chạy đường tính lại với kho revision tạm trong RAM.",
+      "acceptance_criteria": [
+        "Không ghi gì vào Supabase (đếm lượt ghi)",
+        "Áp dụng cùng thao tác cho đúng result_hash đã tính thử"
+      ],
+      "verification": {
+        "unit": [
+          "dry-run"
+        ],
+        "integration": [
+          "dry-run trên project test"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M42",
+      "title": "Engine tìm vấn đề, đề xuất có thao tác",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §5.4"
+      ],
+      "depends_on": [
+        "M41"
+      ],
+      "description": "Quét vấn đề, tìm phương án hợp lệ, tính thử, xếp hạng; năm tham số playbook DE_XUAT_* theo giá trị người dùng đồng ý 2026-12-26.",
+      "acceptance_criteria": [
+        "Mọi vị trí đề xuất hợp lệ theo placement_validate",
+        "Bản nháp đổi thì phải tính thử lại; Giữ nguyên không hỏi lại tới khi tình hình đổi",
+        "Thiếu tham số playbook trả PLAYBOOK_MISSING_DATA",
+        "Dùng được cho dời ổ cắm, tách mạch, dời tủ tầng"
+      ],
+      "verification": {
+        "unit": [
+          "từng loại vấn đề"
+        ],
+        "integration": [
+          "lưu và quyết định đề xuất"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M43",
+      "title": "Thẻ đề xuất trên Workbench",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §8"
+      ],
+      "depends_on": [
+        "M39",
+        "M42"
+      ],
+      "description": "Đồng ý, Giữ nguyên, Chọn vị trí khác; vị trí cũ và mới trên mặt bằng.",
+      "acceptance_criteria": [
+        "Ba nút chạy đúng",
+        "Vị trí cũ và mới hiện trên mặt bằng"
+      ],
+      "verification": {
+        "unit": [
+          "giao diện"
+        ],
+        "integration": [],
+        "e2e": [
+          "trình duyệt"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M44",
+      "title": "Lõi agent với LLM giả",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.1",
+        "docs/agent-flow.md §6.2",
+        "docs/agent-flow.md §6.3",
+        "docs/agent-flow.md §6.5"
+      ],
+      "depends_on": [
+        "M40",
+        "M42"
+      ],
+      "description": "Package agent_core/: vòng lặp, ngữ cảnh, tool theo phase, provider, LLM giả, trần token.",
+      "acceptance_criteria": [
+        "Sai tham số, VERSION_CONFLICT, LOCK_CONFLICT, engine lỗi, hết trần token đều kết thúc gọn và báo đúng",
+        "Lệnh giả trong tên phòng không tạo được engineer_request",
+        "Khóa giả không xuất hiện trong log hay vết"
+      ],
+      "verification": {
+        "unit": [
+          "kịch bản LLM giả"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M45",
+      "title": "Lưu, hủy, tiếp tục hội thoại",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.4",
+        "docs/agent-flow.md §6.6"
+      ],
+      "depends_on": [
+        "M44"
+      ],
+      "description": "agent_conversations, agent_messages, ghi vết.",
+      "acceptance_criteria": [
+        "Hủy giữa chừng không mất bản nháp",
+        "Tắt server rồi mở lại tiếp tục được, không ghi hai lần",
+        "Hai lượt cùng lúc thì lượt sau bị từ chối"
+      ],
+      "verification": {
+        "unit": [
+          "hủy, tiếp tục"
+        ],
+        "integration": [
+          "bảng mới trên project test"
+        ],
+        "e2e": []
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M46",
+      "title": "Chat và bảng hỏi trong Workbench",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §8"
+      ],
+      "depends_on": [
+        "M43",
+        "M45"
+      ],
+      "description": "Khung chat, thẻ bảng hỏi, tiến độ, dừng.",
+      "acceptance_criteria": [
+        "Tick bảng hỏi trong chat, nộp bằng nút",
+        "Tiến độ hiện khi engine chạy lâu; dừng được",
+        "Agent biết thay đổi kỹ sư vừa kéo thả"
+      ],
+      "verification": {
+        "unit": [
+          "giao diện"
+        ],
+        "integration": [],
+        "e2e": [
+          "LLM giả; trình duyệt"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M47",
+      "title": "Tự rà từng phase",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §7"
+      ],
+      "depends_on": [
+        "M46"
+      ],
+      "description": "Danh sách rà mỗi phase, chỉnh có lý do, đề xuất cho phase trước.",
+      "acceptance_criteria": [
+        "Đủ danh sách rà mỗi phase; mỗi chỉnh có lý do và hoàn tác được",
+        "Vấn đề ở phase trước thành đề xuất",
+        "Dừng khi xong cả hệ thống và chỉ tới nút duyệt cuối"
+      ],
+      "verification": {
+        "unit": [
+          "danh sách rà"
+        ],
+        "integration": [],
+        "e2e": [
+          "kịch bản từ bảng hỏi tới duyệt cuối"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
+    },
+    {
+      "id": "M48",
+      "title": "Nối Qwen, bộ đánh giá tiếng Việt",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.3",
+        "docs/agent-flow.md §10"
+      ],
+      "depends_on": [
+        "M47"
+      ],
+      "description": "Provider OpenAI-compatible và khoảng 20 tình huống. Gọi thật chỉ khi người dùng cho phép trong phiên.",
+      "acceptance_criteria": [
+        "Mọi tình huống về quyền đạt 100%",
+        "Tỉ lệ đạt và token của phần còn lại được báo thật"
+      ],
+      "verification": {
+        "unit": [
+          "bộ tình huống chạy bằng LLM giả"
+        ],
+        "integration": [],
+        "e2e": [
+          "chạy thật khi được phép"
+        ]
+      },
+      "status": "not_started",
+      "evidence": "",
+      "notes": ""
     }
   ]
 }

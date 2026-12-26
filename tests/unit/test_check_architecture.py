@@ -29,8 +29,27 @@ def rules(checker, package: str, source: str) -> set[tuple[str, str]]:
 
 
 @pytest.mark.parametrize("sdk", ["openai", "groq", "google", "anthropic"])
-def test_llm_sdk_is_forbidden_everywhere(checker, sdk):
-    assert rules(checker, "tools", f"import {sdk}\n") == {(f"forbidden-lib:{sdk}", sdk)}
+@pytest.mark.parametrize("package", ["tools", "workflow", "api", "mcp_server", "tests"])
+def test_llm_sdk_is_forbidden_outside_agent_core(checker, package, sdk):
+    assert rules(checker, package, f"import {sdk}\n") == {(f"forbidden-lib:{sdk}", sdk)}
+
+
+def test_agent_core_may_only_use_the_openai_sdk(checker):
+    assert rules(checker, "agent_core", "import openai\n") == set()
+    assert rules(checker, "agent_core", "import anthropic\n") == {
+        ("forbidden-lib:anthropic", "anthropic")
+    }
+
+
+def test_agent_core_reaches_the_project_only_through_host_tools(checker):
+    allowed = "import contracts.common\nimport config.settings\nimport workflow.host_tools\n"
+    assert rules(checker, "agent_core", allowed) == set()
+    for source, module in (
+        ("from workflow.orchestrator import Orchestrator\n", "workflow.orchestrator"),
+        ("from workflow import orchestrator\n", "workflow"),
+        ("import workflow.assembly\n", "workflow.assembly"),
+    ):
+        assert rules(checker, "agent_core", source) == {("module:agent_core->workflow", module)}
 
 
 @pytest.mark.parametrize(
@@ -42,6 +61,11 @@ def test_llm_sdk_is_forbidden_everywhere(checker, sdk):
         ("mcp_server", "database"),
         ("dxf_engine", "ifc_engine"),
         ("database", "dxf_engine"),
+        ("agent_core", "database"),
+        ("agent_core", "tools"),
+        ("agent_core", "api"),
+        ("workflow", "agent_core"),
+        ("mcp_server", "agent_core"),
     ],
 )
 def test_layer_boundaries(checker, package, target):
@@ -50,12 +74,15 @@ def test_layer_boundaries(checker, package, target):
     }
 
 
-def test_privileged_tools_are_rejected_in_mcp_server(checker):
+@pytest.mark.parametrize("package", ["mcp_server", "agent_core"])
+def test_privileged_tools_are_rejected(checker, package):
     # Ghép chuỗi để script không bắt nhầm chính file test này.
     named = f'@server.tool(name="{"stage_" + "reopen"}")\ndef f(): ...\n'
-    assert ("agent-tool-forbidden", "stage_reopen") in rules(checker, "mcp_server", named)
+    assert ("agent-tool-forbidden", "stage_reopen") in rules(checker, package, named)
     bare = "@server.tool()\nasync def stage_approve(): ...\n"
-    assert ("agent-tool-forbidden", "stage_approve") in rules(checker, "mcp_server", bare)
+    assert ("agent-tool-forbidden", "stage_approve") in rules(checker, package, bare)
+    final = "async def design_finalize(): ...\n"
+    assert ("agent-tool-forbidden", "design_finalize") in rules(checker, package, final)
 
 
 def test_allowed_mcp_server_code_passes(checker):

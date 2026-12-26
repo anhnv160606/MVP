@@ -1,6 +1,6 @@
 """Kiểm tra ranh giới tầng của dự án bằng phân tích import (AST).
 
-Quy tắc lấy từ AGENTS.md mục 3 và docs/mcp-architecture.md. Vi phạm đã biết được ghi trong scripts/architecture-baseline.txt; vi phạm MỚI làm script thất bại.
+Quy tắc lấy từ AGENTS.md mục 3, docs/agent-flow.md §6.1 và docs/mcp-architecture.md. Vi phạm đã biết được ghi trong scripts/architecture-baseline.txt; vi phạm MỚI làm script thất bại.
 
 Mã thoát: 0 = đạt, 1 = có vi phạm mới, 2 = lỗi khi chạy script.
 """
@@ -28,6 +28,7 @@ PROJECT_PACKAGES = {
     "tools",
     "database",
     "workflow",
+    "agent_core",
     "mcp_server",
     "api",
     "config",
@@ -36,7 +37,7 @@ PROJECT_PACKAGES = {
 }
 
 # Package dự án mà mỗi tầng KHÔNG được import.
-_OUTER = {"workflow", "mcp_server", "api"}
+_OUTER = {"workflow", "agent_core", "mcp_server", "api"}
 FORBIDDEN_INTERNAL: dict[str, set[str]] = {
     "contracts": PROJECT_PACKAGES - {"contracts"},
     "engines": {"database", "tools"} | _OUTER,
@@ -47,7 +48,9 @@ FORBIDDEN_INTERNAL: dict[str, set[str]] = {
     "exports": {"database", "tools"} | _OUTER,
     "tools": _OUTER,
     "database": {"engines", "tools", "sld", "exports", "ifc_engine", "dxf_engine"} | _OUTER,
-    "workflow": {"api", "mcp_server"},
+    "workflow": {"api", "agent_core", "mcp_server"},
+    # Lõi agent (docs/agent-flow.md §6.1): chỉ thấy HostTools, xem thêm ALLOWED_MODULES.
+    "agent_core": PROJECT_PACKAGES - {"contracts", "config", "workflow", "agent_core"},
     # Chỉ chuyển đổi tool: không gọi thẳng engine, IFC, database hay Workbench.
     "mcp_server": {
         "engines",
@@ -56,10 +59,17 @@ FORBIDDEN_INTERNAL: dict[str, set[str]] = {
         "sld",
         "exports",
         "database",
+        "agent_core",
         "api",
     },
     "api": {"mcp_server"},
     "config": PROJECT_PACKAGES - {"config"},
+}
+
+# Tầng chỉ được import đúng các module này của một package dự án. Import cả package
+# (``import workflow``, ``from workflow import orchestrator``) cũng bị từ chối vì với tới được module cấm.
+ALLOWED_MODULES: dict[tuple[str, str], set[str]] = {
+    ("agent_core", "workflow"): {"workflow.host_tools"},
 }
 
 # Thư viện bên ngoài mà mỗi tầng KHÔNG được import.
@@ -89,6 +99,7 @@ FORBIDDEN_EXTERNAL: dict[str, set[str]] = {
     "exports": {"supabase", "postgrest", "fastapi"},
     "tools": {"fastapi"},
     "workflow": {"fastapi"},
+    "agent_core": {"supabase", "postgrest", "ifcopenshell", "fastapi"},
     "mcp_server": {"supabase", "postgrest", "ifcopenshell", "fastapi"},
 }
 
@@ -99,8 +110,8 @@ GLOBAL_FORBIDDEN: dict[str, set[str]] = {
     "mcp_types": {"mcp_server", "tests"},
     "sqlite3": set(),  # Supabase là nguồn dữ liệu duy nhất
     "openpyxl": set(),  # Không đọc Excel ở đâu cả: playbook chỉ qua migration (U2, F007)
-    # Vòng lặp LLM nằm ở host (Claude, ChatGPT), không nằm trong server.
-    "openai": set(),
+    # Vòng lặp LLM nằm ở host (Claude, ChatGPT) hoặc trong agent_core/ (docs/agent-flow.md §6).
+    "openai": {"agent_core"},
     "groq": set(),
     "google": set(),
     "anthropic": set(),
@@ -109,11 +120,11 @@ GLOBAL_FORBIDDEN: dict[str, set[str]] = {
 # Không được có tool duyệt/áp dụng/xuất (docs/mcp-architecture.md §6).
 # Bắt cả `registry.add(..., name="x")` và `@server.tool(name="x")` của mcp_server.
 FORBIDDEN_TOOL_NAME = re.compile(
-    r"""\.(?:add|tool)\([^)]*name\s*=\s*["'](?P<name>[a-z0-9_]*(?:_approve|_apply|stage_reopen)[a-z0-9_]*|export_[a-z0-9_]+)["']""",
+    r"""\.(?:add|tool)\([^)]*name\s*=\s*["'](?P<name>[a-z0-9_]*(?:_approve|_apply|_finalize|stage_reopen)[a-z0-9_]*|export_[a-z0-9_]+)["']""",
     re.DOTALL,
 )
 # Tên hàm cũng là tên tool khi dùng decorator không có `name=`.
-FORBIDDEN_TOOL_FUNCTION = re.compile(r"^(?:\w*(?:approve|apply|reopen)\w*|export_\w+)$")
+FORBIDDEN_TOOL_FUNCTION = re.compile(r"^(?:\w*(?:approve|apply|reopen|finalize)\w*|export_\w+)$")
 
 SKIP_DIRS = {
     ".venv",
@@ -179,6 +190,9 @@ def check_file(path: Path) -> list[Violation]:
         top = module.split(".", 1)[0]
         if top in FORBIDDEN_INTERNAL.get(layer, set()):
             violations.append(Violation(rel, f"layer:{layer}->{top}", module))
+        allowed = ALLOWED_MODULES.get((layer, top))
+        if allowed is not None and module not in allowed:
+            violations.append(Violation(rel, f"module:{layer}->{top}", module))
         if top in FORBIDDEN_EXTERNAL.get(layer, set()):
             violations.append(Violation(rel, f"external:{layer}->{top}", module))
         if top in GLOBAL_FORBIDDEN and layer not in GLOBAL_FORBIDDEN[top]:
@@ -186,7 +200,7 @@ def check_file(path: Path) -> list[Violation]:
 
     for match in FORBIDDEN_TOOL_NAME.finditer(source):
         violations.append(Violation(rel, "agent-tool-forbidden", match.group("name")))
-    if layer == "mcp_server":
+    if layer in {"mcp_server", "agent_core"}:
         for node in ast.walk(tree):
             if isinstance(
                 node, ast.FunctionDef | ast.AsyncFunctionDef

@@ -56,6 +56,12 @@ Tiêu chí chấp nhận từng feature: `acceptance_criteria` trong `feature_li
 - Đổi giao diện Workbench, ngoài M11, M16, M17, M18, M20, M21, M29 và tham số link cần cho `review_url`.
 - Áp migration lên Supabase project chính.
 
+## Sprint "Luồng không khóa phase và lõi agent" (người dùng duyệt 2026-12-26)
+
+- **Feature:** T01, rồi M32 → M48, theo ba đợt ở `docs/agent-flow.md` §12: luồng (M32–M40), đề xuất (M41–M43), agent (M44–M48). Làm trên nhánh `feat/agent-flow`, mỗi feature một commit, không push.
+- **Ngưỡng đề xuất người dùng đồng ý:** tỉ số vòng 1,5; gần giới hạn từ 90%; bán kính dời 1,5 m; lợi ích tối thiểu 2 m dây hoặc 0,3 điểm % sụt áp. Lưu ở playbook, không ghi cứng.
+- **Ngoài phạm vi:** bản vẽ DXF thật (M31); đổi thuật toán engine ngoài phần tính lại và tính thử; tự host vLLM; migration lên project chính; gọi Qwen thật khi chưa được phép trong phiên.
+
 ## Cần người dùng
 
 - ~~Trả lời D1–D4 và xác nhận ngưỡng của điểm quyết định 1~~: xong 2026-12-22 (giữ mặc định D1–D4, ngưỡng 5/6), ghi trong `docs/implementation-plan.md`.

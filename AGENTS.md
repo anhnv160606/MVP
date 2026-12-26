@@ -3,9 +3,9 @@
 Dự án: **MCP server và skill thiết kế hệ thống điện từ IFC kiến trúc (nhà phố 2–5 tầng)**, cắm vào Claude và ChatGPT.
 Python 3.12 (`uv`), FastAPI, ifcopenshell, Supabase, MCP.
 
-Tài liệu chuẩn: `docs/mcp-architecture.md` (MCP, phiên stage, giao diện, bảo mật), rồi `docs/architecture.md` (miền điện, contract, engine, IFC, Supabase). Mâu thuẫn giữa hai file thì **file đầu thắng**; code khác tài liệu thì **tài liệu thắng**.
+Tài liệu chuẩn, theo thứ tự ưu tiên: `docs/agent-flow.md` (luồng không khóa phase, duyệt cuối, tính lại, đề xuất, lõi agent), `docs/mcp-architecture.md` (MCP, phiên stage, giao diện, bảo mật), `docs/architecture.md` (miền điện, contract, engine, IFC, Supabase). Mâu thuẫn giữa các file thì **file đứng trước thắng**; code khác tài liệu thì **tài liệu thắng**. Phần của `docs/agent-flow.md` thuộc feature chưa làm thì hai file sau vẫn mô tả đúng code hiện tại.
 
-"Coding Agent" là bạn, người sửa repo này. "Host AI" là Claude/ChatGPT chạy thiết kế qua MCP. Đừng lẫn hai vai.
+"Coding Agent" là bạn, người sửa repo này. "Host AI" là Claude/ChatGPT chạy thiết kế qua MCP. "Agent thiết kế" là lõi trong `agent_core/`, chạy trong Workbench. Đừng lẫn các vai. Quy tắc quyền cho Host AI áp dụng cho cả Agent thiết kế.
 
 Các từ **PHẢI / KHÔNG ĐƯỢC** là ràng buộc bắt buộc. Các từ **NÊN** là khuyến nghị.
 
@@ -18,7 +18,7 @@ Trước khi viết bất kỳ dòng code nào, làm **đúng thứ tự** sau:
 1. Đọc hết file này.
 2. Đọc mục trên cùng của `session-handoff.md`.
 3. Đọc `sprint-contract.md` và feature đang làm trong `feature_list.json`.
-4. Đọc `docs/mcp-architecture.md`. Với `docs/architecture.md` (rất dài), chỉ đọc các mục nêu trong `arch_refs` của feature.
+4. Đọc `docs/agent-flow.md` (mục của feature đang làm) và `docs/mcp-architecture.md`. Với `docs/architecture.md` (rất dài), chỉ đọc các mục nêu trong `arch_refs` của feature.
 5. Chạy `bash init.sh`. Nếu lỗi thì sửa môi trường trước, không bắt đầu feature.
 6. Đọc khi cần: `docs/PRODUCT.md` (yêu cầu), `docs/RELIABILITY.md` (khi có ghi dữ liệu, log, timeout), `docs/implementation-plan.md` (mốc, điểm quyết định).
 7. Trước khi đặt `pass` hoặc kết thúc phiên: `evaluator-rubric.md`, `clean-state-checklist.md`.
@@ -35,7 +35,7 @@ Nếu một file trong danh sách trên chưa tồn tại, ghi rõ điều đó 
 - Giữ thay đổi trong phạm vi feature đã chọn. Chỉ được sửa ngoài phạm vi khi có blocker, và chỉ sửa hẹp nhất có thể. Ghi lại chỗ sửa đó.
 - **Không** xóa hoặc vô hiệu hóa test để làm pipeline xanh.
 - Gặp mâu thuẫn giữa code và tài liệu thì làm theo tài liệu. Nếu chính tài liệu sai hoặc thiếu, dừng lại và ghi vào báo cáo; không tự quyết thiết kế mới.
-- **Không** dựng lại vòng lặp LLM, provider hay prompt trong server. Hướng dẫn cho host AI nằm ở `plugin/skills/`.
+- Vòng lặp LLM và provider **chỉ** nằm trong `agent_core/`. Hướng dẫn nghiệp vụ **chỉ** nằm ở `plugin/skills/`, dùng chung cho MCP và lõi agent; không chép thành bản thứ hai.
 - Đổi tên, tham số hoặc kết quả của một tool thì **PHẢI** sửa skill nhắc tới tool đó trong cùng thay đổi.
 - Chạy test với -q --tb=short, chỉ lấy vài dòng cuối; khi lỗi, chạy lại đúng test lỗi để xem chi tiết.
 ---
@@ -55,15 +55,16 @@ Script `scripts/check-architecture.sh` kiểm tra tự động các quy tắc n�
 | `database/` | `contracts/`, `supabase`, `config/` | `engines/`, `ifc_engine/`, `tools/`, `sld/`, `exports/`, `workflow/`, `mcp_server/`, `api/` |
 | `workflow/` | mọi tầng trừ `mcp_server/`, `api/` | `mcp_server/`, `api/`, `fastapi`, `mcp` |
 | `mcp_server/` | `workflow/`, `tools/`, `contracts/`, `config/`, SDK `mcp` | `engines/`, `ifc_engine/`, `sld/`, `exports/`, `database/`, `api/`, `fastapi`, `supabase`, `ifcopenshell` |
-| `api/` (Workbench) | `workflow/`, `contracts/`, `database/` (chỉ đọc) | `mcp_server/`; gọi `engines/` trực tiếp cho thao tác ghi |
-| mọi nơi | | `openai`, `groq`, `google`, `anthropic`, `sqlite3`, `openpyxl`; SDK `mcp`/`mcp_types` ngoài `mcp_server/` và `tests/` |
+| `agent_core/` | `contracts/`, `config/`, `workflow.host_tools`, SDK `openai` | Module khác của `workflow/` (nhất là `workflow.orchestrator`), `tools/`, `engines/`, `ifc_engine/`, `dxf_engine/`, `sld/`, `exports/`, `database/`, `api/`, `mcp_server/`, `supabase`, `fastapi`, `ifcopenshell` |
+| `api/` (Workbench) | `workflow/`, `agent_core/`, `contracts/`, `database/` (chỉ đọc) | `mcp_server/`; gọi `engines/` trực tiếp cho thao tác ghi |
+| mọi nơi | | `groq`, `google`, `anthropic`, `sqlite3`, `openpyxl`; SDK `openai` ngoài `agent_core/`; SDK `mcp`/`mcp_types` ngoài `mcp_server/` và `tests/`; `agent_core/` ngoài `api/` và `tests/` |
 
 Các bất biến khác:
 
 - **Supabase là nguồn dữ liệu duy nhất.** Không thêm SQLite, file JSON trạng thái, hay đọc Excel lúc runtime. Cache trong `workspace_dir` phải xóa được và tái tạo được.
-- **LLM không bao giờ tự duyệt, tự áp dụng (apply) hoặc tự export.** Các tool `*_approve`, `*_apply`, `export_*`, `stage_reopen` không được có trong MCP server. Không dựa vào annotation hay `visibility` của MCP để bảo vệ.
+- **LLM không bao giờ tự duyệt, tự áp dụng (apply) hoặc tự export.** Các tool `*_approve`, `*_apply`, `*_finalize`, `export_*`, `stage_reopen` không được có trong MCP server hay `agent_core/`. Lời "đồng ý" trong chat không phải duyệt cuối; duyệt cuối chỉ là nút của kỹ sư trên Workbench. Không dựa vào annotation hay `visibility` của MCP để bảo vệ.
 - **Workbench không được ra Internet.** Tunnel hoặc HTTPS công khai chỉ trỏ vào cổng MCP, và phải có xác thực.
-- **Trạng thái phiên stage nằm ở Supabase**, không nằm trong RAM hay trong phiên MCP.
+- **Trạng thái phiên stage, hội thoại và lượt chạy của agent nằm ở Supabase**, không nằm trong RAM hay trong phiên MCP.
 - **Không hard-code giá trị kỹ thuật điện** (sụt áp, hệ số, dự phòng, Iz, kích thước…). Mọi giá trị lấy từ playbook (`tham_so_thiet_ke` và các bảng catalog) qua `PlaybookRepository`.
 - **Contract nằm duy nhất trong `contracts/`.** Không định nghĩa lại model Pydantic trùng ở nơi khác.
 - **Đơn vị SI và hậu tố đơn vị** trong tên trường (`_m`, `_a`, `_w`, `_pct`…). Tọa độ là mét trong hệ tọa độ thế giới của model.
@@ -88,6 +89,8 @@ Quy tắc:
 - Mức 1 lỗi thì **không** chạy mức 2. Mức 2 lỗi thì **không** chạy mức 3.
 - Repository vẫn khởi động lại được theo đường chuẩn (`bash init.sh`) sau khi thay đổi.
 - Feature xuất hiện trong `feature_list.json` với `status: "pass"` và `evidence` đạt chuẩn ở mục 6.
+
+Mọi test dùng LLM giả. Gọi model thật chỉ khi người dùng cho phép trong phiên, sau khi báo ước tính số token.
 
 Test có marker `live` (gọi Supabase **project chính**) và lượt thử bằng host AI thật (Claude, ChatGPT) **không** thuộc Definition of Done và chỉ chạy khi người dùng cho phép rõ ràng.
 
@@ -200,7 +203,8 @@ Trên Windows, chạy các lệnh `bash` bằng Git Bash.
 
 ## 9. An toàn và bí mật
 
-- **Không** in, log, commit hoặc gửi ra ngoài giá trị trong `.env` (`SUPABASE_KEY`, `API_TOKEN`, API key LLM còn sót).
+- **Không** in, log, commit hoặc gửi ra ngoài giá trị trong `.env` (`SUPABASE_KEY`, `API_TOKEN`, `LLM_API_KEY`…).
+- **Không** gửi bản vẽ công trình thật lên API LLM miễn phí. Dùng `tests/fixtures/Ifc4_SampleHouse.ifc`.
 - Backend dùng key `service_role` / `sb_secret_*`. **Không** nới quyền `anon`/`public` trên Supabase để chữa lỗi.
 - **Không** chạy lệnh ghi lên Supabase **project chính**, gọi LLM thật, hay xóa dữ liệu/bucket của project chính khi chưa được người dùng cho phép rõ ràng trong phiên. Project test riêng theo mục 4.1 là ngoại lệ đã được cho phép thường trực.
 - **Không** dùng `--no-verify`, không force push, không viết lại lịch sử git.
