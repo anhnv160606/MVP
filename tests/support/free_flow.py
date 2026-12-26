@@ -5,14 +5,20 @@ Dùng chung cho e2e (fake Supabase) và integration (project test); không gọi
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
+import httpx
 import pytest
 
 from contracts.changes import EditRequest
-from contracts.common import Stage
+from contracts.common import Stage, canonical_hash
+from contracts.dry_run import StageOperations
+from tests.fakes.fake_supabase import FakeSupabase
 from tests.support.stage_api import (
     finalize,
     finalize_body,
@@ -21,6 +27,7 @@ from tests.support.stage_api import (
     wait_idle,
 )
 from tests.unit.dxf_engine.conftest import files
+from workflow.dry_run import DryRunner
 
 # Kịch bản sửa ngược nhiều stage: agent chỉ làm được khi kỹ sư yêu cầu (M40).
 ASKED = EditRequest(basis="engineer_request", request_quote="sửa giúp tôi")
@@ -336,6 +343,112 @@ def check_undo_after_later_edits(api: Any, backend: Any, pid: str) -> None:
     recompute(api, pid)
 
 
+@contextmanager
+def no_writes(client: Any) -> Iterator[None]:
+    """Không lượt ghi nào vào Supabase: RPC, bảng, Storage (fake lẫn project test qua httpx)."""
+    seen: list[str] = []
+    real = httpx.Client.send
+
+    def send(self: httpx.Client, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        if request.method not in ("GET", "HEAD"):
+            seen.append(f"{request.method} {request.url.path}")
+        return real(self, request, **kwargs)
+
+    fake = isinstance(client, FakeSupabase)
+    before = copy.deepcopy(client.tables) if fake else None
+    calls = len(client.rpc_calls) if fake else 0
+    buckets = {k: len(v) for k, v in client.storage.buckets.items()} if fake else None
+    httpx.Client.send = send  # type: ignore[method-assign, assignment]
+    try:
+        yield
+    finally:
+        httpx.Client.send = real  # type: ignore[method-assign]
+    assert seen == []
+    if fake:
+        assert client.tables == before and client.rpc_calls[calls:] == []
+        assert {k: len(v) for k, v in client.storage.buckets.items()} == buckets
+
+
+def check_dry_run(api: Any, backend: Any, pid: str) -> None:
+    """M41: tính thử dời một ổ cắm không ghi gì; sửa thật rồi "Cập nhật", hoặc áp dụng thẳng, cho đúng
+    kết quả đã báo."""
+    orch = api.app.state.orchestrator
+    dry = DryRunner(orch)
+
+    def call(work: Any) -> Any:
+        return api.portal.call(work)
+
+    def heads() -> dict[str, Any]:
+        return {s: backend.revisions.latest(pid, s) for s in STAGES}
+
+    def result_hash() -> str:
+        return canonical_hash({s: row["payload_hash"] for s, row in heads().items()})
+
+    start_rows = heads()
+    circuits = start_rows["panels"]["payload"]["circuits"]
+    circuit_of = {i: c["circuit_id"] for c in circuits for i in c["device_ids"]}
+    routed = {r["owner_id"] for r in start_rows["routing"]["payload"]["routes"]}
+    tried = plan = chosen = None
+    for device in start_rows["devices"]["payload"]["devices"]:
+        locked = {"position_m", "host_id"} & set(device["meta"]["locked_fields"])
+        if device["device_type"] != "outlet" or locked:
+            continue
+        if circuit_of.get(device["device_id"]) not in routed:
+            continue
+        at = device["position_m"]
+        for dx, dy in ((0.3, 0.0), (0.0, 0.3)):
+            op = {
+                "op": "set",
+                "entity_type": "device",
+                "entity_id": device["device_id"],
+                "path": "form",
+                "value": {"x_m": round(at["x"] + dx, 3), "y_m": round(at["y"] + dy, 3)},
+                "reason": "thử vị trí",
+            }
+            plan = [StageOperations.model_validate({"stage": "devices", "operations": [op]})]
+            with no_writes(backend.client):
+                tried = call(lambda plan=plan: dry.dry_run(pid, plan))
+            if tried.feasible and any(m.entity_id for m in tried.metrics):
+                chosen = device
+                break
+        if chosen:
+            break
+    assert tried is not None and plan is not None and chosen is not None
+    assert heads() == start_rows
+    circuit = circuit_of[chosen["device_id"]]
+    own = [m for m in tried.metrics if m.entity_id]
+    assert {m.entity_id for m in own} == {circuit}
+    system = next(m for m in tried.metrics if m.key == "cable_length_m" and not m.entity_id)
+    routes = start_rows["routing"]["payload"]["routes"]
+    assert system.before == round(sum(r["length_total_m"] for r in routes), 3)
+
+    # Đường thường: agent sửa theo yêu cầu rồi "Cập nhật".
+    done = agent_edit(
+        api, backend, pid, "devices", plan[0].operations[0].model_dump(exclude={"reason"})
+    )
+    recompute(api, pid)
+    assert result_hash() == tried.result_hash
+    assert api.post(f"/projects/{pid}/changes/{done}/undo").status_code == 200
+
+    # Áp dụng thẳng: version nền đã khác nên tính thử lại, rồi lưu đúng kết quả đó trong một đợt.
+    again = call(lambda: dry.dry_run(pid, plan))
+    assert [m.after for m in again.metrics] == [m.after for m in tried.metrics]
+    applied = call(lambda: dry.apply(pid, plan, expected_hash=again.result_hash))
+    assert applied.change_set is not None and result_hash() == again.result_hash
+    assert set(applied.change_set.versions) == set(STAGES)
+    assert project_state(api, pid)["bundle"]["consistent"]
+
+    # Trường vừa áp dụng là khóa của kỹ sư: phương án dời tiếp bị từ chối, không ghi gì.
+    back = {"x_m": chosen["position_m"]["x"], "y_m": chosen["position_m"]["y"]}
+    op = plan[0].operations[0].model_copy(update={"value": back})
+    plan = [StageOperations(stage=Stage.DEVICES, operations=[op])]
+    with no_writes(backend.client):
+        refused = call(lambda: dry.dry_run(pid, plan))
+    assert not refused.feasible and refused.new_issues[0].code == "LOCK_CONFLICT", refused
+    undone = api.post(f"/projects/{pid}/changes/{applied.change_set.change_set_id}/undo")
+    assert undone.status_code == 200, undone.text
+
+
 def path_of(segments: list[dict[str, Any]]) -> list[Any]:
     """Các đỉnh của tuyến, không kể chỗ cắt đoạn do đổi ống/máng."""
     points = [segments[0]["start"], *(s["end"] for s in segments)]
@@ -422,6 +535,7 @@ def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
     check_power_change(api, backend, pid)
     check_move_outlet(api, backend, pid)
     check_undo_after_later_edits(api, backend, pid)
+    check_dry_run(api, backend, pid)
 
     # M33: bộ khớp; "Đồng ý, đi tiếp" chỉ ghi mốc, sai version thì từ chối.
     state = project_state(api, pid)

@@ -226,9 +226,9 @@ Có lần dời làm mất tuyến vì thiết bị hoặc tủ rơi vào chỗ 
 ### 5.1 Tính thử
 
 ```python
-class DryRunRequest(Contract):
-    base: dict[Stage, int]  # version của từng phase lúc tính
-    operations: list[StageOperations]  # [{stage, operations: list[DraftOperation]}]
+class StageOperations(Contract):  # đầu vào là list các mục này
+    stage: Stage
+    operations: list[DraftOperation]
 
 
 class Metric(Contract):
@@ -242,13 +242,15 @@ class DryRunResult(Contract):
     base: dict[Stage, int]
     feasible: bool  # thao tác hợp lệ và không sinh lỗi mới
     metrics: list[Metric]
-    changes: list[EntityChange]
+    changes: list[DesignChange]
     new_issues: list[Issue]
     resolved_issues: list[Issue]
-    result_hash: str
+    result_hash: str | None  # None khi thao tác bị từ chối
 ```
 
 Tính thử gọi **đúng hàm tính lại của §4**, với kho revision tạm trong RAM (đọc từ Supabase, ghi vào RAM). Không có bản tính riêng nên số trên thẻ là số sẽ có sau khi áp dụng. `routing_place_riser(dry_run)` là tiền lệ đã có.
+
+**Đã làm (M41):** `DryRunner` (`workflow/dry_run.py`): `dry_run()` không ghi gì; `apply(expected_hash=...)` tính lại rồi chỉ lưu khi ra đúng `result_hash` đã hiện, sửa và tính lại chung một đợt thay đổi. Dùng playbook đã ghim trong bản nháp. Còn stage "cần cập nhật" hoặc đang chạy thì từ chối. Thao tác bị luật hoặc khóa chặn thì `feasible=False`; lỗi chương trình thì vẫn là lỗi.
 
 ### 5.2 Danh sách thay đổi
 

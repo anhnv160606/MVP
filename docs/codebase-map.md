@@ -267,6 +267,7 @@ Không đọc file, không gọi mạng. Nhận contract + playbook, trả contr
 |---|---|
 | `pipeline.py` | Định nghĩa stage, `TOOLSETS` (tool AI được dùng ở mỗi stage), bảng chuyển trạng thái, `check_transition()` |
 | `orchestrator.py` | `Orchestrator`: `run_stage`, `cancel`, `modify_draft`, `restore_draft`, `finalize`, `recompute`, `undo_changes`, `reconcile`, `export`. Khóa theo project |
+| `dry_run.py` | `DryRunner`: tính thử trên lớp tạm trong RAM và áp dụng đúng kết quả đã tính (M41) |
 | `agent_locks.py` | `settle_agent_locks()`: chốt khóa sau khi AI sửa theo `basis` (M40) |
 | `runtime.py` | Stage devices: `DevicesRunner`, `DevicesEditor`, `DevicesApplier` |
 | `runtime_panels.py` | Stage panels: `PanelsRunner/Editor/Applier` |
