@@ -1192,9 +1192,9 @@
         ],
         "e2e": []
       },
-      "status": "not_started",
+      "status": "in_progress",
       "evidence": "",
-      "notes": ""
+      "notes": "Code và unit xong 2026-12-26; chờ lượt integration đầy đủ cuối đợt 1. engines/routing/partial.py; đo ở docs/agent-flow.md §4.5: 0 tuyến không liên quan bị đổi trên cả ba nhà."
     },
     {
       "id": "M37",

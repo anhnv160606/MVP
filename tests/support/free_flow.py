@@ -86,6 +86,138 @@ def run_all_stages(api: Any, backend: Any, pid: str) -> None:
         start(api, pid, stage)
 
 
+def rename_outlet(api: Any, backend: Any, pid: str, name: str) -> None:
+    latest = backend.revisions.latest(pid, "devices")
+    outlet = next(d for d in latest["payload"]["devices"] if d["device_type"] == "outlet")
+    op = {
+        "op": "set",
+        "entity_type": "device",
+        "entity_id": outlet["device_id"],
+        "path": "form",
+        "value": {"name": name},
+        "reason": "Kỹ sư đổi tên",
+    }
+    edited = operate(api, pid, "devices", int(latest["version"]), [op])
+    assert edited.status_code == 200, edited.text
+
+
+def check_move_outlet(api: Any, backend: Any, pid: str) -> None:
+    """M36: đang ở sizing, dời một ổ cắm → chỉ tuyến, cáp, CB của mạch đó được đổi."""
+    before = {s: backend.revisions.latest(pid, s)["payload"] for s in STAGES}
+    circuit_of = {i: c["circuit_id"] for c in before["panels"]["circuits"] for i in c["device_ids"]}
+    routed = {r["owner_id"] for r in before["routing"]["routes"]}
+    latest = backend.revisions.latest(pid, "devices")
+    moved = None
+    for device in latest["payload"]["devices"]:
+        at = device["position_m"]
+        if device["device_type"] != "outlet" or circuit_of.get(device["device_id"]) not in routed:
+            continue
+        for dx, dy in ((0.3, 0.0), (0.0, 0.3)):
+            op = {
+                "op": "set",
+                "entity_type": "device",
+                "entity_id": device["device_id"],
+                "path": "form",
+                "value": {"x_m": round(at["x"] + dx, 3), "y_m": round(at["y"] + dy, 3)},
+                "reason": "Kỹ sư dời ổ cắm",
+            }
+            response = operate(api, pid, "devices", int(latest["version"]), [op])
+            if response.status_code != 200:
+                continue
+            latest = backend.revisions.latest(pid, "devices")
+            now = next(
+                d for d in latest["payload"]["devices"] if d["device_id"] == device["device_id"]
+            )
+            if now["position_m"] != at:
+                moved = device["device_id"]
+                break
+        if moved:
+            break
+    assert moved is not None, "không dời được ổ cắm nào"
+    circuit = circuit_of[moved]
+    for stage in STAGES[1:]:
+        start(api, pid, stage, "reconcile")
+    after = {s: backend.revisions.latest(pid, s)["payload"] for s in STAGES}
+
+    where = [{p["panel_id"]: p["location"] for p in x["panels"]["panels"]} for x in (before, after)]
+    assert where[0] == where[1]  # tủ đứng yên
+
+    def paths(payload: Any) -> dict[str, tuple[Any, float]]:
+        return {
+            r["owner_id"]: (path_of(r["segments"]), r["length_total_m"])
+            for r in payload["routing"]["routes"]
+        }
+
+    old, new = paths(before), paths(after)
+    assert set(old) == set(new)
+    assert {k for k in old if old[k] != new[k]} == {circuit}
+    lines = [{x["owner_id"]: x for x in p["sizing"]["lines"]} for p in (before, after)]
+    assert set(lines[0]) == set(lines[1])
+    for owner in set(lines[0]) - {circuit}:
+        for choice in ("cable", "protection"):
+            assert lines[0][owner][choice] == lines[1][owner][choice], (owner, choice)
+    for stage in STAGES[2:]:  # kiểm tra toàn hệ thống chạy lại cho bản mới
+        assert backend.revisions.latest(pid, stage)["validation"]["checked_rules"]
+
+
+def path_of(segments: list[dict[str, Any]]) -> list[Any]:
+    """Các đỉnh của tuyến, không kể chỗ cắt đoạn do đổi ống/máng."""
+    points = [segments[0]["start"], *(s["end"] for s in segments)]
+    turns = [points[0]]
+    for a, b, c in zip(points, points[1:], points[2:], strict=False):
+        d1 = [round(b[k] - a[k], 3) for k in "xyz"]
+        d2 = [round(c[k] - b[k], 3) for k in "xyz"]
+        same_axis = [v != 0 for v in d1] == [v != 0 for v in d2]
+        if not (same_axis and sum(x * y for x, y in zip(d1, d2, strict=True)) > 0):
+            turns.append(b)
+    return [*turns, points[-1]]
+
+
+def check_power_change(api: Any, backend: Any, pid: str) -> None:
+    """M35: đổi công suất một thiết bị → mạch của nó và mọi feeder phía trên đổi, mạch khác giữ cáp, CB."""
+    before = {s: backend.revisions.latest(pid, s)["payload"] for s in STAGES}
+    latest = backend.revisions.latest(pid, "devices")
+    device = next(d for d in latest["payload"]["devices"] if d.get("p_w"))
+    circuit = next(
+        c for c in before["panels"]["circuits"] if device["device_id"] in c["device_ids"]
+    )
+    op = {
+        "op": "set",
+        "entity_type": "device",
+        "entity_id": device["device_id"],
+        "path": "form",
+        "value": {"p_w": device["p_w"] + 40},
+        "reason": "Kỹ sư đổi công suất",
+    }
+    edited = operate(api, pid, "devices", int(latest["version"]), [op])
+    assert edited.status_code == 200, edited.text
+    for stage in STAGES[1:]:
+        start(api, pid, stage, "reconcile")
+    after = {s: backend.revisions.latest(pid, s)["payload"] for s in STAGES}
+
+    def by_id(payload: Any, section: str, key: str) -> dict[str, Any]:
+        return {e[key]: e for e in payload[section]}
+
+    old = by_id(before["panels"], "circuits", "circuit_id")
+    new = by_id(after["panels"], "circuits", "circuit_id")
+    changed = {i for i in old if old[i]["p_demand_w"] != new[i]["p_demand_w"]}
+    assert changed == {circuit["circuit_id"]}
+    parent = {f["downstream_panel_id"]: f for f in before["panels"]["feeders"]}
+    chain, panel_id = set(), circuit["panel_id"]
+    while panel_id in parent:
+        chain.add(parent[panel_id]["feeder_id"])
+        panel_id = parent[panel_id]["upstream_panel_id"]
+    old_f = by_id(before["panels"], "feeders", "feeder_id")
+    new_f = by_id(after["panels"], "feeders", "feeder_id")
+    assert {i for i in old_f if old_f[i]["p_demand_w"] != new_f[i]["p_demand_w"]} == chain
+    old_l = by_id(before["sizing"], "lines", "owner_id")
+    new_l = by_id(after["sizing"], "lines", "owner_id")
+    assert set(old_l) == set(new_l)
+    for owner in set(old_l) - changed - chain:
+        for choice in ("cable", "protection"):
+            assert new_l[owner][choice] == old_l[owner][choice], (owner, choice)
+
+
 def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
     run_all_stages(api, backend, pid)
     assert [statuses(api, pid)[s] for s in STAGES] == ["in_review"] * 4
@@ -96,18 +228,7 @@ def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
     )
 
     # Đang ở sizing vẫn sửa được devices; ba stage sau báo "cần cập nhật" kèm nguồn.
-    latest = backend.revisions.latest(pid, "devices")
-    outlet = next(d for d in latest["payload"]["devices"] if d["device_type"] == "outlet")
-    op = {
-        "op": "set",
-        "entity_type": "device",
-        "entity_id": outlet["device_id"],
-        "path": "form",
-        "value": {"name": "Ổ cắm đổi tên"},
-        "reason": "Kỹ sư đổi tên",
-    }
-    edited = operate(api, pid, "devices", int(latest["version"]), [op])
-    assert edited.status_code == 200, edited.text
+    rename_outlet(api, backend, pid, "Ổ cắm đổi tên")
     now = {s["stage"]: s for s in project_state(api, pid)["stages"]}
     assert [now[s]["status"] for s in STAGES] == ["in_review", "stale", "stale", "stale"]
     assert now["panels"]["stale_reason"]["changed_stage"] == "devices"
@@ -121,6 +242,9 @@ def check_flow_without_locks(api: Any, backend: Any, pid: str) -> None:
         for ref in backend.revisions.latest(pid, stage)["source_refs"]["upstream"]:
             current = backend.revisions.stage_state(pid, ref["stage"]).draft_version
             assert ref["version"] == current, (stage, ref)
+
+    check_power_change(api, backend, pid)
+    check_move_outlet(api, backend, pid)
 
     # M33: bộ khớp; "Đồng ý, đi tiếp" chỉ ghi mốc, sai version thì từ chối.
     state = project_state(api, pid)

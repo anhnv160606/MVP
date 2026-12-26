@@ -45,7 +45,7 @@ def service(cloud_client, cloud_project, ctr, snapshot, scene):  # noqa: F811
         project_id, architecture_file_id=file_row["id"], model_revision=ctr.model_revision
     )
     panels, devices, circuits = scene
-    circuits = [c for c in circuits if c.circuit_id != "c-tank"]  # c-tank: NO_ROUTE (F022)
+    circuits = [c for c in circuits if c.circuit_id != "c-away"]  # c-away: NO_ROUTE (F022)
     tools = RoutingTools(ctr, snapshot, devices=devices, panels=panels, circuits=circuits)
     refs = SourceRefs(
         project_id=project_id,

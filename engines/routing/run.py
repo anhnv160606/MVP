@@ -100,6 +100,30 @@ def assign_circuit_risers(
     return {c: rid for c, rid in chosen.items() if rid is not None}
 
 
+def sticky_risers(
+    previous: Sequence[Route], candidates: Sequence[RiserCandidate], placed: RiserCandidate | None
+) -> tuple[list[Route], RiserCandidate | None]:
+    """M36: tuyến phải đi lại vẫn dùng trục cũ của nó khi trục đó còn là ứng viên; tuyến mới đi trục
+    đang được dùng nhiều nhất. Dời một tủ không tự đổi trục của cả nhà.
+
+    Trả (tuyến cũ với ``riser_id`` coi như đã khóa, trục mặc định) cho ``assign_risers`` và
+    ``assign_circuit_risers``."""
+    usable = {c.riser_id: c for c in [*candidates, *([placed] if placed else [])]}
+    used = Counter(r.riser_id for r in previous if r.riser_id in usable)
+    default = placed
+    if default is None and used:
+        default = usable[min((r for r in used if r), key=lambda rid: (-used[rid], rid))]
+    routes = []
+    for route in previous:
+        if route.riser_id in usable and RISER_LOCK not in route.meta.locked_fields:
+            locks = [*route.meta.locked_fields, RISER_LOCK]
+            route = route.model_copy(
+                update={"meta": route.meta.model_copy(update={"locked_fields": locks})}
+            )
+        routes.append(route)
+    return routes, default
+
+
 def placed_riser(risers: Sequence[RiserCandidate]) -> RiserCandidate | None:
     """Trục kỹ sư tự đặt trong bản nháp trước (nhiều nhất một)."""
     return next((r for r in sorted(risers, key=lambda r: r.riser_id) if r.kind == "engineer"), None)

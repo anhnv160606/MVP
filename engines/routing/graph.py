@@ -75,6 +75,14 @@ def _node(x: float, y: float, z: float) -> Node:
     return (_r(x), _r(y), _r(z))
 
 
+def panel_node(panel: Panel) -> Node | None:
+    """Nút của tủ trong đồ thị: tâm đỉnh tủ."""
+    if panel.location is None:
+        return None
+    p = panel.location.position_m
+    return _node(p.x, p.y, p.z + panel.envelope_m.height_m / 2)
+
+
 # --- đầu vào ---------------------------------------------------------------------------------
 
 
@@ -92,6 +100,8 @@ class RoutingModel:
     panels: Sequence[Panel] = ()
     risers: Sequence[RiserCandidate] = ()
     layer_hashes: Mapping[str, str] = field(default_factory=dict)  # tên layer → hash nội dung
+    # M36: đầu đoạn của các tuyến giữ lại; lưới có đường qua các điểm này nên tuyến cũ còn trên đồ thị
+    kept_points: Sequence[Node] = ()
 
 
 @dataclass(frozen=True)
@@ -146,6 +156,7 @@ class VoidSpan:
 @dataclass
 class RoutingGraph:
     revision: str  # routing_graph_revision (Sha256)
+    base_revision: str  # routing_base_revision
     graph: nx.Graph
     z_route_m: dict[str, float]  # storey_id → cao độ mặt phẳng đi ngang
     issues: list[Issue]
@@ -204,25 +215,49 @@ def routing_parameters(parameters: Sequence[DesignParameter]) -> dict[str, float
     return values
 
 
+def _base_inputs(
+    model_revision: str, values: Mapping[str, float], rules: Mapping[str, ZoneRule]
+) -> dict[str, Any]:
+    return {
+        "algorithm": GRAPH_ALGORITHM,
+        "model_revision": model_revision,
+        "parameters": {code: float(values[code]) for code in sorted(values)},
+        "routing_rules": [
+            {"zone": r.zone, "allowed": r.allowed, "cost": r.cost}
+            for r in sorted(rules.values(), key=lambda r: r.zone)
+        ],
+    }
+
+
+def routing_base_revision(
+    model_revision: str,
+    parameters: Sequence[DesignParameter],
+    routing_rules: Sequence[Mapping[str, Any]],
+) -> str:
+    """Phần đầu vào chung của mọi tuyến: kiến trúc và quy tắc đi tuyến, không gồm thiết bị, tủ, trục
+    (M36: vào fingerprint từng tuyến thay cho ``routing_graph_revision``)."""
+    return canonical_hash(
+        _base_inputs(
+            model_revision, routing_parameters(parameters), parse_routing_rules(routing_rules)
+        )
+    )
+
+
 def routing_graph_revision(
     model: RoutingModel, values: Mapping[str, float], rules: Mapping[str, ZoneRule]
 ) -> str:
-    """hash(model_revision, hash các layer đầu vào, tham số tuyến, trục đứng) — §12.3 mục 9."""
-    return canonical_hash(
-        {
-            "algorithm": GRAPH_ALGORITHM,
-            "model_revision": model.model_revision,
-            "layers": dict(sorted(model.layer_hashes.items())),
-            "parameters": {code: float(values[code]) for code in sorted(values)},
-            "routing_rules": [
-                {"zone": r.zone, "allowed": r.allowed, "cost": r.cost}
-                for r in sorted(rules.values(), key=lambda r: r.zone)
-            ],
-            "risers": [
-                r.model_dump(mode="json") for r in sorted(model.risers, key=lambda r: r.riser_id)
-            ],
-        }
-    )
+    """hash(model_revision, hash các layer đầu vào, tham số tuyến, trục đứng, đường lưới giữ lại)
+    — §12.3 mục 9."""
+    inputs = {
+        **_base_inputs(model.model_revision, values, rules),
+        "layers": dict(sorted(model.layer_hashes.items())),
+        "risers": [
+            r.model_dump(mode="json") for r in sorted(model.risers, key=lambda r: r.riser_id)
+        ],
+    }
+    if model.kept_points:
+        inputs["kept_points"] = [list(p) for p in sorted(set(model.kept_points))]
+    return canonical_hash(inputs)
 
 
 def build_routing_graph(
@@ -1054,6 +1089,7 @@ class _Builder:
     def _register_points(self) -> list[Callable[[], None]]:
         """Đưa tọa độ thiết bị/tủ/trục vào đường lưới; trả các bước nối chạy sau khi có lưới."""
         steps: list[Callable[[], None]] = []
+        self._register_kept()
         for device in sorted(self.model.devices, key=lambda d: d.device_id):
             grid = self.grids.get(device.space_id)
             if grid is None:
@@ -1091,6 +1127,22 @@ class _Builder:
                     point.x, point.y, grid.z
                 )
         return steps
+
+    def _register_kept(self) -> None:
+        """M36: đường lưới qua các điểm của tuyến giữ lại, chỉ trong phòng có điểm đó."""
+        reach = self.values[WALL_OFFSET] + GEOMETRY_TOL_M
+        by_z: dict[float, list[Vec]] = {}
+        for x, y, z in sorted(set(self.model.kept_points)):
+            by_z.setdefault(z, []).append((x, y))
+        for _space_id, grid in sorted(self.grids.items()):
+            points = by_z.get(grid.z)
+            if not points:
+                continue
+            near = shapely.dwithin(grid.polygon, shapely.points(points), reach)
+            for (x, y), ok in zip(points, near, strict=True):
+                if ok:
+                    grid.xs.add(x)
+                    grid.ys.add(y)
 
     def _riser_grid(self, riser: RiserCandidate, storey_id: str) -> _Grid | None:
         own = self.grids.get(riser.space_id) if riser.space_id else None
@@ -1164,6 +1216,7 @@ class _Builder:
             if g is not grid and g.storey_id == grid.storey_id and device.host_id in g.wall_ids
         ]
         found = False
+        kept = set(self.model.kept_points)  # M36: tuyến giữ lại phải đi vòng đúng chỗ cũ
         for side in (-1.0, 1.0):
             coords = sorted(
                 {
@@ -1172,7 +1225,12 @@ class _Builder:
                     for c in (owner.by_x if along_x else owner.by_y)
                     if (c - here) * side > COORD_EPS_M and lo <= c <= hi
                 },
-                key=lambda ci: (abs(ci[0] - here), ci[1]),
+                key=lambda ci: (
+                    (_node(ci[0], node[1], node[2]) if along_x else _node(node[0], ci[0], node[2]))
+                    not in kept,
+                    abs(ci[0] - here),
+                    ci[1],
+                ),
             )
             for c, i in coords[: DETOUR_TRIES * len(owners)]:
                 target = owners[i]
@@ -1206,7 +1264,8 @@ class _Builder:
         location = panel.location
         assert location is not None
         p = location.position_m
-        node = _node(p.x, p.y, p.z + panel.envelope_m.height_m / 2)  # đỉnh tủ
+        node = panel_node(panel)
+        assert node is not None
         top = _node(p.x, p.y, grid.z)
         self._add_node(node, "panel", grid.storey_id, grid.node_space_id)
         self.nodes[node]["panel_id"] = panel.panel_id
@@ -1409,6 +1468,9 @@ class _Builder:
                     )
         return RoutingGraph(
             revision=self.revision,
+            base_revision=canonical_hash(
+                _base_inputs(self.model.model_revision, self.values, self.rules)
+            ),
             graph=graph,
             z_route_m=dict(self.z_route),
             issues=self.issues,

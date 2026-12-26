@@ -114,7 +114,7 @@ Cảnh báo không chặn duyệt. Hộp thoại liệt kê cảnh báo và bắ
 
 ### 4.1 Đồ thị phụ thuộc
 
-Dùng bảng fingerprint ở `docs/architecture.md` §5.3, thêm hai điểm: fingerprint feeder phải tính **mọi mạch phía dưới tới tủ tổng** (hiện chỉ tính tủ con trực tiếp), và fingerprint tuyến không dùng `routing_graph_revision` toàn nhà nữa mà dùng phần đầu vào của riêng tuyến đó.
+Dùng bảng fingerprint ở `docs/architecture.md` §5.3, gồm hai điểm mới: fingerprint feeder tính **mọi mạch phía dưới tới tủ tổng** (M35), và fingerprint tuyến không dùng `routing_graph_revision` toàn nhà nữa mà dùng phần đầu vào của riêng tuyến đó (M36).
 
 ```mermaid
 flowchart LR
@@ -201,7 +201,21 @@ Thời gian là tổng các bước đã đo riêng, giả định hình học I
 
 "Chạy lại toàn bộ" vẫn có cho kỹ sư, và đi theo cách A.
 
-**Giới hạn của số đo:** chỉ thử dời một ổ cắm; chưa đo dời tủ hay trục. Trên IFC lớn, phép đo feeder chạy riêng có 1 trong 2 feeder không có tuyến, trong khi lượt chạy thật của phase routing không có lỗi; chưa tìm nguyên nhân, và không số nào ở bảng trên dùng tới nó.
+**Đã làm bước 1 và 2 (M34).** `CachedReader` (`ifc_engine/cached_reader.py`) và `ArchitectureCache` (`workflow/architecture_cache.py`). Đo trên IFC lớn, gồm cả hình học cho panels và routing: lần đầu 125 s, đọc lại trong RAM dưới 0,01 s, đọc từ file sau khi khởi động lại 0,02 s; file cache 78 KB; kết quả trùng hoàn toàn với đọc thẳng IFC. Làm nóng nền chạy ở **tiến trình con**, vì ifcopenshell giữ GIL: đọc trong một luồng của Workbench làm đứng mọi yêu cầu khác, có lúc 17 s. Mở mặt bằng của project là lúc bắt đầu làm nóng; chỉ áp dụng với IFC từ 10 MB.
+
+**Đã làm bước 3–5 (M36).** `engines/routing/partial.py`. Đo cả lượt đi lại và kiểm tra (gồm tìm ứng viên trục, dựng đồ thị, đi tuyến, gom máng, kiểm tra), hình học đã có trong cache, chưa gồm Supabase; trung vị, giây:
+
+| | Nhà mẫu IFC4 | DXF, 2 tủ | DXF, 1 tủ | IFC Revit lớn, 2 tủ |
+|---|---|---|---|---|
+| Chạy toàn bộ (1 lần) | 0,42 | 1,61 | 1,97 | 1,60 |
+| Dời ổ cắm (16 lần) | 0,25 | 0,72 | 0,65 | 0,63 |
+| Dời tủ ±0,35 m | 0,26 | 0,81 | 1,49 | 0,75 |
+| Dời trục (6 lần) | không có trục | 0,59 | 1,20 | 0,57 |
+| Tuyến không liên quan bị đổi | 0 | 0 | 0 | 0 |
+
+Có lần dời làm mất tuyến vì thiết bị hoặc tủ rơi vào chỗ bị chặn. Trên nhà mẫu, DXF 2 tủ (dời ổ cắm và tủ) và IFC lớn (dời tủ), chạy toàn bộ cũng mất đúng các tuyến đó. Thiết bị phải đi vòng trong tường ưu tiên chỗ vòng cũ; thiếu quy tắc này thì trên IFC lớn có một tuyến không liên quan bị đổi ở 12/16 lần dời.
+
+**Giới hạn của số đo ở §4.4:** chỉ thử dời một ổ cắm. Trên IFC lớn, phép đo feeder chạy riêng có 1 trong 2 feeder không có tuyến, trong khi lượt chạy thật của phase routing không có lỗi; chưa tìm nguyên nhân, và không số nào ở bảng trên dùng tới nó.
 
 ## 5. Contract
 

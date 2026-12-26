@@ -29,7 +29,14 @@ from contracts.routing import (
     RouteFeedersOutput,
 )
 from engines.circuits.common import PlaybookBlocked
-from engines.routing.graph import GraphCache, RoutingGraph, RoutingModel, build_routing_graph
+from engines.routing.graph import (
+    GraphCache,
+    Node,
+    RoutingGraph,
+    RoutingModel,
+    build_routing_graph,
+    routing_base_revision,
+)
 from engines.routing.risers import check_riser_point, list_riser_candidates
 from engines.routing.router import FixedOrder, route_circuits, route_feeders
 from engines.routing.run import assign_circuit_risers, crossing_circuits
@@ -98,10 +105,19 @@ class RoutingTools:
     def _parameters(self) -> list[Any]:
         return list(self.snapshot.parameters.values())
 
-    def graph(self, risers: Sequence[RiserCandidate] = ()) -> RoutingGraph:
-        """Đồ thị đi tuyến của working model đã ghim (+ trục đã chọn), cache theo revision."""
+    def base_revision(self) -> str:
+        return routing_base_revision(
+            self.base_model().model_revision, self._parameters, self.snapshot.routing_rules
+        )
+
+    def graph(
+        self, risers: Sequence[RiserCandidate] = (), kept_points: Sequence[Node] = ()
+    ) -> RoutingGraph:
+        """Đồ thị đi tuyến của working model đã ghim (+ trục đã chọn), cache theo revision.
+
+        ``kept_points``: điểm của các tuyến giữ lại (M36)."""
         return build_routing_graph(
-            replace(self.base_model(), risers=list(risers)),
+            replace(self.base_model(), risers=list(risers), kept_points=list(kept_points)),
             self._parameters,
             self.snapshot.routing_rules,
             self.cache,

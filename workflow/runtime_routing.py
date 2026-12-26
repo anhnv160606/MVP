@@ -182,7 +182,18 @@ class RoutingRunner:
         state = {**state, "playbook_revision": context.playbook_revision}
         rows = await asyncio.to_thread(backend.current_rows, context.project_id)
         _tools, service = await asyncio.to_thread(backend.build, state, rows)
+        latest = await asyncio.to_thread(service.latest)
+        pinned = (latest or {}).get("source_refs") or {}
+        # M36: playbook hoặc kiến trúc đổi thì mọi tuyến có thể đổi: đi lại tất cả (vẫn giữ khóa).
+        partial = (
+            context.reconcile
+            and service.payload_of(latest) is not None
+            and pinned.get("playbook_revision") == context.playbook_revision
+            and pinned.get("model_revision") == state["model_revision"]
+        )
         try:
+            if partial:
+                return await self.reconcile(context.project_id, service)
             result = await asyncio.to_thread(service.routing_run)
         except PlaybookBlocked as error:
             raise _blocked(error) from error
@@ -194,6 +205,34 @@ class RoutingRunner:
             + ("." if data.saved else " (không đổi so với bản nháp, không lưu bản mới).")
         )
         return RunOutcome(text=text, data=data.model_dump(mode="json"))
+
+    @staticmethod
+    async def reconcile(project_id: str, service: RoutingDraftService):  # noqa: ANN205
+        """M36: chỉ đi lại tuyến bị ảnh hưởng, kiểm tra cả nhà."""
+        from workflow.orchestrator import RunOutcome
+
+        saved, report = await asyncio.to_thread(service.routing_reconcile)
+        counts: dict[str, int] = {}
+        for entity in report.entities:
+            counts[entity.status] = counts.get(entity.status, 0) + 1
+        log.info(
+            "routing reconciled",
+            extra={
+                "project_id": project_id,
+                "stage": "routing",
+                "version": saved.version,
+                "counts": counts,
+            },
+        )
+        return RunOutcome(
+            text=f"Đã đi lại tuyến bị ảnh hưởng: bản {saved.version} "
+            f"({', '.join(f'{k}={v}' for k, v in sorted(counts.items()))}).",
+            data={
+                "engine_status": "ok" if saved.validation.valid else "partial",
+                "version": saved.version,
+                "report": report.model_dump(mode="json"),
+            },
+        )
 
 
 class RoutingEditor:

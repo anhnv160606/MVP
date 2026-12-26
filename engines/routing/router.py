@@ -18,6 +18,7 @@ from __future__ import annotations
 import heapq
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import networkx as nx
@@ -127,6 +128,116 @@ def path_segments(
     return result
 
 
+# --- M36: tuyến giữ lại ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class KeptRoute:
+    """Tuyến của bản nháp trước, cùng đường nút của nó trên đồ thị mới."""
+
+    route: Route
+    path: list[Node]
+
+    def refreshed(self, g: nx.Graph, containments: Sequence[str | None]) -> Route:
+        """Cùng đường đi và chiều dài; chỉ gán lại ống/máng."""
+        segments = path_segments(g, self.route.route_id, self.path, containments)
+        return self.route.model_copy(update={"segments": segments})
+
+
+def route_points(route: Route) -> list[Node]:
+    return [(p.x, p.y, p.z) for s in route.segments for p in (s.start, s.end)]
+
+
+def path_on_graph(g: nx.Graph, route: Route) -> list[Node] | None:
+    """Đường nút của ``route`` trên ``g``, đúng từng đoạn và cùng zone; None nếu có chỗ không còn cạnh."""
+    path: list[Node] = []
+    for segment in route.segments:
+        points = [(p.x, p.y, p.z) for p in (segment.start, segment.end)]
+        current, end = points
+        if current not in g or (path and path[-1] != current):
+            return None
+        if not path:
+            path.append(current)
+        axis = next((k for k in range(3) if current[k] != end[k]), None)
+        if axis is None:
+            return None
+        sign = 1.0 if end[axis] > current[axis] else -1.0
+        while current != end:
+            ahead = [
+                n
+                for n in g.neighbors(current)
+                if all(n[k] == current[k] for k in range(3) if k != axis)
+                and 0 < (n[axis] - current[axis]) * sign <= (end[axis] - current[axis]) * sign
+                and g.edges[current, n]["zone"] == segment.zone
+            ]
+            if not ahead:
+                return None
+            here = current[axis]
+            current = min(ahead, key=lambda n: abs(n[axis] - here))
+            path.append(current)
+    return path or None
+
+
+def feeder_fingerprint(
+    base_revision: str,
+    feeder: Feeder,
+    panel_nodes: Mapping[str, Node],
+    riser_id: str | None,
+    allowance: Mapping[str, float],
+) -> str:
+    """Đầu vào riêng của tuyến feeder (§5.3). Công suất không ảnh hưởng đường đi."""
+    ends = (feeder.upstream_panel_id, feeder.downstream_panel_id)
+    return canonical_hash(
+        {
+            "base": base_revision,
+            "feeder_id": feeder.feeder_id,
+            "panels": [
+                {"panel_id": p, "node": list(n) if p and (n := panel_nodes.get(p)) else None}
+                for p in ends
+            ],
+            "riser_id": riser_id,
+            "allowance": dict(allowance),
+        }
+    )
+
+
+def circuit_fingerprint(
+    base_revision: str,
+    circuit: Circuit,
+    panel_nodes: Mapping[str, Node],
+    devices: Mapping[str, PlacedDevice],
+    allowance: Mapping[str, float],
+) -> str:
+    """Đầu vào riêng của tuyến mạch nhánh (§5.3). Tên, công suất không ảnh hưởng đường đi."""
+    ids = sorted(set(circuit.device_ids))
+    items: list[dict[str, Any]] = []
+    for device_id in ids:
+        device = devices.get(device_id)
+        if device is None:
+            items.append({"device_id": device_id, "missing": True})
+            continue
+        p = device.position_m
+        items.append(
+            {
+                "device_id": device_id,
+                "position_m": [round(v, COORD_DECIMALS) for v in (p.x, p.y, p.z)],
+                "host_id": device.host_id,
+                "space_id": device.space_id,
+                "controls": sorted(set(device.controls_device_ids) & set(ids)),
+            }
+        )
+    node = panel_nodes.get(circuit.panel_id)
+    return canonical_hash(
+        {
+            "base": base_revision,
+            "circuit_id": circuit.circuit_id,
+            "panel": {"panel_id": circuit.panel_id, "node": list(node) if node else None},
+            "devices": items,
+            "allowance": dict(allowance),
+        }
+    )
+
+
 class FeederRouter:
     def __init__(
         self,
@@ -211,13 +322,8 @@ class FeederRouter:
             COORD_DECIMALS,
         )
         riser_id = self.riser.riser_id if via_riser and self.riser is not None else None
-        fingerprint = canonical_hash(
-            {
-                "routing_graph_revision": self.graph.revision,
-                "feeder": feeder.model_dump(mode="json", exclude={"meta"}),
-                "riser_id": riser_id,
-                "allowance": self.allowance,
-            }
+        fingerprint = feeder_fingerprint(
+            self.graph.base_revision, feeder, self.graph.panel_nodes, riser_id, self.allowance
         )
         return Route(
             route_id=rid,
@@ -239,16 +345,24 @@ def route_feeders(
     riser: RiserCandidate | None,
     feeders: Sequence[Feeder],
     parameters: Sequence[DesignParameter],
+    kept: Mapping[str, KeptRoute] | None = None,
 ) -> tuple[list[Route], list[ContainmentRun], list[Issue]]:
     """Đi tuyến các feeder qua trục ``riser``. Thiếu tham số dự phòng → ``PlaybookBlocked``.
+
+    ``kept`` (M36): feeder_id → tuyến giữ nguyên đường, chỉ gom lại ống/máng.
 
     Feeder không có đường → issue ``NO_ROUTE`` (error), không có route; feeder khác vẫn đi.
     Trả kèm ``ContainmentRun``: trunking chung trong trục + ống riêng từng feeder.
     """
     router = FeederRouter(graph, riser, parameters)
+    kept = kept or {}
     planned: dict[str, tuple[Feeder, list[Node], bool]] = {}
     issues: list[Issue] = []
     for feeder in sorted(feeders, key=lambda f: f.feeder_id):
+        if feeder.feeder_id in kept:
+            path = kept[feeder.feeder_id].path
+            planned[route_id("feeder", feeder.feeder_id)] = (feeder, path, False)
+            continue
         try:
             path, via_riser = router.plan(feeder)
             planned[route_id("feeder", feeder.feeder_id)] = (feeder, path, via_riser)
@@ -271,7 +385,9 @@ def route_feeders(
         riser_containment_id(riser.riser_id) if riser is not None else None,
     )
     routes = [
-        router.route(feeder, path, via_riser, plan.edge_containments[rid])
+        kept[feeder.feeder_id].refreshed(graph.graph, plan.edge_containments[rid])
+        if feeder.feeder_id in kept
+        else router.route(feeder, path, via_riser, plan.edge_containments[rid])
         for rid, (feeder, path, via_riser) in planned.items()
     ]
     return routes, plan.runs, issues
@@ -537,16 +653,12 @@ class CircuitRouter:
             COORD_DECIMALS,
         )
         riser_id = self.riser_used(path)
-        fingerprint = canonical_hash(
-            {
-                "routing_graph_revision": self.graph.revision,
-                "circuit": circuit.model_dump(mode="json", exclude={"meta"}),
-                "devices": [
-                    self.devices[d].model_dump(mode="json", exclude={"meta"}) for d in stops
-                ],
-                "allowance": self.allowance,
-                "via": [list(v) for v in via],
-            }
+        fingerprint = circuit_fingerprint(
+            self.graph.base_revision,
+            circuit,
+            self.graph.panel_nodes,
+            self.devices,
+            self.allowance,
         )
         return Route(
             route_id=rid,
@@ -580,6 +692,7 @@ def route_circuits(
     parameters: Sequence[DesignParameter],
     fixed: Mapping[str, FixedOrder] | None = None,
     riser_of: Mapping[str, str] | None = None,
+    kept: Mapping[str, KeptRoute] | None = None,
 ) -> tuple[list[Route], list[ContainmentRun], list[Issue]]:
     """Đi tuyến mạch nhánh và gán ống/máng (§12.4). Thiếu tham số → ``PlaybookBlocked``.
 
@@ -587,12 +700,18 @@ def route_circuits(
     chung chỉ tính trên các mạch của lần gọi này. ``fixed`` (sửa draft, F023): thứ tự stops và
     điểm via cố định cho từng mạch; stops sai → ``ValueError``.
     ``riser_of``: xem ``CircuitRouter``; trục phải có trong ``graph``.
+    ``kept`` (M36): circuit_id → tuyến giữ nguyên đường, chỉ gom lại ống/máng.
     """
     router = CircuitRouter(graph, devices, parameters, riser_of)
     min_circuits = tray_min_circuits(parameters)
+    kept = kept or {}
     planned: dict[str, tuple[Circuit, list[str], list[Node], list[Node], list[str]]] = {}
     issues: list[Issue] = []
     for circuit in sorted(circuits, key=lambda c: c.circuit_id):
+        if circuit.circuit_id in kept:
+            path = kept[circuit.circuit_id].path
+            planned[route_id("circuit", circuit.circuit_id)] = (circuit, [], path, [], [])
+            continue
         order, via = (fixed or {}).get(circuit.circuit_id, (None, ()))
         try:
             stops, path, via_nodes = router.path(circuit, order, via)
@@ -625,7 +744,9 @@ def route_circuits(
         min_circuits,
     )
     routes = [
-        router.route(circuit, stops, path, plan.edge_containments[rid], via_nodes, notes)
+        kept[circuit.circuit_id].refreshed(graph.graph, plan.edge_containments[rid])
+        if circuit.circuit_id in kept
+        else router.route(circuit, stops, path, plan.edge_containments[rid], via_nodes, notes)
         for rid, (circuit, stops, path, via_nodes, notes) in planned.items()
     ]
     return routes, plan.runs, issues

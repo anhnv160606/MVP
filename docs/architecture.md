@@ -277,6 +277,7 @@ stateDiagram-v2
 Quy tắc chung:
 
 - **`STALE` là trạng thái suy ra (M32):** `Orchestrator._refresh_sources()` chạy ở mỗi lần đổi trạng thái, so version ghim trong `source_refs.upstream`, `model_revision`, `questionnaire_revision` của từng bản nháp với hiện tại (`workflow/pipeline.py::source_status()`), rồi đặt hoặc bỏ `STALE`. Stage trước cần cập nhật thì stage sau cũng cần cập nhật (`stale_reason.indirect`). Revision cũ không ghi đủ nguồn thì giữ nguyên trạng thái.
+- **Hình học kiến trúc (M34):** panels, routing và export đọc qua `ArchitectureCache.reader()`, khóa (`model_revision`, `playbook_revision`), nên đổi devices hoặc panels không mở lại IFC. File `*.geometry-v<n>-*.json` nằm cạnh IFC đã tải trong `workspace_dir`, xóa hoặc hỏng thì tự tạo lại; đổi cách đọc hình học thì tăng `CACHE_VERSION`. `GET /projects/{id}/floor-plan` làm nóng cache ở tiến trình con với IFC lớn.
 - **Bộ bản nháp (M33):** `bundle_status()` (`workflow/pipeline.py`) so version ghim của bốn stage và `playbook_revision` của lượt engine gần nhất (`RevisionStore.engine_playbook()`), trả `consistent`, `blockers` (`no_draft`, `busy`, `needs_update`, `validation_invalid`), `can_finalize`. `GET /projects/{id}` có `bundle`, `current_stage`, `agreed_version`. `POST /projects/{id}/stages/{stage}/agree {version}` ghi mốc đi tiếp.
 - **Stage sau đọc bản nháp hiện tại** của stage trước (`current_rows()`, `current_devices()`), một lần đầu lượt, rồi ghim. Duyệt từng stage và `export` theo bảng trên còn giữ tới M38.
 - **Một lock bất đồng bộ cho mỗi project** (`asyncio.Lock`) trong process. Mọi ghi `project_state` dùng **optimistic concurrency** (`state_revision`), sai thì trả `409 VERSION_CONFLICT`.
@@ -509,18 +510,18 @@ Mỗi loại thực thể khai báo một hàm `dependency_inputs(entity, upstre
 |---|---|
 | `PlacedDevice` (devices) | questionnaire requirement liên quan, `model_revision` của phòng chứa |
 | `Circuit` (panels) | tập `device_ids`; với từng device: `load_class_id`, `terminal_class_id`, `p_w`, `power_factor`, `phases_required`, `space_id`, `storey_id` |
-| `Feeder` (panels) | `p_demand_w`, `phases` của các circuit thuộc tủ con |
+| `Feeder` (panels) | `p_demand_w`, `phases` của **mọi** circuit phía dưới: tủ con và các tủ sau nó (M35) |
 | `RcdGroup` (panels) | `circuit_ids`, `kind` + `space_type` của các circuit |
 | `Panel.location` (panels) | tâm tải của các circuit được tủ phục vụ (làm tròn 0,1 m), `model_revision`, `envelope_m` |
-| `Route` mạch nhánh (routing) | `panel.location`, danh sách device theo thứ tự (vị trí làm tròn 0,01 m, `host_id`), `routing_graph_revision` |
-| `Route` feeder (routing) | `location` hai tủ, `riser_id`, `routing_graph_revision` |
+| `Route` mạch nhánh (routing) | nút của tủ, tập device (vị trí làm tròn 1 mm, `host_id`, `space_id`, công tắc điều khiển đèn nào trong mạch), dự phòng chiều dài, `routing_base_revision` (M36) |
+| `Route` feeder (routing) | nút hai tủ, `riser_id`, dự phòng chiều dài, `routing_base_revision` (M36) |
 | `ContainmentRun` (routing) | tập `(route_id, segment_id)` đi qua |
 | `CircuitSizing` (sizing) | `route.length_total_m`, `installation`, `ib_a`, `phases`, sizing của feeder phía trên (tổng trở), `supply_profile`, `playbook_revision` |
 | `RcdSelection` (sizing) | `In` của các circuit trong nhóm, yêu cầu IΔn/loại |
 | `PanelSelection` (sizing) | danh sách thiết bị trong tủ (module), Ik max thanh cái |
 | `ContainmentSizing` (sizing) | đường kính ngoài các cáp đi qua |
 
-`routing_graph_revision` = hash của hình học dùng để dựng đồ thị (kiến trúc + layer devices + layer panels) và các tham số routing trong playbook.
+`routing_graph_revision` = hash của hình học dùng để dựng đồ thị (kiến trúc + layer devices + layer panels), trục đứng, đường lưới của tuyến giữ lại (M36) và các tham số routing trong playbook. `routing_base_revision` chỉ gồm kiến trúc và tham số, quy tắc routing: dời một thiết bị không làm đổi fingerprint của tuyến khác. Tên và công suất không vào fingerprint tuyến.
 
 ### 5.4 Luồng rollback và chạy lại một phần
 
@@ -562,6 +563,13 @@ sequenceDiagram
 5. Thực thể tham chiếu tới id đã bị xóa → xóa, ghi vào `diff.removed` kèm lý do.
 6. **Lan truyền điện học (chỉ stage `sizing`):** nếu sizing của một feeder thay đổi, mọi mạch phía sau tủ đó phải **kiểm tra lại** sụt áp và ngắn mạch (không tự đổi tiết diện nếu đạt).
 7. Lưu draft mới, chạy validation của stage, chuyển `IN_REVIEW`. Frontend tô màu thực thể `affected`, `new`, `removed`, `lock_conflict`.
+
+**Theo stage (M35, M36, `docs/agent-flow.md` §4):** bản so sánh là bản nháp hiện tại, không cần duyệt.
+
+- `sizing`: `reconcile_sizing()` (`engines/reconcile/sizing.py`). Tuyến có đầu vào riêng đổi thì chọn lại cáp, CB. Tuyến khác giữ lựa chọn và được kiểm lại; không đạt mới chọn lại, kèm lý do (đi chung ống/máng, feeder phía trên đổi, không còn đúng quy tắc mạch). Mạch vẫn sụt áp thì mở thêm feeder phía trên.
+- `routing`: `changed_routes()` và `reroute()` (`engines/routing/partial.py`). Đồ thị dựng thêm đường lưới của tuyến giữ lại; tuyến giữ lại phải nằm trọn trên đồ thị đó, không thì cũng đi lại kèm lý do. Ống/máng gom lại và kiểm tra cho cả nhà. Tuyến phải đi lại vẫn dùng trục cũ khi trục đó còn là ứng viên. Sửa stops, via, trục và đặt trục bằng tay cũng chỉ đi lại tuyến liên quan.
+- Playbook hoặc kiến trúc đổi thì chạy toàn bộ, vẫn giữ trường khóa.
+- Bản nháp routing lưu trước M36 có fingerprint kiểu cũ, nên lần cập nhật đầu tiên đi lại mọi tuyến.
 
 Kỹ sư cũng có thể chọn **"Chạy lại toàn bộ"** cho stage (bỏ qua đối soát, vẫn giữ các trường khóa).
 

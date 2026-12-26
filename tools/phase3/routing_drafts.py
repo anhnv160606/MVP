@@ -10,14 +10,15 @@ sửa qua ``modify(..., actor="engineer")`` (API, trường sửa bị khóa).
 - ``routing_graph_revision`` của payload do backend gán (đồ thị với các trục đã chọn).
 - Sửa tay MVP (§12.4): ``set`` route ``riser_id`` (feeder), ``stops`` (mạch, hoán vị thiết bị),
   ``via_points`` (mạch, điểm bắt buộc đi qua) rồi **tính lại đường**; ``set`` containment ``kind``.
-  Sửa trực tiếp tọa độ đoạn không hỗ trợ. Tính lại mạch nhánh = đi lại mọi mạch với stops/via
-  hiện có (tất định) để gom máng lại; tính lại feeder = đi lại mọi feeder theo trục của chúng.
+  Sửa trực tiếp tọa độ đoạn không hỗ trợ. Chỉ tuyến vừa sửa đi lại; tuyến khác giữ đường, ống/máng
+  gom lại cho cả nhà (M36).
+- M36: ``routing_reconcile()`` đi lại tuyến có đầu vào đổi (``engines/routing/partial.py``).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
@@ -33,6 +34,7 @@ from contracts.common import (
     Page,
     Point3,
     RevisionDiff,
+    RevisionRef,
     SaveDraftOutput,
     Severity,
     SourceRefs,
@@ -49,6 +51,7 @@ from contracts.locks import (
     lock_update,
     without_agent_locks,
 )
+from contracts.reconcile import ChangeSet, ReconcileEntity, ReconcileReport
 from contracts.routing import (
     ROUTING_DRAFT_SECTIONS,
     ContainmentRun,
@@ -64,7 +67,18 @@ from contracts.routing import (
 from database.errors import VersionConflict
 from database.revision_rows import revision_to_row, same_sources
 from database.revision_store import RevisionStore
-from engines.routing.router import route_feeders
+from engines.routing.graph import RoutingGraph
+from engines.routing.partial import (
+    EDITED,
+    NEW,
+    OwnerKey,
+    PartialRouting,
+    changed_routes,
+    kept_points,
+    owner_key,
+    reroute,
+)
+from engines.routing.router import FixedOrder, route_feeders
 from engines.routing.run import (
     RISER_LOCK,
     assign_circuit_risers,
@@ -73,6 +87,7 @@ from engines.routing.run import (
     locked_orders,
     placed_riser,
     routable_circuits,
+    sticky_risers,
 )
 from engines.validation.routing import (
     CHECKED_RULES,
@@ -93,6 +108,7 @@ _META_SECTIONS = ("routes", "containments")  # RiserCandidate không có meta
 _ROUTE_PATHS = ("via_points", "stops", "riser_id")
 _POINTS = TypeAdapter(list[Point3])
 _KINDS = ("conduit", "tray", "trunking")
+SHARED_ONLY = "giữ đường đi, chỉ đổi phần đi chung ống/máng"
 
 
 def _comparable(entity: BaseModel) -> dict[str, Any]:
@@ -123,8 +139,8 @@ class RoutingDraftService:
 
     # --- kiểm tra ------------------------------------------------------------------------
 
-    def check_context(self) -> RoutingCheckContext:
-        graph = self.tools.graph(())
+    def check_context(self, graph: RoutingGraph | None = None) -> RoutingCheckContext:
+        graph = graph or self.tools.graph(())
         return RoutingCheckContext(
             circuits=self.tools.circuits,
             feeders=self.tools.feeders,
@@ -147,8 +163,9 @@ class RoutingDraftService:
         payload: RoutingPayload,
         previous: RoutingPayload | None,
         extra: Sequence[Issue] = (),
+        graph: RoutingGraph | None = None,
     ) -> ValidationReport:
-        issues = [*validate_routing(payload, self.check_context(), previous), *extra]
+        issues = [*validate_routing(payload, self.check_context(graph), previous), *extra]
         return ValidationReport(
             valid=not has_errors(issues),
             validated_payload_hash=canonical_hash(payload),
@@ -182,7 +199,12 @@ class RoutingDraftService:
                 before = old.get(getattr(entity, id_field))
                 meta: EntityMeta = entity.meta
                 if before is not None and _comparable(before) == _comparable(entity):
-                    keep: dict[str, Any] = {}
+                    # đường không đổi nhưng đầu vào có thể đã đổi: ghi fingerprint mới (§5.3)
+                    keep: dict[str, Any] = (
+                        {"inputs_fingerprint": meta.inputs_fingerprint}
+                        if section == "routes"
+                        else {}
+                    )
                     if own_locks:
                         keep |= {**lock_state(meta), "origin": meta.origin}
                     meta = before.meta.model_copy(update=keep)
@@ -257,10 +279,11 @@ class RoutingDraftService:
         actor: Actor,
         extra: Sequence[Issue] = (),
         baseline: RoutingPayload | None = None,
+        graph: RoutingGraph | None = None,
     ) -> SaveDraftOutput:
-        """``baseline``: bản dùng để kiểm khóa; None = ``previous``."""
+        """``baseline``: bản dùng để kiểm khóa; None = ``previous``. ``graph``: đồ thị vừa đi tuyến."""
         base = int(latest["version"]) if latest else None
-        validation = self.validation(payload, baseline or previous, extra)
+        validation = self.validation(payload, baseline or previous, extra, graph)
         diff = self.diff(previous, payload, base)
         refs = self.source_refs.model_copy(
             update={"routing_graph_revision": payload.routing_graph_revision}
@@ -394,6 +417,20 @@ class RoutingDraftService:
                 risers[route.riser_id] = known[route.riser_id]
         if placed is not None and placed.riser_id in riser_of.values():
             risers[placed.riser_id] = placed
+        graph = tools.graph(list(risers.values()))
+        return self._assemble(graph, previous, risers, placed, candidates, routes, runs, issues)
+
+    def _assemble(
+        self,
+        graph: RoutingGraph,
+        previous: RoutingPayload | None,
+        risers: Mapping[str, RiserCandidate],
+        placed: RiserCandidate | None,
+        candidates: list[RiserCandidate],
+        routes: list[Route],
+        runs: list[ContainmentRun],
+        issues: list[Issue],
+    ) -> tuple[RoutingPayload, list[Issue]]:
         if placed is not None and placed.riser_id in risers:
             routes = [
                 r.model_copy(update={"meta": self._riser_locked(r.meta)})
@@ -401,23 +438,170 @@ class RoutingDraftService:
                 else r
                 for r in routes
             ]
-        runs = self._keep_locked_kinds(runs, previous)
-        issues += self._unconfirmed_risers(routes)
+        issues = list(issues)
         # lý do cụ thể từ đồ thị (thiết bị/tủ không nối được, phòng không trần, vùng suy ra…)
         seen = {(i.code, i.entity_type, i.entity_id, i.message) for i in issues}
-        for issue in tools.graph(list(risers.values())).issues:
+        for issue in graph.issues:
             key = (issue.code, issue.entity_type, issue.entity_id, issue.message)
             if key not in seen:
                 seen.add(key)
                 issues.append(issue)
         payload = RoutingPayload(
-            routing_graph_revision=tools.graph(list(risers.values())).revision,
+            routing_graph_revision=graph.revision,
             risers=list(risers.values()),
             routes=routes,
-            containments=runs,
+            containments=self._keep_locked_kinds(runs, previous),
             riser_candidates=candidates,
         )
         return payload, issues
+
+    # --- M36: chỉ đi lại tuyến bị ảnh hưởng ---------------------------------------------------
+
+    def compute_partial(
+        self, previous: RoutingPayload
+    ) -> tuple[RoutingPayload, list[Issue], dict[OwnerKey, str], RoutingGraph]:
+        """Như ``compute()`` nhưng tuyến có đầu vào không đổi giữ nguyên đường (cách B, §4.5).
+
+        Trả thêm lý do của từng tuyến đã đi lại và đồ thị đã dùng."""
+        tools = self.tools
+        params = list(tools.snapshot.parameters.values())
+        before = list(previous.routes)
+        candidates, riser_issues = tools._candidates(None)
+        known = {c.riser_id: c for c in [*previous.risers, *candidates]}
+        placed = placed_riser(previous.risers)
+        reasons = changed_routes(
+            tools.base_revision(),
+            tools.feeders,
+            tools.circuits,
+            tools.panels,
+            tools.devices,
+            params,
+            before,
+        )
+        sticky, default = sticky_risers(before, candidates, placed)
+        crossing = tools.crossing()
+        feeder_risers = {
+            f.feeder_id: riser_id
+            for riser_id, group in assign_risers(
+                tools.feeders, tools.panels, candidates, sticky, default
+            ).items()
+            for f in group
+        }
+        circuit_risers = assign_circuit_risers(crossing, candidates, sticky, default)
+        owners = {("feeder", f.feeder_id) for f in tools.feeders}
+        owners |= {("circuit", c.circuit_id) for c in routable_circuits(tools.circuits)}
+        result, graph = self._partial(
+            [r for r in before if owner_key(r) in owners],
+            reasons,
+            feeder_risers,
+            circuit_risers,
+            known,
+            locked_orders(routable_circuits(tools.circuits), before),
+        )
+        routes = [
+            r.model_copy(update={"meta": r.meta.model_copy(update={"origin": "reconcile"})})
+            if owner_key(r) in result.reasons
+            else r
+            for r in result.routes
+        ]
+        risers = {r.riser_id: known[r.riser_id] for r in routes if r.riser_id is not None}
+        if placed is not None and placed.riser_id in {
+            *feeder_risers.values(),
+            *circuit_risers.values(),
+        }:  # trục kỹ sư đặt được giữ cả khi lượt này không đi được tuyến qua nó
+            risers[placed.riser_id] = placed
+        issues = list(result.issues)
+        storey_of = {p.panel_id: p.storey_id for p in tools.panels}
+        if crossing or any(crosses_storeys(f, storey_of) for f in tools.feeders):
+            issues += riser_issues
+        payload, issues = self._assemble(
+            graph, previous, risers, placed, candidates, routes, result.containments, issues
+        )
+        return payload, issues, result.reasons, graph
+
+    def routing_reconcile(self) -> tuple[SaveDraftOutput, ReconcileReport]:
+        """Đi lại tuyến bị ảnh hưởng, gom lại ống/máng và kiểm tra cả nhà, lưu một bản nháp.
+
+        Cùng nguồn và cùng kết quả với bản mới nhất → không tạo bản mới."""
+        latest = self.latest()
+        previous = self.payload_of(latest)
+        if latest is None or previous is None:
+            raise ValueError("Chưa có bản nháp routing để đối soát")
+        base = int(latest["version"])
+        payload, issues, reasons, graph = self.compute_partial(previous)
+        stamped = self.stamp(payload, previous, base + 1, "system")
+        issues += self._unconfirmed_risers(stamped.routes)
+        extra = [i for i in issues if i.entity_type not in ("feeder", "circuit")]
+        report = self._reconcile_report(previous, stamped, reasons, latest)
+        if self._same_result(stamped, previous) and same_sources(latest, self.source_refs):
+            saved = SaveDraftOutput(
+                plan_id=str(latest["plan_id"]),
+                version=base,
+                payload_hash=latest["payload_hash"],
+                validation=ValidationReport.model_validate(latest["validation"]),
+                diff=RevisionDiff(base_version=base, changes=[]),
+            )
+            return saved, report
+        request_id = (
+            "routing:reconcile:"
+            + canonical_hash(
+                {
+                    "base": base,
+                    "payload": stamped,
+                    "upstream": [r.model_dump(mode="json") for r in self.source_refs.upstream],
+                }
+            )[:40]
+        )
+        saved = self._save(stamped, previous, latest, request_id, "system", extra, graph=graph)
+        return saved, report.model_copy(
+            update={
+                "issues": [
+                    i
+                    for i in saved.validation.issues
+                    if i.code == ErrorCode.LOCK_CONFLICT.value or i.code == ErrorCode.NO_ROUTE.value
+                ]
+            }
+        )
+
+    def _reconcile_report(
+        self,
+        previous: RoutingPayload,
+        current: RoutingPayload,
+        reasons: Mapping[OwnerKey, str],
+        latest: Mapping[str, Any],
+    ) -> ReconcileReport:
+        old = {owner_key(r): r for r in previous.routes}
+        new = {owner_key(r): r for r in current.routes}
+        entities = []
+        for key in sorted(set(old) | set(new)):
+            before, after = old.get(key), new.get(key)
+            reason = reasons.get(key)
+            if after is None:
+                status = "removed"
+                reason = "không đi được tuyến" if reason else "không còn trong phương án tủ"
+            elif before is None:
+                status = "new"
+            elif reason is not None:
+                status = "affected"
+            else:
+                status = "unchanged"
+                if _comparable(before) != _comparable(after):
+                    reason = SHARED_ONLY
+            entities.append(
+                ReconcileEntity(entity_type=key[0], entity_id=key[1], status=status, reason=reason)
+            )
+        pinned = {r["stage"]: r for r in (latest.get("source_refs") or {}).get("upstream") or []}
+        target = next((r for r in self.source_refs.upstream if r.stage == Stage.PANELS), None)
+        base = pinned.get(Stage.PANELS.value)
+        return ReconcileReport(
+            stage=Stage.ROUTING,
+            changeset=ChangeSet(
+                stage=Stage.PANELS,
+                base=RevisionRef.model_validate(base) if base else None,
+                target=target,
+            ),
+            entities=entities,
+        )
 
     @staticmethod
     def _riser_locked(meta: EntityMeta, actor: Actor = "engineer") -> EntityMeta:
@@ -456,9 +640,18 @@ class RoutingDraftService:
         for run in runs:
             before = old.get(run.containment_id)
             if before is not None and "kind" in before.meta.locked_fields:
-                run = run.model_copy(update={"kind": before.kind})
+                locks = {**lock_state(before.meta), "origin": before.meta.origin}
+                run = run.model_copy(
+                    update={"kind": before.kind, "meta": run.meta.model_copy(update=locks)}
+                )
             kept.append(run)
         return kept
+
+    @staticmethod
+    def _same_result(current: RoutingPayload, previous: RoutingPayload) -> bool:
+        """Cùng tuyến, trục, ống/máng. Hash đồ thị không tính: nó còn gồm đường lưới giữ lại (M36)."""
+        revision = previous.routing_graph_revision
+        return current.model_copy(update={"routing_graph_revision": revision}) == previous
 
     def routing_run(self, actor: Actor = "system") -> ToolResult[RoutingRunOutput]:
         """Engine đi tuyến cả phương án và lưu một draft (``created_by="system"``). Idempotent: kết quả
@@ -470,12 +663,13 @@ class RoutingDraftService:
         base = int(latest["version"]) if latest else None
         payload, issues = self.compute(previous)
         stamped = self.stamp(payload, previous, (base or 0) + 1, actor)
+        issues += self._unconfirmed_risers(stamped.routes)  # khóa của kỹ sư có sau khi stamp
         # NO_ROUTE từng feeder/mạch đã có ở kiểm tra; thêm cảnh báo trục và lý do từ đồ thị.
         extra = [i for i in issues if i.entity_type not in ("feeder", "circuit")]
         if (
             previous is not None
             and latest is not None
-            and stamped == previous
+            and self._same_result(stamped, previous)
             and same_sources(latest, self.source_refs)
             and latest["validation"]["valid"] == self.validation(stamped, previous, extra).valid
         ):
@@ -548,7 +742,7 @@ class RoutingDraftService:
         runs = {c.containment_id: c.model_dump(mode="json") for c in previous.containments}
         risers = {r.riser_id: r for r in previous.risers}
         before = {key: _json_state(value) for key, value in {**routes, **runs}.items()}
-        rerouted: set[str] = set()  # "circuit" | "feeder"
+        rerouted: set[OwnerKey] = set()
         kinds: dict[str, str] = {}
         for op in ops:
             self._apply(op, routes, runs, risers, actor, rerouted, kinds)
@@ -556,12 +750,11 @@ class RoutingDraftService:
         touched = {k for k, v in {**routes, **runs}.items() if _json_state(v) != before[k]}
 
         notes: list[str] = []
+        graph: RoutingGraph | None = None
         new_routes = [Route.model_validate(r) for r in routes.values()]
         new_runs = [ContainmentRun.model_validate(c) for c in runs.values()]
         if rerouted:
-            new_routes, new_runs, risers, notes = self._reroute(
-                new_routes, new_runs, risers, rerouted
-            )
+            new_routes, new_runs, risers, notes, graph = self._reroute(new_routes, risers, rerouted)
             # khóa/kind đã sửa trong lượt này được giữ trên thực thể tính lại
             for rid, route in list(enumerate(new_routes)):
                 edited = routes.get(route.route_id, {}).get("meta", {})
@@ -586,7 +779,7 @@ class RoutingDraftService:
                     update["kind"] = before["kind"]
                 new_runs[i] = run.model_copy(update=update)
         payload = RoutingPayload(
-            routing_graph_revision=self.tools.graph(list(risers.values())).revision,
+            routing_graph_revision=graph.revision if graph else previous.routing_graph_revision,
             risers=list(risers.values()),
             routes=new_routes,
             containments=new_runs,
@@ -627,7 +820,7 @@ class RoutingDraftService:
                 }
             )[:40]
         )
-        saved = self._save(stamped, previous, latest, request_id, actor, extra, baseline)
+        saved = self._save(stamped, previous, latest, request_id, actor, extra, baseline, graph)
         output = ModifyDraftOutput(
             plan_id=saved.plan_id,
             version=saved.version,
@@ -642,8 +835,8 @@ class RoutingDraftService:
         """Kiểm tra điểm vừa chọn, đi lại cáp trục qua đó và (trừ ``dry_run``) lưu version mới.
 
         Mọi feeder nối hai tầng và mọi mạch có thiết bị khác tầng với tủ dùng trục này và khóa
-        ``riser_id``, kể cả tuyến lượt trước không đi được. Có mạch như vậy thì cả nhóm mạch nhánh đi
-        lại để gom máng. Điểm không đạt, còn feeder không đi được, hoặc mạch đang có tuyến bị mất
+        ``riser_id``, kể cả tuyến lượt trước không đi được. Tuyến khác giữ đường, ống/máng gom lại (M36).
+        Điểm không đạt, còn feeder không đi được, hoặc mạch đang có tuyến bị mất
         tuyến thì không lưu.
         """
         latest = self.latest()
@@ -672,24 +865,34 @@ class RoutingDraftService:
         riser = check.riser
         if riser is None:
             return self._riser_result(check, request)
-        got, got_runs, issues = route_feeders(
-            self.tools.graph([riser]),
-            riser,
-            crossing,
-            list(self.tools.snapshot.parameters.values()),
+        # chỉ cáp nối hai tầng (và mạch trước đây chưa có tuyến) đi lại; tuyến khác giữ đường
+        have = {owner_key(r) for r in previous.routes}
+        circuits = routable_circuits(self.tools.circuits)
+        reasons = dict.fromkeys(owners, EDITED)
+        reasons |= {k: NEW for c in circuits if (k := ("circuit", c.circuit_id)) not in have}
+        reasons |= {
+            k: NEW
+            for f in self.tools.feeders
+            if (k := ("feeder", f.feeder_id)) not in have | owners
+        }
+        result, graph = self._partial(
+            previous.routes,
+            reasons,
+            dict.fromkeys((f.feeder_id for f in crossing), riser.riser_id),
+            dict.fromkeys(crossing_ids, riser.riser_id),
+            {**{r.riser_id: r for r in previous.risers}, riser.riser_id: riser},
+            locked_orders(circuits, previous.routes),
         )
-        failed = [i for i in issues if i.severity == Severity.ERROR]
-        circuit_routes = {r.owner_id: r for r in previous.routes if r.owner_type == "circuit"}
-        if crossing_ids:
-            circuits = routable_circuits(self.tools.circuits)
-            more, more_runs, more_issues = self.tools.circuit_routes(
-                circuits,
-                dict.fromkeys(crossing_ids, riser.riser_id),
-                {riser.riser_id: riser},
-                locked_orders(circuits, previous.routes),
+        got = list(result.routes)
+        failed = [
+            i
+            for i in result.issues
+            if i.severity == Severity.ERROR
+            and (
+                (i.entity_type == "feeder" and ("feeder", i.entity_id) in owners)
+                or (i.entity_type, i.entity_id) in have
             )
-            got, got_runs = [*got, *more], [*got_runs, *more_runs]
-            failed += [i for i in more_issues if i.entity_id in circuit_routes]
+        ]
         vertical = [r for r in got if (r.owner_type, r.owner_id) in owners]
         if failed or not vertical:
             message = "; ".join(i.message for i in failed) or "không có cáp trục nào nối hai tầng"
@@ -720,15 +923,12 @@ class RoutingDraftService:
             elif before is not None and before.locked_fields:
                 meta = meta.model_copy(update={"origin": before.origin})
             got[i] = route.model_copy(update={"meta": meta})
-        kept = [
-            c for c in previous.containments if not c.route_ids or not set(c.route_ids) <= replaced
-        ]
         payload = previous.model_copy(
             update={
-                "routing_graph_revision": self.tools.graph([riser]).revision,
+                "routing_graph_revision": graph.revision,
                 "risers": [riser],
-                "routes": [r for r in previous.routes if r.route_id not in replaced] + got,
-                "containments": kept + self._keep_locked_kinds(got_runs, previous),
+                "routes": got,
+                "containments": self._keep_locked_kinds(result.containments, previous),
             }
         )
         stamped = self.stamp(payload, previous, request.expected_version + 1, actor, edited=True)
@@ -741,7 +941,7 @@ class RoutingDraftService:
         )
         request_id = f"modify:riser:{request.expected_version}:{riser.riser_id}"
         extra = self._unconfirmed_risers(stamped.routes) if actor == "agent" else []
-        saved = self._save(stamped, previous, latest, request_id, actor, extra, baseline)
+        saved = self._save(stamped, previous, latest, request_id, actor, extra, baseline, graph)
         return PlaceRiserOutput(
             check=check, saved=True, plan_id=saved.plan_id, version=saved.version
         )
@@ -760,7 +960,7 @@ class RoutingDraftService:
         runs: dict[str, dict[str, Any]],
         risers: dict[str, RiserCandidate],
         actor: Actor,
-        rerouted: set[str],
+        rerouted: set[OwnerKey],
         kinds: dict[str, str],
     ) -> None:
         if op.entity_type not in ("route", "containment"):
@@ -830,71 +1030,76 @@ class RoutingDraftService:
             else:
                 points = _POINTS.validate_python(op.value or [])
                 target["via_points"] = [p.model_dump(mode="json") for p in points]
-            rerouted.add(owner)
+            rerouted.add((owner, target["owner_id"]))
         if actor != "system":
             target["meta"].update(lock_update(target["meta"], [path], actor))
 
     def _reroute(
-        self,
-        routes: list[Route],
-        runs: list[ContainmentRun],
-        risers: dict[str, RiserCandidate],
-        rerouted: set[str],
-    ) -> tuple[list[Route], list[ContainmentRun], dict[str, RiserCandidate], list[str]]:
-        """Đi lại nhóm route bị sửa (mạch nhánh / feeder) và gom lại ống/máng của nhóm đó."""
-        params = list(self.tools.snapshot.parameters.values())
-        owner_of = {r.route_id: r.owner_type for r in routes}
-        keep_routes = [r for r in routes if r.owner_type not in rerouted]
-        keep_runs = [
-            c for c in runs if not c.route_ids or owner_of.get(c.route_ids[0]) not in rerouted
-        ]
-        fresh_routes: list[Route] = []
-        fresh_runs: list[ContainmentRun] = []
-        issues: list[Issue] = []
-        notes: list[str] = []
-        if "circuit" in rerouted:
-            known = {c.circuit_id: c for c in self.tools.circuits}
-            current = [r for r in routes if r.owner_type == "circuit"]
-            missing = [r.owner_id for r in current if r.owner_id not in known]
-            if missing:
-                raise ValueError(f"Mạch không có trong phương án tủ đã duyệt: {missing}")
-            fixed = {r.owner_id: (list(r.stops), list(r.via_points)) for r in current}
-            got, got_runs, got_issues = self.tools.circuit_routes(
-                [known[r.owner_id] for r in current],
-                {r.owner_id: r.riser_id for r in current if r.riser_id is not None},
-                risers,
-                fixed,
-            )
-            fresh_routes += got
-            fresh_runs += got_runs
-            issues += got_issues
-            notes += [n for r in got for n in r.meta.notes]
-        if "feeder" in rerouted:
-            known_f = {f.feeder_id: f for f in self.tools.feeders}
-            current = [r for r in routes if r.owner_type == "feeder"]
-            groups: dict[str | None, list[str]] = {}
-            for r in current:
-                if r.owner_id not in known_f:
-                    raise ValueError(f"Feeder không có trong phương án tủ đã duyệt: {r.owner_id}")
-                groups.setdefault(r.riser_id, []).append(r.owner_id)
-            for riser_id, feeder_ids in sorted(groups.items(), key=lambda kv: kv[0] or ""):
-                riser = risers.get(riser_id) if riser_id is not None else None
-                got, got_runs, got_issues = route_feeders(
-                    self.tools.graph([riser] if riser is not None else ()),
-                    riser,
-                    [known_f[f] for f in feeder_ids],
-                    params,
-                )
-                fresh_routes += got
-                fresh_runs += got_runs
-                issues += got_issues
-        used = {r.riser_id for r in [*keep_routes, *fresh_routes] if r.riser_id}
+        self, routes: list[Route], risers: dict[str, RiserCandidate], edited: set[OwnerKey]
+    ) -> tuple[
+        list[Route], list[ContainmentRun], dict[str, RiserCandidate], list[str], RoutingGraph
+    ]:
+        """Đi lại tuyến vừa sửa theo stops/via/trục của nó; tuyến khác giữ đường. Gom lại ống/máng."""
+        known = {("circuit", c.circuit_id) for c in self.tools.circuits}
+        known |= {("feeder", f.feeder_id) for f in self.tools.feeders}
+        missing = [r.owner_id for r in routes if owner_key(r) not in known]
+        if missing:
+            raise ValueError(f"Tuyến không có trong phương án tủ đang dùng: {missing}")
+        riser_of = {owner_key(r): r.riser_id for r in routes}
+        result, graph = self._partial(
+            routes,
+            dict.fromkeys(edited, EDITED),
+            {k[1]: v for k, v in riser_of.items() if k[0] == "feeder"},
+            {k[1]: v for k, v in riser_of.items() if k[0] == "circuit" and v is not None},
+            risers,
+            {
+                r.owner_id: (list(r.stops), list(r.via_points))
+                for r in routes
+                if r.owner_type == "circuit"
+            },
+            only={owner_key(r) for r in routes},
+        )
+        used = {r.riser_id for r in result.routes if r.riser_id}
         if used:
             risers = {k: v for k, v in risers.items() if k in used}
-        failed = [i for i in issues if i.severity == Severity.ERROR]
+        failed = [i for i in result.issues if i.severity == Severity.ERROR]
         if failed:
             raise ValueError("Không tính lại được tuyến: " + "; ".join(i.message for i in failed))
-        return [*keep_routes, *fresh_routes], [*keep_runs, *fresh_runs], risers, notes
+        notes = [n for r in result.routes if owner_key(r) in result.reasons for n in r.meta.notes]
+        return result.routes, result.containments, risers, notes, graph
+
+    def _partial(
+        self,
+        previous: Sequence[Route],
+        reasons: Mapping[OwnerKey, str],
+        feeder_risers: Mapping[str, str | None],
+        circuit_risers: Mapping[str, str],
+        risers: Mapping[str, RiserCandidate],
+        fixed: Mapping[str, FixedOrder],
+        only: Collection[OwnerKey] | None = None,
+    ) -> tuple[PartialRouting, RoutingGraph]:
+        """Đi lại các tuyến trong ``reasons`` trên đồ thị có đường lưới của các tuyến còn lại."""
+        used = {r.riser_id for r in previous if owner_key(r) not in reasons}
+        used |= {*feeder_risers.values(), *circuit_risers.values()}
+        graph = self.tools.graph(
+            [risers[r] for r in sorted(x for x in used if x) if r in risers],
+            kept_points(previous, reasons),
+        )
+        result = reroute(
+            graph,
+            feeders=self.tools.feeders,
+            circuits=self.tools.circuits,
+            devices=self.tools.devices,
+            parameters=list(self.tools.snapshot.parameters.values()),
+            previous=previous,
+            reasons=reasons,
+            feeder_risers=feeder_risers,
+            circuit_risers=circuit_risers,
+            risers=risers,
+            fixed=fixed,
+            only=only,
+        )
+        return result, graph
 
 
 def routing_draft_page(

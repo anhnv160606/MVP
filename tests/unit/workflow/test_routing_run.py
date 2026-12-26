@@ -22,7 +22,6 @@ from contracts.placement import Orientation
 from contracts.routing import PlaceRiserInput, PlaceRiserOutput, RiserCandidate, RiserCheck
 from database.errors import VersionConflict
 from engines.circuits.common import PlaybookBlocked
-from engines.routing.graph import build_routing_graph
 from engines.routing.run import assign_risers, locked_orders, routable_circuits
 from tests.unit.engines.test_route_circuits import all_params
 from tests.unit.engines.test_routing_graph import META, RULES, T1, T2, D, model, p
@@ -134,11 +133,6 @@ class ModelTools(RoutingTools):
         storeys = BASE.storeys if two_storeys else [s for s in BASE.storeys if s.storey_id == T1]
         self.model = replace(BASE, panels=list(panels), storeys=storeys)
         self.candidates = list(candidates)
-
-    def graph(self, risers=()):
-        return build_routing_graph(
-            replace(self.model, risers=list(risers)), PARAMS, RULES, self.cache
-        )
 
     def base_model(self):
         return self.model
@@ -353,7 +347,7 @@ class FakeBackend:
 def test_runner_saves_a_draft_and_maps_playbook_gaps():
     svc = service()
     runner = RoutingRunner(FakeBackend(svc))  # type: ignore[arg-type]
-    context = SimpleNamespace(project_id="proj-1", playbook_revision="b" * 64)
+    context = SimpleNamespace(project_id="proj-1", playbook_revision="b" * 64, reconcile=False)
     outcome = asyncio.run(runner.run(context))
     assert outcome.data["version"] == 1 and outcome.data["riser_ids"] == ["riser-other"]
     assert "Engine đi tuyến" in outcome.text
