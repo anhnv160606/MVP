@@ -1441,3 +1441,29 @@ export function sessionNotices(view) {
     };
   });
 }
+
+// --- M60: tab Dev, đọc prompt và tool (§6.10) ------------------------------------------------
+
+const plain = (text) => text.normalize("NFC").toLowerCase();
+const sizeText = (part) => `${part.chars.toLocaleString("en-US")} ký tự · ~${part.tokens.toLocaleString("en-US")} token`;
+
+/** Các nhóm của tab Dev: {title, note, items: [{title, size, text, params}]}. `query` rỗng là hiện hết. */
+export function devGroups(view, query = "") {
+  const wanted = plain(query.trim());
+  const part = (p) => ({ title: p.title, size: sizeText(p), text: p.text, params: "" });
+  const groups = [
+    ["System prompt", "gửi ở mọi lần gọi", view.system.map(part)],
+    ["Tool", "gửi ở mọi lần gọi", view.tools.map((t) => ({
+      title: t.name, size: sizeText(t), text: t.description, params: JSON.stringify(t.parameters, null, 2),
+    }))],
+    ["Lời nhắc giữa lượt", "chỉ gửi khi cần", view.reminders.map(part)],
+    ["Hướng dẫn theo mã lỗi", "chỉ gửi mã vừa phát sinh", view.guides.map(part)],
+  ];
+  const sources = [view.system, view.tools, view.reminders, view.guides];
+  return groups.map(([title, note, items], n) => {
+    const tokens = sources[n].reduce((sum, p) => sum + p.tokens, 0);
+    const shown = items.filter((i) => !wanted || plain([i.title, i.text, i.params].join("\n")).includes(wanted));
+    const count = wanted ? `${shown.length}/${items.length}` : String(items.length);
+    return { title, note: `${count} mục · ~${tokens.toLocaleString("en-US")} token · ${note}`, items: shown };
+  });
+}

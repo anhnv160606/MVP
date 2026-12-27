@@ -111,3 +111,30 @@ class StoredMessage(Contract):
     seq: int
     created_at: str
     message: ChatMessage
+
+
+class PromptPart(Contract):
+    """Một đoạn chữ model nhận, cho tab Dev (M60). ``tokens`` là ước tính."""
+
+    title: str
+    text: str
+    chars: int
+    tokens: int
+
+
+class PromptTool(Contract):
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    chars: int  # cả schema
+    tokens: int
+
+
+class PromptView(Contract):
+    stage: str
+    stages: list[str]
+    system: list[PromptPart]  # ghép lại là system prompt
+    tools: list[PromptTool]
+    reminders: list[PromptPart]  # lõi chỉ gửi khi cần
+    guides: list[PromptPart]  # theo mã lỗi; chỉ gửi mã vừa phát sinh
+    tokens_each_call: int  # system prompt và tool: phần cố định của mọi lần gọi

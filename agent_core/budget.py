@@ -12,6 +12,10 @@ IMAGE_TOKENS = 1_500  # ước tính cho một ảnh mặt bằng
 WARN_AT = 0.8
 
 
+def estimate_tokens(text: str) -> int:
+    return round(len(text) / CHARS_PER_TOKEN)
+
+
 class TokenBudget:
     """Hai trần: cả hội thoại (``limit``, kỹ sư nâng được) và một lượt (``turn_limit``, bấm Tiếp tục để đi tiếp).
     Trần mỗi lượt giữ cho một lượt lạc hướng không dùng hết phần của cả hội thoại."""

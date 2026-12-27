@@ -115,6 +115,7 @@ def test_frontend_smoke(tmp_path):
             'id="chat-list"',  # M46: thay đổi nằm xen trong chat
             'id="survey-card"',
             'id="chat-input"',
+            'id="dev-view"',  # M60
             'id="btn-stop"',
             'id="btn-export"',
             'id="event-log"',
@@ -142,6 +143,7 @@ def test_frontend_smoke(tmp_path):
             "app.js",
             "flow.js",
             "chat.js",
+            "dev.js",
             "survey.js",
             "proposals.js",
             "ui.js",

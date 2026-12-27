@@ -25,6 +25,17 @@ def read_guides(folder: Path = SKILLS) -> dict[str, str]:
     return found
 
 
+def guides_of(skills: Iterable[str]) -> dict[str, str]:
+    """Mọi mục của các skill này (tab Dev, M60)."""
+    found: dict[str, str] = {}
+    for skill in skills:
+        path = SKILLS / skill / "references" / "errors.md"
+        found |= {
+            code: text.strip() for code, text in SECTION.findall(path.read_text(encoding="utf-8"))
+        }
+    return found
+
+
 @lru_cache(maxsize=1)
 def _guides() -> dict[str, str]:
     return read_guides()

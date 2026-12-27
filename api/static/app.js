@@ -35,6 +35,7 @@ import { createPlan } from "./plan.js";
 import { createViewer3d } from "./viewer3d.js";
 import { createSldView } from "./sld.js";
 import { createDxfImport } from "./dxf.js";
+import { createDev } from "./dev.js";
 
 const PAGE = 50;
 const HIDDEN_SECTIONS = new Set(["removed_ids", "agent_removed_ids", "rationale", "engine_notes"]);
@@ -166,6 +167,8 @@ const proposals = createProposals({
   showPlan: () => showView("plan-view"),
 });
 
+const dev = createDev({ $, el, api, getState: () => state, report });
+
 function selectStage(stage) {
   if (state.stage === stage) return;
   state.stage = stage;
@@ -183,6 +186,7 @@ function showView(id) {
   viewer.show(id === "view-3d").catch(report);
   if (id === "sld-view") sld.show().catch(report);
   else sld.hide();
+  if (id === "dev-view") dev.show().catch(report);
 }
 for (const button of document.querySelectorAll(".view-tabs [data-view]")) {
   button.addEventListener("click", () => showView(button.dataset.view));

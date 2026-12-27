@@ -118,7 +118,7 @@ from tools.views.design_view import (
 from tools.views.room_view import RoomScene, build_scene, draw_room, versions_of
 from workflow.assembly import Runtime, build_runtime
 from workflow.change_list import entity_names
-from workflow.issue_guides import guides_for
+from workflow.issue_guides import guides_for, guides_of
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
 from workflow.proposals import ProposalService
 from workflow.review import ReviewService
@@ -923,6 +923,10 @@ class HostTools:
     def issue_guides(self, codes: Iterable[str]) -> dict[str, str]:
         """Hướng dẫn theo mã cho lời nhắc sửa của lõi agent (không phải tool)."""
         return guides_for(codes)
+
+    def skill_guides(self, skills: Iterable[str]) -> dict[str, str]:
+        """Mọi hướng dẫn mã lỗi của các skill, cho tab Dev (không phải tool)."""
+        return guides_of(skills)
 
     # --- đề xuất (M42) ----------------------------------------------------------------------
 

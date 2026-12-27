@@ -17,6 +17,7 @@ from api.routes.approval import create_approval_router
 from api.routes.artifacts import create_artifact_router
 from api.routes.changes import create_change_router
 from api.routes.chat import create_chat_router
+from api.routes.dev import create_dev_router
 from api.routes.dxf import create_dxf_router
 from api.routes.project import create_project_router
 from api.routes.proposals import create_proposal_router
@@ -73,6 +74,7 @@ def create_app(
     app.state.settings, app.state.backend = settings, backend
     app.state.projects = backend.projects
     runtime = build_runtime(backend)
+    app.state.runtime = runtime
     app.state.panels = runtime.panels
     app.state.routing = runtime.routing
     app.state.sizing = runtime.sizing
@@ -167,6 +169,7 @@ def create_app(
     app.include_router(create_artifact_router())
     app.include_router(create_proposal_router())
     app.include_router(create_chat_router())
+    app.include_router(create_dev_router())
     app.include_router(create_websocket_router())
     if hasattr(backend, "questionnaires"):
         app.include_router(

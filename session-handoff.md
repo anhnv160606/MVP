@@ -2,6 +2,40 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Hướng dẫn mã lỗi, cảnh báo mới, đồng hồ, ảnh phòng, tab Dev (M57 → M56 → M58 → M59 → M60) — 2026-12-27
+
+- **Đã làm** (nhánh `feat/agent-flow`, mỗi feature một commit, chưa push). Yêu cầu: `docs/m56-m60-build-prompt.md`. Quy tắc chi tiết: `docs/agent-flow.md` §6.10.
+  - **M57:** hướng dẫn theo mã lỗi nằm ở `plugin/skills/*/references/errors.md`; tool `issue_guide(codes)` dùng chung cho MCP và lõi agent; lời nhắc sửa lỗi kèm hướng dẫn của mã vừa phát sinh.
+  - **M56:** cuối lượt code báo một câu về cảnh báo mới sinh ra trong lượt, không gửi model.
+  - **M58:** dòng trạng thái có giây và token ước tính; xong lượt còn thời gian và tổng token, tải lại trang vẫn còn.
+  - **M59:** tool `room_view(space_id)` chỉ có ở lõi agent, **mặc định tắt** (`AGENT_ROOM_IMAGES`). Server vẽ PNG từ bản nháp bằng Pillow.
+  - **M60:** tab Dev đọc prompt, tool, lời nhắc, hướng dẫn mã lỗi theo giai đoạn (`GET /dev/prompt`).
+- **Kiểm chứng:** unit 1764 đạt; `check.sh`, `check-architecture.sh` đạt trước mỗi commit. e2e **chưa chạy xong**: người dùng yêu cầu bỏ giữa chừng để xong nhanh. Workbench mở bằng Chrome chạy ngầm, dữ liệu giả, LLM giả: đồng hồ M58 (đang chạy, xong lượt, sau khi tải lại trang) và tab Dev (đổi giai đoạn, tìm nhanh). Đã xem ảnh phòng khách và phòng ngủ của nhà mẫu.
+- **Chưa làm:** integration `--run-cloud` và model thật **chưa chạy**, theo yêu cầu của phiên, nên cả năm giữ `in_progress`. Không có migration mới. Không ghi Supabase project chính.
+- **Lỗi có sẵn, tìm ra khi làm M57:** bộ rút gọn của lõi bỏ qua chuỗi trong `issues`, nên trước đây model và chat không thấy nội dung vấn đề của `design_review`. Nay mỗi vấn đề là object.
+- **Kỳ vọng test đã đổi, kèm lý do**
+  - `test_review.py`: vấn đề của `design_review` là `{message, code, entity_id}`, không còn là chuỗi (M57).
+  - `tests/unit/mcp_server/test_tools.py`: `issue_guide` được miễn quy tắc "mọi tool nhận project_id" (M57).
+  - `test_parts.py`: `test_only_the_latest_image_is_sent` → `test_only_the_latest_images_are_sent`, trần từ 1 lên `MAX_IMAGES = 3` để model xem được vài phòng trong một lượt (M59).
+  - `tests/e2e/test_agent_chat.py`: `GET /agent` có thêm `turn_elapsed_s` (M58). `test_frontend_smoke.py`: thêm `dev.js`, `dev-view` (M60).
+- **Quyết định tự đưa ra**
+  - Mốc cảnh báo (M56) lấy ngay trước lần ghi đầu tiên, không phải lúc mở lượt: lượt chỉ đọc không phải đo gì.
+  - Cảnh báo có sẵn mà số đo xấu đi không coi là mới, theo đúng cách nhận diện của M55.
+  - Dòng trạng thái M58 thay cho các dòng "N giây" của từng tool.
+  - Ảnh phòng chỉ có số, không có chữ lấy từ IFC: không vướng phông và không đưa chữ lạ vào ảnh. Phần tử của phòng khác vẽ mờ, không số. Tối đa 50 số.
+  - Trần 3 ảnh mỗi lần gọi áp cho mọi ảnh, mỗi phòng chỉ giữ ảnh mới nhất.
+  - `Opening` thêm `open_dir` để vẽ đúng phía cánh cửa mở.
+  - Model từ chối ảnh thì lõi thử lại không kèm ảnh, rồi bỏ tool cho tới khi server khởi động lại.
+- **Hạn chế đã biết**
+  - Các số của M59 (1.024 px, 1.500 token mỗi ảnh, 3 ảnh) chưa thử với model thật. Chưa biết Qwen đọc ảnh này tốt tới đâu.
+  - Ảnh phòng là bản vẽ của công trình: chỉ bật cờ với IFC mẫu hoặc model tự host (`AGENTS.md` §9). Code không tự phân biệt được bản vẽ thật với bản mẫu.
+  - Cửa mà IFC không ghi là một cánh thì ảnh không vẽ cung mở.
+  - Token đang chạy là ước tính từ số ký tự, chỉ khớp lại khi API trả số.
+  - Tab Dev hiện `room_view` theo cờ, không biết model đang dùng đã từ chối ảnh hay chưa.
+- **Còn lại:** chạy `uv run pytest tests/e2e` cho M56–M60; chạy integration cho M49–M60; thử model thật khi được phép.
+- **Thư viện mới:** `pillow>=11,<13`.
+- **File chính:** `workflow/issue_guides.py`, `agent_core/new_warnings.py`, `tools/views/room_view.py`, `agent_core/prompt_view.py`, `api/routes/dev.py`, `api/static/dev.js` (mới); `agent_core/loop.py`, `context.py`, `tools.py`, `repairs.py`, `budget.py`, `conversation.py`, `providers/*`; `workflow/host_tools.py`, `review.py`; `contracts/agent.py`, `project.py`, `review.py`; `ifc_engine/reader.py`; `api/app.py`, `api/routes/chat.py`, `api/static/*`; `config/settings.py`, `.env.example`; skill và test tương ứng.
+
 ## Agent sửa lỗi do mình gây ra, tối đa 3 lần (M55) — 2026-12-27
 
 - **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc: `docs/agent-flow.md` §6.9, mục M55. So từng lỗi với lúc mở lượt; gửi model lỗi mới để sửa tối đa ba lần; còn lại thì code ghi một câu báo cho kỹ sư. Phép so số lượng của M53 (`_rises`, `told`, `_untold`) đã bỏ.

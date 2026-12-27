@@ -625,3 +625,14 @@ button.danger:hover:not(:disabled) { background: rgba(229, 72, 77, 0.16); }
 .dxf-plan .stair { stroke: #4ade80; }
 .dxf-plan .beam { stroke: var(--muted); stroke-dasharray: 5 4; }
 .dxf-plan .furniture { stroke: #f472b6; }
+
+/* --- Tab Dev (M60) --- */
+.dev-view { overflow: auto; }
+.dev-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.dev-bar input { flex: 1; min-width: 180px; max-width: 360px; }
+.dev-group { border-top: 1px solid var(--line); padding: 8px 0; }
+.dev-item { margin: 6px 0 6px 14px; }
+.dev-view summary { cursor: pointer; }
+.dev-view summary .muted { margin-left: 10px; font-size: 12px; }
+.dev-item pre { margin: 6px 0; padding: 8px 10px; background: #0d141c; border: 1px solid var(--line-2); border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.dev-item .dev-params { color: var(--muted); }

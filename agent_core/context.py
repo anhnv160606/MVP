@@ -81,14 +81,18 @@ def without_section(text: str, title: str) -> str:
     return re.sub(pattern, "", text, flags=re.DOTALL | re.MULTILINE)
 
 
-def system_prompt(*stages: str) -> str:
-    """Skill của mọi giai đoạn đang mở tool: có tool nào thì có hướng dẫn của tool đó."""
+def prompt_parts(*stages: str) -> list[tuple[str, str]]:
+    """(tên, chữ) từng phần của system prompt: skill của mọi giai đoạn đang mở tool, vì có tool nào thì có
+    hướng dẫn của tool đó."""
     general = skill_text(GENERAL_SKILL)
     if "questionnaire" not in stages:
         general = without_section(general, SURVEY_SECTION)
-    parts = [RULES, general]
-    parts += [skill_text(STAGE_SKILL[s]) for s in STAGES if s in stages and s in STAGE_SKILL]
-    return "\n\n---\n\n".join(parts)
+    wanted = [STAGE_SKILL[s] for s in STAGES if s in stages and s in STAGE_SKILL]
+    return [("RULES", RULES), (GENERAL_SKILL, general), *((n, skill_text(n)) for n in wanted)]
+
+
+def system_prompt(*stages: str) -> str:
+    return "\n\n---\n\n".join(text for _name, text in prompt_parts(*stages))
 
 
 def _brief_change(found: dict[str, Any]) -> dict[str, Any]:

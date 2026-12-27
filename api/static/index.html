@@ -82,6 +82,7 @@
           <button type="button" data-view="view-3d">3D</button>
           <button type="button" data-view="sld-view">Sơ đồ SLD</button>
           <button type="button" data-view="review-view">Review <span id="review-stage-tab" class="muted"></span></button>
+          <button type="button" data-view="dev-view">Dev</button>
           <span class="spacer"></span>
           <span class="history" role="group" aria-label="Hoàn tác và làm lại">
             <button id="btn-undo" type="button" disabled title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
@@ -174,6 +175,17 @@
               <label><input id="view3d-height-input" type="number" step="0.1" aria-label="Nhập cao độ cắt (m)" /> m</label>
             </div>
           </div>
+        </section>
+
+        <!-- Dev: prompt và tool mà trợ lý nhận, chỉ xem (M60) -->
+        <section id="dev-view" class="view panel dev-view" aria-labelledby="dev-h" hidden>
+          <h2 id="dev-h">Prompt và tool của trợ lý</h2>
+          <div class="dev-bar">
+            <label>Giai đoạn <select id="dev-stage"></select></label>
+            <input id="dev-search" type="search" placeholder="Tìm trong prompt, tool, mã lỗi" aria-label="Tìm nhanh" />
+            <span id="dev-total" class="muted" role="status"></span>
+          </div>
+          <div id="dev-list"></div>
         </section>
 
         <div id="review-view" class="view" hidden>

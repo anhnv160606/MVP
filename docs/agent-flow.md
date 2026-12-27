@@ -461,7 +461,7 @@ class ChatProvider(Protocol):
 - `enable_thinking=false` gửi ở cấp cao nhất của yêu cầu theo tài liệu Alibaba. vLLM: **chưa kiểm**.
 - Vết chỉ lưu số tin nhắn và tên tool của mỗi lần gọi, không lưu cả prompt.
 - Model chạm giới hạn độ dài đầu ra (`finish_reason="length"`): câu trả lời dở kết thúc lượt với trạng thái `limit`, chat báo bị cắt và có nút Tiếp tục; lời gọi tool dở dang không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
-- Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào.
+- Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào. Ảnh phòng do model tự xem có từ M59, mặc định tắt.
 
 ### 6.9 Sửa lõi sau khi rà lại (M49–M55)
 
@@ -562,6 +562,12 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 - Supabase chỉ lưu tham chiếu `ChatMessage.room` (phòng, version bản nháp). Ngay trước mỗi lần gọi model, lõi lấy ảnh từ bộ nhớ của lượt hoặc vẽ lại. Bản nháp thiết bị, tủ hay tuyến đã đổi version thì gửi câu báo ảnh đã cũ thay cho ảnh.
 - Mỗi lần gọi gửi tối đa `MAX_IMAGES = 3` ảnh **(tự quyết)**, mỗi phòng một ảnh mới nhất. Trần này áp cho mọi ảnh, thay cho "chỉ giữ ảnh cuối cùng" trước đây.
 - Provider trả `LLM_BAD_REQUEST` khi có ảnh: gửi lại đúng yêu cầu đó không kèm ảnh. Được thì ghi nhận model không đọc được ảnh, bỏ tool cho tới khi server khởi động lại, và code báo kỹ sư. Vẫn lỗi thì đó là lỗi khác, xử lý như cũ.
+
+**M60, tab Dev.**
+
+- Chỉ xem: chọn giai đoạn thì thấy system prompt chia theo phần, danh sách tool, lời nhắc giữa lượt và hướng dẫn mã lỗi, kèm số ký tự và token ước tính. Hai phần đầu gửi mọi lần gọi; hai phần sau chỉ gửi khi cần. `tokens_each_call` là phần cố định của mỗi lần gọi.
+- `prompt_view()` (`agent_core/prompt_view.py`) dựng từ `prompt_parts()` và `Toolbox` mà vòng lặp đang dùng. Lời nhắc sửa lỗi được dựng với một lỗi ví dụ, vì lời nhắc thật chứa dữ liệu của lượt.
+- `GET /dev/prompt?stage=...` cần xác thực như các endpoint khác, không gắn project, xem được khi chưa có khóa model. Không có khối `[Dữ liệu hệ thống]`, lịch sử chat, khóa hay `.env`.
 
 ## 7. Danh sách tự rà
 
