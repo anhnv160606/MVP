@@ -2,6 +2,29 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Agent sửa lỗi do mình gây ra, tối đa 3 lần (M55) — 2026-12-27
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc: `docs/agent-flow.md` §6.9, mục M55. So từng lỗi với lúc mở lượt; gửi model lỗi mới để sửa tối đa ba lần; còn lại thì code ghi một câu báo cho kỹ sư. Phép so số lượng của M53 (`_rises`, `told`, `_untold`) đã bỏ.
+- **Bổ sung theo yêu cầu người dùng cùng ngày:** lời nhắc nêu từng lỗi mới (mã, phần tử, tên, `message`, `data`) trong khối dữ liệu có nhãn; lỗi có sẵn chỉ đếm; quá 10 lỗi thì đếm phần còn lại; ống/máng ghi "tăng từ X lên Y".
+- **Tái hiện trước khi sửa:** 11 test mới lỗi trên code M53, gồm không được sửa lần hai và không thấy lỗi mới khi số lượng không đổi.
+- **Kiểm chứng:** unit 1693 đạt; e2e 16 đạt; `check.sh`, `check-architecture.sh` đạt. Mở Workbench bằng Chrome chạy ngầm, dữ liệu giả, LLM giả, trước phần bổ sung: ba dòng tạm, một câu báo cuối, tải lại trang vẫn còn. Phần bổ sung không đổi giao diện. Integration `--run-cloud` **chưa chạy** nên M55 giữ `in_progress`. Chưa gọi model thật.
+- **Kỳ vọng test đã đổi, kèm lý do** (đều ở `tests/unit/`)
+  - `test_new_errors_after_an_update_are_shown_to_the_model`, `test_first_rise_is_announced_while_the_model_looks_again`: bỏ, thay bằng `test_repaired_errors_leave_no_report` và `test_the_model_gets_what_it_needs_to_repair`. Model trả lời mà không sửa thì nay có câu báo của code.
+  - `test_second_rise_is_told_to_the_engineer` → `test_there_is_no_fourth_repair`: được sửa ba lần, không phải một.
+  - `test_a_stopped_turn_says_that_errors_rose` → `test_a_stopped_turn_names_the_new_errors`; `test_rise_without_a_recompute_is_still_announced` → `test_new_errors_without_a_recompute_are_still_announced`; `test_no_extra_words_when_errors_did_not_stay_up` → `test_repaired_errors_leave_no_report` và `test_errors_from_before_the_turn_are_left_alone`: câu chữ đổi từ "từ X lên Y lỗi" sang "N lỗi mới".
+  - `test_failed_update_is_said_once`, `test_stop_button_does_not_recompute_or_count_errors`: chỉ đổi cách dựng lỗi giả và chuỗi tìm kiếm.
+  - `test_update_result_is_shown_while_the_turn_runs` (`test_chat_ui.py`): trường `worse` đổi tên thành `new_errors`.
+- **Quyết định tự đưa ra:** tủ điện chỉ có tủ tổng không làm mốc, để lần chạy đầu của engine không bị coi là lỗi của agent; còn sửa được thì sửa trước, nhắc rà sau; `message` tối đa 300 ký tự, `data` tối đa 400 ký tự mỗi lỗi.
+- **Hạn chế đã biết**
+  - Bấm Tiếp tục mở lượt mới, nên lỗi do lượt bị ngắt gây ra được tính là lỗi có sẵn.
+  - Host MCP vẫn tự gọi được `stage_start` cho phase sau.
+  - Một máng hết lỗi đúng lúc máng khác sinh lỗi cùng mã thì không phát hiện được.
+  - ID mạch tính từ danh sách thiết bị của mạch: dựng lại cả tủ điện sau khi đổi thiết bị thì mạch có thể đổi ID, lỗi cũ của mạch đó bị coi là mới. Suy ra từ code, chưa thử.
+  - Kỹ sư sửa trong lúc lượt chạy mà sinh lỗi thì bị tính là lỗi của lượt.
+  - Sửa tới ba lần làm một lượt tốn token hơn; trần 120.000 mỗi lượt không đổi.
+- **Còn lại:** chạy integration cho M49–M55; thử model thật khi được phép.
+- **File:** `agent_core/repairs.py` (mới), `agent_core/loop.py`, `workflow/host_tools.py` (`draft_errors`, `entity_labels`), `workflow/orchestrator.py` (`draft_issues`, chỉ đọc), `contracts/agent.py`, `api/static/ui.js`, `tests/unit/agent_core/test_repairs.py` (mới), `tests/unit/agent_core/test_loop.py`, `tests/unit/api/test_chat_ui.py`, `docs/agent-flow.md`, `feature_list.json`.
+
 ## Chặn nốt ba chỗ của M54 — 2026-12-27
 
 - **Người dùng chốt hai quyết định** ở mục dưới: (1) chặn ở lõi agent, không đổi nút Cập nhật và MCP; (2) M55 so lỗi ống/máng theo số lượng, lỗi khác theo `entity_id`.

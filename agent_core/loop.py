@@ -26,6 +26,7 @@ from agent_core.providers.base import (
     ToolCallReady,
     UsageReport,
 )
+from agent_core.repairs import MAX_REPAIRS, STAGE_TEXT, NewErrors
 from agent_core.tools import (
     MAX_RESULT_CHARS,
     STAGES,
@@ -57,12 +58,6 @@ PROGRESS_EVERY_S = 15.0
 CHANGES_READ = 20
 RESUME_TEXT = "Kỹ sư bấm Tiếp tục. Lượt trước dừng giữa chừng: đọc lại tình trạng rồi làm nốt việc kỹ sư đã yêu cầu."
 RUNS_ENGINE = frozenset({"stage_start", "stage_continue"})
-STAGE_TEXT = {
-    "devices": "thiết bị",
-    "panels": "tủ điện",
-    "routing": "đi tuyến",
-    "sizing": "chọn cáp, CB",
-}
 
 # Model chạm max_output_tokens: chữ hoặc tham số tool dừng giữa chừng.
 CUT_TEXT = "Câu trả lời trên bị cắt vì quá dài. Bấm Tiếp tục để tôi làm nốt."
@@ -186,23 +181,6 @@ def _same(call: ToolCall) -> str:
         return call.arguments
 
 
-def _errors(overview: dict[str, Any]) -> dict[str, int]:
-    return {
-        str(s["stage"]): int(s["errors"] or 0)
-        for s in overview.get("stages") or []
-        if s["version"] is not None
-    }
-
-
-def _rises(before: dict[str, int], now: dict[str, int]) -> str:
-    """Giai đoạn nào nhiều lỗi hơn; rỗng khi không có. Giai đoạn mới chạy lần đầu thì không tính."""
-    return "; ".join(
-        f"{STAGE_TEXT.get(s, s)} từ {before[s]} lên {n} lỗi"
-        for s, n in now.items()
-        if s in before and n > before[s]
-    )
-
-
 def _trouble(result: dict[str, Any]) -> str:
     why = str(result.get("message") or "").strip()
     return (
@@ -241,13 +219,15 @@ class _Run:
         self.context = ""
         # có ghi hoặc xung đột version: tình trạng phải đọc lại trước vòng sau
         self.outdated = False
-        self.errors: dict[str, int] = {}  # số lỗi từng giai đoạn ở lần kiểm gần nhất
-        self.told: dict[str, int] = {}  # số lỗi kỹ sư đã được nghe, do model hoặc do code nói
+        self.new_errors = NewErrors()
+        self.checked = False  # danh sách lỗi mới khớp với bản nháp hiện tại
+        self.repairs = 0  # số lần đã gửi lỗi mới cho model sửa
+        self.asked = False  # đã gửi lỗi mới, model chưa ghi gì từ đó
         self.trouble = ""  # cập nhật cuối lượt không xong: phải nói với kỹ sư
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
         self.must_review = _needs_review(turn.history)
-        self.reminded = False
+        self.reminded = False  # lời nhắc rà và cập nhật hỏng, chung một lần
 
     async def go(self) -> TurnOutcome:
         try:
@@ -257,7 +237,7 @@ class _Run:
         except _Stop as stop:
             # kỹ sư muốn dừng: để nút Cập nhật cho kỹ sư
             await self._settle(recompute=stop.status != "cancelled")
-            text = " ".join(filter(None, (stop.text, self._untold(), self.trouble)))
+            text = " ".join(filter(None, (stop.text, self.new_errors.for_engineer(), self.trouble)))
             outcome = self._outcome(stop.status, text, stop.code)
             await self._record(ChatMessage(role="assistant", content=text))
         except BaseException as error:
@@ -294,8 +274,7 @@ class _Run:
         # lượt trước bị ngắt khi phiên còn mở: lượt này nhận lại, cuối lượt sẽ nộp
         opened = set(overview.get("open_sessions") or [])
         self.toolbox.open_sessions |= unclosed_sessions(self.messages) & opened
-        self.errors = _errors(overview)
-        self.told = dict(self.errors)
+        await self._check_errors()
 
     async def _refresh(self) -> dict[str, Any]:
         """Đọc lại tình trạng: version, giai đoạn đang làm và việc kỹ sư vừa sửa."""
@@ -369,27 +348,37 @@ class _Run:
             )
             if not reply.calls:
                 # Cập nhật các giai đoạn sau trước khi coi câu trả lời là xong, để model kịp nói đúng kết quả.
-                if reply.text and not reply.cut:
-                    self.told = dict(self.errors)  # đã được nhắc thì câu này là lời báo của model
-                found = await self._settle(answering=True)
+                await self._settle(answering=True)
+                if self._may_repair():
+                    self.repairs += 1
+                    self.asked = True
+                    await self._nudge(f"{NUDGE} {self.new_errors.for_model(self.repairs)}")
+                    continue
                 missing = await self._review_missing()
-                if not self.reminded and (found or missing):
+                if not self.reminded and (self.trouble or missing):
                     self.reminded = True
-                    parts = ([f"{NUDGE} {found}"] if found else []) + [REVIEW_TEXT] * missing
-                    await self._record(
-                        ChatMessage(role="user", origin="event", content="\n".join(parts))
-                    )
+                    parts = [f"{NUDGE} {self.trouble}"] if self.trouble else []
+                    await self._nudge("\n".join(parts + [REVIEW_TEXT] * missing))
                     continue
                 text = reply.text
                 if missing:
                     text += "\n\n" + await self._own_up()
-                if reply.cut:  # go() nói nốt phần lỗi tăng và phần cập nhật hỏng
+                if reply.cut:  # go() nói nốt phần lỗi mới và phần cập nhật hỏng
                     raise _Stop("limit", self._progress(CUT_TEXT))
-                for told in filter(None, (self._untold(), self.trouble)):
+                for told in filter(None, (self.new_errors.for_engineer(), self.trouble)):
                     await self._record(ChatMessage(role="assistant", content=told))
                     text += "\n\n" + told
                 return text
             await self._run_calls(reply.calls, cut=reply.cut)
+
+    def _may_repair(self) -> bool:
+        """Còn lỗi mới và còn lượt sửa. Đã gửi mà model không ghi gì là nó chọn báo kỹ sư."""
+        return (
+            self.checked and bool(self.new_errors) and not self.asked and self.repairs < MAX_REPAIRS
+        )
+
+    async def _nudge(self, text: str) -> None:
+        await self._record(ChatMessage(role="user", origin="event", content=text))
 
     async def _review_missing(self) -> bool:
         """Code tự kiểm agent đã rà đúng bản nháp hiện tại chưa, không dựa vào lời model."""
@@ -637,71 +626,64 @@ class _Run:
 
     # --- cuối lượt ----------------------------------------------------------------------------
 
-    async def _settle(self, *, recompute: bool = True, answering: bool = False) -> str:
-        """Nộp phiên còn mở, cập nhật giai đoạn cũ. Trả điều model phải nói với kỹ sư, rỗng khi ổn.
+    async def _settle(self, *, recompute: bool = True, answering: bool = False) -> None:
+        """Nộp phiên còn mở, cập nhật giai đoạn cũ, rồi xem lượt này có gây lỗi mới không.
 
-        Không xong thì ``self.trouble`` giữ lời báo, lỗi tăng thì ``_untold()`` có lời báo: code tự
-        nói khi không nhắc model được nữa. ``answering``: model vừa trả lời xong nên còn nhắc được."""
+        Không xong thì ``self.trouble`` giữ lời báo, còn lỗi thì ở ``self.new_errors``: code tự nói với
+        kỹ sư khi lượt kết thúc. ``answering``: model vừa trả lời xong nên còn nhắc được."""
         toolbox = self.toolbox
         if toolbox is None or not (toolbox.changed or toolbox.open_sessions):
-            return self.trouble
+            return
         if self.turn.lost.is_set():
-            return ""
+            self.trouble = ""
+            return
         self.outdated = True
         self.trouble = ""
+        self.checked = False
+        if toolbox.changed:
+            self.asked = False
         try:
             await asyncio.to_thread(toolbox.close_sessions)
             if not recompute or self.turn.cancel.is_set():
-                return ""
+                return
             result = await asyncio.to_thread(toolbox.recompute)
         except Exception as error:  # noqa: BLE001 — lỗi ở đây không được che kết quả của lượt
             log.warning("agent settle failed", extra={"error_type": type(error).__name__})
             result = {"result": "failed"}
         toolbox.changed = False
-        worse = ""
         if result is not None and result.get("result") not in ("updated", "current"):
             self.trouble = _trouble(result)
         else:
-            worse = await self._more_errors()
-        if result is not None or worse:
-            result = result or {"result": "current"}
-            await self._emit(
-                "recomputed",
-                result=result.get("result"),
-                message=result.get("message"),
-                changes=result.get("changes"),
-                worse=worse or None,
-                reviewing=bool(answering and not self.reminded and (worse or self.trouble)),
-            )
-        if not worse:
-            return self.trouble
-        return (
-            f"Sau khi cập nhật, số lỗi tăng: {worse}. Đọc lỗi mới, rồi báo kỹ sư hoặc sửa "
-            "nếu thuộc quyền của bạn."
+            try:
+                await self._check_errors()
+            except Exception as error:  # noqa: BLE001
+                log.warning("agent errors not read", extra={"error_type": type(error).__name__})
+        found = self.new_errors.summary() if self.checked else ""
+        if result is None and not found:
+            return
+        result = result or {"result": "current"}
+        await self._emit(
+            "recomputed",
+            result=result.get("result"),
+            message=result.get("message"),
+            changes=result.get("changes"),
+            new_errors=found or None,
+            reviewing=answering
+            and (self._may_repair() or bool(self.trouble and not self.reminded)),
         )
 
-    async def _more_errors(self) -> str:
-        """Việc sửa trong lượt làm giai đoạn nào nhiều lỗi hơn so với lần kiểm trước."""
-        try:
-            now = _errors(await self._refresh())
-        except Exception as error:  # noqa: BLE001
-            log.warning("agent status not read", extra={"error_type": type(error).__name__})
-            return ""
-        worse = _rises(self.errors, now)
-        self.errors = now
-        self.told = {**now, **self.told}  # giai đoạn vừa có bản nháp đầu tiên: lấy làm mốc
-        return worse
-
-    def _untold(self) -> str:
-        """Lời báo cho kỹ sư về số lỗi đã tăng mà model chưa nói; rỗng khi không có."""
-        worse = _rises(self.told, self.errors)
-        self.told = dict(self.errors)
-        if not worse:
-            return ""
-        return (
-            f"Sau khi cập nhật, số lỗi tăng: {worse}. Bạn xem danh sách lỗi trên Workbench trước khi "
-            "đi tiếp, hoặc nhắn để tôi xem lại."
+    async def _check_errors(self) -> None:
+        self.new_errors.check(
+            await asyncio.to_thread(self.loop.host.draft_errors, self.turn.project_id)
         )
+        self.checked = True
+        if self.new_errors:
+            try:
+                self.new_errors.labels = await asyncio.to_thread(
+                    self.loop.host.entity_labels, self.turn.project_id
+                )
+            except Exception as error:  # noqa: BLE001 — thiếu tên thì vẫn còn id và nội dung lỗi
+                log.warning("agent labels not read", extra={"error_type": type(error).__name__})
 
     async def _record(self, message: ChatMessage) -> None:
         self.messages.append(message)

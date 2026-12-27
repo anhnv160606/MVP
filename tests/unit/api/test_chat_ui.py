@@ -127,17 +127,17 @@ const chat = createChat({ $, el: node, api, getState: () => ({ projectId: "p" })
 const shown = () => $("chat-list").kids.map((li) => [li.className, li.kids.at(-1).textContent]);
 const send = (type, payload) => chat.onEvent({ run_id: "r", type, payload });
 await chat.load();
-const worse = "chọn cáp, CB từ 0 lên 2 lỗi";
-send("recomputed", { result: "updated", worse: worse + "<b>", reviewing: true });
+const new_errors = "chọn cáp, CB có 2 lỗi mới";
+send("recomputed", { result: "updated", new_errors: new_errors + "<b>", reviewing: true });
 const during = shown();
-send("recomputed", { result: "current", worse: null, reviewing: false });
+send("recomputed", { result: "current", new_errors: null, reviewing: false });
 const quiet = shown().length;
 stored = [...stored, { at: "2026-12-27T09:00:09Z", role: "assistant", text: "Có 2 lỗi." }];
 send("turn_ended", {});
 await new Promise((done) => setTimeout(done, 20));
 console.log(JSON.stringify({ during, quiet, after: shown(), text: [
-  { result: "updated", worse: null, reviewing: false }, { result: "updated", worse, reviewing: false },
-  { result: "failed", worse: null, reviewing: true }, { result: "partial", worse: null, reviewing: false },
+  { result: "updated", new_errors: null, reviewing: false }, { result: "updated", new_errors, reviewing: false },
+  { result: "failed", new_errors: null, reviewing: true }, { result: "partial", new_errors: null, reviewing: false },
 ].map(recomputeText) }));
 """
 
@@ -153,13 +153,13 @@ def test_update_result_is_shown_while_the_turn_runs(tmp_path):
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout)
     asked = ["chat-engineer", "đổi dây"]
-    line = "Sau khi cập nhật: chọn cáp, CB từ 0 lên 2 lỗi<b>. Trợ lý đang xem lại."
+    line = "Sau khi cập nhật: chọn cáp, CB có 2 lỗi mới<b>. Trợ lý đang xem lại."
     assert out["during"] == [asked, ["chat-event", line]]  # chữ thường, không thành thẻ HTML
     assert out["quiet"] == 2  # không có gì để cập nhật thì không thêm dòng
     assert out["after"] == [asked, ["chat-assistant", "Có 2 lỗi."]]  # dòng tạm hết theo lượt
     assert out["text"] == [
         "Đã cập nhật các giai đoạn sau.",
-        "Đã cập nhật các giai đoạn sau.",  # câu báo số lỗi nằm trong hội thoại
+        "Đã cập nhật các giai đoạn sau.",  # câu báo lỗi nằm trong hội thoại
         "Chưa cập nhật được các giai đoạn sau. Trợ lý đang xem lại.",
         "Chưa cập nhật được các giai đoạn sau.",
     ]

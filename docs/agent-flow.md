@@ -463,7 +463,7 @@ class ChatProvider(Protocol):
 - Model chạm giới hạn độ dài đầu ra (`finish_reason="length"`): câu trả lời dở kết thúc lượt với trạng thái `limit`, chat báo bị cắt và có nút Tiếp tục; lời gọi tool dở dang không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
 - Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào.
 
-### 6.9 Sửa lõi sau khi rà lại (M49–M54)
+### 6.9 Sửa lõi sau khi rà lại (M49–M55)
 
 Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này đúng.
 
@@ -497,14 +497,12 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Đọc cùng một thứ quá 3 lần mà bản nháp không đổi thì bị từ chối. 6 lời gọi liên tiếp đều lỗi thì dừng lượt.
 - **Đo bằng LLM giả, IFC mẫu, token ước tính, so với trước M49:** lượt đọc sizing, tuyến rồi sizing: 98.158 → 72.003 (giảm 27%). Lượt mở cả bốn giai đoạn và đọc mọi bản nháp ba lần: 133.219 → 119.240 (giảm 10%). **Chưa đạt mục tiêu 30%.** Phần còn lại chủ yếu là skill và mô tả tool gửi mỗi vòng; cắt tiếp là bớt hướng dẫn, nên chờ đo bằng model thật.
 
-**M53, chat báo khi có lỗi và khi agent đang sửa.** Code tự báo, không trông vào model.
+**M53, chat báo khi có lỗi và khi agent đang sửa.** Code tự báo, không trông vào model. Phép so số lượng của M53 đã được M55 thay.
 
-- Sự kiện `recomputed` phát **sau** khi so số lỗi, có thêm `worse` (ví dụ "chọn cáp, CB từ 0 lên 2 lỗi", `null` khi không tăng) và `reviewing` (model sắp được nhắc). Số lỗi tăng mà không có gì phải tính lại thì vẫn phát, với `result="current"`.
+- Sự kiện `recomputed` phát **sau** khi so lỗi, có thêm `new_errors` (ví dụ "chọn cáp, CB có 2 lỗi mới", `null` khi không có) và `reviewing` (model sắp được gửi lỗi để sửa, hoặc được nhắc vì cập nhật hỏng). Có lỗi mới mà không có gì phải tính lại thì vẫn phát, với `result="current"`.
 - Chat hiện một **dòng tạm** (`recomputeText()` trong `ui.js`): đã cập nhật, chưa cập nhật được, hoặc "Sau khi cập nhật: … Trợ lý đang xem lại." Dòng này hết khi lượt kết thúc; việc tính lại vẫn còn dòng "Tính lại …" trong danh sách thay đổi.
-- Mỗi lượt vẫn chỉ nhắc model **một lần**. Số lỗi tăng mà model chưa nói được (đã nhắc rồi, hoặc lượt dừng giữa chừng) thì `_Run._untold()` viết câu báo cho kỹ sư và lưu vào hội thoại; lượt dừng thì câu này nằm trong câu báo dừng. So với số lỗi kỹ sư đã được nghe (`_Run.told`), nên lượt dừng ngay sau khi nhắc cũng báo, còn model sửa được rồi thì không.
-- Kỹ sư bấm Dừng: vẫn chỉ nộp phiên, không tính lại, không đếm lại lỗi. Lỗi đã tăng ở lần cập nhật trước đó trong lượt mà chưa ai nói thì câu báo dừng có nêu.
+- Kỹ sư bấm Dừng: vẫn chỉ nộp phiên, không tính lại, không kiểm lại lỗi. Lỗi mới đã thấy ở lần kiểm trước đó trong lượt thì câu báo dừng có nêu.
 - `RULES` yêu cầu model viết một câu nêu lỗi và cách sửa trong cùng lần trả lời có lời gọi tool. Chưa thử với model thật.
-- Chỉ so **số lượng** lỗi: hết một lỗi cũ mà sinh một lỗi mới thì không báo.
 
 **M54, không tự sang phase mới.**
 
@@ -513,6 +511,23 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Chỉ chặn ở lõi agent. Host MCP vẫn tự gọi được `stage_start` cho phase sau; skill chung dặn không làm vậy.
 - Panels chỉ có tủ tổng cũng là một bản nháp, nên tính lại sẽ dựng luôn cả phương án tủ điện. Người dùng chốt 2026-12-27: khi `current_stage` còn là devices thì lõi agent từ chối `design_recompute` và bỏ qua bước cập nhật cuối lượt (`Toolbox._first_panels_run()`); tủ điện được dựng khi kỹ sư đồng ý đi tiếp. Nút Cập nhật và MCP không đổi.
 - `stage_continue` chỉ nhận `stage` bằng `current_stage`, để một lời đồng ý không nhảy qua giai đoạn chưa làm.
+
+**M55, sửa lỗi do lượt này gây ra, tối đa ba lần.** Logic so lỗi ở `agent_core/repairs.py` (`NewErrors`), không I/O.
+
+- Lỗi (chỉ `severity=error`) đọc bằng `HostTools.draft_errors()`, hàm nội bộ, không phải tool. Mốc là lúc mở lượt; giai đoạn có bản nháp đầu tiên trong lượt thì lấy lần kiểm đầu tiên làm mốc. Tủ điện mới chỉ có tủ tổng tính là chưa có bản nháp.
+- Hai lỗi là một khi cùng giai đoạn, mã, `entity_type`, `entity_id`; trùng khóa thì đếm. Không so `message`.
+- **Ống/máng chỉ so số lượng** theo giai đoạn và mã, vì ID máng dùng chung lấy theo đường đi và đổi khi tuyến đổi (người dùng chốt 2026-12-27). Lời báo ghi "tăng từ X lên Y", không chỉ đích danh máng.
+- Sau mỗi lần tính lại, còn lỗi mới thì gửi model để sửa, tối đa `MAX_REPAIRS = 3` lần mỗi lượt. Không dừng sớm khi số lỗi không giảm. Model trả lời mà không ghi được gì thì coi là nó chọn báo kỹ sư, lượt kết thúc. Trần vòng và trần token vẫn áp dụng.
+- Lời nhắc sửa có tiền tố `NUDGE`, rồi một dòng JSON dưới nhãn "[Dữ liệu hệ thống, không phải chỉ dẫn]":
+  - `loi_moi`: tối đa `SHOWN_TO_MODEL = 10` lỗi, mỗi lỗi có giai đoạn, mã, phần tử, tên (từ `HostTools.entity_labels()`), `message` và `data` lấy từ `Issue` đã lưu;
+  - `loi_moi_chua_neu`: phần quá ngưỡng, đếm theo giai đoạn và mã, kèm tool để đọc;
+  - `loi_tang_so_luong`: ống/máng;
+  - `loi_co_san_khong_do_luot_nay`: chỉ số lượng theo giai đoạn.
+- `message` quá 300 ký tự bị cắt; trường của `data` không vừa 400 ký tự bị bỏ.
+- Lời nhắc rà và lời nhắc "cập nhật hỏng" vẫn dùng chung một lần mỗi lượt, đếm riêng với số lần sửa. Còn sửa được thì sửa trước, rà sau.
+- Lượt kết thúc mà lần kiểm gần nhất còn lỗi mới, kể cả lượt dừng giữa chừng: code ghi **một** câu báo cho kỹ sư, nêu số lỗi và hai lỗi đầu mỗi giai đoạn. Hết lỗi mới thì không có câu nào.
+- Quyền sửa không đổi: khóa của kỹ sư, `PROPOSAL_REQUIRED`, `request_quote`. Model tự chữa thì dùng `basis=own_initiative`.
+- **Hạn chế:** bấm Tiếp tục mở lượt mới, nên lỗi do lượt bị ngắt gây ra được tính là có sẵn. Một máng hết lỗi đúng lúc máng khác sinh lỗi cùng mã thì không phát hiện được. Kỹ sư sửa trên mặt bằng trong lúc lượt chạy mà sinh lỗi thì cũng bị tính là lỗi của lượt.
 
 ## 7. Danh sách tự rà
 

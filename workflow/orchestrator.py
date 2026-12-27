@@ -311,6 +311,17 @@ class Orchestrator:
             playbook_revision=self.revisions.engine_playbook(project_id, heads),
         )
 
+    def draft_issues(self, project_id: str) -> dict[Stage, list[dict[str, Any]]]:
+        """Kết quả kiểm tra lưu cùng bản nháp hiện tại của mỗi stage, theo thứ tự xuôi."""
+        states = self._states(project_id)
+        versions = {s: v for s in DESIGN_STAGES if (v := states[s].draft_version) is not None}
+        heads = self.revisions.heads(project_id, versions, validation=True)
+        return {
+            s: (heads[s].get("validation") or {}).get("issues") or []
+            for s in versions
+            if s in heads
+        }
+
     async def agree(self, project_id: str, stage: Stage, version: int) -> dict[str, Any]:
         """ "Đồng ý, đi tiếp" (docs/agent-flow.md §2.2): ghi mốc cho bản nháp đang nhìn thấy và chuyển
         phase đang làm. Không khóa gì, không phải duyệt cuối; còn lỗi hay cần cập nhật vẫn đi được."""

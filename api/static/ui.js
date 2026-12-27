@@ -236,9 +236,9 @@ export function toolText(name, stage = null) {
 }
 
 /** Dòng tạm sau khi server cập nhật các giai đoạn cũ (M53); rỗng khi không có gì để nói. */
-export function recomputeText({ result, worse, reviewing }) {
+export function recomputeText({ result, new_errors: found, reviewing }) {
   const next = reviewing ? " Trợ lý đang xem lại." : "";
-  if (worse && reviewing) return `Sau khi cập nhật: ${worse}.${next}`; // không nhắc được nữa thì server ghi câu báo vào hội thoại
+  if (found && reviewing) return `Sau khi cập nhật: ${found}.${next}`; // không sửa tiếp nữa thì server ghi câu báo vào hội thoại
   if (result === "updated") return "Đã cập nhật các giai đoạn sau.";
   return result === "current" ? "" : `Chưa cập nhật được các giai đoạn sau.${next}`;
 }

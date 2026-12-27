@@ -109,6 +109,7 @@ from tools.registry import ToolRegistry, is_forbidden_agent_tool
 from tools.views.design_view import STAGES as VIEW_STAGES
 from tools.views.design_view import build_design_view, view_rooms
 from workflow.assembly import Runtime, build_runtime
+from workflow.change_list import entity_names
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
 from workflow.proposals import ProposalService
 from workflow.review import ReviewService
@@ -806,6 +807,30 @@ class HostTools:
         result = self._stage_call(project_id, "devices", lambda: self._flow_status(project_id))
         opened = [str(s.stage) for s in self.orchestrator.open_sessions(project_id)]
         return {**(result.data or {}), "open_sessions": opened}
+
+    def draft_errors(self, project_id: str) -> dict[str, list[dict[str, Any]]]:
+        """Lỗi (severity=error) của bản nháp hiện tại từng giai đoạn (không phải tool). Giai đoạn chưa chạy
+        engine lần nào thì không có mặt, kể cả tủ điện mới chỉ có tủ tổng."""
+        found: dict[str, list[dict[str, Any]]] = {}
+        for stage, issues in self.orchestrator.draft_issues(project_id).items():
+            if any((i.get("data") or {}).get("check") == "not_run" for i in issues):
+                continue
+            found[str(stage)] = [
+                {k: i.get(k) for k in ("code", "entity_type", "entity_id", "message", "data")}
+                for i in issues
+                if i.get("severity") == "error"
+            ]
+        return found
+
+    def entity_labels(self, project_id: str) -> dict[str, str]:
+        """Tên thiết bị, tủ, mạch, feeder, nhóm RCD theo id (không phải tool), để nêu lỗi đọc được."""
+        devices, panels = (
+            self.backend.revisions.latest(project_id, stage)  # type: ignore[union-attr]
+            for stage in (Stage.DEVICES, Stage.PANELS)
+        )
+        rows = ((devices or {}).get("payload") or {}).get("devices") or []
+        names = {str(d["device_id"]): str(d["name"]) for d in rows if d.get("name")}
+        return names | entity_names(None if panels is None else panels["payload"])
 
     def panels_designed(self, project_id: str) -> bool:
         """Tủ điện đã có phương án chưa (không phải tool). Bản nháp chỉ có tủ tổng thì chưa: engine tủ

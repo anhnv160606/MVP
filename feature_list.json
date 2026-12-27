@@ -1715,7 +1715,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Đã làm; chạy unit và e2e bằng LLM giả, xem trên Workbench với dữ liệu giả. Chưa chạy integration. Chỉ so số lượng lỗi, không so từng lỗi. Chưa thử quy tắc mới của prompt với model thật."
+      "notes": "Đã làm; chạy unit và e2e bằng LLM giả, xem trên Workbench với dữ liệu giả. Chưa chạy integration. Phép so số lượng đã được M55 thay. Chưa thử quy tắc mới của prompt với model thật."
     },
     {
       "id": "M54",
@@ -1748,6 +1748,40 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit và e2e bằng LLM giả, chưa chạy integration. Người dùng chốt 2026-12-27: chặn thêm design_recompute, bước cập nhật cuối lượt (khi panels chỉ có tủ tổng) và stage_continue từ phase khác phase đang làm."
+    },
+    {
+      "id": "M55",
+      "title": "Agent sửa lỗi do mình gây ra, tối đa 3 lần",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.9",
+        "docs/agent-flow.md §6.2",
+        "docs/agent-flow.md §5.3"
+      ],
+      "depends_on": [
+        "M54"
+      ],
+      "description": "So từng lỗi với lúc mở lượt; gửi model lỗi mới kèm mã, phần tử, nội dung, số liệu để sửa, tối đa ba lần; còn lại thì code báo kỹ sư một câu.",
+      "acceptance_criteria": [
+        "Lỗi mới được nhận ra cả khi số lượng không đổi; lỗi có sẵn không kích hoạt việc sửa",
+        "Gửi lỗi mới tối đa 3 lần mỗi lượt; model không ghi gì thì kết thúc",
+        "Lời nhắc nêu đúng mã, phần tử, message, data của lỗi mới; lỗi có sẵn chỉ đếm; quá 10 lỗi thì đếm phần còn lại",
+        "Lỗi ống/máng so theo số lượng, không chỉ đích danh máng",
+        "Lượt kết thúc còn lỗi mới thì có đúng một câu báo cho kỹ sư, hết thì không có",
+        "Bấm Dừng, mất giữ chỗ, cập nhật hỏng như cũ"
+      ],
+      "verification": {
+        "unit": [
+          "test_repairs.py, test_loop.py, test_chat_ui.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py, test_agent_full_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit và e2e bằng LLM giả, xem trên Workbench với dữ liệu giả. Chưa chạy integration, chưa thử model thật."
     }
   ]
 }
