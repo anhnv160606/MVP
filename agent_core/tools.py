@@ -450,7 +450,7 @@ class Toolbox:
                 f"Tool không có trong danh sách lúc này: {call.name}. Tool của giai đoạn khác thì "
                 f"gọi {OPEN_STAGE_TOOLS} trước.",
             )
-        refused = self._check_quote(call.name, arguments)
+        refused = self._check_quote(call.name, arguments) or self._check_stage(call.name, arguments)
         if refused is not None:
             return refused
         if call.name == "stage_continue":
@@ -511,6 +511,28 @@ class Toolbox:
                 "Kỹ sư đang bảo chưa đi tiếp. Hỏi lại nếu chưa rõ.",
             )
         return None
+
+    def _check_stage(self, name: str, arguments: dict[str, Any]) -> ToolOutput | None:
+        """``stage_start`` không được mở giai đoạn sau giai đoạn đang làm: đi tiếp là việc của kỹ sư (M54).
+
+        Đọc tình trạng ngay lúc gọi vì giai đoạn có thể vừa đổi trong lượt. Phiên đang mở thì nhận lại được."""
+        stage = arguments.get("stage")
+        if name != "stage_start" or stage not in STAGES:
+            return None
+        status = self.host.overview(self.project_id)
+        current = status.get("current_stage")
+        if current not in STAGES or STAGES.index(stage) <= STAGES.index(current):
+            return None
+        if stage in (status.get("open_sessions") or []):
+            return None
+        if current == "questionnaire":
+            text = "Kỹ sư chưa nộp bảng hỏi nên chưa chạy được giai đoạn nào. Nhờ kỹ sư kiểm tra rồi bấm Nộp."
+        else:
+            text = (
+                f"Đang làm {current}, kỹ sư chưa đồng ý sang {stage}. Báo kết quả {current}, hỏi kỹ sư có đi "
+                "tiếp không; kỹ sư đồng ý thì gọi stage_continue."
+            )
+        return fail(ErrorCode.INVALID_TOOL_CALL, text)
 
     def _note(self, name: str, arguments: dict[str, Any], data: Any) -> None:
         stage = str(arguments.get("stage") or "")

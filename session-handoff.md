@@ -2,6 +2,21 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Agent không tự sang phase mới (M54); M55 dừng để hỏi — 2026-12-27
+
+- **Đã làm M54** (nhánh `feat/agent-flow`, chưa push). Quy tắc: `docs/agent-flow.md` §6.9, mục M54. `Toolbox._check_stage()` từ chối `stage_start` cho phase đứng sau `current_stage`, trừ khi phase đó đang có phiên mở. Bảng "Bắt đầu" trong skill chung sửa cho khớp. `HostTools`, `Orchestrator` và MCP không đổi.
+- **Tái hiện trước khi sửa:** 5 test trong `tests/unit/agent_core/test_next_stage.py` lỗi trên code cũ. Không test cũ nào phải đổi kỳ vọng.
+- **Kiểm chứng:** unit 1674 đạt; e2e 16 đạt; `check.sh`, `check-architecture.sh` đạt. Integration `--run-cloud` **chưa chạy** nên M54 giữ `in_progress`. Chưa gọi model thật.
+- **Cần người dùng quyết định 1 (M54), chưa sửa:** `design_recompute` chạy lần đầu được engine tủ điện. Panels chỉ có tủ tổng, thiết bị vừa đổi: gọi `design_recompute`, hoặc chỉ cần bước cập nhật cuối lượt, thì tủ điện từ 0 lên 8 mạch dù `current_stage` vẫn là devices. Đã chạy thử, cả hai đường đều vậy. Chỗ dựng: `PanelsRunner.reconcile` (`workflow/runtime_panels.py`), dùng chung với nút Cập nhật và MCP. Cũng lúc đó, `stage_continue(stage="panels")` nhảy từ devices sang routing bằng một lời đồng ý.
+- **Cần người dùng quyết định 2 (M55), chưa viết code nào:** M55 định nhận diện lỗi bằng `entity_id`, nhưng ID của **máng dùng chung** không ổn định qua lần tính lại.
+  - `shared_containment_id()` (`engines/routing/containment_paths.py`) lấy ID từ điểm đầu, điểm cuối và số cạnh của đường đi. `CONTAINMENT_OVERFILL` là lỗi mức error gắn với ID này.
+  - Đo trên nhà mẫu, ép ngưỡng lấp đầy xuống 0,5% và gom máng từ 2 mạch để có lỗi: dời một đèn thì số lỗi vẫn 76, nhưng một lỗi máng mất đi và một lỗi máng "mới" hiện ra với ID khác (3 mạch đi chung, trước và sau).
+  - Ống đi riêng lấy ID theo tuyến và số thứ tự đoạn. Trục đứng lấy ID theo tọa độ; chỉ mới thấy cảnh báo gắn với nó, không phải lỗi. Mạch, tủ, tuyến, dòng sizing lấy ID theo chủ sở hữu, không đổi trong các lần thử.
+- **Hạn chế đã biết**
+  - Host MCP vẫn tự gọi được `stage_start` cho phase sau.
+  - Tủ điện chạy bằng nút Chạy (không bấm "Đồng ý, đi tiếp") khi đã có tủ tổng thì `current_stage` vẫn là devices, vì `_entering()` chỉ chuyển khi phase chưa có bản nháp nào. Agent muốn chạy lại tủ điện lúc đó phải hỏi kỹ sư trước.
+- **File:** `agent_core/tools.py`, `plugin/skills/electrical-design/SKILL.md`, `tests/unit/agent_core/test_next_stage.py`, `docs/agent-flow.md`, `sprint-contract.md`, `feature_list.json`.
+
 ## Chat báo rõ khi có lỗi và khi agent đang sửa (M53) — 2026-12-27
 
 - **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc: `docs/agent-flow.md` §6.9, mục M53.

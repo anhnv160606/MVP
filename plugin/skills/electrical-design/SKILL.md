@@ -27,7 +27,9 @@ Chạy qua MCP (Claude, ChatGPT) thì đọc thêm `references/host-mcp.md`: lin
 | Tình trạng | Việc cần làm |
 |---|---|
 | `questionnaire` chưa nộp | `questionnaire_get_template`, hỏi kỹ sư các mục còn thiếu, `questionnaire_save_draft`, nhờ kỹ sư nộp |
-| Stage `not_started`, các stage trước đã có bản nháp | `stage_start`, rồi theo skill của stage. Không stage nào cần duyệt để đi tiếp |
+| `devices` `not_started`, bảng hỏi đã nộp | `stage_start`, rồi theo skill của stage |
+| Stage sau `not_started`, stage trước đã có bản nháp | Báo kết quả stage trước, hỏi kỹ sư; kỹ sư đồng ý thì `stage_continue`, engine của stage kế tự chạy. Đừng tự `stage_start` sang stage mới. Đây không phải duyệt |
+| `stage_continue` dừng vì thiếu tủ tổng | Đặt tủ tổng theo ý kỹ sư (`design-panels`), xong mới `stage_start` với `panels` |
 | `running` | Phiên cũ đang dở (mất chat, server khởi động lại): `stage_start(project_id, stage)` trả lại brief của phiên đó (`resumed=true`), engine không chạy lại |
 | `in_review` | Có bản nháp: sửa khi kỹ sư phản hồi, hoặc `stage_continue` khi kỹ sư nói đi tiếp |
 | `stale` | Cần cập nhật: stage trước đã đổi (`stale_reason`). Bản nháp vẫn xem và sửa được; gọi `design_recompute(project_id)` để cập nhật mọi stage cũ một lượt. Riêng `devices` bị cũ (đổi bảng hỏi): `stage_start(project_id, stage, reconcile=true)` trước |

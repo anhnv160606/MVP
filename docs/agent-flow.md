@@ -463,7 +463,7 @@ class ChatProvider(Protocol):
 - Model chạm giới hạn độ dài đầu ra (`finish_reason="length"`): câu trả lời dở kết thúc lượt với trạng thái `limit`, chat báo bị cắt và có nút Tiếp tục; lời gọi tool dở dang không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
 - Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào.
 
-### 6.9 Sửa lõi sau khi rà lại (M49–M53)
+### 6.9 Sửa lõi sau khi rà lại (M49–M54)
 
 Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này đúng.
 
@@ -505,6 +505,13 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Kỹ sư bấm Dừng: vẫn chỉ nộp phiên, không tính lại, không đếm lại lỗi. Lỗi đã tăng ở lần cập nhật trước đó trong lượt mà chưa ai nói thì câu báo dừng có nêu.
 - `RULES` yêu cầu model viết một câu nêu lỗi và cách sửa trong cùng lần trả lời có lời gọi tool. Chưa thử với model thật.
 - Chỉ so **số lượng** lỗi: hết một lỗi cũ mà sinh một lỗi mới thì không báo.
+
+**M54, không tự sang phase mới.**
+
+- `Toolbox._check_stage()` từ chối `stage_start` khi phase được gọi đứng sau `current_stage` (đọc từ `HostTools.overview()` ngay lúc gọi). Sang phase mới chỉ bằng `stage_continue` có lời kỹ sư, hoặc nút "Đồng ý, đi tiếp". Phase đó đang có phiên mở thì vẫn nhận lại được.
+- Phase bằng hoặc trước `current_stage` không đổi: chạy lại, chạy tủ điện sau khi đặt tủ tổng, chạy thiết bị sau khi nộp bảng hỏi.
+- Chỉ chặn ở lõi agent. Host MCP vẫn tự gọi được `stage_start` cho phase sau; skill chung dặn không làm vậy.
+- **Còn hở, chưa sửa:** panels chỉ có tủ tổng cũng là một bản nháp. Thiết bị đổi sau đó thì `design_recompute`, và bước cập nhật cuối lượt, dựng luôn cả phương án tủ điện (`PanelsRunner`, "mới đặt tủ tổng … dựng luôn") dù `current_stage` vẫn là devices. `stage_continue(stage="panels")` lúc đó cũng nhảy thẳng sang routing bằng một lời đồng ý.
 
 ## 7. Danh sách tự rà
 
