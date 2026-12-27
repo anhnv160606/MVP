@@ -139,9 +139,9 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .sidebar.right:has(.entity-form) { overflow: auto; }
 .chat { flex: 1 1 0; min-height: 260px; display: flex; flex-direction: column; gap: 8px; }
 .chat-top { display: flex; gap: 8px; align-items: center; }
-.chat-top h2 { flex: 1; margin: 0; white-space: nowrap; }
+.chat-top h2 { flex: 1 1 0; min-width: 70px; margin: 0; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-top span { font-size: 12px; white-space: nowrap; }
-.chat-top { flex-wrap: wrap; }
+.chat-top { flex-wrap: wrap; gap: 5px; }
 .chat-top button { padding: 2px 8px; font-size: 12px; }
 .chat-top .icon-btn { padding: 0 7px; font-size: 15px; line-height: 20px; }
 .chat-scroll { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 8px; align-content: start; }
