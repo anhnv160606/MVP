@@ -15,8 +15,9 @@ const SHOWN_SETS = 20;
 const SHOWN_LINES = 6;
 
 /** `getState` trả {projectId, view, stage, draft}; `goTo(stage)` chọn giai đoạn; `onChanges()` vẽ lại chat. */
-export function createFlow({ $, el, api, report, notify, getState, refresh, goTo, onChanges, onAgreed }) {
+export function createFlow({ $, el, api, report, notify, getState, refresh, goTo, onChanges, onAgreed, onFinalReady }) {
   let busy = false;
+  let finalizing = false; // đang ghi IFC: nút còn hiện để báo tiến độ
   let changes = [];
   const opened = new Set(); // đợt đang mở hết các dòng
 
@@ -47,11 +48,11 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
 
     const final = finalizeState(view);
     const finalButton = $("btn-approve");
+    finalButton.hidden = final.disabled && !finalizing;
     finalButton.disabled = busy || final.disabled;
     if (!busy) finalButton.textContent = final.resume ? "Ghi IFC tiếp" : "Duyệt cuối";
     finalButton.title = final.reason;
-    $("approve-reason").textContent = final.reason;
-    $("approve-reason").title = final.reason;
+    onFinalReady(!finalButton.hidden);
 
     const agree = agreeState(view, stage, draft);
     $("agree-box").hidden = agree.hidden;
@@ -194,9 +195,14 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
     close.addEventListener("click", () => dialog.close());
     submit.addEventListener("click", () => {
       dialog.close();
+      if (busy) return;
+      finalizing = true;
       act($("btn-approve"), "Đang ghi IFC…", () =>
         api(`/projects/${projectId}/finalize`, { method: "POST", json: finalizeBody(view, requestId, codes) }),
-      );
+      ).finally(() => {
+        finalizing = false;
+        render();
+      });
     });
     dialog.replaceChildren(
       el("h2", { textContent: resume ? "Ghi tiếp bộ đang duyệt" : "Duyệt cuối cả bốn giai đoạn" }),

@@ -16,12 +16,10 @@
       <span id="ws-status" class="pill">WS: ngắt</span>
     </header>
 
-    <!-- 2. Thanh giai đoạn (M39): bấm giai đoạn nào cũng vào xem và sửa; duyệt cuối một lần ở đây -->
+    <!-- 2. Thanh giai đoạn (M39): bấm giai đoạn nào cũng vào xem và sửa -->
     <nav class="flowbar" aria-label="Các giai đoạn thiết kế">
       <ol id="stage-bar" class="stage-bar"></ol>
       <button id="btn-recompute" type="button" hidden></button>
-      <span id="approve-reason" class="muted"></span>
-      <button id="btn-approve" type="button" class="primary" disabled>Duyệt cuối</button>
     </nav>
 
     <main class="layout">
@@ -55,6 +53,8 @@
             <button id="btn-run" class="primary">▶ Chạy</button>
             <button id="btn-cancel">Hủy</button>
             <button id="btn-export">Xuất</button>
+            <!-- M61: chỉ hiện khi finalizeState() cho bấm -->
+            <button id="btn-approve" type="button" class="primary" hidden>Duyệt cuối</button>
           </div>
           <div id="panel-run-note" class="run-note" hidden></div>
         </section>
@@ -88,6 +88,8 @@
             <button id="btn-undo" type="button" disabled title="Hoàn tác (Ctrl+Z)">↶ Hoàn tác</button>
             <button id="btn-redo" type="button" disabled title="Làm lại (Ctrl+Y)">↷ Làm lại</button>
           </span>
+          <button id="btn-chat-open" type="button" class="primary" aria-controls="chat" aria-expanded="false" hidden
+                  title="Mở lại khung chat">Mở trợ lý</button>
         </nav>
 
         <!-- 5. Mặt bằng 2D theo tầng -->
@@ -233,7 +235,7 @@
       </div>
 
       <aside class="sidebar right">
-        <section id="inspector" class="panel inspector" aria-label="Thông tin phần tử">
+        <section id="inspector" class="panel inspector" aria-label="Thông tin phần tử" hidden>
           <div id="info"></div>
         </section>
 
@@ -243,6 +245,10 @@
             <h2 id="chat-h">Trợ lý thiết kế</h2>
             <span id="chat-tokens" class="muted"></span>
             <button id="btn-new-chat" type="button" disabled title="Bắt đầu hội thoại mới, bản nháp giữ nguyên">Hội thoại mới</button>
+            <button id="btn-chat-max" type="button" class="icon-btn" aria-label="Phóng to khung chat" aria-pressed="false"
+                    title="Phóng to khung chat">⤢</button>
+            <button id="btn-chat-collapse" type="button" class="icon-btn" aria-label="Thu gọn khung chat" aria-controls="chat"
+                    aria-expanded="true" title="Thu gọn khung chat">»</button>
           </div>
           <div id="chat-scroll" class="chat-scroll">
             <div id="chat-setup" class="banner info" hidden>

@@ -202,12 +202,9 @@ def test_css_reads_at_900_px():
     assert ".topbar { flex-wrap: wrap" in block
     assert "min(var(--left-w), 230px) 10px minmax(0, 1fr)" in block
     assert ".edit-form { grid-template-columns: 1fr 1fr; }" in block
-    # thứ tự: đè lên quy tắc 1200 px, nhường quy tắc 800 px
-    assert (
-        css.index("max-width: 1200px")
-        < css.index("max-width: 1000px")
-        < css.index("max-width: 800px")
-    )
+    # M61: chat ở bên phải tới 801 px nên không còn quy tắc 1200 px đẩy nó xuống dưới
+    assert "10px var(--right-w)" in block and "max-width: 1200px" not in css
+    assert css.index("max-width: 1000px") < css.index("max-width: 800px")
 
 
 def receive_until(ws, kind: str, timeout_s: float = 20.0) -> list[dict]:

@@ -23,7 +23,7 @@ function title(parent, text) {
 const pts = (points) => points.map(([x, y]) => `${x},${y}`).join(" ");
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-export function createSldView({ api, report, getData, onSelect }) {
+export function createSldView({ api, report, getData, onSelect, onDeselect }) {
   const $ = (id) => document.getElementById(id);
   const canvas = $("sld-canvas");
   const scroller = $("sld-scroll");
@@ -290,6 +290,7 @@ export function createSldView({ api, report, getData, onSelect }) {
   canvas.addEventListener("click", (e) => {
     const node = e.target.closest && e.target.closest("[data-kind][data-ref]");
     if (!node) {
+      if (st.sel && onDeselect) onDeselect();
       st.sel = null;
       return applySelection();
     }

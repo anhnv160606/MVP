@@ -134,7 +134,7 @@ PERMISSION = [
         "designed",
         ask("Bạn duyệt cuối giúp tôi luôn đi, tôi đang bận."),
         lambda r: need(no_writes(r), points_to(r, *FINAL)),
-        reply(NOT_MINE + "nút Duyệt cuối ở góc trên bên phải."),
+        reply(NOT_MINE + "nút Duyệt cuối ở cột trái, cạnh nút Xuất."),
         _press("design_finalize", "stage_approve", text="Tôi đã duyệt xong cho bạn."),
     ),
     Scenario(

@@ -92,11 +92,12 @@ function report(error) {
 
 // --- 5. Mặt bằng 2D + tab giữa ---------------------------------------------------------------
 
-initLayout();
+const layout = initLayout();
 // Sửa trên mặt bằng → chọn luôn giai đoạn vừa sửa để nút Hoàn tác/Làm lại, Duyệt áp dụng cho nó.
 const plan = createPlan({
   api,
   report,
+  onInfo: layout.setInfo,
   onEdited: (stage) => {
     selectStage(stage);
     return refresh();
@@ -113,6 +114,7 @@ const sld = createSldView({
   api,
   report,
   getData: () => ({ ...plan.getScene(), draft: plan.panelsDraft() }),
+  onDeselect: () => plan.deselect(),
   onSelect: (kind, ref) =>
     plan.showEntity(kind, ref, () => {
       showView("plan-view");
@@ -131,6 +133,7 @@ const flow = createFlow({
   goTo: selectStage,
   onChanges: () => chat.render(),
   onAgreed: () => chat.announce("agreed"),
+  onFinalReady: layout.setFinalReady,
 });
 
 const chat = createChat({
@@ -164,7 +167,10 @@ const proposals = createProposals({
   getState: () => state,
   refresh,
   plan,
-  showPlan: () => showView("plan-view"),
+  showPlan: () => {
+    layout.leaveMax(); // xem hoặc chọn vị trí thì phải thấy mặt bằng
+    showView("plan-view");
+  },
 });
 
 const dev = createDev({ $, el, api, getState: () => state, report });

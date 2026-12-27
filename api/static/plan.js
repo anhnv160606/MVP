@@ -153,7 +153,7 @@ function drawSymbol(g, kind) {
   S("circle", { r: 1.9, class: "hit" }, g);
 }
 
-export function createPlan({ api, report, onEdited, onOverlay }) {
+export function createPlan({ api, report, onEdited, onOverlay, onInfo }) {
   const $ = (id) => document.getElementById(id);
   const svg = $("plan");
   const info = $("info");
@@ -280,7 +280,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     if (st.addMode) {
       ensureDevicesVisible();
       put(h("h2", {}, "Thêm thiết bị"), h("p", { class: "sub" }, "Bấm vào vị trí cần đặt, bên trong một phòng. Nhấn Esc để thôi."));
-    }
+    } else select(st.sel);
   });
   $("plan-fit").addEventListener("click", fit);
   svg.addEventListener("dblclick", fit);
@@ -296,7 +296,14 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     }
   });
 
-  const put = (...nodes) => info.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
+  function showInspector(on) {
+    $("inspector").hidden = !on;
+    if (onInfo) onInfo(on);
+  }
+  function put(...nodes) {
+    info.replaceChildren(...nodes.flat().filter((n) => n !== null && n !== undefined && n !== false));
+    showInspector(info.childElementCount > 0);
+  }
 
   function setStatus(text) {
     $("plan-status").textContent = text || "";
@@ -320,7 +327,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     svg.replaceChildren();
     $("storey-tabs").replaceChildren();
     showEmpty("Đang trích mặt bằng từ IFC… (lần đầu có thể mất một lúc với file lớn)");
-    showHint();
+    clearInfo();
     try {
       const [plan, rooms] = await Promise.all([
         api(`/projects/${projectId}/floor-plan`),
@@ -634,7 +641,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     if (st.sel && st.entries.has(st.sel)) select(st.sel);
     else {
       st.sel = null;
-      showHint();
+      clearInfo();
     }
   }
 
@@ -835,7 +842,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     for (const e of st.entries.values()) for (const n of e.nodes) n.classList.remove("sel", "circuit-member");
     st.sel = key && st.entries.has(key) ? key : null;
     svg.classList.toggle("circuit-focus", Boolean(st.sel && st.sel.startsWith("circuit:")));
-    if (!st.sel) return showHint();
+    if (!st.sel) return clearInfo();
     const entry = st.entries.get(st.sel);
     for (const n of entry.nodes) n.classList.add("sel");
     if (entry.kind === "circuit") {
@@ -848,14 +855,9 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     showInfo(entry);
   }
 
-  function showHint() {
-    const lines = [
-      "Bấm vào phòng, tường, cửa, nội thất, thiết bị, tủ điện hoặc tuyến cáp để xem thông tin. Bấm chip lớp để ẩn/hiện.",
-      "Cuộn chuột để zoom, kéo để di chuyển, bấm đúp để vừa khung.",
-      "Bấm một thiết bị, tủ, mạch hoặc tuyến rồi chọn Sửa hoặc Xóa; bấm “Thêm thiết bị” để đặt thiết bị mới. Ctrl+Z hoàn tác, Ctrl+Y làm lại.",
-      "Bật “Kéo thả” rồi kéo thiết bị/tủ để dời vị trí, hoặc kéo một tuyến mạch nhánh để thêm điểm đi qua. Mỗi lần thả cần xác nhận trước khi ghi vào draft.",
-    ];
-    put(h("details", { class: "plan-help" }, h("summary", {}, "Cách dùng mặt bằng"), ...lines.map((t) => h("p", { class: "sub" }, t))));
+  /** Không chọn gì thì ẩn khung thông tin; đang thêm thiết bị thì giữ lời nhắc bấm vị trí. */
+  function clearInfo() {
+    if (!(st.addMode && st.data)) put();
   }
 
   function header(title, source) {
@@ -1364,6 +1366,7 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
   function openForm({ stage, type, id, initial, key, reason: defaultReason, pick, hint }) {
     st.pending = { entry: null, key, form: null, ghosts: [], pick };
     const pending = st.pending;
+    showInspector(true);
     pending.form = openEntityForm(info, {
       initial,
       defaultReason,
@@ -1868,13 +1871,14 @@ export function createPlan({ api, report, onEdited, onOverlay }) {
     $("storey-tabs").replaceChildren();
     layersBox.replaceChildren();
     showEmpty("Chọn hoặc tạo project để xem mặt bằng.");
-    showHint();
+    clearInfo();
   }
 
   reset();
   return {
     load, reloadOverlays, getScene, scheduleReload, reset, openDevice, openEntity, isEditing: () => Boolean(st.pending),
-    focus, showEntity, setProposals, focusProposal, pickPoint, panelsDraft: () => st.drafts.panels || null,
+    focus, showEntity, setProposals,
+    deselect: () => st.pending || st.addMode || select(null), focusProposal, pickPoint, panelsDraft: () => st.drafts.panels || null,
     mainPanel: () => mainPanelOf(st.overlay.panels),
     setStage: (stage) => {
       st.stage = stage;

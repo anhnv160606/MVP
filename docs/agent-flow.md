@@ -608,9 +608,10 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 ## 8. Giao diện
 
 ```
-┌ Thiết bị ✓ ─ Tủ điện ✓ ─ Đi tuyến ● ─ Sizing ⟳ cần cập nhật ──── [ Duyệt cuối ] ┐
+┌ Thiết bị ✓ ─ Tủ điện ✓ ─ Đi tuyến ● ─ Sizing ⟳ cần cập nhật ───── [ Cập nhật ] ┐
 ├──────────────────────────────┬──────────────────────────────────────────────────┤
-│                              │ Agent                              38k / 200k    │
+│ [Chạy] [Hủy] [Xuất]          │ Trợ lý thiết kế          38k / 200k    [⤢] [»]   │
+│ [Duyệt cuối] khi đủ điều kiện│                                                  │
 │   Mặt bằng | SLD | 3D        │ Đã đi 13/13 mạch. Tôi đã chỉnh 2 chỗ:            │
 │                              │  • Mạch ổ cắm tầng 2: …          [Hoàn tác]      │
 │      ○ vị trí cũ             │ ┌ Đề xuất 1/3 ──────────────────────────────┐   │
@@ -626,8 +627,8 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 
 - **Thẻ bảng hỏi:** dùng lại định nghĩa câu hỏi và cách điền sẵn từ IFC của `questionnaire.js`; chia nhóm, tick ngay trong chat. Câu trả lời lưu nháp; **nộp vẫn là nút của kỹ sư** trên thẻ.
 - **Thanh phase:** bấm phase nào cũng vào xem và sửa được. Phase cần cập nhật có nhãn và nút "Cập nhật".
-- **Đồng ý, đi tiếp** nằm trong chat. **Duyệt cuối** nằm trên thanh đầu trang, tách khỏi chat để không nhầm.
-- **Hộp thoại duyệt cuối:** bốn version, số lỗi và cảnh báo từng phase, ô xác nhận, nút bị tắt kèm lý do khi chưa đủ điều kiện.
+- **Đồng ý, đi tiếp** nằm trong chat. **Duyệt cuối** nằm ở cột trái, cạnh nút Xuất, tách khỏi chat để không nhầm; chỉ hiện khi bấm được *(M61)*.
+- **Hộp thoại duyệt cuối:** bốn version, số lỗi và cảnh báo từng phase, ô xác nhận; nút duyệt trong hộp thoại tắt kèm lý do khi chưa đánh dấu đủ.
 - Kéo thả trên mặt bằng hiện thành một dòng trong chat ("Bạn đã dời …") để hai bên cùng biết.
 - Chưa có khóa API: chat báo cách cấu hình; mọi việc khác vẫn dùng được.
 - Tên phòng và chữ của model hiện bằng `textContent`, không chèn HTML.
@@ -642,6 +643,14 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 - Bấm "Đồng ý, đi tiếp" hoặc nộp bảng hỏi thì agent nhận một câu cố định do server viết (vai `event`) và làm tiếp. Câu này không trích làm `request_quote` được.
 - Thẻ bảng hỏi (`survey.js`, `renderSurveyCard`): mỗi trang một mục hoặc một phòng. Thẻ và phiếu đầy đủ dùng chung trạng thái. Kỹ sư tick là lưu nháp ngay (`POST /questionnaire/draft`, nguồn `engineer`), nên tải lại trang không mất và agent biết đã trả lời gì. Trạng thái mục và ghi chú vẫn chỉ gửi khi nộp.
 - Trợ lý nói chữ thường, không dựng Markdown.
+
+**Đã làm (M61).** Khung chat phóng to, thu gọn và kéo rộng được (`api/static/layout.js`; `fitLayout`, `CHAT_LIMITS` trong `ui.js`).
+
+- **Phóng to** phủ vùng làm việc dưới thanh giai đoạn, chỉ đổi CSS nên chữ đang gõ, lượt đang chạy và thẻ bảng hỏi còn nguyên; vị trí cuộn giữ theo tin nhắn đang đọc. Không nhớ sau khi tải lại trang.
+- **Esc** thoát phóng to trước; lần sau mới tới việc trên mặt bằng. Hộp thoại và bộ gõ tiếng Việt được nhường. "Chọn vị trí khác" và "Xem vị trí cũ và mới" ở thẻ đề xuất tự thoát phóng to.
+- **Thu gọn** thì có nút "Mở trợ lý" ở hàng tab giữa. Chọn phần tử hoặc mở form lúc đó thì cột phải tạm mở, chỉ có khung thông tin.
+- Khung thông tin phần tử ẩn khi không chọn gì; khối "Cách dùng mặt bằng" đã bỏ.
+- **Duyệt cuối** ẩn khi `finalizeState()` không cho bấm, kể cả lý do; xem trạng thái ở thanh giai đoạn và danh sách Issue. Cột trái thu gọn mà nút đang hiện thì nút mở cột được tô nổi.
 
 ## 9. Ảnh hưởng
 

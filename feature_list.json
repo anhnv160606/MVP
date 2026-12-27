@@ -1932,6 +1932,38 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration, chưa thử model thật."
+    },
+    {
+      "id": "M61",
+      "title": "Khung chat phóng to, thu gọn, kéo rộng; dọn thanh trên và khung thông tin",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §8",
+        "docs/architecture.md §16.2"
+      ],
+      "depends_on": [
+        "M60"
+      ],
+      "description": "Workbench: chat phóng to trong trang, thu gọn, kéo tới 70% cửa sổ; bỏ khối Cách dùng mặt bằng; nút Duyệt cuối chuyển sang cột trái, chỉ hiện khi bấm được.",
+      "acceptance_criteria": [
+        "Phóng to rồi trở lại không mất chữ đang gõ, vị trí cuộn, lượt đang chạy; Esc không làm hỏng hộp thoại, thêm thiết bị, chọn vị trí đề xuất",
+        "Độ rộng và trạng thái thu gọn còn sau khi tải lại, phóng to thì không; mvp.layout.v1 cũ hoặc hỏng vẫn đọc được; mặt bằng luôn còn ít nhất 320 px",
+        "Thu gọn chat luôn còn nút mở lại; chọn phần tử lúc đó vẫn thấy thông tin",
+        "Không chọn gì thì khung thông tin ẩn; không còn khối Cách dùng mặt bằng",
+        "Duyệt cuối không ở thanh trên, không ở chat; ẩn khi finalizeState() không cho bấm; hộp thoại và điều kiện giữ nguyên"
+      ],
+      "verification": {
+        "unit": [
+          "test_chat_layout_ui.py, test_plan_ui.py, test_frontend_ui.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_frontend_smoke.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit đạt, đã xem bằng Chrome với dữ liệu giả và LLM giả. Chưa chạy integration và e2e theo yêu cầu người dùng."
     }
   ]
 }

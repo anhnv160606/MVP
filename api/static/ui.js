@@ -790,17 +790,38 @@ export function showsDetail(sizeM, minPx, pxPerM) {
 
 // --- Bố cục: kéo đổi độ rộng / thu gọn hai cột bên ---------------------------------------------
 
-export const SIDEBAR_LIMITS = { min: 180, max: 640, collapse: 120 };
+export const SIDEBAR_LIMITS = { min: 180, max: 640, collapse: 120, share: 0.45 };
+/** Cột phải là chat (M61): rộng tới 70% cửa sổ, phần chừa cho mặt bằng do `fitLayout` lo. */
+export const CHAT_LIMITS = { min: 180, max: Infinity, collapse: 120, share: 0.7 };
+export const PLAN_MIN = 320; // px luôn chừa cho mặt bằng
+const INFO_MAX = 380; // chat thu gọn mà đang xem phần tử: cột phải chỉ có khung thông tin
+const GUTTERS = 40; // hai thanh chia và lề của .layout
 
 /**
  * Độ rộng mới khi kéo thanh chia: cột trái tăng theo dx, cột phải giảm theo dx.
- * Kéo hẹp hơn `collapse` px → `{collapsed: true}`; không vượt quá 45% bề rộng cửa sổ.
+ * Kéo hẹp hơn `collapse` px → `{collapsed: true}`; không vượt quá tỉ lệ `share` của cửa sổ.
  */
-export function dragSidebarWidth(side, startWidth, dx, viewportWidth, limits = SIDEBAR_LIMITS) {
+export function dragSidebarWidth(side, startWidth, dx, viewportWidth, limits = side === "left" ? SIDEBAR_LIMITS : CHAT_LIMITS) {
   const raw = side === "left" ? startWidth + dx : startWidth - dx;
   if (raw < limits.collapse) return { width: startWidth, collapsed: true };
-  const max = Math.max(limits.min, Math.min(limits.max, Math.floor((viewportWidth || Infinity) * 0.45)));
+  const max = Math.max(limits.min, Math.min(limits.max, Math.floor((viewportWidth || Infinity) * limits.share)));
   return { width: Math.round(Math.min(max, Math.max(limits.min, raw))), collapsed: false };
+}
+
+/**
+ * Độ rộng hiển thị của hai cột trong cửa sổ hiện tại; không sửa độ rộng đã lưu, nên mở rộng cửa sổ là trở lại
+ * như cũ. `info`: đang có thông tin phần tử hoặc form, phải hiện cả khi chat thu gọn.
+ */
+export function fitLayout(state, viewportWidth, info = false) {
+  const room = viewportWidth - GUTTERS - PLAN_MIN;
+  const clamp = (want, limits, space) =>
+    Math.max(limits.min, Math.min(want, limits.max, Math.floor(viewportWidth * limits.share), space));
+  const infoOnly = state.rightCollapsed && info;
+  const showRight = !state.rightCollapsed || info;
+  const leftCap = viewportWidth <= 1000 ? 230 : Infinity; // khớp styles.css
+  const left = state.leftCollapsed ? 0 : clamp(Math.min(state.left, leftCap), SIDEBAR_LIMITS, room - (showRight ? CHAT_LIMITS.min : 0));
+  const right = showRight ? clamp(infoOnly ? Math.min(state.right, INFO_MAX) : state.right, CHAT_LIMITS, room - left) : 0;
+  return { left, right, infoOnly };
 }
 
 /** Đọc trạng thái bố cục đã lưu (JSON hỏng/thiếu → mặc định). */
@@ -809,10 +830,10 @@ export function parseLayoutState(text) {
   try {
     const s = JSON.parse(text || "null");
     if (!s || typeof s !== "object") return fallback;
-    const num = (v, d) => (Number.isFinite(v) ? Math.min(SIDEBAR_LIMITS.max, Math.max(SIDEBAR_LIMITS.min, v)) : d);
+    const num = (v, d, limits) => (Number.isFinite(v) ? Math.min(limits.max, Math.max(limits.min, v)) : d);
     return {
-      left: num(s.left, fallback.left),
-      right: num(s.right, fallback.right),
+      left: num(s.left, fallback.left, SIDEBAR_LIMITS),
+      right: num(s.right, fallback.right, CHAT_LIMITS),
       leftCollapsed: Boolean(s.leftCollapsed),
       rightCollapsed: Boolean(s.rightCollapsed),
     };

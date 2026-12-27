@@ -2,6 +2,27 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Khung chat phóng to, thu gọn, kéo rộng (M61) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push). Chỉ giao diện, test và tài liệu; không đổi API, engine, `agent_core/`. Chi tiết: `docs/agent-flow.md` §8 "Đã làm (M61)".
+  - Chat phóng to trong trang, thu gọn, kéo tới 70% cửa sổ, luôn chừa 320 px cho mặt bằng. 801–1200 px chat vẫn ở bên phải.
+  - Bỏ khối "Cách dùng mặt bằng"; khung thông tin ẩn khi không chọn gì, kể cả khi bấm vùng trống trên SLD.
+  - Nút Duyệt cuối (`#btn-approve`) chuyển sang cột trái, chỉ hiện khi `finalizeState()` cho bấm. Hộp thoại và điều kiện giữ nguyên.
+- **Kiểm chứng:** unit 1771 đạt; `check.sh`, `check-architecture.sh` đạt. Đã lái Chrome chạy ngầm với Workbench dữ liệu giả, LLM giả ở 1600, 1100, 850, 760 px; console không có lỗi JavaScript. Đã bấm Duyệt cuối tới khi ghi xong IFC trên dữ liệu giả.
+- **Chưa làm:** integration `--run-cloud` và e2e **chưa chạy**, theo yêu cầu người dùng, nên M61 giữ `in_progress`. Chưa thử thẻ bảng hỏi đang điền dở khi phóng to (phóng to không vẽ lại phần tử nào). Chưa thử Firefox.
+- **Kỳ vọng test đã đổi, kèm lý do**
+  - `test_plan_ui.py::test_sidebar_drag_width_collapse_and_saved_state`: cột phải từ 45% lên 70% cửa sổ vì yêu cầu đã đổi (người dùng cho phép); cột trái vẫn kiểm 45%.
+  - `test_frontend_ui.py::test_css_reads_at_900_px`: bỏ mốc 1200 px, vì chat không còn rơi xuống dưới ở cỡ đó.
+  - `tests/evals/scenarios.py`: câu trả lời mẫu chỉ đúng chỗ mới của nút Duyệt cuối.
+- **Quyết định**
+  - Chat thu gọn mà chọn phần tử hoặc mở form thì cột phải tạm mở, chỉ có khung thông tin, tối đa 380 px.
+  - Cột trái thu gọn mà Duyệt cuối đang hiện thì nút mở cột được tô nổi (người dùng đồng ý).
+  - Đang phóng to thì Esc đầu tiên chỉ thoát phóng to.
+- **Hạn chế đã biết**
+  - Lý do gộp "Chưa duyệt được: …" không còn hiện; xem thanh giai đoạn và danh sách Issue.
+  - Mặt bằng hẹp thì thanh công cụ và chip lớp chiếm nhiều chiều cao, khung mặt bằng tự cuộn; bấm "Thu gọn" ở thanh công cụ để rộng hơn.
+- **File chính:** `api/static/layout.js`, `ui.js`, `flow.js`, `plan.js`, `sld.js`, `app.js`, `index.html`, `styles.css`; `tests/unit/api/test_chat_layout_ui.py` (mới).
+
 ## Hướng dẫn mã lỗi, cảnh báo mới, đồng hồ, ảnh phòng, tab Dev (M57 → M56 → M58 → M59 → M60) — 2026-12-27
 
 - **Đã làm** (nhánh `feat/agent-flow`, mỗi feature một commit, chưa push). Yêu cầu: `docs/m56-m60-build-prompt.md`. Quy tắc chi tiết: `docs/agent-flow.md` §6.10.

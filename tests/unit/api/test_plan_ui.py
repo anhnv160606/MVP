@@ -84,10 +84,25 @@ console.log(JSON.stringify({
   widths: [
     ui.dragSidebarWidth("left", 270, 50, 1600), ui.dragSidebarWidth("right", 340, 50, 1600),
     ui.dragSidebarWidth("left", 270, -200, 1600), ui.dragSidebarWidth("right", 300, -900, 1000),
-    ui.dragSidebarWidth("left", 270, -80, 1600),
+    ui.dragSidebarWidth("left", 270, -80, 1600), ui.dragSidebarWidth("left", 270, 900, 1000),
   ],
   layoutStates: [ui.parseLayoutState(null), ui.parseLayoutState("{bad"),
-    ui.parseLayoutState(JSON.stringify({ left: 9999, right: 300, leftCollapsed: 1 }))],
+    ui.parseLayoutState(JSON.stringify({ left: 9999, right: 300, leftCollapsed: 1 })),
+    ui.parseLayoutState(JSON.stringify({ left: "a", right: 970, rightCollapsed: true, chatMax: true })),
+    ui.parseLayoutState("[]"), ui.parseLayoutState("7")],
+  fits: (() => {
+    const saved = (left, right, extra = {}) => ({ left, right, leftCollapsed: false, rightCollapsed: false, ...extra });
+    const wide = saved(270, 1500);
+    const out = {
+      wide: ui.fitLayout(wide, 1600), leftClosed: ui.fitLayout({ ...wide, leftCollapsed: true }, 1600),
+      normal: ui.fitLayout(saved(270, 340), 1600), small: ui.fitLayout(wide, 1100),
+      closed: ui.fitLayout(saved(270, 900, { rightCollapsed: true }), 1600),
+      info: ui.fitLayout(saved(270, 900, { rightCollapsed: true }), 1600, true),
+      room: [801, 850, 1000, 1001, 1100, 1200, 1600].flatMap((w) => [saved(640, 2000), saved(270, 340), saved(180, 180)]
+        .map((s) => { const f = ui.fitLayout(s, w); return [w - 40 - f.left - f.right, f.right]; })),
+    };
+    return { ...out, untouched: wide.right };
+  })(),
   modes: (() => {
     const has = (key, layer) => ui.modeHiddenLayers(key).has(layer);
     const rec = (guid, layer, z_level) => ({ guid, layer, z_level });
@@ -210,19 +225,39 @@ def test_display_modes_and_furniture_layers(tmp_path):
 @pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
 def test_sidebar_drag_width_collapse_and_saved_state(tmp_path):
     out = run_ui(tmp_path)
-    grow_left, grow_right, collapse, clamp, shrink = out["widths"]
+    grow_left, grow_right, collapse, clamp, shrink, clamp_left = out["widths"]
     assert grow_left == {"width": 320, "collapsed": False}
     assert grow_right == {"width": 290, "collapsed": False}  # kéo sang phải làm cột phải hẹp lại
     assert collapse == {"width": 270, "collapsed": True}  # hẹp hơn ngưỡng → thu gọn, nhớ độ rộng cũ
-    assert clamp == {"width": 450, "collapsed": False}  # tối đa 45% cửa sổ
+    assert clamp == {"width": 700, "collapsed": False}  # M61: cột phải tối đa 70% cửa sổ
+    assert clamp_left == {"width": 450, "collapsed": False}  # cột trái vẫn 45%
     assert shrink == {"width": 190, "collapsed": False}
-    default, broken, saved = out["layoutStates"]
+    default, broken, saved, wide, array, number = out["layoutStates"]
     assert (
         default
         == broken
+        == array
+        == number
         == {"left": 270, "right": 340, "leftCollapsed": False, "rightCollapsed": False}
     )
     assert saved == {"left": 640, "right": 300, "leftCollapsed": True, "rightCollapsed": False}
+    # M61: chat rộng hơn 640 vẫn nhớ; phóng to thì không
+    assert wide == {"left": 270, "right": 970, "leftCollapsed": False, "rightCollapsed": True}
+
+
+@pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
+def test_shown_widths_always_leave_room_for_the_plan(tmp_path):
+    """M61: cửa sổ nhỏ lại chỉ làm hẹp độ rộng hiển thị, không sửa độ rộng đã lưu."""
+    fits = run_ui(tmp_path)["fits"]
+    assert fits["wide"] == {"left": 270, "right": 970, "infoOnly": False}
+    assert fits["leftClosed"] == {"left": 0, "right": 1120, "infoOnly": False}  # đủ 70%
+    assert fits["normal"] == {"left": 270, "right": 340, "infoOnly": False}
+    assert fits["small"] == {"left": 270, "right": 470, "infoOnly": False}
+    assert fits["untouched"] == 1500
+    assert all(plan >= 320 and right >= 180 for plan, right in fits["room"])
+    # chat thu gọn: chọn phần tử thì cột phải tạm mở, chỉ cho khung thông tin
+    assert fits["closed"] == {"left": 270, "right": 0, "infoOnly": False}
+    assert fits["info"] == {"left": 270, "right": 380, "infoOnly": True}
 
 
 @pytest.mark.skipif(NODE is None, reason="cần node để chạy logic api/static/ui.js")
