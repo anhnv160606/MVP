@@ -352,7 +352,11 @@ class _Run:
                 if self._may_repair():
                     self.repairs += 1
                     self.asked = True
-                    await self._nudge(f"{NUDGE} {self.new_errors.for_model(self.repairs)}")
+                    guides = await asyncio.to_thread(
+                        self.loop.host.issue_guides, self.new_errors.codes()
+                    )
+                    text = self.new_errors.for_model(self.repairs, guides)
+                    await self._nudge(f"{NUDGE} {text}")
                     continue
                 missing = await self._review_missing()
                 if not self.reminded and (self.trouble or missing):

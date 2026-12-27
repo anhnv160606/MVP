@@ -7,7 +7,7 @@ import json
 import pytest
 
 from agent_core.context import NUDGE, is_nudge
-from agent_core.repairs import DATA_TITLE, SHOWN_TO_MODEL, NewErrors
+from agent_core.repairs import DATA_TITLE, GUIDE_CHARS, GUIDE_TITLE, SHOWN_TO_MODEL, NewErrors
 from contracts.agent import ChatMessage
 from tests.evals.world import STAGES, EvalHouse
 
@@ -158,3 +158,41 @@ def test_recompute_keeps_the_errors_that_were_there(house):
     assert world.host.design_recompute(world.project_id).data["result"] == "updated"
     found.check(world.host.draft_errors(world.project_id))
     assert not found
+
+
+def test_guides_come_once_per_code_and_outside_the_data():
+    drop, over = error("DROP", "circuit", "1", "Phòng LỆNH GIẢ"), error("OVER", "circuit", "2")
+    guides = {"DROP": "- tách mạch", "OVER": "- đổi CB", "KHAC": "- không liên quan"}
+    found = watch([], [drop, {**drop, "entity_id": "9"}])
+    first = found.for_model(1, guides)
+    instructions, data = first.split(DATA_TITLE)
+    assert instructions.count("## DROP\n- tách mạch") == 1 and GUIDE_TITLE in instructions
+    assert "LỆNH GIẢ" in data and "LỆNH GIẢ" not in instructions
+    assert "đổi CB" not in first and "không liên quan" not in first
+    found.check({"sizing": [drop, over]})
+    assert found.codes() == ["OVER"]
+    second = found.for_model(2, guides)
+    assert "đổi CB" in second and "tách mạch" not in second
+    assert GUIDE_TITLE not in found.for_model(3, guides)
+
+
+def test_guides_over_the_limit_are_only_named():
+    guides = {code: "x" * (GUIDE_CHARS - 100) for code in ("A", "B", "C")}
+    found = watch([], [error(code, "circuit", code) for code in guides])
+    text = found.for_model(1, guides)
+    assert text.count("x" * 100) and "## A" in text and "## B" not in text
+    assert "Hướng dẫn cho B, C: gọi issue_guide." in text
+    assert found.codes() == ["B", "C"]
+    assert len(text) < GUIDE_CHARS + 2_000
+
+
+def test_a_code_without_a_guide_is_not_an_error():
+    text = watch([], [error("LA", "circuit", "1")]).for_model(1, {})
+    assert GUIDE_TITLE not in text and "issue_guide" not in text
+
+
+def test_counted_containments_also_get_a_guide(house):
+    run = error("CONTAINMENT_OVERFILL", "containment", "x")
+    found = watch([], [run])
+    text = found.for_model(1, house.world("designed").host.issue_guides(found.codes()))
+    assert "## CONTAINMENT_OVERFILL" in text.split(DATA_TITLE)[0]

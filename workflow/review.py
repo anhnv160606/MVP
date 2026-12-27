@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from contracts.changes import DesignChangeSet
 from contracts.common import ErrorCode, Issue, Severity, Stage
 from contracts.questionnaire import NOTE_QUESTION_PREFIX
-from contracts.review import ReviewFinding, ReviewItem, StageReview
+from contracts.review import ReviewFinding, ReviewIssue, ReviewItem, StageReview
 from engines.proposals.problems import Problem, measure
 from workflow.pipeline import DESIGN_STAGES, TransitionError
 from workflow.proposals import design_of
@@ -182,6 +182,10 @@ class Evidence:
     system: list[str] = field(default_factory=list)  # việc còn chặn duyệt cuối
 
 
+def _facts(texts: Sequence[str]) -> list[ReviewIssue]:
+    return [ReviewIssue(message=text) for text in texts]
+
+
 def item_of(stage: Stage, issue: Issue) -> str:
     items = (*CATALOGUE[stage], *COMMON)
     check = issue.data.get("check")
@@ -204,25 +208,28 @@ def build(
     rejected: list[str] = []
     for check in (*CATALOGUE[stage], *COMMON):
         found = grouped.get(check.item_id, [])
-        texts = [i.message for i in found]
+        problems = [
+            ReviewIssue(message=i.message, code=str(i.code), entity_id=i.entity_id) for i in found
+        ]
         kind: Any = "judgement" if check.judgement else "engine"
         if check.item_id == SYSTEM:
-            texts = evidence.system
+            problems = _facts(evidence.system)
         elif check.item_id == HAND_PLACED and evidence.hand_placed:
-            texts, kind = evidence.hand_placed, "judgement"
+            problems, kind = _facts(evidence.hand_placed), "judgement"
         elif check.item_id == SURVEY_NOTES:
-            texts, kind = evidence.survey_notes, "judgement" if evidence.survey_notes else "engine"
+            problems = _facts(evidence.survey_notes)
+            kind = "judgement" if problems else "engine"
         shown = MAX_FACTS_SHOWN if kind == "judgement" else MAX_ISSUES_SHOWN
         item = ReviewItem(
             item_id=check.item_id,
             title=check.title,
             kind=kind,
-            issue_count=len(texts),
-            issues=texts[:shown],
+            issue_count=len(problems),
+            issues=problems[:shown],
         )
         items.append(item)
         codes = {str(i.code) for i in found}
-        if kind == "engine" and not texts:
+        if kind == "engine" and not problems:
             item.result = "passed"
             if check.codes & evidence.kept:
                 item.note = "Kỹ sư đã chọn giữ nguyên."

@@ -40,7 +40,7 @@ const again = q.carryOver(state, q.createState(template, null, draft));
 console.log(JSON.stringify({
   entries: ui.chatEntries(items),
   order: ui.mergeTimeline(ui.chatEntries(items), [{ at: "2026-12-26T16:00:05+07:00", id: "set" }]).map((e) => e.role || e.id),
-  review: ui.chatEntries([{ role: "review", at: "2026-12-26T09:00:00Z", review: { stage: "routing", version: 4, items: [{ item_id: "routes", title: "Đủ tuyến", result: "passed", note: "" }, { item_id: "riser", title: "Trục", result: "needs_engineer", issues: ["Trục chưa khóa"] }] } }])[0],
+  review: ui.chatEntries([{ role: "review", at: "2026-12-26T09:00:00Z", review: { stage: "routing", version: 4, items: [{ item_id: "routes", title: "Đủ tuyến", result: "passed", note: "" }, { item_id: "riser", title: "Trục", result: "needs_engineer", issues: ["Trục chưa khóa", { message: "Tuyến C4 vòng", code: "ROUTE_DETOUR", entity_id: "c4" }] }] } }])[0],
   tokens: ui.tokenText(talk().conversation), warn: ui.tokenText({ used_tokens: 160000, token_limit: 200000 }).warn, none: ui.tokenText(null).text,
   ready: controls(talk()), busy: controls(talk(), true), blank: controls(talk(), false, "  "), setup: controls({ configured: false, conversation: null }),
   resume: ["interrupted", "error", "limit", "done", "cancelled", "needs_engineer"].map((s) => controls(talk(ended(s))).resume),
@@ -177,4 +177,4 @@ def test_review_card_puts_what_needs_the_engineer_first(out):
     card = out["review"]
     assert card["title"] == "Đã rà Đi tuyến v4: 2 mục, 1 mục cần bạn xem" and card["open"]
     assert [r["label"] for r in card["rows"]] == ["Cần bạn xem", "Đạt"]
-    assert card["rows"][0]["note"] == "Trục chưa khóa"
+    assert card["rows"][0]["note"] == "Trục chưa khóa; Tuyến C4 vòng"  # cả dạng cũ lẫn mới

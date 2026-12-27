@@ -64,20 +64,6 @@ Engine đã đưa thiết bị mới vào mạch còn chỗ hoặc mở mạch m
 `unassigned_device_ids`: thiết bị có nhóm mạch thì `move_to` vào mạch cùng nhóm, cùng tầng; thiết bị thiếu
 nhóm mạch là lỗi dữ liệu, báo kỹ sư.
 
-## Xử lý theo mã lỗi
-- `STALE_SOURCE` với `check = main_panel_moved`: kỹ sư đã dời tủ tổng sau lượt chạy; cần chạy lại.
-- `PANEL_LOCATION_INVALID`: tủ không vừa hoặc chưa có chỗ. Đọc thông điệp (có số cm còn thiếu) cho kỹ sư; đề
-  xuất chỗ khác hoặc đổi kiểu lắp, rồi sửa khi kỹ sư đồng ý.
-- `DEVICE_UNASSIGNED`: thiết bị chưa vào mạch, xử lý như mục đối soát.
-- `CIRCUIT_OVERLOADED`: một thiết bị tự nó vượt giới hạn mạch; hỏi kỹ sư có muốn cho nó mạch riêng.
-- `PHASE_UNBALANCED` (nguồn 3 pha): engine đã thử mọi cách chuyển một mạch và đổi chỗ hai mạch. Thường do một
-  vài tải lớn; nêu là cảnh báo.
-- `PANEL_PLAN_INVALID` về Ib: thiết bị trong mạch chưa có công suất. Không tự đặt giá trị; báo kỹ sư nhập.
-- `PLAYBOOK_MISSING_DATA`: playbook thiếu dữ liệu. Nêu đúng mục còn thiếu, không tự đặt giá trị.
-- `GEOMETRY_MISSING`: hình học không đọc được; báo kỹ sư.
-- `LOCK_CONFLICT`: bạn vừa đụng trường kỹ sư đã khóa; bỏ thao tác đó.
-- `VERSION_CONFLICT`: đọc lại bằng `panel_get_draft` rồi làm lại.
-
 ## Khi tự rà
 Theo mục "Tự rà" của skill chung. `naming`: tên tủ và tên mạch có cho biết phòng và công dụng không; mạch nào gom các phòng người ở không nghĩ là chung.
 

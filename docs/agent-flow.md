@@ -529,6 +529,18 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Quyền sửa không đổi: khóa của kỹ sư, `PROPOSAL_REQUIRED`, `request_quote`. Model tự chữa thì dùng `basis=own_initiative`.
 - **Hạn chế:** bấm Tiếp tục mở lượt mới, nên lỗi do lượt bị ngắt gây ra được tính là có sẵn. Một máng hết lỗi đúng lúc máng khác sinh lỗi cùng mã thì không phát hiện được. Kỹ sư sửa trên mặt bằng trong lúc lượt chạy mà sinh lỗi thì cũng bị tính là lỗi của lượt.
 
+### 6.10 Hướng dẫn mã lỗi, cảnh báo mới, đồng hồ, ảnh phòng, tab Dev (M56–M60)
+
+Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo thứ tự M57 → M56 → M58 → M59 → M60.
+
+**M57, hướng dẫn theo mã lỗi.**
+
+- Nội dung chỉ nằm ở `plugin/skills/<skill>/references/errors.md`, mỗi mã một mục `## MÃ_LỖI`; mã dùng chung ở `electrical-design/references/errors.md`. Một mã chỉ có một mục trong cả bộ (`workflow/issue_guides.py`). Phần "Xử lý theo mã lỗi" của skill tủ điện đã chuyển sang đó.
+- Tool chỉ đọc `issue_guide(codes)` dùng chung cho MCP và lõi agent, tối đa `MAX_GUIDE_CODES = 10` mã mỗi lần, không nhận `project_id`. Mã chưa có hướng dẫn nằm trong `no_guide`, lời gọi vẫn thành công.
+- Lời nhắc sửa của M55 kèm hướng dẫn của các mã vừa phát sinh: mỗi mã một lần trong lượt, tổng tối đa `GUIDE_CHARS = 5.000` ký tự **(tự quyết)**, quá thì nêu tên mã và nhắc gọi `issue_guide`. Phần này đứng **trước** khối `DATA_TITLE` và không chứa `message` hay tên lấy từ IFC.
+- `design_review`: mỗi vấn đề là `{message, code, entity_id}` (`ReviewIssue`), trước đây chỉ là chuỗi. Bộ rút gọn của lõi agent bỏ qua chuỗi trong `issues`, nên trước M57 model và chat không thấy nội dung vấn đề. `design_recompute` thêm `errors_by_code` theo từng giai đoạn.
+- Kiểm tra sizing luôn ghi `VOLTAGE_DROP_EXCEEDED`; `locked_fields` và `VOLTAGE_DROP_UNRESOLVABLE` chỉ có ở mục `unresolved` của bản nháp. Hướng dẫn vì vậy bảo đọc `section="unresolved"` trước.
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.

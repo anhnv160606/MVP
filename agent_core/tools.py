@@ -22,7 +22,8 @@ from workflow.host_tools import READ_ONLY_TOOLS, HostTools, engineer_message, ho
 
 STAGES = ("questionnaire", "devices", "panels", "routing", "sizing")
 # project_list, workbench_open, design_view: Workbench đã mở đúng project và tự vẽ mặt bằng.
-COMMON = ("pipeline_get_status", "draft_get_form", "design_changes")
+COMMON = ("pipeline_get_status", "draft_get_form", "design_changes", "issue_guide")
+NO_PROJECT = frozenset({"issue_guide"})  # tool không nhận project_id
 FLOW = (
     "stage_start",
     "stage_submit",
@@ -458,7 +459,8 @@ class Toolbox:
         elif arguments.get("request_quote") is not None and self.speaking is not None:
             # kỹ sư đọc lại cả câu mình nói, không phải đoạn model chọn
             arguments["request_quote"] = self.speaking.content.strip()[:MAX_QUOTE_CHARS]
-        arguments["project_id"] = self.project_id
+        if call.name not in NO_PROJECT:
+            arguments["project_id"] = self.project_id
         token = engineer_message.set(self.speaking.message_id if self.speaking else None)
         try:
             result = self._registry.execute(call.name, arguments)

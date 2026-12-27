@@ -58,6 +58,8 @@ M40_TOOLS = {"stage_continue", "design_recompute", "design_changes"}
 M42_TOOLS = {"proposal_find", "proposal_present"}
 # M47: danh sách tự rà của một giai đoạn (chỉ đọc).
 M47_TOOLS = {"design_review"}
+# M57: hướng dẫn xử lý theo mã lỗi (chỉ đọc, không cần project).
+M57_TOOLS = {"issue_guide"}
 # M25: form sửa một phần tử, dùng chung cho mọi stage (chỉ đọc).
 M25_TOOLS = {"draft_get_form"}
 # M09: khung xem chỉ đọc trong chat (MCP App ui://electrical-design/viewer.html).
@@ -74,12 +76,14 @@ HOST_TOOLS = (
     | M40_TOOLS
     | M42_TOOLS
     | M47_TOOLS
+    | M57_TOOLS
 )
 READ_ONLY_TOOLS = (
     M01_TOOLS
     | M09_TOOLS
     | M25_TOOLS
     | M47_TOOLS
+    | M57_TOOLS
     | {
         "panel_get_draft",
         "questionnaire_get_template",

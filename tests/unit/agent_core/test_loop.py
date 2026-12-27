@@ -740,6 +740,7 @@ def test_the_model_gets_what_it_needs_to_repair(designed, monkeypatch):
     _outcome, heard, provider = world.run(steps, world.turn(said(ask)))
     received = provider.requests[-1].messages[-1].content
     assert received == nudges(heard)[0].content and "own_initiative" in received
+    assert "## NO_ROUTE" in received.split("[Dữ liệu hệ thống")[0]  # M57: hướng dẫn của đúng mã đó
     data = json.loads(received.split("\n")[-1])
     assert data == {
         "loi_moi": [

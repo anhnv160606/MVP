@@ -36,8 +36,8 @@ import hashlib
 import json
 import logging
 import threading
-from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Iterator
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal, TypeVar
@@ -110,6 +110,7 @@ from tools.views.design_view import STAGES as VIEW_STAGES
 from tools.views.design_view import build_design_view, view_rooms
 from workflow.assembly import Runtime, build_runtime
 from workflow.change_list import entity_names
+from workflow.issue_guides import guides_for
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
 from workflow.proposals import ProposalService
 from workflow.review import ReviewService
@@ -163,6 +164,7 @@ READ_ONLY_TOOLS = frozenset(
         "draft_get_form",
         "design_changes",
         "design_review",
+        "issue_guide",
     }
 )
 # Tool sửa draft chạy được khi stage có bản nháp mà không có phiên (docs/mcp-architecture.md §4).
@@ -179,6 +181,7 @@ MODIFY_IN_REVIEW = frozenset(
 MAX_ISSUES = 20  # issue lỗi/cảnh báo trả về mỗi lần; còn lại chỉ đếm
 MAX_CHANGE_SETS = 20
 MAX_CHANGES = 40  # thay đổi nêu trong một đợt; còn lại chỉ đếm
+MAX_GUIDE_CODES = 10  # mã lỗi mỗi lần issue_guide
 MAX_DRAFT_ANSWERS = 200  # câu trả lời mỗi lần questionnaire_save_draft
 
 
@@ -839,7 +842,7 @@ class HostTools:
         return row is not None and bool((row["payload"] or {}).get("circuits"))
 
     def design_recompute(self, project_id: str) -> ToolResult[Any]:
-        """Update every stage that is out of date (needs_update / 'stale') after an earlier stage changed: only affected circuits, routes, cables and breakers are recomputed, locked fields are kept, then the whole system is checked. result: updated, current (nothing to do), partial or failed (see last_error), source_changed (the draft was edited meanwhile: call again). changes lists what moved and why; kind=kept_locked are engineer locks that no longer fit: report them. Not possible while a session of an affected stage is open."""
+        """Update every stage that is out of date (needs_update / 'stale') after an earlier stage changed: only affected circuits, routes, cables and breakers are recomputed, locked fields are kept, then the whole system is checked. result: updated, current (nothing to do), partial or failed (see last_error), source_changed (the draft was edited meanwhile: call again). errors_by_code counts the remaining errors of each stage. changes lists what moved and why; kind=kept_locked are engineer locks that no longer fit: report them. Not possible while a session of an affected stage is open."""
 
         def call() -> ToolResult[Any]:
             result = self._run(self.orchestrator.recompute(project_id))
@@ -847,7 +850,14 @@ class HostTools:
             changes = None
             if found is not None:
                 changes = compact_change_set(DesignChangeSet.model_validate(found))
-            return self._flow_status(project_id, result=result["status"], changes=changes)
+            counts = {
+                stage: dict(sorted(Counter(str(row["code"]) for row in rows).items()))
+                for stage, rows in self.draft_errors(project_id).items()
+                if rows
+            }
+            return self._flow_status(
+                project_id, result=result["status"], changes=changes, errors_by_code=counts
+            )
 
         return self._stage_call(project_id, "devices", call)
 
@@ -881,6 +891,24 @@ class HostTools:
             return ToolResult[Any](status="ok", data=found.model_dump(mode="json"))
 
         return self._stage_call(project_id, stage, call)
+
+    def issue_guide(self, codes: list[str]) -> ToolResult[Any]:
+        """How to handle error codes: cause, fixes in order, who may fix. Read-only."""
+        wanted = list(dict.fromkeys(code.strip().upper() for code in codes if code.strip()))
+        if not 1 <= len(wanted) <= MAX_GUIDE_CODES:
+            raise ValueError(f"codes: 1..{MAX_GUIDE_CODES} mã lỗi mỗi lần")
+        found = guides_for(wanted)
+        return ToolResult[Any](
+            status="ok",
+            data={
+                "guides": [{"code": code, "guide": text} for code, text in found.items()],
+                "no_guide": [code for code in wanted if code not in found],
+            },
+        )
+
+    def issue_guides(self, codes: Iterable[str]) -> dict[str, str]:
+        """Hướng dẫn theo mã cho lời nhắc sửa của lõi agent (không phải tool)."""
+        return guides_for(codes)
 
     # --- đề xuất (M42) ----------------------------------------------------------------------
 
@@ -1507,6 +1535,7 @@ class HostTools:
             self.design_recompute,
             self.design_changes,
             self.design_review,
+            self.issue_guide,
             self.proposal_find,
             self.proposal_present,
             self.placement_get_draft,

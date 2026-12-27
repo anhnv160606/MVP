@@ -1782,6 +1782,156 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit và e2e bằng LLM giả, xem trên Workbench với dữ liệu giả. Chưa chạy integration, chưa thử model thật."
+    },
+    {
+      "id": "M56",
+      "title": "Báo cảnh báo mới sinh ra trong lượt",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.10"
+      ],
+      "depends_on": [
+        "M57"
+      ],
+      "description": "Cuối lượt so cảnh báo và số đo với lúc mở lượt; có cái mới thì code thêm một câu cho kỹ sư, không gửi model sửa.",
+      "acceptance_criteria": [
+        "Cảnh báo mới được báo đúng một lần, có sẵn thì không báo",
+        "Kỹ sư đã Giữ nguyên, có thẻ chờ, hoặc model đã nêu khi rà thì không báo",
+        "Bấm Dừng hoặc không có gì mới thì không thêm câu nào",
+        "Đọc số đo hỏng thì ghi log, lượt vẫn xong"
+      ],
+      "verification": {
+        "unit": [
+          "test_warnings.py, test_review.py, test_loop.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py, test_agent_full_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Chưa làm. Chưa chạy integration."
+    },
+    {
+      "id": "M57",
+      "title": "Hướng dẫn xử lý theo mã lỗi, chỉ đọc khi cần",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.10"
+      ],
+      "depends_on": [
+        "M55"
+      ],
+      "description": "Hướng dẫn theo mã ở plugin/skills/*/references/errors.md; tool chỉ đọc issue_guide; lời nhắc sửa của M55 kèm hướng dẫn của mã vừa phát sinh.",
+      "acceptance_criteria": [
+        "Mọi mã trong CATALOGUE và COMMON có hướng dẫn; mã trong hướng dẫn đều có trong ErrorCode",
+        "issue_guide chỉ trả mục được hỏi; mã lạ không làm hỏng lời gọi",
+        "design_review trả code và entity_id cho từng vấn đề; design_recompute đếm lỗi theo mã",
+        "Lời nhắc sửa có đúng hướng dẫn, mỗi mã một lần trong lượt, có trần, nằm ngoài khối dữ liệu"
+      ],
+      "verification": {
+        "unit": [
+          "test_issue_guides.py, test_repairs.py, test_review.py, test_loop.py, test_chat_ui.py, test_skills.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py, test_agent_full_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration, chưa thử model thật."
+    },
+    {
+      "id": "M58",
+      "title": "Token và đồng hồ chạy trên khung chat",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.10"
+      ],
+      "depends_on": [
+        "M56"
+      ],
+      "description": "Dòng trạng thái đang chạy có giây và token ước tính; xong lượt còn thời gian và tổng token.",
+      "acceptance_criteria": [
+        "Số token không tụt khi đang chạy, đứng yên khi chạy tool",
+        "Tổng cuối khớp số của lõi; chỉ có ~ khi có lần gọi API không trả số",
+        "Tải lại trang vẫn thấy tổng của lượt gần nhất; tải lại giữa lượt vẫn đếm giờ đúng",
+        "Hội thoại cũ chưa có trường mới vẫn mở được"
+      ],
+      "verification": {
+        "unit": [
+          "test_loop.py, test_conversation.py, test_chat_ui.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Chưa làm. Chưa chạy integration."
+    },
+    {
+      "id": "M59",
+      "title": "Ảnh mặt bằng theo từng phòng cho model",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.10"
+      ],
+      "depends_on": [
+        "M58"
+      ],
+      "description": "Tool chỉ đọc room_view(space_id) cho lõi agent, server vẽ PNG từ bản nháp; mặc định tắt bằng cờ trong .env.",
+      "acceptance_criteria": [
+        "Cờ tắt thì không có tool",
+        "Ảnh PNG hợp lệ, đúng phòng; số trên ảnh khớp bảng trong kết quả tool",
+        "Tin nhắn ảnh đứng sau mọi kết quả tool của vòng, không mở lượt, không hiện trong chat, không trích được",
+        "Không có base64 trong bản ghi hội thoại; quá trần thì bỏ ảnh cũ",
+        "Model không nhận ảnh thì lượt vẫn đi tiếp bằng chữ và kỹ sư được báo"
+      ],
+      "verification": {
+        "unit": [
+          "test_room_view.py, test_images.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Chưa làm. Chưa chạy integration."
+    },
+    {
+      "id": "M60",
+      "title": "Tab Dev để đọc prompt và tool",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.10"
+      ],
+      "depends_on": [
+        "M59"
+      ],
+      "description": "Tab chỉ xem trong Workbench: system prompt, tool, lời nhắc, hướng dẫn mã lỗi theo giai đoạn, kèm số ký tự và token ước tính.",
+      "acceptance_criteria": [
+        "Nội dung trùng với cái lõi gửi cho provider ở cùng giai đoạn",
+        "Endpoint cần xác thực, xem được khi chưa cấu hình khóa model",
+        "Không trả khóa, .env, dữ liệu project hay lịch sử chat"
+      ],
+      "verification": {
+        "unit": [
+          "test_prompt_view.py, test_dev_ui.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Chưa làm. Chưa chạy integration."
     }
   ]
 }

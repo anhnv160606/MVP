@@ -55,7 +55,7 @@ def test_lists_exact_host_toolset_with_explicit_project_id(world):
     for name, tool in tools.items():
         schema = tool.input_schema
         assert schema["type"] == "object" and schema["additionalProperties"] is False
-        if name in {"project_list", "workbench_open"}:
+        if name in {"project_list", "workbench_open", "issue_guide"}:
             assert "project_id" not in schema.get("required", [])
         else:
             assert "project_id" in schema["required"]

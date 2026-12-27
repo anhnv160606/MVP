@@ -55,7 +55,9 @@ def test_agent_cannot_pass_an_item_that_still_has_issues():
     honest = build(
         Stage.PANELS, V, evidence, [finding("circuits", "needs_engineer"), finding("naming")]
     )
-    assert honest.complete and by_id(honest)["circuits"].issues == ["Mạch Đ1 quá tải"]
+    assert honest.complete and [(i.message, i.code) for i in by_id(honest)["circuits"].issues] == [
+        ("Mạch Đ1 quá tải", "CIRCUIT_OVERLOADED")
+    ]
     assert "needs_engineer" in honest.next_step
 
 
@@ -79,9 +81,9 @@ def test_issues_reach_the_right_item():
         ]
     )
     items = by_id(build(Stage.DEVICES, V, evidence))
-    assert items["links"].issues == ["treo giữa thông tầng"]
-    assert items["geometry"].issues == ["ngoài phòng"]
-    assert items["other"].issues == ["khóa lệch"]
+    assert [i.message for i in items["links"].issues] == ["treo giữa thông tầng"]
+    assert [i.message for i in items["geometry"].issues] == ["ngoài phòng"]
+    assert [i.message for i in items["other"].issues] == ["khóa lệch"]
     assert items["playbook"].result == "needs_engineer"  # agent không sửa được số liệu
     assert items["complete"].result == "passed"  # info không phải vấn đề
 
@@ -107,7 +109,9 @@ def test_survey_notes_and_hand_placed_must_be_judged():
     )
     review = build(Stage.DEVICES, V, evidence)
     assert review.missing == ["hand_placed", "room_use", "survey_notes"]
-    assert by_id(review)["survey_notes"].issues == ["2.3: ổ cắm sau tivi"]
+    assert [(i.message, i.code) for i in by_id(review)["survey_notes"].issues] == [
+        ("2.3: ổ cắm sau tivi", None)
+    ]
 
 
 def test_unknown_item_and_blank_note_are_rejected():

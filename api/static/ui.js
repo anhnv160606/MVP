@@ -205,6 +205,7 @@ const TOOL_LABELS = {
   design_changes: "Xem các thay đổi gần đây",
   design_recompute: "Cập nhật các giai đoạn cũ",
   design_review: "Rà bản nháp",
+  issue_guide: "Tra cách xử lý lỗi",
   stage_start: "Chạy engine",
   stage_submit: "Nộp bản nháp",
   stage_cancel: "Hủy phiên",
@@ -254,7 +255,7 @@ export function reviewCard(review) {
       result: item.result,
       label: REVIEW_RESULTS[item.result] || item.result,
       title: item.title,
-      note: [item.note, item.result === "passed" ? "" : (item.issues || []).join("; ")].filter(Boolean).join(" · "),
+      note: [item.note, item.result === "passed" ? "" : (item.issues || []).map((i) => i.message ?? i).join("; ")].filter(Boolean).join(" · "),
     }));
   const open = rows.filter((r) => r.result === "needs_engineer" || r.result === "proposed").length;
   const stage = STAGE_LABELS[review.stage] || review.stage;

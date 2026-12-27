@@ -24,6 +24,12 @@ class ReviewFinding(Contract):
     note: str = Field(min_length=1, max_length=500)
 
 
+class ReviewIssue(Contract):
+    message: str
+    code: str | None = None  # None: dữ kiện để đánh giá, không phải lỗi có mã
+    entity_id: str | None = None
+
+
 class ReviewItem(Contract):
     item_id: str
     title: str
@@ -31,7 +37,7 @@ class ReviewItem(Contract):
     result: ReviewResult | None = None  # None: còn chờ agent đánh giá
     note: str = ""
     issue_count: int = 0
-    issues: list[str] = Field(default_factory=list)  # vài lỗi đầu
+    issues: list[ReviewIssue] = Field(default_factory=list)  # vài lỗi đầu
 
 
 class StageReview(Contract):
