@@ -29,7 +29,7 @@ AgentEventType = Literal[
     "tool_progress",
     "tool_result",
     "usage",
-    "recomputed",
+    "recomputed",  # đã cập nhật giai đoạn cũ; worse: số lỗi tăng, reviewing: model sắp được nhắc
     "finished",
 ]
 

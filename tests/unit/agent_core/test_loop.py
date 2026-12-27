@@ -10,7 +10,7 @@ import time
 import pytest
 
 from agent_core.budget import TokenBudget
-from agent_core.context import REVIEW_TEXT, skill_text
+from agent_core.context import NUDGE, REVIEW_TEXT, skill_text
 from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT, RESUME_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
@@ -657,6 +657,143 @@ def test_new_errors_after_an_update_are_shown_to_the_model(designed, monkeypatch
     )
     outcome, _heard, provider = world.run(steps, world.turn(said(ask)))
     assert outcome.text == "Đi tuyến có 2 lỗi mới." and provider.finished
+
+
+# --- M53: số lỗi tăng thì kỹ sư luôn được báo ------------------------------------------------------
+
+
+def errors_by_edit(world, monkeypatch, *added):
+    """Giai đoạn đi tuyến có thêm ``added[n]`` lỗi sau lần sửa thiết bị thứ n. Trả số lỗi ban đầu."""
+    real = world.host.overview
+    start = world.draft()["version"]
+
+    def routing(found):
+        return next(s for s in found["stages"] if s["stage"] == "routing")
+
+    def changed(project_id):
+        found = real(project_id)
+        routing(found)["errors"] += added[min(world.draft()["version"] - start, len(added) - 1)]
+        return found
+
+    monkeypatch.setattr(world.host, "overview", changed)
+    return routing(real(world.project_id))["errors"]
+
+
+def rename_again(world, name):
+    def arguments(_request):
+        device = world.pick("outlet")["device_id"]
+        return {
+            "expected_version": world.draft()["version"],
+            "operations": [set_form(device, {"name": name})],
+            "basis": "engineer_request",
+            "request_quote": "Đổi tên ổ cắm này thành Ổ số 9",
+        }
+
+    return Step(calls=[("placement_modify_draft", arguments)])
+
+
+def nudges(heard):
+    return [m for m in heard.messages if m.content.startswith(NUDGE)]
+
+
+def test_first_rise_is_announced_while_the_model_looks_again(designed, monkeypatch):
+    world = designed.world("designed")
+    base = errors_by_edit(world, monkeypatch, 0, 2)
+    ask, steps = rename_outlet(world)
+    steps.append(Step(text="Đi tuyến có 2 lỗi mới."))
+    outcome, heard, _ = world.run(steps, world.turn(said(ask)))
+    [event] = heard.of("recomputed")
+    assert event["result"] == "updated" and event["reviewing"]
+    assert event["worse"] == f"đi tuyến từ {base} lên {base + 2} lỗi"
+    # model đã được nhắc và đã trả lời: code không nói thêm
+    assert len(nudges(heard)) == 1 and outcome.text == heard.messages[-1].content
+    assert outcome.text == "Đi tuyến có 2 lỗi mới."
+
+
+def test_second_rise_is_told_to_the_engineer(designed, monkeypatch):
+    world = designed.world("designed")
+    base = errors_by_edit(world, monkeypatch, 0, 2, 3)
+    ask, steps = rename_outlet(world)
+    steps += [rename_again(world, "Ổ số 10"), Step(text="Đã sửa xong.")]
+    outcome, heard, provider = world.run(steps, world.turn(said(ask)))
+    assert outcome.status == "done" and provider.finished and codes(heard) == []
+    told = heard.messages[-1]
+    assert told.role == "assistant" and told.content in outcome.text
+    assert f"đi tuyến từ {base + 2} lên {base + 3} lỗi" in told.content
+    assert "Đọc lỗi mới" not in outcome.text and len(nudges(heard)) == 1
+    assert [e["reviewing"] for e in heard.of("recomputed")] == [True, False]
+
+
+@pytest.mark.parametrize("rounds", [2, 3])  # dừng trước khi nhắc; dừng ngay sau khi nhắc
+def test_a_stopped_turn_says_that_errors_rose(designed, monkeypatch, rounds):
+    world = designed.world("designed")
+    base = errors_by_edit(world, monkeypatch, 0, 2)
+    ask, steps = rename_outlet(world)
+    outcome, heard, _ = world.run(steps[:rounds], world.turn(said(ask)), max_rounds=rounds)
+    assert outcome.status == "limit" and "quá nhiều bước" in outcome.text
+    assert outcome.text.count(f"đi tuyến từ {base} lên {base + 2} lỗi") == 1
+    assert heard.messages[-1].content == outcome.text and "Đọc lỗi mới" not in outcome.text
+    assert len(nudges(heard)) == rounds - 2
+
+
+def test_rise_without_a_recompute_is_still_announced(designed, monkeypatch):
+    world = designed.world("designed")
+    errors_by_edit(world, monkeypatch, 0, 2)
+    monkeypatch.setattr(Toolbox, "recompute", lambda _self: None)
+    ask, steps = rename_outlet(world)
+    steps.append(Step(text="Có 2 lỗi."))
+    _outcome, heard, _ = world.run(steps, world.turn(said(ask)))
+    [event] = heard.of("recomputed")
+    assert event["result"] == "current" and event["worse"] and event["reviewing"]
+
+
+@pytest.mark.parametrize("added", [(0, 0), (0, 2, 0)])  # không tăng; tăng rồi model sửa được
+def test_no_extra_words_when_errors_did_not_stay_up(designed, monkeypatch, added):
+    world = designed.world("designed")
+    errors_by_edit(world, monkeypatch, *added)
+    ask, steps = rename_outlet(world)
+    if len(added) == 3:
+        steps += [rename_again(world, "Ổ số 10"), Step(text="Đã sửa xong.")]
+    outcome, heard, provider = world.run(steps, world.turn(said(ask)))
+    assert provider.finished and outcome.text == steps[-1].text == heard.messages[-1].content
+    assert heard.of("recomputed")[-1]["worse"] is None
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_failed_update_is_said_once(designed, monkeypatch, stopped):
+    world = designed.world("designed")
+
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("engine hỏng")
+
+    monkeypatch.setattr(world.host.orchestrator, "recompute", broken)
+    ask, steps = rename_outlet(world)
+    steps.append(Step(text="Mọi thứ đều xong."))
+    options = {"max_rounds": 2} if stopped else {}
+    steps = steps[:2] if stopped else steps
+    outcome, heard, _ = world.run(steps, world.turn(said(ask)), **options)
+    said_by_code = [m.content for m in heard.messages if m.role == "assistant"]
+    assert outcome.text.count("chưa được cập nhật") == 1
+    assert "\n".join(said_by_code).count("chưa được cập nhật") == 1
+    assert "số lỗi tăng" not in outcome.text
+    assert heard.of("recomputed")[0]["result"] == "failed"
+
+
+def test_stop_button_does_not_recompute_or_count_errors(designed, monkeypatch):
+    world = designed.world("designed")
+    errors_by_edit(world, monkeypatch, 0, 2)
+    ask, steps = rename_outlet(world)
+    turn = world.turn(said(ask))
+
+    class Press(Heard):
+        async def message(self, message):
+            await super().message(message)
+            if message.tool_name == "placement_modify_draft":
+                turn.cancel.set()
+
+    outcome, heard, _ = world.run(steps[:2], turn, Press())
+    assert outcome.status == "cancelled" and heard.of("recomputed") == []
+    assert "lỗi" not in outcome.text
 
 
 def test_a_lost_turn_writes_nothing_more(designed, monkeypatch):

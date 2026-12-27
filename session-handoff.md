@@ -2,6 +2,26 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Chat báo rõ khi có lỗi và khi agent đang sửa (M53) — 2026-12-27
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc: `docs/agent-flow.md` §6.9, mục M53.
+  - Chat xử lý sự kiện `recomputed` bằng một dòng tạm. Số lỗi tăng và model sắp được nhắc thì dòng đó nêu giai đoạn, số lỗi và "Trợ lý đang xem lại."
+  - Số lỗi tăng mà không nhắc model được nữa thì code ghi câu báo cho kỹ sư vào hội thoại; lượt dừng giữa chừng thì câu báo dừng có nêu.
+  - Thêm một quy tắc vào `RULES`: nêu lỗi và cách sửa trước khi sửa.
+- **Tái hiện trước khi sửa:** `test_second_rise_is_told_to_the_engineer` và `test_a_stopped_turn_says_that_errors_rose` lỗi trên code cũ.
+- **Kiểm chứng:** unit 1665 đạt; e2e 16 đạt; `check.sh` và `check-architecture.sh` đạt. Mở Workbench bằng Chrome chạy ngầm, dữ liệu giả, LLM giả, số lỗi tăng giả lập: dòng tạm hiện đúng, câu báo còn sau khi tải lại trang. Integration `--run-cloud` **chưa chạy** nên M53 giữ `in_progress`. Chưa gọi model thật.
+- **Còn lại**
+  1. So từng lỗi thay cho so số lượng: hết một lỗi cũ mà sinh một lỗi mới thì hiện không báo. Người dùng quyết định chưa làm trong M53.
+  2. Chạy integration cùng M49–M52.
+  3. Xem Qwen thật có theo quy tắc mới trong `RULES` hay không (cần người dùng cho phép).
+- **Quyết định tự đưa ra**
+  - Mở rộng payload của `recomputed` (`worse`, `reviewing`), không thêm loại sự kiện. Sự kiện phát sau khi so số lỗi, và phát cả khi lỗi tăng mà không có gì phải tính lại.
+  - Lượt dừng ngay sau khi nhắc, model chưa kịp trả lời: câu báo dừng cũng nêu số lỗi đã tăng.
+  - Model đã được nhắc và có trả lời thì coi là kỹ sư đã được báo; code không kiểm nội dung câu trả lời đó.
+- **Hạn chế đã biết:** dòng "Đã cập nhật các giai đoạn sau." chỉ hiện thoáng qua khi lượt kết thúc ngay sau đó; dòng "Tính lại …" trong danh sách thay đổi thì còn lại.
+- **Môi trường:** `init.sh` chạy đạt với `UV_NO_SYNC=1`.
+- **File:** `agent_core/loop.py`, `agent_core/context.py`, `contracts/agent.py`, `api/static/chat.js`, `api/static/ui.js`, `tests/unit/agent_core/test_loop.py`, `tests/unit/api/test_chat_ui.py`, `docs/agent-flow.md`, `sprint-contract.md`, `feature_list.json`.
+
 ## Sửa lõi agent sau khi rà soát (M49 → M52) — 2026-12-27
 
 - **Đã làm** (nhánh `feat/agent-flow`, mỗi feature một commit, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.9.

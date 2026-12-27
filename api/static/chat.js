@@ -1,6 +1,6 @@
 // Chat với trợ lý thiết kế (M46, docs/agent-flow.md §8). Logic thuần nằm ở ui.js; chữ của model và chữ
 // trong bản vẽ chỉ đưa vào bằng textContent.
-import { chatControls, chatEntries, mergeTimeline, tokenText, toolText } from "./ui.js";
+import { chatControls, chatEntries, mergeTimeline, recomputeText, tokenText, toolText } from "./ui.js";
 
 /** `changeEntries()`: các đợt thay đổi dạng {at, node}. `onTurnEnd()`: tải lại bản nháp sau lượt. */
 export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
@@ -141,6 +141,10 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
     } else if (type === "tool_result") {
       live.tools.delete(payload.call_id);
       live.items.push({ at: now, role: "tool", name: payload.name, ok: payload.ok, text: payload.summary || "" });
+      return render();
+    } else if (type === "recomputed") {
+      const text = recomputeText(payload);
+      if (text) live.items.push({ at: now, role: "event", text });
       return render();
     } else if (type === "usage") {
       if (data.conversation) data.conversation = { ...data.conversation, used_tokens: payload.used, token_limit: payload.limit };

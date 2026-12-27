@@ -111,6 +111,60 @@ def test_reload_keeps_what_the_draft_does_not_store(out):
     }
 
 
+EVENTS_RUNNER = """
+import { pathToFileURL } from "node:url";
+const load = (name) => import(pathToFileURL(process.argv[2] + "/" + name).href);
+const { recomputeText } = await load("ui.js");
+const { createChat } = await load("chat.js");
+const node = (tag = "", props = {}, ...kids) => ({ tag, className: "", value: "", ...props, kids,
+  append(...more) { this.kids.push(...more); }, replaceChildren(...all) { this.kids = all; },
+  addEventListener() {}, scrollIntoView() {}, focus() {}, getBoundingClientRect: () => ({ bottom: 0 }) });
+const nodes = {};
+const $ = (id) => (nodes[id] ||= node(id));
+let stored = [{ at: "2026-12-27T09:00:00Z", role: "engineer", text: "đổi dây" }];
+const api = async () => ({ configured: true, items: stored, conversation: { status: stored.length > 1 ? "idle" : "running", used_tokens: 1, token_limit: 9, last_outcome: null } });
+const chat = createChat({ $, el: node, api, getState: () => ({ projectId: "p" }), changeEntries: () => [], onTurnEnd() {} });
+const shown = () => $("chat-list").kids.map((li) => [li.className, li.kids.at(-1).textContent]);
+const send = (type, payload) => chat.onEvent({ run_id: "r", type, payload });
+await chat.load();
+const worse = "chọn cáp, CB từ 0 lên 2 lỗi";
+send("recomputed", { result: "updated", worse: worse + "<b>", reviewing: true });
+const during = shown();
+send("recomputed", { result: "current", worse: null, reviewing: false });
+const quiet = shown().length;
+stored = [...stored, { at: "2026-12-27T09:00:09Z", role: "assistant", text: "Có 2 lỗi." }];
+send("turn_ended", {});
+await new Promise((done) => setTimeout(done, 20));
+console.log(JSON.stringify({ during, quiet, after: shown(), text: [
+  { result: "updated", worse: null, reviewing: false }, { result: "updated", worse, reviewing: false },
+  { result: "failed", worse: null, reviewing: true }, { result: "partial", worse: null, reviewing: false },
+].map(recomputeText) }));
+"""
+
+
+def test_update_result_is_shown_while_the_turn_runs(tmp_path):
+    if NODE is None:
+        pytest.skip("cần node để chạy logic api/static")
+    script = tmp_path / "events.mjs"
+    script.write_text(EVENTS_RUNNER, encoding="utf-8")
+    done = subprocess.run(  # noqa: S603
+        [NODE, str(script), str(STATIC)], capture_output=True, encoding="utf-8"
+    )
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    asked = ["chat-engineer", "đổi dây"]
+    line = "Sau khi cập nhật: chọn cáp, CB từ 0 lên 2 lỗi<b>. Trợ lý đang xem lại."
+    assert out["during"] == [asked, ["chat-event", line]]  # chữ thường, không thành thẻ HTML
+    assert out["quiet"] == 2  # không có gì để cập nhật thì không thêm dòng
+    assert out["after"] == [asked, ["chat-assistant", "Có 2 lỗi."]]  # dòng tạm hết theo lượt
+    assert out["text"] == [
+        "Đã cập nhật các giai đoạn sau.",
+        "Đã cập nhật các giai đoạn sau.",  # câu báo số lỗi nằm trong hội thoại
+        "Chưa cập nhật được các giai đoạn sau. Trợ lý đang xem lại.",
+        "Chưa cập nhật được các giai đoạn sau.",
+    ]
+
+
 def test_model_text_is_never_inserted_as_html():
     for name in ("chat.js", "survey.js", "questionnaire.js", "flow.js"):
         source = (STATIC / name).read_text(encoding="utf-8")

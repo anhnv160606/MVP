@@ -235,6 +235,14 @@ export function toolText(name, stage = null) {
   return stage ? `${label} · ${STAGE_LABELS[stage] || stage}` : label;
 }
 
+/** Dòng tạm sau khi server cập nhật các giai đoạn cũ (M53); rỗng khi không có gì để nói. */
+export function recomputeText({ result, worse, reviewing }) {
+  const next = reviewing ? " Trợ lý đang xem lại." : "";
+  if (worse && reviewing) return `Sau khi cập nhật: ${worse}.${next}`; // không nhắc được nữa thì server ghi câu báo vào hội thoại
+  if (result === "updated") return "Đã cập nhật các giai đoạn sau.";
+  return result === "current" ? "" : `Chưa cập nhật được các giai đoạn sau.${next}`;
+}
+
 const REVIEW_RESULTS = { passed: "Đạt", adjusted: "Đã chỉnh", proposed: "Có đề xuất", needs_engineer: "Cần bạn xem" };
 
 /** Danh sách tự rà (M47): mục cần kỹ sư đứng trước, mục đạt gộp phía sau. */

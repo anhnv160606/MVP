@@ -463,7 +463,7 @@ class ChatProvider(Protocol):
 - Model chạm giới hạn độ dài đầu ra (`finish_reason="length"`): câu trả lời dở kết thúc lượt với trạng thái `limit`, chat báo bị cắt và có nút Tiếp tục; lời gọi tool dở dang không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
 - Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào.
 
-### 6.9 Sửa lõi sau khi rà lại (M49–M52)
+### 6.9 Sửa lõi sau khi rà lại (M49–M53)
 
 Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này đúng.
 
@@ -496,6 +496,15 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - Lõi agent rút gọn trước khi gửi model; kết quả cho host MCP không đổi: lỗi nêu đủ và đứng trước, cảnh báo cùng mã nêu 3 cái rồi đếm, bỏ mức `info`; tuyến cáp và sizing chỉ còn số chính, đọc với `entity_ids` thì có chi tiết; bỏ `meta` khi engine đặt và không khóa.
 - Đọc cùng một thứ quá 3 lần mà bản nháp không đổi thì bị từ chối. 6 lời gọi liên tiếp đều lỗi thì dừng lượt.
 - **Đo bằng LLM giả, IFC mẫu, token ước tính, so với trước M49:** lượt đọc sizing, tuyến rồi sizing: 98.158 → 72.003 (giảm 27%). Lượt mở cả bốn giai đoạn và đọc mọi bản nháp ba lần: 133.219 → 119.240 (giảm 10%). **Chưa đạt mục tiêu 30%.** Phần còn lại chủ yếu là skill và mô tả tool gửi mỗi vòng; cắt tiếp là bớt hướng dẫn, nên chờ đo bằng model thật.
+
+**M53, chat báo khi có lỗi và khi agent đang sửa.** Code tự báo, không trông vào model.
+
+- Sự kiện `recomputed` phát **sau** khi so số lỗi, có thêm `worse` (ví dụ "chọn cáp, CB từ 0 lên 2 lỗi", `null` khi không tăng) và `reviewing` (model sắp được nhắc). Số lỗi tăng mà không có gì phải tính lại thì vẫn phát, với `result="current"`.
+- Chat hiện một **dòng tạm** (`recomputeText()` trong `ui.js`): đã cập nhật, chưa cập nhật được, hoặc "Sau khi cập nhật: … Trợ lý đang xem lại." Dòng này hết khi lượt kết thúc; việc tính lại vẫn còn dòng "Tính lại …" trong danh sách thay đổi.
+- Mỗi lượt vẫn chỉ nhắc model **một lần**. Số lỗi tăng mà model chưa nói được (đã nhắc rồi, hoặc lượt dừng giữa chừng) thì `_Run._untold()` viết câu báo cho kỹ sư và lưu vào hội thoại; lượt dừng thì câu này nằm trong câu báo dừng. So với số lỗi kỹ sư đã được nghe (`_Run.told`), nên lượt dừng ngay sau khi nhắc cũng báo, còn model sửa được rồi thì không.
+- Kỹ sư bấm Dừng: vẫn chỉ nộp phiên, không tính lại, không đếm lại lỗi. Lỗi đã tăng ở lần cập nhật trước đó trong lượt mà chưa ai nói thì câu báo dừng có nêu.
+- `RULES` yêu cầu model viết một câu nêu lỗi và cách sửa trong cùng lần trả lời có lời gọi tool. Chưa thử với model thật.
+- Chỉ so **số lượng** lỗi: hết một lỗi cũ mà sinh một lỗi mới thì không báo.
 
 ## 7. Danh sách tự rà
 

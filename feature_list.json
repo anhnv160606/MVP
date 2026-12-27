@@ -1683,6 +1683,39 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm, trừ mục giảm 30%: đo được 27% ở lượt hỏi thường gặp và 10% ở lượt mở cả bốn giai đoạn (token ước tính, LLM giả). Chưa chạy integration."
+    },
+    {
+      "id": "M53",
+      "title": "Chat báo rõ khi có lỗi và khi agent đang sửa",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.9",
+        "docs/agent-flow.md §6.2",
+        "docs/agent-flow.md §8"
+      ],
+      "depends_on": [
+        "M52"
+      ],
+      "description": "Code tự báo kết quả cập nhật cuối lượt và số lỗi tăng, không phụ thuộc model; prompt yêu cầu nêu lỗi và cách sửa trước khi sửa.",
+      "acceptance_criteria": [
+        "Chat hiện dòng tạm về kết quả cập nhật; số lỗi tăng và model sắp được nhắc thì dòng đó nêu giai đoạn và số lỗi",
+        "Số lỗi tăng mà không nhắc model được nữa thì câu báo nằm trong hội thoại, tải lại trang vẫn còn",
+        "Lượt dừng giữa chừng (chạm trần, lỗi lặp lại) nêu số lỗi đã tăng",
+        "Số lỗi không tăng thì không có câu thừa; cập nhật hỏng chỉ báo một lần",
+        "Mỗi lượt chỉ nhắc model một lần; bấm Dừng thì không tính lại"
+      ],
+      "verification": {
+        "unit": [
+          "test_loop.py, test_chat_ui.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_agent_chat.py, test_agent_full_flow.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; chạy unit và e2e bằng LLM giả, xem trên Workbench với dữ liệu giả. Chưa chạy integration. Chỉ so số lượng lỗi, không so từng lỗi. Chưa thử quy tắc mới của prompt với model thật."
     }
   ]
 }
