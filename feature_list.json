@@ -1732,7 +1732,7 @@
       "description": "Lõi agent từ chối stage_start cho phase đứng sau current_stage; sang phase mới chỉ bằng stage_continue có lời kỹ sư, hoặc nút Đồng ý, đi tiếp.",
       "acceptance_criteria": [
         "Phase đứng sau current_stage: stage_start bị từ chối, trạng thái và bản nháp không đổi",
-        "Bản nháp panels chỉ có tủ tổng không mở được phase tủ điện",
+        "Bản nháp panels chỉ có tủ tổng không mở được phase tủ điện, kể cả qua design_recompute và bước cập nhật cuối lượt",
         "Sau khi kỹ sư đồng ý, chạy lại, hoặc nhận lại phiên đang mở: vẫn chạy được",
         "Skill chung hướng dẫn đúng cho cả MCP và lõi agent; hành vi MCP không đổi"
       ],
@@ -1747,7 +1747,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Đã làm; unit và e2e bằng LLM giả, chưa chạy integration. Còn hở, chờ người dùng quyết định: design_recompute (và bước cập nhật cuối lượt) chạy lần đầu engine tủ điện khi panels chỉ có tủ tổng và thiết bị vừa đổi."
+      "notes": "Đã làm; unit và e2e bằng LLM giả, chưa chạy integration. Người dùng chốt 2026-12-27: chặn thêm design_recompute, bước cập nhật cuối lượt (khi panels chỉ có tủ tổng) và stage_continue từ phase khác phase đang làm."
     }
   ]
 }

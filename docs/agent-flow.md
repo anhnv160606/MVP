@@ -511,7 +511,8 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 - `Toolbox._check_stage()` từ chối `stage_start` khi phase được gọi đứng sau `current_stage` (đọc từ `HostTools.overview()` ngay lúc gọi). Sang phase mới chỉ bằng `stage_continue` có lời kỹ sư, hoặc nút "Đồng ý, đi tiếp". Phase đó đang có phiên mở thì vẫn nhận lại được.
 - Phase bằng hoặc trước `current_stage` không đổi: chạy lại, chạy tủ điện sau khi đặt tủ tổng, chạy thiết bị sau khi nộp bảng hỏi.
 - Chỉ chặn ở lõi agent. Host MCP vẫn tự gọi được `stage_start` cho phase sau; skill chung dặn không làm vậy.
-- **Còn hở, chưa sửa:** panels chỉ có tủ tổng cũng là một bản nháp. Thiết bị đổi sau đó thì `design_recompute`, và bước cập nhật cuối lượt, dựng luôn cả phương án tủ điện (`PanelsRunner`, "mới đặt tủ tổng … dựng luôn") dù `current_stage` vẫn là devices. `stage_continue(stage="panels")` lúc đó cũng nhảy thẳng sang routing bằng một lời đồng ý.
+- Panels chỉ có tủ tổng cũng là một bản nháp, nên tính lại sẽ dựng luôn cả phương án tủ điện. Người dùng chốt 2026-12-27: khi `current_stage` còn là devices thì lõi agent từ chối `design_recompute` và bỏ qua bước cập nhật cuối lượt (`Toolbox._first_panels_run()`); tủ điện được dựng khi kỹ sư đồng ý đi tiếp. Nút Cập nhật và MCP không đổi.
+- `stage_continue` chỉ nhận `stage` bằng `current_stage`, để một lời đồng ý không nhảy qua giai đoạn chưa làm.
 
 ## 7. Danh sách tự rà
 

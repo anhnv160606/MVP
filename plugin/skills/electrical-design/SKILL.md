@@ -77,7 +77,7 @@ Bảng hỏi đã nộp mà kỹ sư muốn đổi thì vẫn lưu nháp đượ
 - `stage_submit(project_id, stage)`: có bản nháp mới thì stage sang `in_review` và có link xem. `NO_DRAFT_SAVED` nghĩa là phiên đã đóng mà không có bản nháp mới; stage về trạng thái cũ.
 - `stage_cancel(project_id, stage)` khi kỹ sư muốn bỏ phiên: bản nháp đã lưu vẫn còn và dùng được; chưa có bản nháp thì stage về trạng thái trước. Kỹ sư cũng hủy được ở Workbench (nút Hủy).
 - Tool của stage gọi ngoài phiên, hoặc không thuộc `tools` của phiên, trả `INVALID_TRANSITION` kèm việc cần làm (thường là gọi `stage_start` trước). Làm theo, không thử tool khác để lách.
-- Kỹ sư nói đi tiếp: `stage_continue(project_id, stage, expected_version)` với version kỹ sư vừa xem. Tool ghi nhận, cập nhật stage cũ và chạy engine của stage kế nếu chưa có bản nháp; đọc `next_step` để biết còn thiếu gì. Chỉ gọi khi kỹ sư đã nói; đây không phải duyệt.
+- Kỹ sư nói đi tiếp: `stage_continue(project_id, stage, expected_version)` với `stage` là stage đang làm và version kỹ sư vừa xem. Tool ghi nhận, cập nhật stage cũ và chạy engine của stage kế nếu chưa có bản nháp; đọc `next_step` để biết còn thiếu gì. Chỉ gọi khi kỹ sư đã nói; đây không phải duyệt.
 - Đọc và sửa được mọi stage đã có bản nháp mà không cần mở phiên. Đừng gọi `stage_start` chỉ để xem: nó chạy lại engine.
 
 ## Tự rà trước khi báo kỹ sư

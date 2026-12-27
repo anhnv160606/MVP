@@ -807,6 +807,12 @@ class HostTools:
         opened = [str(s.stage) for s in self.orchestrator.open_sessions(project_id)]
         return {**(result.data or {}), "open_sessions": opened}
 
+    def panels_designed(self, project_id: str) -> bool:
+        """Tủ điện đã có phương án chưa (không phải tool). Bản nháp chỉ có tủ tổng thì chưa: engine tủ
+        điện chưa chạy lần nào."""
+        row = self.backend.revisions.latest(project_id, Stage.PANELS)  # type: ignore[union-attr]
+        return row is not None and bool((row["payload"] or {}).get("circuits"))
+
     def design_recompute(self, project_id: str) -> ToolResult[Any]:
         """Update every stage that is out of date (needs_update / 'stale') after an earlier stage changed: only affected circuits, routes, cables and breakers are recomputed, locked fields are kept, then the whole system is checked. result: updated, current (nothing to do), partial or failed (see last_error), source_changed (the draft was edited meanwhile: call again). changes lists what moved and why; kind=kept_locked are engineer locks that no longer fit: report them. Not possible while a session of an affected stage is open."""
 

@@ -513,17 +513,32 @@ class Toolbox:
         return None
 
     def _check_stage(self, name: str, arguments: dict[str, Any]) -> ToolOutput | None:
-        """``stage_start`` không được mở giai đoạn sau giai đoạn đang làm: đi tiếp là việc của kỹ sư (M54).
+        """Sang giai đoạn mới là việc của kỹ sư (M54): ``stage_start`` không mở giai đoạn sau giai đoạn
+        đang làm, ``stage_continue`` chỉ đi tiếp từ giai đoạn đang làm, ``design_recompute`` không dựng
+        tủ điện lần đầu.
 
         Đọc tình trạng ngay lúc gọi vì giai đoạn có thể vừa đổi trong lượt. Phiên đang mở thì nhận lại được."""
-        stage = arguments.get("stage")
-        if name != "stage_start" or stage not in STAGES:
+        if name not in ("stage_start", "stage_continue", "design_recompute"):
             return None
         status = self.host.overview(self.project_id)
-        current = status.get("current_stage")
-        if current not in STAGES or STAGES.index(stage) <= STAGES.index(current):
+        current, stage = status.get("current_stage"), arguments.get("stage")
+        if current not in STAGES:
             return None
-        if stage in (status.get("open_sessions") or []):
+        if name == "design_recompute":
+            if not self._first_panels_run(status):
+                return None
+            stage = "panels"
+        elif stage not in STAGES or stage == current:
+            return None
+        elif name == "stage_continue":
+            return fail(
+                ErrorCode.INVALID_TOOL_CALL,
+                f"Chỉ đi tiếp được từ giai đoạn đang làm: {current}. Gọi lại với stage={current}, nếu đó "
+                "đúng là điều kỹ sư vừa đồng ý.",
+            )
+        elif STAGES.index(stage) < STAGES.index(current) or stage in (
+            status.get("open_sessions") or []
+        ):
             return None
         if current == "questionnaire":
             text = "Kỹ sư chưa nộp bảng hỏi nên chưa chạy được giai đoạn nào. Nhờ kỹ sư kiểm tra rồi bấm Nộp."
@@ -533,6 +548,15 @@ class Toolbox:
                 "tiếp không; kỹ sư đồng ý thì gọi stage_continue."
             )
         return fail(ErrorCode.INVALID_TOOL_CALL, text)
+
+    def _first_panels_run(self, status: dict[str, Any]) -> bool:
+        """Tính lại lúc này sẽ dựng tủ điện lần đầu: mới có tủ tổng, kỹ sư chưa đồng ý sang tủ điện."""
+        stale = [s["stage"] for s in status.get("stages") or [] if s["needs_update"]]
+        return (
+            status.get("current_stage") == "devices"
+            and stale == ["panels"]
+            and not self.host.panels_designed(self.project_id)
+        )
 
     def _note(self, name: str, arguments: dict[str, Any], data: Any) -> None:
         stage = str(arguments.get("stage") or "")
@@ -560,6 +584,8 @@ class Toolbox:
         """Tính lại phần "cần cập nhật". ``None`` khi không có gì để làm hoặc chưa làm được."""
         status = self.host.overview(self.project_id)
         if not any(s["needs_update"] for s in status.get("stages", [])):
+            return None
+        if self._first_panels_run(status):
             return None
         output = pack(self._registry.execute("design_recompute", {"project_id": self.project_id}))
         if not output.ok:

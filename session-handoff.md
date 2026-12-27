@@ -2,6 +2,14 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Chặn nốt ba chỗ của M54 — 2026-12-27
+
+- **Người dùng chốt hai quyết định** ở mục dưới: (1) chặn ở lõi agent, không đổi nút Cập nhật và MCP; (2) M55 so lỗi ống/máng theo số lượng, lỗi khác theo `entity_id`.
+- **Đã làm (1):** khi panels chỉ có tủ tổng và phase đang làm còn là devices thì lõi agent từ chối `design_recompute` và bỏ qua bước cập nhật cuối lượt; `stage_continue` chỉ nhận phase đang làm. Thêm `HostTools.panels_designed()` (chỉ đọc, không phải tool). Skill chung ghi rõ `stage` của `stage_continue` là stage đang làm.
+- **Kiểm chứng:** hai test mới lỗi trên code cũ rồi đạt; một test giữ hành vi cũ của MCP. Unit 1678 đạt, e2e 16 đạt, `check.sh`, `check-architecture.sh` đạt. Integration chưa chạy.
+- **Lưu ý:** lúc này tủ điện vẫn mang nhãn "cần cập nhật" cho tới khi kỹ sư đồng ý đi tiếp hoặc bấm Cập nhật.
+- **File:** `agent_core/tools.py`, `workflow/host_tools.py`, `plugin/skills/electrical-design/SKILL.md`, `tests/unit/agent_core/test_next_stage.py`, `docs/agent-flow.md`, `feature_list.json`.
+
 ## Agent không tự sang phase mới (M54); M55 dừng để hỏi — 2026-12-27
 
 - **Đã làm M54** (nhánh `feat/agent-flow`, chưa push). Quy tắc: `docs/agent-flow.md` §6.9, mục M54. `Toolbox._check_stage()` từ chối `stage_start` cho phase đứng sau `current_stage`, trừ khi phase đó đang có phiên mở. Bảng "Bắt đầu" trong skill chung sửa cho khớp. `HostTools`, `Orchestrator` và MCP không đổi.

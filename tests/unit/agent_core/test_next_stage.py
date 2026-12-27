@@ -116,3 +116,55 @@ def test_an_open_session_of_a_later_stage_is_picked_up(house):
     assert now(world)[0] == "panels"
     again = call(box_of(world), "stage_start", stage="routing")
     assert again.ok and again.data["resumed"]
+
+
+@pytest.fixture
+def only_main(house):
+    """Kỹ sư mới đặt tủ tổng, rồi thiết bị đổi: tủ điện thành "cần cập nhật" dù chưa chạy lần nào."""
+    world = house.world("devices")
+    world.place_main()
+    world.engineer_edits(world.pick("outlet")["device_id"], {"name": "Ổ của kỹ sư"})
+    stale = [
+        s["stage"] for s in world.host.overview(world.project_id)["stages"] if s["needs_update"]
+    ]
+    assert stale == ["panels"] and now(world)[0] == "devices"
+    return world
+
+
+def test_recompute_does_not_design_the_panels_for_the_first_time(only_main):
+    world, before = only_main, now(only_main)
+    box = box_of(world)
+    assert refused(call(box, "design_recompute"))
+    assert box.recompute() is None  # bước cập nhật cuối lượt, do code chạy
+    assert now(world) == before and world.payload("panels")["circuits"] == []
+
+
+def test_going_on_from_a_later_stage_is_refused(only_main):
+    world, before = only_main, now(only_main)
+    box = box_of(world)
+    ahead = call(
+        box,
+        "stage_continue",
+        stage="panels",
+        expected_version=before[1]["panels"],
+        request_quote="ok",
+    )
+    assert ahead.code == ErrorCode.INVALID_TOOL_CALL and now(world) == before
+    # câu "ok" chưa bị dùng: đi tiếp đúng từ giai đoạn đang làm thì được, và lúc này mới dựng tủ điện
+    version = before[1]["devices"]
+    assert call(
+        box, "stage_continue", stage="devices", expected_version=version, request_quote="ok"
+    ).ok
+    assert now(world)[0] == "panels" and world.payload("panels")["circuits"]
+
+
+def test_recompute_still_works_once_the_panels_are_designed(house):
+    world = house.world("devices")
+    run_panels(world)
+    world.engineer_edits(world.pick("outlet")["device_id"], {"name": "Ổ của kỹ sư"})
+    assert call(box_of(world), "design_recompute").data["result"] == "updated"
+
+
+def test_buttons_and_mcp_still_recompute_a_lone_main_panel(only_main):
+    done = only_main.host.design_recompute(only_main.project_id)
+    assert done.status == "ok" and only_main.payload("panels")["circuits"]
