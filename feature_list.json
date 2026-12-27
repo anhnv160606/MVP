@@ -1811,7 +1811,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Chưa làm. Chưa chạy integration."
+      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration, chưa thử model thật."
     },
     {
       "id": "M57",

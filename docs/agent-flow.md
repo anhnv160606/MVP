@@ -541,6 +541,12 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 - `design_review`: mỗi vấn đề là `{message, code, entity_id}` (`ReviewIssue`), trước đây chỉ là chuỗi. Bộ rút gọn của lõi agent bỏ qua chuỗi trong `issues`, nên trước M57 model và chat không thấy nội dung vấn đề. `design_recompute` thêm `errors_by_code` theo từng giai đoạn.
 - Kiểm tra sizing luôn ghi `VOLTAGE_DROP_EXCEEDED`; `locked_fields` và `VOLTAGE_DROP_UNRESOLVABLE` chỉ có ở mục `unresolved` của bản nháp. Hướng dẫn vì vậy bảo đọc `section="unresolved"` trước.
 
+**M56, cảnh báo mới trong lượt.**
+
+- Mốc lấy ngay trước lần gọi tool ghi đầu tiên (`NewWarnings` trong `agent_core/new_warnings.py`, đọc qua `HostTools.draft_warnings()`): lượt chỉ đọc không phải đo gì. Cuối lượt, sau lần tính lại cuối, so lại; cách nhận ra "cùng một cảnh báo" dùng chung với M55, nên cảnh báo có sẵn mà số đo xấu đi **không** bị coi là mới.
+- Có cái mới thì code thêm một câu cho kỹ sư, nêu tối đa `SHOWN = 3` cái **(tự quyết)** rồi đếm phần còn lại. Câu hỏi "tìm phương án tốt hơn" chỉ có khi trong đó có số đo mà engine tìm phương án được. Không gửi model, không tính vào 3 lần sửa của M55.
+- Không nêu: cảnh báo kỹ sư đã Giữ nguyên hoặc đang có thẻ chờ, và cái model đã thấy trong `design_review` của lượt. Bấm Dừng, bản nháp chưa tính lại xong, hoặc đọc số đo hỏng thì không thêm câu nào (hỏng thì ghi log).
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.

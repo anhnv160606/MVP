@@ -825,6 +825,10 @@ class HostTools:
             ]
         return found
 
+    def draft_warnings(self, project_id: str) -> dict[str, dict[str, list[dict[str, Any]]]]:
+        """Cảnh báo lưu cùng bản nháp và số đo của danh sách tự rà (không phải tool, M56)."""
+        return ReviewService(self.orchestrator, self.backend.questionnaires).warnings(project_id)
+
     def entity_labels(self, project_id: str) -> dict[str, str]:
         """Tên thiết bị, tủ, mạch, feeder, nhóm RCD theo id (không phải tool), để nêu lỗi đọc được."""
         devices, panels = (

@@ -202,7 +202,7 @@ class NewErrors:
             ]
         )
 
-    def _for_engineer(self, row: Row) -> str:
+    def line(self, row: Row) -> str:
         text = " ".join(str(row.get("message") or row["code"]).split()).rstrip(".")
         label = self.labels.get(str(row.get("entity_id")))
         return _clip(f"{label}: {text}" if label and label not in text else text, MESSAGE_CHARS)
@@ -212,7 +212,7 @@ class NewErrors:
             return ""
         parts = []
         for stage, found in self.found.items():
-            shown = [self._for_engineer(row) for row in found.rows[:SHOWN_TO_ENGINEER]]
+            shown = [self.line(row) for row in found.rows[:SHOWN_TO_ENGINEER]]
             if len(found.rows) > SHOWN_TO_ENGINEER:
                 shown.append(f"và {len(found.rows) - SHOWN_TO_ENGINEER} lỗi nữa")
             shown += [

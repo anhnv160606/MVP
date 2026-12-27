@@ -17,6 +17,7 @@ from typing import Any
 
 from agent_core.budget import TokenBudget
 from agent_core.context import NUDGE, REVIEW_TEXT, compact, is_nudge, situation, system_prompt
+from agent_core.new_warnings import NewWarnings, named_in_reviews
 from agent_core.providers.base import (
     ChatProvider,
     ChatRequest,
@@ -223,6 +224,7 @@ class _Run:
         self.checked = False  # danh sách lỗi mới khớp với bản nháp hiện tại
         self.repairs = 0  # số lần đã gửi lỗi mới cho model sửa
         self.asked = False  # đã gửi lỗi mới, model chưa ghi gì từ đó
+        self.new_warnings: NewWarnings | None = None  # mốc lấy ngay trước lần ghi đầu tiên
         self.trouble = ""  # cập nhật cuối lượt không xong: phải nói với kỹ sư
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
@@ -237,7 +239,9 @@ class _Run:
         except _Stop as stop:
             # kỹ sư muốn dừng: để nút Cập nhật cho kỹ sư
             await self._settle(recompute=stop.status != "cancelled")
-            text = " ".join(filter(None, (stop.text, self.new_errors.for_engineer(), self.trouble)))
+            warned = "" if stop.status == "cancelled" else await self._warned()
+            told = (stop.text, self.new_errors.for_engineer(), self.trouble, warned)
+            text = " ".join(filter(None, told))
             outcome = self._outcome(stop.status, text, stop.code)
             await self._record(ChatMessage(role="assistant", content=text))
         except BaseException as error:
@@ -369,7 +373,8 @@ class _Run:
                     text += "\n\n" + await self._own_up()
                 if reply.cut:  # go() nói nốt phần lỗi mới và phần cập nhật hỏng
                     raise _Stop("limit", self._progress(CUT_TEXT))
-                for told in filter(None, (self.new_errors.for_engineer(), self.trouble)):
+                warned = await self._warned()
+                for told in filter(None, (self.new_errors.for_engineer(), self.trouble, warned)):
                     await self._record(ChatMessage(role="assistant", content=told))
                     text += "\n\n" + told
                 return text
@@ -558,6 +563,8 @@ class _Run:
         # Lượt ghi DB đang chạy luôn được chờ xong, kể cả khi kỹ sư bấm Dừng (§6.4).
         # Lời gọi dở dang không được chạy: tham số rỗng sẽ bị hiểu là "không có tham số".
         refused = CUT_CALL_TEXT if broken else SAME_READ_TEXT if self._read_enough(call) else None
+        if refused is None and self.toolbox.is_write(call.name):
+            await self._watch_warnings()
         working = asyncio.create_task(
             asyncio.to_thread(self.toolbox.run, call)
             if refused is None
@@ -688,6 +695,39 @@ class _Run:
                 )
             except Exception as error:  # noqa: BLE001 — thiếu tên thì vẫn còn id và nội dung lỗi
                 log.warning("agent labels not read", extra={"error_type": type(error).__name__})
+
+    async def _read_warnings(self, watched: NewWarnings) -> bool:
+        try:
+            watched.check(
+                await asyncio.to_thread(self.loop.host.draft_warnings, self.turn.project_id)
+            )
+        except Exception as error:  # noqa: BLE001 — thiếu lời báo này không được làm hỏng lượt
+            log.warning("agent warnings not read", extra={"error_type": type(error).__name__})
+            return False
+        return True
+
+    async def _watch_warnings(self) -> None:
+        """Lấy mốc cảnh báo. Lượt chỉ đọc thì không phải đo gì."""
+        if self.new_warnings is None:
+            watched = NewWarnings()
+            if await self._read_warnings(watched):
+                self.new_warnings = watched
+
+    async def _warned(self) -> str:
+        """Câu báo cảnh báo mới (M56). Chỉ so được khi bản nháp đã tính lại xong."""
+        if self.new_warnings is None or not self.checked or self.trouble:
+            return ""
+        if not await self._read_warnings(self.new_warnings):
+            return ""
+        named = named_in_reviews(self.messages[len(self.turn.history) :])
+        if not self.new_warnings.for_engineer(named, {}):
+            return ""
+        try:
+            labels = await asyncio.to_thread(self.loop.host.entity_labels, self.turn.project_id)
+        except Exception as error:  # noqa: BLE001 — thiếu tên thì vẫn còn nội dung cảnh báo
+            log.warning("agent labels not read", extra={"error_type": type(error).__name__})
+            labels = {}
+        return self.new_warnings.for_engineer(named, labels)
 
     async def _record(self, message: ChatMessage) -> None:
         self.messages.append(message)

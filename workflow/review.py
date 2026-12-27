@@ -6,21 +6,25 @@ thể báo đạt khi còn lỗi. Phần còn lại agent phải trả lời đ�
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from contracts.changes import DesignChangeSet
 from contracts.common import ErrorCode, Issue, Severity, Stage
+from contracts.proposals import Proposal
 from contracts.questionnaire import NOTE_QUESTION_PREFIX
 from contracts.review import ReviewFinding, ReviewIssue, ReviewItem, StageReview
-from engines.proposals.problems import Problem, measure
+from engines.proposals.problems import Problem, Thresholds, measure
 from workflow.pipeline import DESIGN_STAGES, TransitionError
 from workflow.proposals import design_of
 
 if TYPE_CHECKING:
     from database.questionnaire_store import QuestionnaireStore
     from workflow.orchestrator import Orchestrator
+
+log = logging.getLogger(__name__)
 
 MAX_ISSUES_SHOWN = 3
 MAX_FACTS_SHOWN = 20  # dữ kiện để agent tự đánh giá thì cần thấy nhiều hơn
@@ -369,13 +373,11 @@ class ReviewService:
                 Issue(code=error.code, severity=Severity.WARNING, message=str(error))
             )
             return
-        status = {p.situation_hash: p.status for p in cards}
         waiting: list[Problem] = []
         fresh: list[Problem] = []
-        for problem in measure(design_of(rows), limits):
-            if str(problem.issue.code) != str(wanted) or problem.issue.severity == Severity.ERROR:
-                continue  # lỗi thật đã nằm trong kết quả kiểm tra của bản nháp
-            now = status.get(problem.situation_hash)
+        for at, problem, now in measured(rows, limits, cards):
+            if at != stage:
+                continue
             if now == "kept":
                 evidence.kept.add(str(wanted))
                 continue
@@ -383,6 +385,57 @@ class ReviewService:
         evidence.issues += [p.issue for p in (*waiting, *fresh)]
         if waiting and not fresh:
             evidence.waiting.add(str(wanted))
+
+    def warnings(self, project_id: str) -> dict[str, dict[str, list[dict[str, Any]]]]:
+        """Cảnh báo của mọi bản nháp hiện tại (M56): ``stored`` lưu cùng bản nháp, ``measured`` là số đo
+        ở trên. ``settled``: kỹ sư đã chọn giữ nguyên hoặc đang có thẻ chờ. Không đo được thì
+        ``measured`` rỗng, còn giai đoạn đo được mà không có gì thì có mặt với danh sách rỗng."""
+        rows = {s: row for s in DESIGN_STAGES if (row := self.orch.revisions.latest(project_id, s))}
+        if not (rows.get(Stage.PANELS) or {"payload": {}})["payload"].get("circuits"):
+            rows.pop(Stage.PANELS, None)  # mới có tủ tổng: engine tủ điện chưa chạy
+        stored = {
+            str(stage): [
+                _brief(i) for i in validation_issues(row) if i.severity == Severity.WARNING
+            ]
+            for stage, row in rows.items()
+        }
+        found: dict[str, list[dict[str, Any]]] = {}
+        advisor = self.orch.advisor
+        if advisor is not None and Stage.PANELS in rows:
+            try:
+                limits = advisor.limits(rows)
+                cards = advisor.store.proposals(project_id, ("pending", "kept"))
+                noted = {str(s): list[dict[str, Any]]() for s in MEASURED if s in rows}
+                for stage, problem, now in measured(rows, limits, cards):
+                    if str(stage) in noted:
+                        noted[str(stage)].append(_brief(problem.issue, settled=now is not None))
+                found = noted
+            except Exception as error:  # noqa: BLE001 — thiếu số đo không được làm hỏng lượt
+                log.warning("draft not measured", extra={"error_type": type(error).__name__})
+        return {"stored": stored, "measured": found}
+
+
+def measured(
+    rows: Mapping[Stage, Mapping[str, Any]], limits: Thresholds, cards: Sequence[Proposal]
+) -> Iterator[tuple[Stage, Problem, str | None]]:
+    """Số đo vượt ngưỡng đề xuất, kèm trạng thái thẻ của đúng tình hình đó. Lỗi thật đã nằm trong kết quả
+    kiểm tra của bản nháp nên không tính ở đây."""
+    status = {p.situation_hash: p.status for p in cards}
+    stages = {str(code): stage for stage, code in MEASURED.items()}
+    for problem in measure(design_of(rows), limits):
+        stage = stages.get(str(problem.issue.code))
+        if stage is not None and problem.issue.severity != Severity.ERROR:
+            yield stage, problem, status.get(problem.situation_hash)
+
+
+def _brief(issue: Issue, *, settled: bool = False) -> dict[str, Any]:
+    return {
+        "code": str(issue.code),
+        "entity_type": issue.entity_type,
+        "entity_id": issue.entity_id,
+        "message": issue.message,
+        "settled": settled,
+    }
 
 
 def validation_issues(row: Mapping[str, Any]) -> list[Issue]:
