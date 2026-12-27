@@ -306,6 +306,56 @@ export function tokenText(conversation) {
   };
 }
 
+// --- M58: token và đồng hồ của một lượt (§6.10) ---------------------------------------------------
+
+const CHARS_PER_TOKEN = 2.5; // chỉ để số chạy theo chữ nhận được; xong mỗi lần gọi thì chỉnh về số của lõi
+
+/** `shown` không bao giờ giảm trong lượt; `settled` là phần lõi đã đếm xong. */
+export const newMeter = () => ({ shown: 0, settled: 0, input: 0, chars: 0, estimated: false });
+
+const meterTarget = (m) => m.settled + m.input + Math.round(m.chars / CHARS_PER_TOKEN);
+
+export function meterEvent(meter, type, payload) {
+  if (type === "model_start") {
+    return { ...meter, settled: payload.turn_used || 0, input: payload.input_tokens || 0, chars: 0, estimated: Boolean(payload.estimated) };
+  }
+  if (type === "text_delta") return { ...meter, chars: meter.chars + payload.text.length };
+  if (type === "call_delta") return { ...meter, chars: meter.chars + payload.chars };
+  if (type === "retrying") return { ...meter, input: 0, chars: 0 };
+  if (type === "usage") {
+    // về số thật ngay, để lúc chạy tool số đứng yên; số thật thấp hơn thì giữ số đang hiện
+    const settled = payload.turn_used || 0;
+    return { ...meter, settled, input: 0, chars: 0, estimated: Boolean(payload.estimated), shown: Math.max(meter.shown, settled) };
+  }
+  return meter;
+}
+
+/** Mỗi giây tiến một nửa quãng còn lại, để đầu vào vừa cộng không nhảy một phát. */
+export function meterTick(meter) {
+  const gap = meterTarget(meter) - meter.shown;
+  return gap <= 0 ? meter : { ...meter, shown: meter.shown + (gap < 50 ? gap : Math.ceil(gap / 2)) };
+}
+
+const tokenCount = (n) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`);
+
+export function durationText(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  return whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, "0")}s`;
+}
+
+const spentText = (seconds, tokens, rough) => `${durationText(seconds)}${tokens > 0 ? ` · ${rough ? "~" : ""}${tokenCount(tokens)} token` : ""}`;
+
+/** "18s · ~12.4k token"; chưa biết số token (vừa tải lại trang) thì chỉ có thời gian. */
+export const meterText = (meter, seconds) => spentText(seconds, meter.shown, meter.estimated || meter.shown !== meter.settled);
+
+/** Dòng còn lại sau lượt gần nhất; rỗng khi lượt đó lưu trước M58 hoặc server chết nên không có tổng. */
+export function lastTurnText(conversation) {
+  const last = conversation && conversation.last_outcome;
+  if (!last || typeof last.duration_s !== "number") return "";
+  if (conversation.status !== "idle" && last.status !== conversation.status) return "";
+  return spentText(last.duration_s, last.turn_tokens || 0, last.tokens_estimated);
+}
+
 const RESUMABLE = new Set(["interrupted", "error", "limit"]);
 const RAISE_BY = 100000;
 

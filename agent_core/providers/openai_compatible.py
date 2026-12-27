@@ -15,6 +15,7 @@ from agent_core.providers.base import (
     Finished,
     ProviderError,
     TextDelta,
+    ToolCallDelta,
     ToolCallReady,
     UsageReport,
 )
@@ -144,6 +145,8 @@ class OpenAICompatibleProvider:
                             if part.function is not None:
                                 call["name"] = part.function.name or call["name"]
                                 call["args"] += part.function.arguments or ""
+                                if part.function.arguments:
+                                    yield ToolCallDelta(len(part.function.arguments))
         except openai.OpenAIError as error:
             raise translate(error) from None
         except (httpx.HTTPError, ValueError):

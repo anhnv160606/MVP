@@ -55,6 +55,7 @@ def test_without_a_key_chat_explains_and_the_rest_still_works(world):
             "configured": False,
             "model": None,
             "conversation": None,
+            "turn_elapsed_s": None,
             "items": [],
         }
         refused = api.post(f"{url}/messages", json={"text": "chào"})

@@ -146,7 +146,11 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .chat-tools summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .chat-review .sub { display: block; }
 .chat-review li + li { margin-top: 6px; }
-.chat-progress { color: var(--accent); }
+.chat-status { font-variant-numeric: tabular-nums; }
+.chat-status.on { color: var(--accent); }
+.chat-dot { animation: chat-pulse 1.2s ease-in-out infinite; }
+@keyframes chat-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .chat-dot { animation: none; } }
 .chat:has(.survey-card:not([hidden])) #agree-box { display: none; }
 .chat #btn-agree { width: 100%; }
 .chat #agree-hint { margin: 4px 0 0; }

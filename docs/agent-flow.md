@@ -547,6 +547,13 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 - Có cái mới thì code thêm một câu cho kỹ sư, nêu tối đa `SHOWN = 3` cái **(tự quyết)** rồi đếm phần còn lại. Câu hỏi "tìm phương án tốt hơn" chỉ có khi trong đó có số đo mà engine tìm phương án được. Không gửi model, không tính vào 3 lần sửa của M55.
 - Không nêu: cảnh báo kỹ sư đã Giữ nguyên hoặc đang có thẻ chờ, và cái model đã thấy trong `design_review` của lượt. Bấm Dừng, bản nháp chưa tính lại xong, hoặc đọc số đo hỏng thì không thêm câu nào (hỏng thì ghi log).
 
+**M58, token và đồng hồ của lượt.**
+
+- Một dòng trạng thái ở chân khung chat thay cho dòng "N giây" của từng tool. Đang chạy: việc đang làm, số giây, token ước tính (có `~`). Xong: thời gian và tổng token của lượt.
+- Sự kiện mới: `model_start` (token đầu vào ước tính của lần gọi) và `call_delta` (số ký tự tham số tool đang soạn, gộp mỗi `CALL_DELTA_CHARS = 40` ký tự **(tự quyết)**; không kèm nội dung). `usage` có thêm `turn_used`. Số trên màn hình không bao giờ tụt trong một lượt.
+- `TurnOutcome` thêm `turn_tokens`, `tokens_estimated`, `duration_s`, để trống được nên hội thoại cũ vẫn đọc được; nằm trong `last_outcome` (jsonb) nên không cần migration. Dấu `~` ở tổng cuối chỉ còn khi có lần gọi mà API không trả số.
+- `GET /projects/{id}/agent` trả `turn_elapsed_s` do server tính, để tải lại giữa lượt vẫn đếm đúng dù đồng hồ máy kỹ sư lệch.
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.

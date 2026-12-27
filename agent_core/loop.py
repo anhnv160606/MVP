@@ -24,6 +24,7 @@ from agent_core.providers.base import (
     Finished,
     ProviderError,
     TextDelta,
+    ToolCallDelta,
     ToolCallReady,
     UsageReport,
 )
@@ -56,6 +57,7 @@ RETRY_DELAY_S = 2.0
 RATE_DELAY_S = 20.0  # giới hạn theo phút: hai lần chờ cộng lại đủ một phút
 MAX_RATE_DELAY_S = 60.0
 PROGRESS_EVERY_S = 15.0
+CALL_DELTA_CHARS = 40  # gộp các mẩu tham số tool cho đỡ dày sự kiện
 CHANGES_READ = 20
 RESUME_TEXT = "Kỹ sư bấm Tiếp tục. Lượt trước dừng giữa chừng: đọc lại tình trạng rồi làm nốt việc kỹ sư đã yêu cầu."
 RUNS_ENGINE = frozenset({"stage_start", "stage_continue"})
@@ -425,6 +427,12 @@ class _Run:
             started = time.perf_counter()
             error: ProviderError | None = None
             stopped = False
+            await self._emit(
+                "model_start",
+                input_tokens=self.budget.estimate_input(request),
+                turn_used=self.budget.turn_used,
+                estimated=self.budget.turn_estimated,
+            )
             try:
                 stopped = await self._stream(request, reply)
             except ProviderError as found:
@@ -481,10 +489,16 @@ class _Run:
         """Đọc dòng trả lời; ``True`` khi kỹ sư bấm Dừng giữa chừng."""
 
         async def read() -> None:
+            composed = 0
             async for event in self.loop.provider.complete(request):
                 if isinstance(event, TextDelta):
                     reply.text += event.text
                     await self._emit("text_delta", text=event.text)
+                elif isinstance(event, ToolCallDelta):
+                    composed += event.chars
+                    if composed >= CALL_DELTA_CHARS:
+                        await self._emit("call_delta", chars=composed)
+                        composed = 0
                 elif isinstance(event, ToolCallReady):
                     call = event.call
                     if not call.call_id:
@@ -516,7 +530,8 @@ class _Run:
             "usage",
             used=self.budget.used,
             limit=self.budget.limit,
-            estimated=reply.usage.estimated,
+            estimated=self.budget.turn_estimated,
+            turn_used=self.budget.turn_used,
             warning=self.budget.crossed_warning(),
         )
 

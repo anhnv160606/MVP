@@ -990,3 +990,37 @@ def test_results_of_one_round_share_the_room(designed):
     _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
     sizes = [len(m.content) for m in heard.messages if m.tool_name == "placement_get_draft"]
     assert len(sizes) == 4 and sizes[-1] <= 3_000 and sum(sizes) <= 27_000
+
+
+# --- M58: token của lượt --------------------------------------------------------------------------
+
+
+def test_each_call_starts_with_an_estimate_and_ends_with_the_turn_total(world):
+    steps = [Step(calls=[("design_changes", {"limit": 5})]), Step(text="Xong.")]
+    _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
+    starts, usage = heard.of("model_start"), heard.of("usage")
+    assert [s["turn_used"] for s in starts] == [0, 120] and all(s["input_tokens"] for s in starts)
+    assert [u["turn_used"] for u in usage] == [120, 240] and not usage[-1]["estimated"]
+    kinds = [e.type for e in heard.events]
+    assert kinds.index("model_start") < kinds.index("usage") < kinds.index("tool_start")
+
+
+def test_composing_a_call_only_reports_its_length(world):
+    steps = [Step(calls=[("design_changes", {"limit": 5, "x": "bí mật " * 20})]), Step(text="A")]
+    _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
+    [event] = heard.of("call_delta")
+    assert set(event) == {"chars"} and event["chars"] > 100
+
+
+def test_one_call_without_usage_marks_the_turn_as_estimated(world):
+    steps = [Step(calls=[("design_changes", {})], usage=None), Step(text="Xong.")]
+    _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
+    assert [u["estimated"] for u in heard.of("usage")] == [True, True]
+
+
+def test_a_call_that_never_started_costs_nothing(world):
+    lost = ProviderError(ErrorCode.LLM_UNAVAILABLE, retryable=True)
+    steps = [Step(error=lost), Step(text="Xong.")]
+    _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
+    assert [s["turn_used"] for s in heard.of("model_start")] == [0, 0]
+    assert [u["turn_used"] for u in heard.of("usage")] == [120]

@@ -19,6 +19,7 @@ class TokenBudget:
     def __init__(self, limit: int, used: int = 0, turn_limit: int | None = None):
         self.limit, self.used = limit, used
         self.turn_limit, self.turn_used = turn_limit, 0
+        self.turn_estimated = False  # có lần gọi của lượt này phải ước tính
         self._chars_per_token = CHARS_PER_TOKEN
         self._warned = used >= limit * WARN_AT
 
@@ -59,6 +60,7 @@ class TokenBudget:
             self._chars_per_token = min(max(measured, 1.0), 4.0)
         self.used += usage.total
         self.turn_used += usage.total
+        self.turn_estimated = self.turn_estimated or usage.estimated
         return usage
 
     def crossed_warning(self) -> bool:

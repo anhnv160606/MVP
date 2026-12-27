@@ -14,6 +14,7 @@ from agent_core.providers.base import (
     Finished,
     ProviderError,
     TextDelta,
+    ToolCallDelta,
     ToolCallReady,
     UsageReport,
 )
@@ -66,6 +67,7 @@ class ScriptedProvider:
         for order, (name, arguments) in enumerate(step.calls):
             value = arguments(request) if callable(arguments) else arguments
             raw = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            yield ToolCallDelta(len(raw))
             yield ToolCallReady(ToolCall(call_id=f"c{index}-{order}", name=name, arguments=raw))
         if step.usage is not None:
             yield UsageReport(step.usage)

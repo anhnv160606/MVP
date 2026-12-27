@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
@@ -70,9 +71,14 @@ class ConversationLog(Protocol):
     def trace(self, project_id: str, run_id: str, seq: int, step: dict[str, Any]) -> None: ...
 
 
+def openings(history: Sequence[StoredMessage]) -> list[str]:
+    """Lúc mở từng lượt, cũ trước."""
+    return [m.created_at for m in history if m.message.role == "user" and not is_nudge(m.message)]
+
+
 def _previous_opening(history: Sequence[StoredMessage]) -> str | None:
     """Lúc mở lượt trước. Tính từ lúc mở, không phải lúc xong: kỹ sư vẫn sửa được khi agent đang chạy."""
-    opened = [m.created_at for m in history if m.message.role == "user" and not is_nudge(m.message)]
+    opened = openings(history)
     return opened[-2] if len(opened) > 1 else None
 
 
@@ -201,6 +207,7 @@ class AgentRunner:
         steps = _StoreTrace(self.store, project_id, run_id)
         budget = TokenBudget(started.token_limit, started.used_tokens, self.turn_token_limit)
         outcome: TurnOutcome | None = None
+        began = time.monotonic()
         try:
             history = await asyncio.to_thread(self.store.messages, started.conversation_id)
             turn = Turn(
@@ -229,7 +236,12 @@ class AgentRunner:
             beat.cancel()
             await asyncio.gather(beat, return_exceptions=True)
             if outcome is not None:
-                await self._finish(project_id, run_id, outcome)
+                spent = {
+                    "turn_tokens": budget.turn_used,
+                    "tokens_estimated": budget.turn_estimated,
+                    "duration_s": round(time.monotonic() - began, 1),
+                }
+                await self._finish(project_id, run_id, outcome.model_copy(update=spent))
             await steps.close()
 
     @staticmethod

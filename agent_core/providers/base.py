@@ -24,6 +24,13 @@ class TextDelta:
 
 
 @dataclass(frozen=True)
+class ToolCallDelta:
+    """Đang soạn lời gọi tool. Chỉ có độ dài: tham số dở dang không dùng được vào việc gì."""
+
+    chars: int
+
+
+@dataclass(frozen=True)
 class ToolCallReady:
     call: ToolCall
 
@@ -38,7 +45,7 @@ class Finished:
     reason: str  # stop | tool_calls | length | content_filter
 
 
-ChatEvent = TextDelta | ToolCallReady | UsageReport | Finished
+ChatEvent = TextDelta | ToolCallDelta | ToolCallReady | UsageReport | Finished
 
 
 class ProviderError(Exception):

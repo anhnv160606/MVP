@@ -22,7 +22,9 @@ TurnStatus = Literal[
 ]
 ConversationStatus = Literal["idle", "running", "interrupted"]
 AgentEventType = Literal[
+    "model_start",  # bắt đầu một lần gọi model; input_tokens: ước tính
     "text_delta",
+    "call_delta",  # model đang soạn lời gọi tool: chỉ có số ký tự, không có tham số dở dang
     "retrying",  # gọi model lỗi, sẽ gọi lại: bỏ phần chữ đã phát của lần hỏng
     "message",
     "tool_start",
@@ -78,6 +80,10 @@ class TurnOutcome(Contract):
     tool_calls: int = 0
     used_tokens: int = 0  # cộng dồn cả hội thoại
     token_limit: int = 0
+    # Riêng lượt này (M58); None: lượt lưu trước khi có các trường này
+    turn_tokens: int | None = None
+    tokens_estimated: bool = False  # có lần gọi mà API không trả số
+    duration_s: float | None = None
 
 
 class Conversation(Contract):

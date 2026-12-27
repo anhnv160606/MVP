@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
 from agent_core.context import is_nudge
-from agent_core.conversation import RESUME_TEXT, AgentRunner
+from agent_core.conversation import RESUME_TEXT, AgentRunner, openings
 from agent_core.tools import review_of
 from contracts.agent import ChatMessage, Conversation, StoredMessage
 from contracts.common import Contract
@@ -88,6 +90,16 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
     return {**row, "role": role, "text": text}
 
 
+def _elapsed_s(conversation: Conversation | None, rows: Sequence[StoredMessage]) -> float | None:
+    """Lượt đang chạy đã được bao lâu, để trang vừa tải lại đếm tiếp. Tính ở server: đồng hồ máy khách có
+    thể lệch."""
+    opened = openings(rows)
+    if conversation is None or conversation.status != "running" or not opened:
+        return None
+    since = datetime.now(UTC) - datetime.fromisoformat(opened[-1])
+    return round(max(since.total_seconds(), 0.0), 1)
+
+
 def create_chat_router() -> APIRouter:
     router = APIRouter(prefix="/projects/{project_id}/agent", tags=["agent"])
 
@@ -105,6 +117,7 @@ def create_chat_router() -> APIRouter:
             "configured": request.app.state.agent is not None,
             "model": None if request.app.state.agent is None else request.app.state.agent.model,
             "conversation": found,
+            "turn_elapsed_s": _elapsed_s(found, rows),
             "items": [row for row in map(_shown, rows) if row is not None],
         }
 

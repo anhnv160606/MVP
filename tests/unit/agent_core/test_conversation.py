@@ -294,3 +294,50 @@ def test_limit_can_be_raised_but_not_below_what_was_used(world, client):
     assert store.set_limit(conversation.conversation_id, 300_000).token_limit == 300_000
     with pytest.raises(StoreConflict):
         store.set_limit(conversation.conversation_id, 100_000)
+
+
+@pytest.mark.parametrize("real", [True, False])
+def test_outcome_keeps_the_cost_of_this_turn_only(world, client, real):
+    usage = TokenUsage(input_tokens=100, output_tokens=20) if real else None
+
+    async def scenario():
+        steps = [Step(text="Một."), Step(text="Hai.", usage=usage)]
+        agent, _provider, events = runner(world, client, steps)
+        for text in ("Câu một", "Câu hai"):
+            await agent.send(world.project_id, said(text))
+            await agent.wait(world.project_id)
+        return events
+
+    events = asyncio.run(scenario())
+    last = ConversationStore(client).latest(world.project_id).last_outcome
+    assert last.duration_s is not None and last.duration_s >= 0
+    assert last.tokens_estimated is not real
+    assert last.turn_tokens == 120 if real else last.turn_tokens > 0
+    assert [e for e in events if e["type"] == "turn_ended"][-1]["payload"] == last.model_dump(
+        mode="json"
+    )
+
+
+def test_a_stopped_turn_also_has_its_cost(world, client):
+    async def scenario():
+        hold = asyncio.Event()
+        agent, provider, _events = runner(world, client, [Step(text="Đang viết", hold=hold)])
+        await agent.send(world.project_id, said("Xem"))
+        while not provider.requests:
+            await asyncio.sleep(0.01)
+        await agent.stop(world.project_id)
+        await agent.wait(world.project_id)
+
+    asyncio.run(scenario())
+    last = ConversationStore(client).latest(world.project_id).last_outcome
+    assert last.status == "cancelled" and last.tokens_estimated and last.duration_s is not None
+
+
+def test_outcome_saved_before_these_fields_still_opens(world, client):
+    old = {"status": "done", "text": "Xong", "rounds": 1, "used_tokens": 9, "token_limit": 10}
+    client.tables["agent_conversations"] = [
+        {"id": "c", "project_id": world.project_id, "status": "idle", "used_tokens": 9,
+         "token_limit": 10, "last_outcome": old, "created_at": "2026-12-26T00:00:00+00:00"}
+    ]  # fmt: skip
+    last = ConversationStore(client).latest(world.project_id).last_outcome
+    assert (last.turn_tokens, last.duration_s, last.tokens_estimated) == (None, None, False)

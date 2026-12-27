@@ -178,3 +178,116 @@ def test_review_card_puts_what_needs_the_engineer_first(out):
     assert card["title"] == "Đã rà Đi tuyến v4: 2 mục, 1 mục cần bạn xem" and card["open"]
     assert [r["label"] for r in card["rows"]] == ["Cần bạn xem", "Đạt"]
     assert card["rows"][0]["note"] == "Trục chưa khóa; Tuyến C4 vòng"  # cả dạng cũ lẫn mới
+
+
+# --- M58: token và đồng hồ của lượt -----------------------------------------------------------------
+
+METER_RUNNER = """
+import { pathToFileURL } from "node:url";
+const load = (name) => import(pathToFileURL(process.argv[2] + "/" + name).href);
+const ui = await load("ui.js");
+const { createChat } = await load("chat.js");
+let now = 1_000_000, timers = new Map(), ids = 0;
+Date.now = () => now;
+globalThis.setInterval = (fn) => (timers.set(++ids, fn), ids);
+globalThis.clearInterval = (id) => timers.delete(id);
+const pass = (seconds) => { for (let i = 0; i < seconds; i += 1) { now += 1000; [...timers.values()].forEach((fn) => fn()); } };
+const writes = {};
+const node = (tag = "", props = {}, ...kids) => ({ tag, className: "", value: "", ...props, kids,
+  append(...more) { this.kids.push(...more); }, replaceChildren(...all) { this.kids = all; writes[tag] = (writes[tag] || 0) + 1; },
+  addEventListener(kind, fn) { this[kind] = fn; }, scrollIntoView() {}, focus() {}, getBoundingClientRect: () => ({ bottom: 0 }) });
+const nodes = {};
+const $ = (id) => (nodes[id] ||= node(id));
+const ended = { status: "done", turn_tokens: 38200, tokens_estimated: false, duration_s: 42.4 };
+let server = { configured: true, items: [], turn_elapsed_s: 18, conversation: { status: "running", used_tokens: 1, token_limit: 9, last_outcome: null } };
+let project = "p";
+const chat = createChat({ $, el: node, api: async () => server, getState: () => ({ projectId: project }), changeEntries: () => [], onTurnEnd() {} });
+const send = (type, payload = {}) => chat.onEvent({ run_id: "r", type, payload });
+const line = () => [$("chat-doing").textContent, $("chat-meter").textContent];
+const out = {};
+await chat.load();
+out.reloaded = line();                    // tải lại giữa lượt: chưa biết token
+send("model_start", { input_tokens: 12000, turn_used: 0, estimated: false });
+const shown = [];
+const number = () => { const m = /~?([\\d.]+)(k?) token/.exec(line()[1]); shown.push(m ? Number(m[1]) * (m[2] ? 1000 : 1) : 0); };
+number(); for (let i = 0; i < 14; i += 1) { pass(1); number(); }
+out.asking = line();
+const listDraws = writes["chat-list"];
+send("text_delta", { text: "a".repeat(1000) }); pass(1); number();
+out.answering = line();
+send("call_delta", { chars: 2500 }); pass(8); number();
+out.clockOnly = writes["chat-list"] === listDraws;
+send("usage", { used: 11000, limit: 200000, turn_used: 11000, estimated: false, warning: false }); number();
+out.lower = line()[1];
+send("tool_start", { call_id: "c", name: "stage_start", stage: "routing" });
+const before = line()[1].split(" · ")[1]; pass(5);
+out.tool = [line()[0], line()[1].split(" · ")[1] === before]; number();
+send("tool_result", { call_id: "c", name: "stage_start", ok: true });
+send("model_start", { input_tokens: 12500, turn_used: 11000, estimated: false }); pass(3); number();
+send("retrying", { wait_s: 2 }); pass(2); number();
+out.retrying = line()[0];
+send("model_start", { input_tokens: 12500, turn_used: 11000, estimated: false }); pass(14); number();
+send("usage", { used: 24000, limit: 200000, turn_used: 24000, estimated: false, warning: false }); number();
+out.exact = line()[1].split(" · ")[1];
+out.monotone = shown.every((n, i) => i === 0 || n >= shown[i - 1]);
+server = { ...server, turn_elapsed_s: null, conversation: { ...server.conversation, status: "idle", last_outcome: ended } };
+send("turn_ended", ended);
+out.ended = [line(), $("chat-status").hidden, $("chat-dot").hidden, timers.size];
+await new Promise((done) => setTimeout(done, 20));
+out.after = line();
+server = { ...server, turn_elapsed_s: 3, conversation: { ...server.conversation, status: "running" } };
+await chat.load(); out.again = [line(), timers.size];
+chat.reset(); out.reset = [timers.size, $("chat-status").hidden === false];
+const talk = (status, last_outcome) => ui.lastTurnText({ status, last_outcome });
+out.last = [talk("idle", ended), talk("idle", { ...ended, tokens_estimated: true }), talk("idle", { status: "done" }), talk("idle", null),
+  talk("interrupted", ended), talk("interrupted", { ...ended, status: "interrupted" }), ui.lastTurnText(null)];
+out.time = [0, 59.9, 60, 125].map(ui.durationText);
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.fixture(scope="module")
+def meter(tmp_path_factory):
+    if NODE is None:
+        pytest.skip("cần node để chạy logic api/static")
+    script = tmp_path_factory.mktemp("meter") / "run.mjs"
+    script.write_text(METER_RUNNER, encoding="utf-8")
+    done = subprocess.run(  # noqa: S603
+        [NODE, str(script), str(STATIC)], capture_output=True, encoding="utf-8"
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_running_line_counts_time_and_tokens(meter):
+    assert meter["reloaded"] == ["Đang nghĩ…", "18s"]  # thời gian do server tính
+    assert meter["asking"] == ["Đang nghĩ…", "32s · ~12.0k token"]
+    assert meter["answering"][0] == "Đang trả lời…"
+    assert meter["retrying"] == "Chờ gọi lại model…"
+    assert meter["clockOnly"]  # đồng hồ không vẽ lại cả chat
+
+
+def test_tokens_never_drop_and_stand_still_while_a_tool_runs(meter):
+    assert meter["monotone"]
+    assert meter["lower"].endswith("~13.4k token")  # số thật 11k thấp hơn: đứng yên chờ
+    assert meter["tool"] == ["Chạy engine · Đi tuyến…", True]
+    assert meter["exact"] == "24.0k token"  # đúng số của API thì hết dấu ~
+
+
+def test_last_turn_keeps_its_total_and_the_clock_is_cleaned_up(meter):
+    assert meter["ended"] == [["", "42s · 38.2k token"], False, True, 0]
+    assert meter["after"] == ["", "42s · 38.2k token"]
+    assert meter["again"][1] == 1 and meter["reset"][0] == 0
+    # lượt lưu trước M58, hội thoại trống, hay server chết giữa lượt sau: không hiện số sai
+    assert meter["last"] == [
+        "42s · 38.2k token", "42s · ~38.2k token", "", "", "", "42s · 38.2k token", "",
+    ]  # fmt: skip
+    assert meter["time"] == ["0s", "59s", "1m 00s", "2m 05s"]
+
+
+def test_the_clock_is_not_read_out_every_second():
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert re.search(r'id="chat-doing" role="status"', page)
+    assert re.search(r'id="chat-meter" aria-live="off"', page)
+    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "prefers-reduced-motion: reduce" in styles
