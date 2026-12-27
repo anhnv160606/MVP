@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     # Trần token mỗi hội thoại; kỹ sư quyết định nâng khi chạm.
     agent_max_session_tokens: int = Field(default=500_000, ge=1_000)
     agent_max_turn_tokens: int = Field(default=120_000, ge=1_000)
+    # M59: cho model xem ảnh từng phòng. Ảnh là bản vẽ của công trình: AGENTS.md §9.
+    agent_room_images: bool = False
 
     @property
     def llm_configured(self) -> bool:

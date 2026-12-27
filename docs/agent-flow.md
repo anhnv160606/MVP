@@ -554,6 +554,15 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 - `TurnOutcome` thêm `turn_tokens`, `tokens_estimated`, `duration_s`, để trống được nên hội thoại cũ vẫn đọc được; nằm trong `last_outcome` (jsonb) nên không cần migration. Dấu `~` ở tổng cuối chỉ còn khi có lần gọi mà API không trả số.
 - `GET /projects/{id}/agent` trả `turn_elapsed_s` do server tính, để tải lại giữa lượt vẫn đếm đúng dù đồng hồ máy kỹ sư lệch.
 
+**M59, ảnh từng phòng cho model.**
+
+- Tool chỉ đọc `room_view(space_id)` chỉ có trong lõi agent (`agent_registry()` trong `workflow/host_tools.py`), không có ở MCP. Mặc định tắt; bật bằng `AGENT_ROOM_IMAGES=true`, tắt thì tool không tồn tại. Bật là gửi hình bản vẽ lên API model: theo `AGENTS.md` §9 chỉ bật với IFC mẫu hoặc model tự host.
+- Server vẽ bằng Pillow từ bản nháp và hình học đã đọc (`tools/views/room_view.py`, hàm thuần): phòng, tường, cửa có chiều mở (`Opening.open_dir`, trục +Y của `IfcDoor`; IFC không ghi loại cửa một cánh thì không vẽ cung), nội thất, thiết bị, tủ, tuyến đã có, 1 m sát quanh phòng, thước tỉ lệ và chiều trục x, y. Cạnh dài tối đa 1.024 px. Trên ảnh chỉ có số; `symbols` trong kết quả nối số với `entity_id`, loại, tên, tọa độ. Phần tử của phòng khác vẽ mờ, không có số. Tối đa 50 số, quá thì có `not_numbered` **(tự quyết)**.
+- Ảnh đi trong tin nhắn `user`, `origin="event"`, sau **mọi** kết quả tool của vòng; mang `NUDGE` nên không mở lượt, không hiện trong chat, không trích dẫn được, và không chứa chữ lấy từ IFC.
+- Supabase chỉ lưu tham chiếu `ChatMessage.room` (phòng, version bản nháp). Ngay trước mỗi lần gọi model, lõi lấy ảnh từ bộ nhớ của lượt hoặc vẽ lại. Bản nháp thiết bị, tủ hay tuyến đã đổi version thì gửi câu báo ảnh đã cũ thay cho ảnh.
+- Mỗi lần gọi gửi tối đa `MAX_IMAGES = 3` ảnh **(tự quyết)**, mỗi phòng một ảnh mới nhất. Trần này áp cho mọi ảnh, thay cho "chỉ giữ ảnh cuối cùng" trước đây.
+- Provider trả `LLM_BAD_REQUEST` khi có ảnh: gửi lại đúng yêu cầu đó không kèm ảnh. Được thì ghi nhận model không đọc được ảnh, bỏ tool cho tới khi server khởi động lại, và code báo kỹ sư. Vẫn lỗi thì đó là lỗi khác, xử lý như cũ.
+
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.

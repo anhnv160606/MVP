@@ -138,6 +138,8 @@ class Opening(Contract):
     bbox: BBox3
     # M15: vector đơn vị mặt bằng từ bản lề tới tay nắm (cửa đi một cánh); None khi IFC không ghi
     handle_dir: list[float] | None = None
+    # M59: vector đơn vị mặt bằng về phía cánh cửa mở ra (trục +Y của IfcDoor); None như trên
+    open_dir: list[float] | None = None
 
 
 class Adjacency(Contract):

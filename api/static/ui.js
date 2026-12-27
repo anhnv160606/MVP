@@ -206,6 +206,7 @@ const TOOL_LABELS = {
   design_recompute: "Cập nhật các giai đoạn cũ",
   design_review: "Rà bản nháp",
   issue_guide: "Tra cách xử lý lỗi",
+  room_view: "Nhìn mặt bằng phòng",
   stage_start: "Chạy engine",
   stage_submit: "Nộp bản nháp",
   stage_cancel: "Hủy phiên",

@@ -46,6 +46,12 @@ REVIEW_TEXT = (
     "đủ. Gọi design_review cho giai đoạn đó, đánh giá mọi mục còn thiếu rồi mới báo kỹ sư."
 )
 
+ROOM_TEXT = f"{NUDGE} Ảnh phòng vừa hỏi bằng room_view. Số trên ảnh theo bảng symbols trong kết quả của tool."
+MAX_IMAGES = 3  # ảnh trong một lần gọi model, mỗi phòng một ảnh mới nhất
+OLD_PICTURE = f"{NUDGE} Ảnh phòng này đã bỏ khỏi lịch sử. Cần nhìn lại thì gọi room_view."
+STALE_PICTURE = f"{NUDGE} Bản nháp đã đổi sau ảnh phòng này nên ảnh không còn đúng. Cần nhìn lại thì gọi room_view."
+NO_PICTURE = f"{NUDGE} Model này không nhận ảnh. Dùng số liệu trong kết quả tool."
+
 FULL_TURNS = 3  # số lượt gần nhất giữ nguyên chữ
 OLD_TURNS = 12  # lượt cũ hơn nữa chỉ còn lời kỹ sư, rút ngắn
 OLD_WORDS_CHARS = 200  # mỗi câu của kỹ sư ở lượt rất cũ
@@ -193,6 +199,24 @@ def _paired(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     return out
 
 
+def _shown_images(messages: Sequence[ChatMessage]) -> set[int]:
+    """Vị trí các ảnh được gửi: mới nhất trước, mỗi phòng một ảnh, tối đa ``MAX_IMAGES``."""
+    kept: set[int] = set()
+    rooms: set[str] = set()
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if len(kept) == MAX_IMAGES:
+            break
+        if message.room is not None:
+            if message.room.space_id in rooms:
+                continue
+            rooms.add(message.room.space_id)
+        elif not message.images:
+            continue
+        kept.add(index)
+    return kept
+
+
 def compact(history: Sequence[ChatMessage]) -> list[ChatMessage]:
     """Lịch sử gửi cho model: vài lượt cuối đủ chữ, kết quả tool cũ thay bằng một dòng do code viết."""
     turns = _turns(history)
@@ -211,7 +235,7 @@ def compact(history: Sequence[ChatMessage]) -> list[ChatMessage]:
         if room < 0:
             break
         full.add(id(message))
-    last_image = max((i for i, m in enumerate(recent) if m.images), default=None)
+    pictured = _shown_images(recent)
     shown: list[ChatMessage] = []
     for index, message in enumerate(recent):
         update: dict[str, Any] = {}
@@ -223,7 +247,9 @@ def compact(history: Sequence[ChatMessage]) -> list[ChatMessage]:
             update["content"] = (
                 f"[Đã rút gọn] {message.summary or 'xong'}. Cần chi tiết thì đọc lại."
             )
-        if message.images and index != last_image:
+        if index not in pictured and message.room is not None:
+            update.update(room=None, content=OLD_PICTURE)
+        elif index not in pictured and message.images:
             update["images"] = []
         shown.append(message.model_copy(update=update) if update else message)
     return [*ancient, *old, *shown]

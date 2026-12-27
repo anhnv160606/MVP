@@ -664,6 +664,7 @@ class BuildingReader:
             host_wall_id=wall.GlobalId,
             bbox=box,
             handle_dir=self._handle_dir(filling),
+            open_dir=self._open_dir(filling),
         )
 
     @staticmethod
@@ -685,6 +686,15 @@ class BuildingReader:
         if length < 1e-6:
             return None
         return [round(sign * x / length, 6), round(sign * y / length, 6)]
+
+    def _open_dir(self, filling: Any) -> list[float] | None:
+        """Phía cánh mở ra của cửa đi một cánh (M59): IFC4 quy định là trục +Y của cửa."""
+        if self._handle_dir(filling) is None:
+            return None
+        matrix = ifcopenshell.util.placement.get_local_placement(filling.ObjectPlacement)
+        x, y = float(matrix[0][1]), float(matrix[1][1])
+        length = math.hypot(x, y)
+        return None if length < 1e-6 else [round(x / length, 6), round(y / length, 6)]
 
     def interior_doors(self, space_id: str) -> list[Opening]:
         """Cửa đi trên vách nằm bên trong phòng (IfcSpace gộp nhiều phòng) hoặc trên tường không được
@@ -711,6 +721,7 @@ class BuildingReader:
                             host_wall_id=wall.GlobalId,
                             bbox=box,
                             handle_dir=self._handle_dir(filling),
+                            open_dir=self._open_dir(filling),
                         )
                     )
         return sorted(result, key=lambda o: o.element_id)

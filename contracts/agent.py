@@ -42,6 +42,13 @@ class ToolCall(Contract):
     arguments: str  # JSON thô model gửi; có thể sai cú pháp
 
 
+class RoomPicture(Contract):
+    """Ảnh một phòng đã đưa cho model (M59): chỉ lưu tham chiếu, cần thì vẽ lại."""
+
+    space_id: str
+    versions: dict[str, int]  # version bản nháp của từng giai đoạn lúc vẽ
+
+
 class ChatMessage(Contract):
     role: Literal["user", "assistant", "tool"]
     content: str = ""
@@ -53,6 +60,7 @@ class ChatMessage(Contract):
     ok: bool | None = None  # vai tool: lời gọi thành công
     summary: str | None = None  # vai tool: một dòng thay cho kết quả khi rút gọn lịch sử
     images: list[str] = Field(default_factory=list)  # data URL, chỉ vai user, chỉ để hiểu bố cục
+    room: RoomPicture | None = None  # lõi vẽ ảnh này vào images ngay trước khi gọi model
 
 
 class TokenUsage(Contract):

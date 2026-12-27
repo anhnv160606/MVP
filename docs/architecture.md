@@ -72,7 +72,7 @@
 4. **Hash:** SHA-256 hex của JSON chuẩn hóa (`json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`), số thực làm tròn 6 chữ số thập phân trước khi băm.
 5. **Pha:** `L1`, `L2`, `L3`. Nguồn 1 pha chỉ có `L1`.
 6. **Ngôn ngữ:** code, tên bảng runtime, tên trường contract: tiếng Anh. Bảng playbook: tiếng Việt không dấu snake_case (giữ quy ước hiện có). Thông điệp hiển thị cho kỹ sư: tiếng Việt.
-7. **Python 3.12**, Pydantic v2, FastAPI, ifcopenshell, networkx, supabase-py. Quản lý môi trường bằng `uv`.
+7. **Python 3.12**, Pydantic v2, FastAPI, ifcopenshell, networkx, supabase-py, Pillow (ảnh phòng cho model, M59). Quản lý môi trường bằng `uv`.
 
 ---
 

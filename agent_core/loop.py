@@ -6,17 +6,28 @@ Lõi chỉ thấy ``HostTools``. Duyệt cuối, ghi IFC, xuất nằm ở ``Orc
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
 from agent_core.budget import TokenBudget
-from agent_core.context import NUDGE, REVIEW_TEXT, compact, is_nudge, situation, system_prompt
+from agent_core.context import (
+    NO_PICTURE,
+    NUDGE,
+    REVIEW_TEXT,
+    ROOM_TEXT,
+    STALE_PICTURE,
+    compact,
+    is_nudge,
+    situation,
+    system_prompt,
+)
 from agent_core.new_warnings import NewWarnings, named_in_reviews
 from agent_core.providers.base import (
     ChatProvider,
@@ -39,9 +50,17 @@ from agent_core.tools import (
     unclosed_sessions,
 )
 from agent_core.trace import Scrubber, Trace
-from contracts.agent import AgentEvent, ChatMessage, TokenUsage, ToolCall, TurnOutcome, TurnStatus
+from contracts.agent import (
+    AgentEvent,
+    ChatMessage,
+    RoomPicture,
+    TokenUsage,
+    ToolCall,
+    TurnOutcome,
+    TurnStatus,
+)
 from contracts.common import ErrorCode
-from workflow.host_tools import HostTools
+from workflow.host_tools import ROOM_VIEW, HostTools
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +79,10 @@ PROGRESS_EVERY_S = 15.0
 CALL_DELTA_CHARS = 40  # gộp các mẩu tham số tool cho đỡ dày sự kiện
 CHANGES_READ = 20
 RESUME_TEXT = "Kỹ sư bấm Tiếp tục. Lượt trước dừng giữa chừng: đọc lại tình trạng rồi làm nốt việc kỹ sư đã yêu cầu."
+DRAWN_STAGES = ("devices", "panels", "routing")  # bản nháp có mặt trên ảnh phòng
+NO_IMAGES_TEXT = (
+    "Model đang dùng không nhận ảnh nên tôi làm bằng số liệu chữ, không nhìn được mặt bằng."
+)
 RUNS_ENGINE = frozenset({"stage_start", "stage_continue"})
 
 # Model chạm max_output_tokens: chữ hoặc tham số tool dừng giữa chừng.
@@ -142,6 +165,7 @@ class AgentLoop:
         self.scrubber = scrubber or Scrubber()
         self._sleep, self._progress_every_s = sleep, progress_every_s
         self._max_rounds = max_rounds
+        self.images_refused = False  # model đã từ chối ảnh: không thử lại ở các lượt sau
 
     async def run(self, turn: Turn, recorder: Recorder, trace: Trace | None = None) -> TurnOutcome:
         run = _Run(self, turn, recorder, trace or Trace(None, self.scrubber))
@@ -199,6 +223,13 @@ def _retry_delay(error: ProviderError, attempt: int) -> float:
     return min(error.retry_after_s or RATE_DELAY_S * attempt, MAX_RATE_DELAY_S)
 
 
+def _without_images(message: ChatMessage) -> ChatMessage:
+    if not message.images:
+        return message
+    kept = NO_PICTURE if message.content == ROOM_TEXT else message.content
+    return message.model_copy(update={"images": [], "content": kept})
+
+
 def _complete(call: ToolCall) -> bool:
     """Tham số đã nhận đủ: object JSON chỉ đọc được khi có dấu đóng cuối cùng."""
     try:
@@ -228,6 +259,9 @@ class _Run:
         self.asked = False  # đã gửi lỗi mới, model chưa ghi gì từ đó
         self.new_warnings: NewWarnings | None = None  # mốc lấy ngay trước lần ghi đầu tiên
         self.trouble = ""  # cập nhật cuối lượt không xong: phải nói với kỹ sư
+        self.versions: dict[str, int] = {}  # bản nháp hiện tại, để biết ảnh nào đã cũ
+        self.pictures: dict[str, tuple[dict[str, int], str]] = {}  # phòng → (version, data URL)
+        self.no_images = ""  # câu báo khi model vừa từ chối ảnh
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
         self.must_review = _needs_review(turn.history)
@@ -242,7 +276,7 @@ class _Run:
             # kỹ sư muốn dừng: để nút Cập nhật cho kỹ sư
             await self._settle(recompute=stop.status != "cancelled")
             warned = "" if stop.status == "cancelled" else await self._warned()
-            told = (stop.text, self.new_errors.for_engineer(), self.trouble, warned)
+            told = (stop.text, self.no_images, self.new_errors.for_engineer(), self.trouble, warned)
             text = " ".join(filter(None, told))
             outcome = self._outcome(stop.status, text, stop.code)
             await self._record(ChatMessage(role="assistant", content=text))
@@ -277,6 +311,8 @@ class _Run:
                 self.loop.host, self.turn.project_id, self.stage, speaking, went_on=went_on
             )
         )
+        if self.loop.images_refused:
+            self.toolbox.pictures = False
         # lượt trước bị ngắt khi phiên còn mở: lượt này nhận lại, cuối lượt sẽ nộp
         opened = set(overview.get("open_sessions") or [])
         self.toolbox.open_sessions |= unclosed_sessions(self.messages) & opened
@@ -289,6 +325,11 @@ class _Run:
         if self.toolbox is not None and stage != self.stage:
             self.toolbox.focus(stage)
         self.stage = stage
+        self.versions = {
+            s["stage"]: int(s["version"])
+            for s in overview.get("stages") or []
+            if s["stage"] in DRAWN_STAGES and s["version"] is not None
+        }
         self.context = situation(overview, await asyncio.to_thread(self._engineer_changes))
         self.outdated = False
         return overview
@@ -324,7 +365,7 @@ class _Run:
                 await self._refresh()
             request = ChatRequest(
                 system=system_prompt(*self.toolbox.stages),
-                messages=self._with_context(compact(self.messages)),
+                messages=await self._with_pictures(self._with_context(compact(self.messages))),
                 tools=self.toolbox.schemas(),
             )
             if not self.budget.allows(request):
@@ -376,11 +417,13 @@ class _Run:
                 if reply.cut:  # go() nói nốt phần lỗi mới và phần cập nhật hỏng
                     raise _Stop("limit", self._progress(CUT_TEXT))
                 warned = await self._warned()
-                for told in filter(None, (self.new_errors.for_engineer(), self.trouble, warned)):
+                told_last = (self.no_images, self.new_errors.for_engineer(), self.trouble, warned)
+                for told in filter(None, told_last):
                     await self._record(ChatMessage(role="assistant", content=told))
                     text += "\n\n" + told
                 return text
             await self._run_calls(reply.calls, cut=reply.cut)
+            await self._show_rooms(reply.calls)
 
     def _may_repair(self) -> bool:
         """Còn lỗi mới và còn lượt sửa. Đã gửi mà model không ghi gì là nó chọn báo kỹ sư."""
@@ -421,7 +464,55 @@ class _Run:
         note = ChatMessage(role="user", origin="event", content=self.context)
         return [*messages[:index], note, *messages[index:]]
 
+    async def _show_rooms(self, calls: Sequence[ToolCall]) -> None:
+        """Ảnh của các phòng vừa hỏi, sau khi mọi kết quả tool của vòng đã ghi: xen vào giữa thì cặp gọi/kết
+        quả bị tách. Chỉ lưu tham chiếu."""
+        asked = {c.call_id for c in calls if c.name == ROOM_VIEW}
+        for message in [m for m in self.messages[-len(calls) :] if m.tool_call_id in asked]:
+            if not message.ok:
+                continue
+            data = json.loads(message.content).get("data")
+            if not isinstance(data, dict) or "versions" not in data:
+                continue  # kết quả bị cắt cụt: không có bảng số thì ảnh vô nghĩa
+            room = RoomPicture(space_id=data["space_id"], versions=data["versions"])
+            self.versions = dict(room.versions)  # vừa đọc: mới hơn lần đọc tình trạng
+            await self._record(
+                ChatMessage(role="user", origin="event", content=ROOM_TEXT, room=room)
+            )
+
+    async def _with_pictures(self, messages: list[ChatMessage]) -> list[ChatMessage]:
+        """Vẽ ảnh vào các tin nhắn có tham chiếu phòng. Bản nháp đã đổi thì ảnh cũ không được gửi như ảnh
+        hiện tại."""
+        shown = []
+        for message in messages:
+            if message.room is not None:
+                url = None if self.loop.images_refused else await self._picture(message.room)
+                without = NO_PICTURE if self.loop.images_refused else STALE_PICTURE
+                message = message.model_copy(
+                    update={"room": None}
+                    | ({"content": without} if url is None else {"images": [url]})
+                )
+            shown.append(message)
+        return shown
+
+    async def _picture(self, room: RoomPicture) -> str | None:
+        if room.versions != self.versions:
+            return None
+        drawn = self.pictures.get(room.space_id)
+        if drawn is None or drawn[0] != room.versions:
+            try:
+                png, versions = await asyncio.to_thread(
+                    self.loop.host.room_image, self.turn.project_id, room.space_id
+                )
+            except Exception as error:  # noqa: BLE001 — thiếu ảnh thì vẫn còn số liệu chữ
+                log.warning("room not drawn", extra={"error_type": type(error).__name__})
+                return None
+            url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+            drawn = self.pictures[room.space_id] = (versions, url)
+        return drawn[1] if drawn[0] == room.versions else None
+
     async def _ask(self, request: ChatRequest) -> _Reply:
+        pictured = any(m.images for m in request.messages)
         for attempt in range(1, MAX_ATTEMPTS + 1):
             reply = _Reply()
             started = time.perf_counter()
@@ -461,7 +552,14 @@ class _Run:
                     await self._record(ChatMessage(role="assistant", content=reply.text + " […]"))
                 raise _Stop("cancelled", self._progress("Đã dừng theo yêu cầu."))
             if error is None:
+                if pictured and not any(m.images for m in request.messages):
+                    self._refuse_images()
                 return reply
+            if error.code == ErrorCode.LLM_BAD_REQUEST and any(m.images for m in request.messages):
+                # có thể vì ảnh: thử lại đúng yêu cầu đó, chỉ bỏ ảnh. Được thì đúng là vì ảnh.
+                request = replace(request, messages=[_without_images(m) for m in request.messages])
+                if attempt < MAX_ATTEMPTS:
+                    continue
             log.warning("llm call failed", extra={"error_code": str(error.code)})
             if not error.retryable or attempt == MAX_ATTEMPTS:
                 if reply.text:
@@ -471,6 +569,12 @@ class _Run:
             await self._emit("retrying", code=str(error.code), wait_s=round(wait_s))
             await self._pause(wait_s)
         raise AssertionError("unreachable")  # pragma: no cover
+
+    def _refuse_images(self) -> None:
+        self.loop.images_refused = True
+        self.no_images = NO_IMAGES_TEXT
+        if self.toolbox is not None:
+            self.toolbox.pictures = False
 
     async def _pause(self, seconds: float) -> None:
         """Chờ rồi gọi lại; nút Dừng có tác dụng ngay cả khi đang chờ."""

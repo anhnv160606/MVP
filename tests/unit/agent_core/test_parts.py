@@ -12,6 +12,8 @@ from pydantic import SecretStr
 from agent_core.budget import TokenBudget
 from agent_core.context import (
     FULL_TURNS,
+    MAX_IMAGES,
+    NUDGE,
     OLD_TURNS,
     REVIEW_TEXT,
     SURVEY_SECTION,
@@ -247,12 +249,14 @@ def test_every_tool_call_has_a_result_after_an_interruption():
     assert "Đọc lại tình trạng" in shown[2].content and shown[2].tool_call_id == "c1"
 
 
-def test_only_the_latest_image_is_sent():
+def test_only_the_latest_images_are_sent():
     pictures = [
         ChatMessage(role="user", content=str(n), images=["data:image/png;base64,AA"])
-        for n in (1, 2)
+        for n in range(MAX_IMAGES)
     ]
-    assert [len(m.images) for m in compact(pictures)] == [0, 1]
+    more = [pictures[0], ChatMessage(role="assistant", content="ừ"), *pictures]
+    nudge = [m.model_copy(update={"origin": "event", "content": NUDGE}) for m in more]
+    assert [len(m.images) for m in compact(nudge)] == [0, 0] + [1] * MAX_IMAGES
 
 
 def test_prompt_uses_the_shared_skills():

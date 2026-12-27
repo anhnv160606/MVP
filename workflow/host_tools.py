@@ -107,7 +107,15 @@ from tools.phase3.routing_tools import blocked
 from tools.phase3.sizing_drafts import SizingBlocked, sizing_draft_page
 from tools.registry import ToolRegistry, is_forbidden_agent_tool
 from tools.views.design_view import STAGES as VIEW_STAGES
-from tools.views.design_view import build_design_view, view_rooms
+from tools.views.design_view import (
+    build_design_view,
+    circuit_index,
+    device_items,
+    panel_items,
+    route_lines,
+    view_rooms,
+)
+from tools.views.room_view import RoomScene, build_scene, draw_room, versions_of
 from workflow.assembly import Runtime, build_runtime
 from workflow.change_list import entity_names
 from workflow.issue_guides import guides_for
@@ -167,6 +175,8 @@ READ_ONLY_TOOLS = frozenset(
         "issue_guide",
     }
 )
+# Tool chỉ đọc riêng của lõi agent trong Workbench, không có ở MCP (M59).
+ROOM_VIEW = "room_view"
 # Tool sửa draft chạy được khi stage có bản nháp mà không có phiên (docs/mcp-architecture.md §4).
 MODIFY_IN_REVIEW = frozenset(
     {
@@ -1286,6 +1296,68 @@ class HostTools:
 
         return self._stage_call(project_id, "devices", call)
 
+    # --- ảnh một phòng cho lõi agent (M59) ------------------------------------------------------
+
+    def _room_scene(self, project_id: str, space_id: str) -> tuple[RoomScene, dict[str, int]]:
+        self._in_session_or_review(project_id, Stage.DEVICES, ROOM_VIEW)
+        drafts = {
+            s: self.backend.revisions.latest(project_id, s)  # type: ignore[union-attr]
+            for s in ("devices", "panels", "routing")
+        }
+        payloads = {s: (row or {}).get("payload") or {} for s, row in drafts.items()}
+        _revision, service, lock = self._devices_service(project_id)
+        with lock:
+            found = PlacementContextTools(service).ifc_get_placement_context(space_id).data
+            assert found is not None
+            storey_id, reader = found.space.storey_id, service.reader
+
+            def footprint(other: str) -> list[tuple[float, float]] | None:
+                shape = reader.footprint(reader.element(other, "IfcSpace"))
+                return [(float(p[0]), float(p[1])) for p in shape[0]] if shape else None
+
+            rooms = view_rooms(
+                [s for s in reader.spaces(storey_id) if s.space_id != space_id], footprint
+            )
+        scene = build_scene(
+            space=found.space,
+            geometry=found.geometry,
+            openings=found.openings,
+            furniture=found.furniture_hints,
+            neighbours=[r.outline_m for r in rooms],
+            items=[
+                *device_items(payloads["devices"], storey_id, circuit_index(payloads["panels"])),
+                *panel_items(payloads["panels"], storey_id),
+            ],
+            members={
+                *(
+                    d["device_id"]
+                    for d in payloads["devices"].get("devices") or []
+                    if d.get("space_id") == space_id
+                ),
+                *(
+                    p["panel_id"]
+                    for p in payloads["panels"].get("panels") or []
+                    if (p.get("location") or {}).get("space_id") == space_id
+                ),
+            },
+            routes=route_lines(payloads["routing"], storey_id),
+        )
+        return scene, versions_of(drafts)
+
+    def room_view(self, project_id: str, space_id: str) -> ToolResult[Any]:
+        """See one room (IfcSpace GlobalId) as a picture: walls, doors with their swing, windows, furniture, devices, panels and cable routes, from the current drafts. The picture follows this result; symbols maps each number on it to entity_id, type and name. Use it to judge the layout only. Read-only."""
+
+        def call() -> ToolResult[Any]:
+            scene, versions = self._room_scene(project_id, space_id)
+            return ToolResult[Any](status="ok", data={**scene.table(), "versions": versions})
+
+        return self._stage_call(project_id, "devices", call)
+
+    def room_image(self, project_id: str, space_id: str) -> tuple[bytes, dict[str, int]]:
+        """PNG của phòng theo bản nháp hiện tại và version đã vẽ (không phải tool)."""
+        scene, versions = self._room_scene(project_id, space_id)
+        return draw_room(scene), versions
+
     # --- stage routing, sizing (M06) ----------------------------------------------------------
 
     def _in_session_or_review(self, project_id: str, stage: Stage, tool: str) -> bool:
@@ -1586,4 +1658,12 @@ def host_registry(tools: HostTools) -> ToolRegistry:
         if is_forbidden_agent_tool(tool.__name__):  # pragma: no cover - ToolRegistry đã chặn
             raise ValueError(f"Tool đặc quyền không được lộ qua MCP: {tool.__name__}")
         registry.add(tool)
+    return registry
+
+
+def agent_registry(tools: HostTools) -> ToolRegistry:
+    """Registry của lõi agent: như MCP, thêm ảnh phòng khi ``AGENT_ROOM_IMAGES`` bật."""
+    registry = host_registry(tools)
+    if tools.settings.agent_room_images:
+        registry.add(tools.room_view)
     return registry

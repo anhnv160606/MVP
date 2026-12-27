@@ -18,7 +18,13 @@ from typing import Any
 
 from contracts.agent import ChatMessage, ToolCall
 from contracts.common import ErrorCode
-from workflow.host_tools import READ_ONLY_TOOLS, HostTools, engineer_message, host_registry
+from workflow.host_tools import (
+    READ_ONLY_TOOLS,
+    ROOM_VIEW,
+    HostTools,
+    agent_registry,
+    engineer_message,
+)
 
 STAGES = ("questionnaire", "devices", "panels", "routing", "sizing")
 # project_list, workbench_open, design_view: Workbench đã mở đúng project và tự vẽ mặt bằng.
@@ -373,14 +379,15 @@ class Toolbox:
         đó đã được dùng để đi tiếp một giai đoạn rồi (lượt bị ngắt và làm tiếp)."""
         self.host, self.project_id = host, project_id
         self.speaking, self.went_on = speaking, went_on
-        self._registry = host_registry(host)
+        self._registry = agent_registry(host)
+        self.pictures = host.settings.agent_room_images  # vòng lặp tắt khi model không nhận ảnh
         self._stages = {stage}
         self.room = MAX_RESULT_CHARS  # số ký tự kết quả tool kế tiếp được dùng; vòng lặp đặt
         self.open_sessions: set[str] = set()  # phiên lượt này mở mà chưa đóng
         self.changed = False  # có lời gọi ghi thành công
 
     def names(self) -> list[str]:
-        wanted = [*COMMON, *FLOW]
+        wanted = [*COMMON, *([ROOM_VIEW] if self.pictures else []), *FLOW]
         for stage in STAGES:
             if stage in self._stages:
                 wanted += [*BY_STAGE[stage], *EXTRA_FOR_STAGE.get(stage, ())]
@@ -424,7 +431,7 @@ class Toolbox:
 
     @staticmethod
     def is_write(name: str) -> bool:
-        return name not in READ_ONLY_TOOLS and name != OPEN_STAGE_TOOLS
+        return name not in READ_ONLY_TOOLS and name not in (OPEN_STAGE_TOOLS, ROOM_VIEW)
 
     @staticmethod
     def stage_of(call: ToolCall) -> str | None:
