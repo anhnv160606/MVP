@@ -581,9 +581,6 @@ Người dùng duyệt 2026-12-28, sau khi thử thật với Qwen3-VL-30B tự 
 - **ID phòng:** bật ảnh phòng thì `ifc_get_spaces` có ở mọi giai đoạn, cùng `room_view` (`PICTURE_TOOLS`). `space_id` sai thì lỗi của `room_view` và `ifc_get_placement_context` (cả ở MCP) kể ID và tên các phòng có thật, tối đa 40.
 - **Suy luận:** `enable_thinking=false` không có tác dụng với mọi model. `nvidia/nemotron-3.5-super-vl:free` vẫn suy luận (883 trên 911 token đầu ra của một lần gọi); Qwen3-VL-30B Instruct trên llama.cpp báo 0 token suy luận.
 
-## 7. Danh sách tự rà
-
-**E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.
 ### 6.12 Agent hỏi kỹ sư kèm nút trả lời (M63)
 
 Người dùng chốt 2026-12-28. Thay nút "Đồng ý, đi tiếp → …" cũ: nút đó suy từ phase đang mở nên lúc nào cũng hiện, kể cả khi các phase sau đã xong.
@@ -596,6 +593,9 @@ Người dùng chốt 2026-12-28. Thay nút "Đồng ý, đi tiếp → …" cũ
 - **Không phải duyệt cuối.** Nút chỉ gửi lời; quyền của agent không đổi. `RULES` dặn không đưa nút cho duyệt cuối, nộp bảng hỏi, đồng ý đề xuất, xuất hồ sơ.
 - API `/stages/{stage}/agree` và sự kiện `agreed` còn giữ, nhưng giao diện không gọi nữa. Chưa có khóa model thì chạy từng phase bằng nút "Chạy".
 
+## 7. Danh sách tự rà
+
+**E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.
 
 | Phase | Mục | Loại |
 |---|---|---|
@@ -658,11 +658,11 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 - Chưa có khóa API: chat báo cách cấu hình; mọi việc khác vẫn dùng được.
 - Tên phòng và chữ của model hiện bằng `textContent`, không chèn HTML.
 
+Nút "Đồng ý, đi tiếp" nêu ở các mục M39, M46 dưới đây đã bỏ ở M63 (§6.12).
+
 **Đã làm (M39, chưa có chat).** `api/static/flow.js` + logic thuần trong `ui.js`. "Đồng ý, đi tiếp" và danh sách thay đổi tạm ở cột phải, dời vào chat ở M48. "Cập nhật" là một nút cho mọi giai đoạn cũ; khi chính thiết bị cũ (bảng hỏi, mặt bằng đổi) thì bấm lần đầu chạy lại thiết bị, lần sau cập nhật phần còn lại. Hộp thoại duyệt giữ bộ version lúc mở: có sửa sau đó thì server từ chối.
 
 **Đã làm (M43).** `api/static/proposals.js` + `proposalView`, `decisionNotice` trong `ui.js`. Hộp "Đề xuất" ở cột phải: bấm tìm, mỗi thẻ nêu vấn đề, bảng trước/sau và ba nút. Vị trí cũ (vòng rỗng), mới (vòng đặc) và mũi tên nối hiện trên mặt bằng; "Chọn vị trí khác" cho bấm một điểm rồi server tính thử thẻ mới, Esc để bỏ. Số cả hệ thống của thẻ so theo mức chênh, nên áp dụng một thẻ không bắt hỏi lại các thẻ không liên quan.
-Nút "Đồng ý, đi tiếp" nêu ở các mục M39, M46 dưới đây đã bỏ ở M63 (§6.12).
-
 
 **Đã làm (M46).** Cột phải là chat (`api/static/chat.js`, logic trong `ui.js`): tin nhắn, bước đã làm và danh sách thay đổi xếp theo thời gian; thẻ bảng hỏi và thẻ đề xuất ngay dưới; nút "Đồng ý, đi tiếp" và ô nhập ghim ở đáy. Tiêu đề khung là "Trợ lý thiết kế".
 

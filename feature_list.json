@@ -1994,7 +1994,6 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử lại với model thật."
-    }
     },
     {
       "id": "M63",
@@ -2026,5 +2025,6 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử với model thật nên chưa biết model có gọi ask_engineer đều không."
+    }
   ]
 }
