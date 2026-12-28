@@ -11,6 +11,7 @@ from agent_core.context import (
     MAX_IMAGES,
     NO_PICTURE,
     OLD_PICTURE,
+    ROOM_RULES,
     ROOM_TEXT,
     STALE_PICTURE,
     compact,
@@ -182,3 +183,11 @@ def test_the_model_can_look_up_rooms_in_every_stage(world):
     assert outcome.status == "done" and seen["status"] == "ok"
     message = failed["issues"][0]["message"]
     assert guessed in message and f"{LIVING} = " in message and f"{BEDROOM} = " in message
+
+
+def test_the_prompt_teaches_the_picture_only_when_the_tool_is_there(world):
+    _outcome, _heard, provider = world.run([Step(text="Chào.")], world.turn(said("Chào")))
+    assert ROOM_RULES in provider.requests[0].system
+    world.host.settings = world.settings.model_copy(update={"agent_room_images": False})
+    _outcome, _heard, provider = world.run([Step(text="Chào.")], world.turn(said("Chào")))
+    assert ROOM_VIEW not in provider.requests[0].system

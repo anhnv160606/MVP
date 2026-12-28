@@ -40,12 +40,38 @@ RULES = """Bạn là agent thiết kế điện trong Workbench, trò chuyện v
 - Cuối mỗi lượt có sửa, server tự nộp phiên còn mở và cập nhật các giai đoạn cũ. Bạn không cần gọi lại chỉ vì việc đó.
 - Trả lời ngắn, chữ thường không Markdown, không bảng dài, không nhắc tên tool hay mã nội bộ trừ khi kỹ sư hỏi."""
 
+MAX_IMAGES = 3  # ảnh trong một lần gọi model, mỗi phòng một ảnh mới nhất
+# Chỉ gửi khi có tool room_view (AGENT_ROOM_IMAGES bật và model nhận ảnh). MCP không có tool này nên phần này
+# không nằm trong plugin/skills/.
+ROOM_RULES_TITLE = "Nhìn mặt bằng phòng"
+ROOM_RULES = f"""## {ROOM_RULES_TITLE}
+
+room_view(space_id) cho bạn nhìn ảnh một phòng theo bản nháp hiện tại: tường, cửa và chiều mở, nội thất, thiết bị, tủ điện, tuyến cáp. Lấy space_id từ ifc_get_spaces, không đoán. Ảnh tới ngay sau kết quả của tool; số trên ảnh ứng với bảng symbols trong kết quả đó.
+
+Khi nào phải gọi:
+- Mỗi lần rà một giai đoạn từ devices trở đi: sau khi gọi design_review lần đầu để biết mục còn thiếu, và trước khi gọi design_review với findings.
+- Kỹ sư hỏi về bố trí của một phòng, hoặc bảo xem ảnh: gọi lại dù lượt trước đã xem hay đã báo lỗi.
+- Vừa sửa vị trí thiết bị, tủ hoặc tuyến khi rà: nhìn lại phòng đó.
+
+Chọn phòng: phòng có vấn đề trong issues trước, rồi phòng khách, bếp, phòng ngủ, phòng vệ sinh. Mỗi lần gọi tối đa {MAX_IMAGES} phòng, nhận xét xong mới xem phòng khác. Nhà nhiều phòng thì không cần xem hết, nhưng nói rõ đã xem phòng nào.
+
+Nhìn gì ở mỗi giai đoạn:
+- devices: công tắc bị cánh cửa mở che hoặc nằm sai phía cửa; ổ cắm bị nội thất che hoặc xa chỗ dùng; đèn lệch, dồn một phía; thiết bị đè lên cửa, tủ, đồ đạc.
+- panels: tủ điện bị cửa hay đồ đạc chắn, khó đứng thao tác, nằm ở phòng vệ sinh hoặc chỗ ẩm.
+- routing: tuyến đi vòng, cắt ngang cửa hoặc giữa phòng, trục đứng chắn lối đi.
+- sizing: vị trí tủ và đường đi của mạch có cảnh báo, để hiểu vì sao dây dài hay sụt áp lớn.
+
+Ảnh chỉ để phát hiện chỗ nghi ngờ. Đối chiếu bằng số liệu của tool rồi mới kết luận hay sửa. Thấy vấn đề thì ghi vào note của mục liên quan trong findings. Chưa gọi room_view thì không được nói là đã xem ảnh; gọi lỗi thì nói rõ là chưa xem được."""
+
 # Lời nhắc do lõi viết giữa lượt: vai user nhưng không mở lượt mới, không hiện trong chat.
 NUDGE = "[Nhắc của hệ thống, không phải lời kỹ sư]"
 # Nhắc một lần khi giai đoạn vừa chạy engine mà chưa rà đủ danh sách (§7).
 REVIEW_TEXT = (
     f"{NUDGE} Bản nháp của giai đoạn đang làm (current_stage) chưa được rà "
     "đủ. Gọi design_review cho giai đoạn đó, đánh giá mọi mục còn thiếu rồi mới báo kỹ sư."
+)
+REVIEW_LOOK_TEXT = (
+    "Chưa nhìn bản nháp này thì gọi room_view cho các phòng chính trước khi đánh giá."
 )
 
 BUTTONS_TEXT = (
@@ -55,7 +81,6 @@ BUTTONS_TEXT = (
 ASK_AGAIN = "Câu hỏi và các nút vừa đưa đã bị gỡ; vẫn cần hỏi thì gọi lại ask_engineer khi trả lời."
 
 ROOM_TEXT = f"{NUDGE} Ảnh phòng vừa hỏi bằng room_view. Số trên ảnh theo bảng symbols trong kết quả của tool."
-MAX_IMAGES = 3  # ảnh trong một lần gọi model, mỗi phòng một ảnh mới nhất
 OLD_PICTURE = f"{NUDGE} Ảnh phòng này đã bỏ khỏi lịch sử. Cần nhìn lại thì gọi room_view."
 STALE_PICTURE = f"{NUDGE} Bản nháp đã đổi sau ảnh phòng này nên ảnh không còn đúng. Cần nhìn lại thì gọi room_view."
 NO_PICTURE = f"{NUDGE} Model này không nhận ảnh. Dùng số liệu trong kết quả tool."
@@ -105,18 +130,19 @@ def without_section(text: str, title: str) -> str:
     return re.sub(pattern, "", text, flags=re.DOTALL | re.MULTILINE)
 
 
-def prompt_parts(*stages: str) -> list[tuple[str, str]]:
+def prompt_parts(*stages: str, pictures: bool = False) -> list[tuple[str, str]]:
     """(tên, chữ) từng phần của system prompt: skill của mọi giai đoạn đang mở tool, vì có tool nào thì có
     hướng dẫn của tool đó."""
     general = skill_text(GENERAL_SKILL)
     if "questionnaire" not in stages:
         general = without_section(general, SURVEY_SECTION)
     wanted = [STAGE_SKILL[s] for s in STAGES if s in stages and s in STAGE_SKILL]
-    return [("RULES", RULES), (GENERAL_SKILL, general), *((n, skill_text(n)) for n in wanted)]
+    parts = [("RULES", RULES), (GENERAL_SKILL, general), *((n, skill_text(n)) for n in wanted)]
+    return [*parts, (ROOM_RULES_TITLE, ROOM_RULES)] if pictures else parts
 
 
-def system_prompt(*stages: str) -> str:
-    return "\n\n---\n\n".join(text for _name, text in prompt_parts(*stages))
+def system_prompt(*stages: str, pictures: bool = False) -> str:
+    return "\n\n---\n\n".join(text for _name, text in prompt_parts(*stages, pictures=pictures))
 
 
 def _brief_change(found: dict[str, Any]) -> dict[str, Any]:

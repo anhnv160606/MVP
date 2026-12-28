@@ -24,6 +24,7 @@ from agent_core.context import (
     FAKED_TOLD,
     NO_PICTURE,
     NUDGE,
+    REVIEW_LOOK_TEXT,
     REVIEW_TEXT,
     ROOM_TEXT,
     STALE_PICTURE,
@@ -389,7 +390,7 @@ class _Run:
             if self.outdated:
                 await self._refresh()
             request = ChatRequest(
-                system=system_prompt(*self.toolbox.stages),
+                system=system_prompt(*self.toolbox.stages, pictures=self.toolbox.pictures),
                 messages=await self._with_pictures(self._with_context(compact(self.messages))),
                 tools=self.toolbox.schemas(),
             )
@@ -447,7 +448,9 @@ class _Run:
                 if not self.reminded and (self.trouble or missing):
                     self.reminded = True
                     parts = [f"{NUDGE} {self.trouble}"] if self.trouble else []
-                    parts += [REVIEW_TEXT] * missing + [ASK_AGAIN] * (question is not None)
+                    parts += [REVIEW_TEXT] * missing
+                    parts += [REVIEW_LOOK_TEXT] * (missing and self.toolbox.pictures)
+                    parts += [ASK_AGAIN] * (question is not None)
                     await self._nudge("\n".join(parts))
                     continue
                 text = reply.text
@@ -482,7 +485,7 @@ class _Run:
         assert self.toolbox is not None
         nudge = ChatMessage(role="user", origin="event", content=BUTTONS_TEXT)
         request = ChatRequest(
-            system=system_prompt(*self.toolbox.stages),
+            system=system_prompt(*self.toolbox.stages, pictures=self.toolbox.pictures),
             messages=await self._with_pictures(
                 self._with_context(compact([*self.messages, nudge]))
             ),
