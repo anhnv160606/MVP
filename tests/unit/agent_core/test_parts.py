@@ -398,3 +398,18 @@ def test_one_turn_cannot_spend_the_whole_conversation():
     assert budget.turn_allows(request)  # lần đầu của lượt luôn được gọi
     budget.add(request, None, 0)
     assert not budget.turn_allows(request) and budget.allows(request)
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        ('sizing_get_draft(section="lines")', ""),
+        ("Để tôi xem.\n`room_view(space_id='a (b)')`", "Để tôi xem."),
+        ("```python\nroom_view(\n  space_id='a'\n)\n```", ""),
+        ('Xem nhé.\n<tool_call>\n{"name": "room_view", "arguments": {}}\n</tool_call>', "Xem nhé."),
+        ("Tôi đã dùng room_view(space_id) để xem ảnh.", None),
+        ("Ổ cắm (6 cái) ổn.\n- Phòng khách (tầng 1)", None),
+    ],
+)
+def test_calls_written_as_text_are_not_words(text, left):
+    assert own_words(text) == (text if left is None else left)

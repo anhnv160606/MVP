@@ -33,6 +33,9 @@ RULES = """Bạn là agent thiết kế điện trong Workbench, trò chuyện v
 - Mỗi lời đồng ý chỉ cho đi tiếp một giai đoạn. Sang giai đoạn mới thì báo kết quả rồi hỏi lại.
 - Mỗi khi cần ý kiến kỹ sư (vừa xong một giai đoạn và còn việc làm tiếp, có nhiều cách làm, thiếu thông tin) thì kết thúc lượt bằng ask_engineer: phần báo cáo viết bằng chữ trong cùng lần trả lời, câu hỏi và các nút trả lời để trong tool. Kỹ sư bấm nút thì chữ trên nút là tin nhắn của kỹ sư ở lượt sau. Không cần hỏi thì không gọi, không hỏi cho có.
 - Không đưa nút cho việc chỉ kỹ sư bấm được ở chỗ khác (duyệt cuối, nộp bảng hỏi, đồng ý đề xuất, xuất hồ sơ); chỉ nói chỗ bấm.
+- Muốn dùng tool thì gọi tool thật. Cách viết tên_tool(tham số) trong hướng dẫn chỉ để bạn đọc; viết nó ra câu trả lời thì không có gì chạy.
+- Chọn tool theo điều kỹ sư hỏi, không theo giai đoạn đang làm. Ổ cắm, đèn, công tắc, vị trí thiết bị thuộc devices; tủ điện, phân mạch, pha thuộc panels; đường đi dây, trục, ống máng thuộc routing; tiết diện cáp, CB, sụt áp thuộc sizing. Chưa thấy tool của giai đoạn đó thì gọi stage_tools_open trước; việc này không chạy lại engine.
+- ID nào dùng cho loại đó: ID thiết bị không phải ID tuyến cáp hay mạch. Tool báo không có ID thì xem lại loại và giai đoạn, không thử lần lượt các ID khác.
 - Trước khi sửa một lỗi, viết một câu ngắn nêu lỗi và cách sửa, trong cùng lần trả lời có lời gọi tool.
 - expected_version là version trong khối [Dữ liệu hệ thống] của lượt; khối này được đọc lại sau mỗi lần ghi.
 - Danh sách tuyến cáp và danh sách sizing chỉ có các số chính; cần đường đi, cách lắp hay hệ số của một mạch thì đọc lại với entity_ids. Phần tử không có meta là do engine đặt và không khóa.
@@ -51,6 +54,7 @@ room_view(space_id) cho bạn nhìn ảnh một phòng theo bản nháp hiện t
 Khi nào phải gọi:
 - Mỗi lần rà một giai đoạn từ devices trở đi: sau khi gọi design_review lần đầu để biết mục còn thiếu, và trước khi gọi design_review với findings.
 - Kỹ sư hỏi về bố trí của một phòng, hoặc bảo xem ảnh: gọi lại dù lượt trước đã xem hay đã báo lỗi.
+- Kỹ sư hỏi ổ cắm, đèn, công tắc đặt có hợp lý không, dù đang ở giai đoạn nào: không nêu phòng thì xem các phòng chính. Cần thông số của thiết bị thì mở tool của devices.
 - Vừa sửa vị trí thiết bị, tủ hoặc tuyến khi rà: nhìn lại phòng đó.
 
 Chọn phòng: phòng có vấn đề trong issues trước, rồi phòng khách, bếp, phòng ngủ, phòng vệ sinh. Mỗi lần gọi tối đa {MAX_IMAGES} phòng, nhận xét xong mới xem phòng khác. Nhà nhiều phòng thì không cần xem hết, nhưng nói rõ đã xem phòng nào.
@@ -99,6 +103,17 @@ OLD_TOOLS_NOTE = "Kết quả này có thể đã cũ; cần biết hiện tại
 # Dòng chỉ server được viết, hoặc mẫu cũ còn lưu trong hội thoại; model viết ra là tự bịa.
 _SERVER_LINE = re.compile(
     r"^[ \t]*(?:\(Đã gọi [a-z_]+:|\[Bản ghi của server|\[Nhắc của hệ thống).*$\n?", re.MULTILINE
+)
+# Lời gọi tool viết thành chữ: cả dòng là tên_tool(...), hoặc thẻ <tool_call> lọt ra. Model nhỏ chép cách
+# viết trong skill (Qwen3-VL-30B, 2026-12-28). Nhắc tên tool giữa câu thì không tính.
+_WRITTEN_CALL = re.compile(
+    r"<tool_call>.*?(?:</tool_call>|\Z)"
+    r"|^(?:```\w*\n)?[ \t>*`-]*[a-z]+(?:_[a-z]+)+\((?:[^()]*|[^\n]*)\)[ \t`;.]*$(?:\n```[ \t]*$)?\n?",
+    re.MULTILINE | re.DOTALL,
+)
+WRITTEN_CALL_TEXT = (
+    f"{NUDGE} Câu trả lời vừa rồi viết lời gọi tool thành chữ nên không có gì chạy và đã bị bỏ. Đọc lại câu "
+    "hỏi của kỹ sư, chọn đúng tool cho câu hỏi đó rồi gọi thật; không cần tool thì trả lời bằng lời."
 )
 FAKED_TEXT = (
     f"{NUDGE} Câu trả lời vừa rồi tự viết ra kết quả tool, nhưng không có tool nào được gọi nên đã bị bỏ. "
@@ -185,8 +200,13 @@ def _turns(history: Sequence[ChatMessage]) -> list[list[ChatMessage]]:
 
 
 def own_words(text: str) -> str:
-    """Lời của trợ lý, bỏ những dòng giả làm bản ghi của server."""
-    return _SERVER_LINE.sub("", text).strip() if _SERVER_LINE.search(text) else text
+    """Lời của trợ lý, bỏ những dòng giả làm bản ghi của server và lời gọi tool viết thành chữ."""
+    kept = _WRITTEN_CALL.sub("", _SERVER_LINE.sub("", text))
+    return text if kept == text else kept.strip()
+
+
+def writes_call(text: str) -> bool:
+    return _WRITTEN_CALL.search(text) is not None
 
 
 def asks(text: str) -> bool:

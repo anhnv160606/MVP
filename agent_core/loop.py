@@ -28,6 +28,7 @@ from agent_core.context import (
     REVIEW_TEXT,
     ROOM_TEXT,
     STALE_PICTURE,
+    WRITTEN_CALL_TEXT,
     asks,
     compact,
     is_nudge,
@@ -35,6 +36,7 @@ from agent_core.context import (
     situation,
     system_prompt,
     with_question,
+    writes_call,
 )
 from agent_core.new_warnings import NewWarnings, named_in_reviews
 from agent_core.providers.base import (
@@ -289,7 +291,7 @@ class _Run:
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
         self.must_review = _needs_review(turn.history)
-        self.faked = False  # đã nhắc model đừng tự viết ra kết quả tool
+        self.faked = False  # đã nhắc model đừng tự viết ra kết quả hay lời gọi tool
         self.reminded = False  # lời nhắc rà và cập nhật hỏng, chung một lần
 
     async def go(self) -> TurnOutcome:
@@ -423,9 +425,9 @@ class _Run:
                 await self._emit("text_dropped")  # chữ đã chảy ra màn hình nhưng không có thật
                 if finishing and not reply.cut and not self.faked:
                     self.faked = True
-                    await self._nudge(FAKED_TEXT)
+                    await self._nudge(WRITTEN_CALL_TEXT if writes_call(reply.text) else FAKED_TEXT)
                     continue
-                if finishing and not self.calls:
+                if finishing and (not self.calls or not words):
                     words = f"{words}\n\n{FAKED_TOLD}".strip()
                 reply.text = words
             if question is not None:

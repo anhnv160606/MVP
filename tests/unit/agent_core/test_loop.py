@@ -10,7 +10,14 @@ import time
 import pytest
 
 from agent_core.budget import TokenBudget
-from agent_core.context import FAKED_TEXT, FAKED_TOLD, NUDGE, REVIEW_TEXT, skill_text
+from agent_core.context import (
+    FAKED_TEXT,
+    FAKED_TOLD,
+    NUDGE,
+    REVIEW_TEXT,
+    WRITTEN_CALL_TEXT,
+    skill_text,
+)
 from agent_core.loop import CUT_CALL_TEXT, RESUME_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
@@ -1052,3 +1059,34 @@ def test_a_model_that_keeps_faking_is_not_believed(world):
         [Step(text=FAKE), Step(text=FAKE)], world.turn(said("Xem ổ cắm"))
     )
     assert provider.finished and outcome.text == f"Không xem được.\n\n{FAKED_TOLD}"
+
+
+WRITTEN = 'sizing_get_draft(section="lines")'
+
+
+def test_a_call_written_as_text_is_dropped_and_really_made(world):
+    steps = [
+        Step(text=WRITTEN),
+        Step(
+            calls=[("placement_get_draft", {"limit": 3})],
+            expect=lambda r: (
+                r.messages[-1].content == WRITTEN_CALL_TEXT
+                and not any(m.content == WRITTEN for m in r.messages)
+            ),
+        ),
+        Step(text="Ổ cắm ổn."),
+    ]
+    outcome, heard, provider = world.run(steps, world.turn(said("Xem ổ cắm")))
+    assert provider.finished and (outcome.status, outcome.text) == ("done", "Ổ cắm ổn.")
+    assert "text_dropped" in [e.type for e in heard.events]
+    assert not [m for m in heard.messages if WRITTEN in m.content]
+
+
+def test_writing_the_call_again_after_a_real_one_never_ends_in_silence(world):
+    steps = [
+        Step(calls=[("placement_get_draft", {"limit": 3})]),
+        Step(text=WRITTEN),
+        Step(text=WRITTEN),
+    ]
+    outcome, _heard, provider = world.run(steps, world.turn(said("Xem ổ cắm")))
+    assert provider.finished and outcome.text == FAKED_TOLD
