@@ -4,6 +4,17 @@ import {
   chatControls, chatEntries, lastTurnText, mergeTimeline, meterEvent, meterText, meterTick, newMeter, recomputeText, tokenText, toolText,
 } from "./ui.js";
 
+// Việc của lần gọi model đang chạy, suy từ sự kiện. Không rõ (vừa gửi, vừa tải lại trang, giữa hai lần gọi)
+// thì nói chung chung, không đoán.
+const STEP_TEXT = {
+  "": "Đang xử lý…",
+  reading: "Đang đọc ngữ cảnh…",
+  answering: "Đang trả lời…",
+  calling: "Đang soạn lời gọi tool…",
+  waiting: "Chờ gọi lại model…",
+};
+const STEP_AFTER = { model_start: "reading", text_delta: "answering", call_delta: "calling", retrying: "waiting", usage: "" };
+
 /** `changeEntries()`: các đợt thay đổi dạng {at, node}. `onTurnEnd()`: tải lại bản nháp sau lượt. */
 export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   let data = null; // kết quả GET /agent
@@ -15,7 +26,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   let waiting = null; // sự kiện nút bấm, gửi khi các giai đoạn chạy xong
 
   function fresh() {
-    return { runId: null, text: "", items: [], tools: new Map() };
+    return { runId: null, step: "", text: "", items: [], tools: new Map() };
   }
 
   const base = () => `/projects/${getState().projectId}/agent`;
@@ -71,7 +82,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
     if (on && !clock) startClock();
     if (!on) stopClock();
     const tool = [...live.tools.values()].at(-1);
-    const doing = !on ? "" : tool ? `${tool.label}…` : live.waiting ? "Chờ gọi lại model…" : live.text ? "Đang trả lời…" : "Đang nghĩ…";
+    const doing = !on ? "" : tool ? `${tool.label}…` : STEP_TEXT[live.step];
     const spent = on ? meterText(clock.meter, (Date.now() - clock.startedAt) / 1000) : lastTurnText(data && data.conversation);
     if ($("chat-doing").textContent !== doing) $("chat-doing").textContent = doing;
     if ($("chat-meter").textContent !== spent) $("chat-meter").textContent = spent;
@@ -158,7 +169,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
     }
     const now = new Date().toISOString();
     if (clock) clock.meter = meterEvent(clock.meter, type, payload);
-    if (type === "model_start") live.waiting = false;
+    live.step = STEP_AFTER[type] ?? live.step;
     if (type === "model_start" || type === "call_delta") return renderStatus();
     if (type === "text_delta") live.text += payload.text;
     else if (type === "message") {
@@ -166,7 +177,6 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
       live.text = "";
       return render();
     } else if (type === "retrying") {
-      live.waiting = true;
       live.text = ""; // lần gọi hỏng, model sẽ trả lời lại từ đầu
       say(`Chưa gọi được model, thử lại sau ${payload.wait_s} giây.`);
     } else if (type === "tool_start") live.tools.set(payload.call_id, { label: toolText(payload.name, payload.stage) });

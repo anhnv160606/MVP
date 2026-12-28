@@ -2,6 +2,15 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Dòng trạng thái chat nói đúng việc model đang làm (sửa M58) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push): bỏ "Đang nghĩ…"; dòng trạng thái hiện "Đang đọc ngữ cảnh…", "Đang soạn lời gọi tool…", "Đang trả lời…", chưa rõ thì "Đang xử lý…". Chỉ giao diện, không đổi `agent_core/`, API hay sự kiện. Chi tiết: `docs/agent-flow.md` §6.10 (M58).
+- **Lý do:** suy luận của model đang tắt nên "Đang nghĩ" gây hiểu nhầm. Người dùng chọn không thêm suy luận.
+- **Kỳ vọng test đã đổi:** `test_chat_ui.py::test_running_line_counts_time_and_tokens` theo chữ mới.
+- **Chưa làm:** integration, e2e và model thật chưa chạy cho thay đổi này; M58 giữ `in_progress`.
+- **Hạn chế đã biết:** `call_delta` gộp mỗi 40 ký tự, nên lời gọi tool có tham số ngắn hơn không hiện "Đang soạn lời gọi tool…".
+- **File đã sửa:** `api/static/chat.js`, `tests/unit/api/test_chat_ui.py`, `docs/agent-flow.md`.
+
 ## Khung chat phóng to, thu gọn, kéo rộng (M61) — 2026-12-28
 
 - **Đã làm** (nhánh `feat/agent-flow`, chưa push). Chỉ giao diện, test và tài liệu; không đổi API, engine, `agent_core/`. Chi tiết: `docs/agent-flow.md` §8 "Đã làm (M61)".

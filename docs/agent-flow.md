@@ -550,6 +550,7 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 **M58, token và đồng hồ của lượt.**
 
 - Một dòng trạng thái ở chân khung chat thay cho dòng "N giây" của từng tool. Đang chạy: việc đang làm, số giây, token ước tính (có `~`). Xong: thời gian và tổng token của lượt.
+- Việc đang làm suy từ sự kiện (`STEP_AFTER` trong `api/static/chat.js`): `model_start` là "Đang đọc ngữ cảnh…" (đã gửi, model chưa trả gì), `text_delta` là "Đang trả lời…", `call_delta` là "Đang soạn lời gọi tool…", `retrying` là "Chờ gọi lại model…"; đang chạy tool thì hiện tên tool. Chưa rõ thì "Đang xử lý…". Không có chữ "Đang nghĩ" vì suy luận của model đang tắt (§6.5) (người dùng yêu cầu 2026-12-28).
 - Sự kiện mới: `model_start` (token đầu vào ước tính của lần gọi) và `call_delta` (số ký tự tham số tool đang soạn, gộp mỗi `CALL_DELTA_CHARS = 40` ký tự **(tự quyết)**; không kèm nội dung). `usage` có thêm `turn_used`. Số trên màn hình không bao giờ tụt trong một lượt.
 - `TurnOutcome` thêm `turn_tokens`, `tokens_estimated`, `duration_s`, để trống được nên hội thoại cũ vẫn đọc được; nằm trong `last_outcome` (jsonb) nên không cần migration. Dấu `~` ở tổng cuối chỉ còn khi có lần gọi mà API không trả số.
 - `GET /projects/{id}/agent` trả `turn_elapsed_s` do server tính, để tải lại giữa lượt vẫn đếm đúng dù đồng hồ máy kỹ sư lệch.
