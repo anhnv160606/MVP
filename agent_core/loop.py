@@ -88,8 +88,6 @@ NO_IMAGES_TEXT = (
 )
 RUNS_ENGINE = frozenset({"stage_start", "stage_continue"})
 
-# Model chạm max_output_tokens: chữ hoặc tham số tool dừng giữa chừng.
-CUT_TEXT = "Câu trả lời trên bị cắt vì quá dài. Bấm Tiếp tục để tôi làm nốt."
 SAME_READ_TEXT = (
     f"Đã đọc đúng nội dung này {MAX_SAME_READ} lần mà bản nháp không đổi. Trả lời kỹ sư bằng những gì đã "
     "biết, hoặc hỏi kỹ sư chỗ chưa rõ."
@@ -428,8 +426,6 @@ class _Run:
                 text = reply.text
                 if missing:
                     text += "\n\n" + await self._own_up()
-                if reply.cut:  # go() nói nốt phần lỗi mới và phần cập nhật hỏng
-                    raise _Stop("limit", self._progress(CUT_TEXT))
                 warned = await self._warned()
                 told_last = (self.no_images, self.new_errors.for_engineer(), self.trouble, warned)
                 for told in filter(None, told_last):

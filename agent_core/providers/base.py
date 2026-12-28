@@ -15,6 +15,7 @@ class ChatRequest:
     system: str
     messages: list[ChatMessage]
     tools: list[dict[str, Any]] = field(default_factory=list)  # {name, description, parameters}
+    # Chỉ để chừa chỗ khi ước tính token (budget.py); không gửi cho model, câu trả lời dài tùy model.
     max_output_tokens: int = 4_096
 
 

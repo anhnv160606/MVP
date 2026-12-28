@@ -37,7 +37,7 @@ class Step:
     )
     error: ProviderError | None = None  # phát sau phần chữ
     expect: Callable[[ChatRequest], bool] | None = None
-    reason: str | None = None  # "length": bị cắt vì chạm max_output_tokens
+    reason: str | None = None  # "length": chạm giới hạn đầu ra của chính model
     hold: asyncio.Event | None = None  # đứng chờ sau phần chữ, để thử nút Dừng
 
 

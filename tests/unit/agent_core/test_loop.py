@@ -11,7 +11,7 @@ import pytest
 
 from agent_core.budget import TokenBudget
 from agent_core.context import FAKED_TEXT, FAKED_TOLD, NUDGE, REVIEW_TEXT, skill_text
-from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT, RESUME_TEXT
+from agent_core.loop import CUT_CALL_TEXT, RESUME_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
 from agent_core.tools import Toolbox
@@ -335,11 +335,11 @@ def test_engineer_edits_since_the_last_turn_are_told(world, outlet):
     assert "Kỹ sư vừa đổi" in provider.requests[0].messages[0].content
 
 
-def test_answer_cut_by_the_output_limit_is_not_reported_as_done(world):
+def test_long_answer_does_not_stop_the_turn(world):
     steps = [Step(text="Phòng khách có ba", reason="length")]
     outcome, heard, _ = world.run(steps, world.turn(said("Liệt kê ổ cắm")))
-    assert (outcome.status, outcome.text) == ("limit", CUT_TEXT)
-    assert [m.content for m in heard.messages] == ["Phòng khách có ba", CUT_TEXT]
+    assert (outcome.status, outcome.text) == ("done", "Phòng khách có ba")
+    assert [m.content for m in heard.messages] == ["Phòng khách có ba"]
 
 
 @pytest.mark.parametrize("cut", ["", '{"expected_version": 1, "operations": [{"op'])
@@ -373,15 +373,15 @@ def test_whole_call_at_the_output_limit_still_runs(world):
     assert outcome.status == "done" and heard.results()[0][1]["status"] == "ok"
 
 
-def test_cut_answer_after_a_missed_review_says_both(world):
+def test_long_answer_after_a_missed_review_still_owns_up(world):
     steps = [
         Step(text="Đã xong"),
         Step(text="Vẫn chưa", reason="length"),
     ]
     event = ChatMessage(role="user", origin="event", content="Kỹ sư đã bấm Đồng ý.")
     outcome, heard, _ = world.run(steps, world.turn(event))
-    assert outcome.status == "limit"
-    assert "chưa rà đủ" in heard.messages[-2].content and heard.messages[-1].content == CUT_TEXT
+    assert outcome.status == "done"
+    assert "chưa rà đủ" in heard.messages[-1].content
 
 
 def test_too_many_rounds_stop(world):
