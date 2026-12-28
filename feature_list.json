@@ -1995,5 +1995,36 @@
       "evidence": "",
       "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử lại với model thật."
     }
+    },
+    {
+      "id": "M63",
+      "title": "Model tự hỏi kỹ sư kèm nút trả lời, bỏ nút đi tiếp theo tab",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.12"
+      ],
+      "depends_on": [
+        "M62"
+      ],
+      "description": "Tool ask_engineer của lõi agent: câu hỏi nằm trong phần chữ, lựa chọn hiện thành nút; bấm nút gửi đúng chữ trên nút như tin nhắn kỹ sư; trạng thái đọc từ agent_messages. Bỏ nút Đồng ý, đi tiếp suy từ giai đoạn đang mở.",
+      "acceptance_criteria": [
+        "Đổi tab giai đoạn không làm hiện hay đổi nút gợi ý",
+        "Lượt có hỏi thì có cả câu hỏi bằng chữ và nút; lượt không hỏi thì không có nút",
+        "Bấm nút là trả lời luôn, chữ trên nút dùng được làm request_quote",
+        "Có tin nhắn mới hoặc đã trả lời thì nút cũ bị từ chối; tải lại trang vẫn đúng câu hỏi còn hiệu lực",
+        "Bấm nút không duyệt cuối, không apply, không export"
+      ],
+      "verification": {
+        "unit": [
+          "test_questions.py, test_answers_ui.py, test_loop.py, test_flow_ui.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_frontend_smoke.py, test_agent_chat.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử với model thật nên chưa biết model có gọi ask_engineer đều không."
   ]
 }

@@ -2,6 +2,20 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Model tự hỏi kỹ sư kèm nút trả lời, bỏ nút đi tiếp theo tab (M63) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`). Quy tắc chi tiết: `docs/agent-flow.md` §6.12.
+  - Tool `ask_engineer` của lõi agent: câu hỏi nằm trong phần chữ, 1–4 lựa chọn hiện thành nút trên ô nhập.
+  - Bấm nút gọi `POST /agent/answers`; chữ trên nút thành tin nhắn của kỹ sư. Nút cũ trả `409 QUESTION_CLOSED`.
+  - Câu hỏi lưu ở `ChatMessage.ask` trong `agent_messages`, không có migration.
+  - Bỏ nút "Đồng ý, đi tiếp" và `agreeState()`.
+- **Quyết định người dùng:** gợi ý bước tiếp do model đưa ra, không suy từ tab. Model hỏi mà quên nút thì được nhắc một lần, chấp nhận tốn thêm một lần gọi.
+- **Kiểm chứng:** ruff, mypy, `validate_feature_list.py`, `check-architecture.sh` đạt. Unit **chưa có lượt đầy đủ** trên code cuối: đạt `workflow`, `api`, `config`, `contracts`, `database`, `dxf_engine`, `exports`, `sld`, `test_evals.py`, `test_questions.py`. `test_loop.py` đạt ở lượt trước đó, nhưng crash trong `ifcopenshell` khi chạy 7 tiến trình song song (máy còn 0,4 GB RAM), `engines` + `ifc_engine` cũng vậy; người dùng dừng test để tự chạy, nên hai nhóm này cùng `mcp_server`, `phase0`, `phase1`, `tools` chưa có kết quả. Thử trên trình duyệt với dữ liệu giả, LLM giả: đổi 6 giai đoạn không sinh hay đổi nút, tải lại trang vẫn còn nút, bấm nút gửi đúng chữ, model quên nút thì nút vẫn hiện.
+- **Chưa làm:** integration `--run-cloud`, e2e và model thật **chưa chạy**, nên M63 giữ `in_progress`. Chưa biết model thật có gọi `ask_engineer` đều không. Model xong một phase mà không hỏi gì thì lõi không nhắc.
+- **Test đã đổi:** `test_flow_ui.py` bỏ test của nút cũ; `test_frontend_smoke.py` và `test_agent_chat.py` theo giao diện và trường `question` mới; `test_loop.py` đổi câu mẫu có dấu hỏi vì câu hỏi giờ thêm một lần gọi model; `tests/evals/scenarios.py` cho bốn câu trả lời mẫu có hỏi dùng `ask_engineer`.
+- **Còn để lại:** API `/stages/{stage}/agree` và sự kiện `agreed` không còn giao diện nào gọi.
+- **File chính:** `agent_core/{tools,loop,context,conversation,prompt_view}.py`, `contracts/agent.py`, `api/routes/chat.py`, `api/static/{chat,flow,ui,app}.js`, `index.html`, `styles.css`; test mới `test_questions.py`, `test_answers_ui.py`.
+
 ## Chat tự nối lại, không để model bịa kết quả tool, tra ID phòng (M62) — 2026-12-28
 
 - **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.11.

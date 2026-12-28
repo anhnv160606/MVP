@@ -32,14 +32,14 @@ Giữ nguyên các giá trị trong `stage_states.status` để không phải đ
 
 Thêm hai dữ liệu:
 
-- `stage_states.agreed_version`: version kỹ sư bấm "Đồng ý, đi tiếp". Chỉ để hiển thị, **không điều kiện nào đọc nó để chặn việc gì**.
+- `stage_states.agreed_version`: version kỹ sư đồng ý đi tiếp. Chỉ để hiển thị, **không điều kiện nào đọc nó để chặn việc gì**.
 - `project_state.current_stage`: phase đang làm. Dùng để biết agent được tự chỉnh ở đâu (§5.3).
 
 ### 2.2 Ba khái niệm
 
 | Khái niệm | Ai làm | Tác dụng |
 |---|---|---|
-| **Đồng ý, đi tiếp** | Nút bấm, hoặc lời kỹ sư trong chat | Ghi `agreed_version`, tính lại phần "cần cập nhật", chuyển `current_stage`, chạy phase sau nếu chưa có bản nháp. Không khóa gì |
+| **Đồng ý, đi tiếp** | Lời kỹ sư trong chat: gõ, hoặc bấm nút trả lời do agent đưa ra (§6.12) | Ghi `agreed_version`, tính lại phần "cần cập nhật", chuyển `current_stage`, chạy phase sau nếu chưa có bản nháp. Không khóa gì |
 | **Cần cập nhật** | Hệ thống suy ra | Phase còn ghim version nguồn cũ. Số liệu vẫn hiện nhưng có nhãn; chặn duyệt cuối |
 | **Duyệt cuối** | **Chỉ nút của kỹ sư** | Chốt bộ bốn version, ghi IFC, mở xuất hồ sơ. Lời "đồng ý" trong chat không bao giờ là duyệt cuối |
 
@@ -392,7 +392,7 @@ agent_core/
 
 ### 6.2 Vòng lặp
 
-1. Nhận tin nhắn, hoặc sự kiện như "kỹ sư đã đồng ý đi tiếp".
+1. Nhận tin nhắn (gõ hoặc bấm nút trả lời, §6.12), hoặc sự kiện như "kỹ sư đã nộp bảng hỏi".
 2. Dựng ngữ cảnh: quy tắc chung, skill của phase, trạng thái, `ChangeSet` mới của kỹ sư, lịch sử rút gọn, tool của phase.
 3. Kiểm trần token **trước khi gọi**: đã dùng + ước tính đầu vào + tối đa đầu ra.
 4. Gọi model, phát chữ dần ra WebSocket.
@@ -506,7 +506,7 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 
 **M54, không tự sang phase mới.**
 
-- `Toolbox._check_stage()` từ chối `stage_start` khi phase được gọi đứng sau `current_stage` (đọc từ `HostTools.overview()` ngay lúc gọi). Sang phase mới chỉ bằng `stage_continue` có lời kỹ sư, hoặc nút "Đồng ý, đi tiếp". Phase đó đang có phiên mở thì vẫn nhận lại được.
+- `Toolbox._check_stage()` từ chối `stage_start` khi phase được gọi đứng sau `current_stage` (đọc từ `HostTools.overview()` ngay lúc gọi). Sang phase mới chỉ bằng `stage_continue` có lời kỹ sư, kể cả lời gửi bằng nút trả lời (§6.12). Phase đó đang có phiên mở thì vẫn nhận lại được.
 - Phase bằng hoặc trước `current_stage` không đổi: chạy lại, chạy tủ điện sau khi đặt tủ tổng, chạy thiết bị sau khi nộp bảng hỏi.
 - Chỉ chặn ở lõi agent. Host MCP vẫn tự gọi được `stage_start` cho phase sau; skill chung dặn không làm vậy.
 - Panels chỉ có tủ tổng cũng là một bản nháp, nên tính lại sẽ dựng luôn cả phương án tủ điện. Người dùng chốt 2026-12-27: khi `current_stage` còn là devices thì lõi agent từ chối `design_recompute` và bỏ qua bước cập nhật cuối lượt (`Toolbox._first_panels_run()`); tủ điện được dựng khi kỹ sư đồng ý đi tiếp. Nút Cập nhật và MCP không đổi.
@@ -584,6 +584,18 @@ Người dùng duyệt 2026-12-28, sau khi thử thật với Qwen3-VL-30B tự 
 ## 7. Danh sách tự rà
 
 **E** = engine kiểm, có mã lỗi hoặc số đo. **L** = LLM đánh giá, chỉ được dẫn tới chỉnh nhỏ trong phase hiện tại hoặc đề xuất.
+### 6.12 Agent hỏi kỹ sư kèm nút trả lời (M63)
+
+Người dùng chốt 2026-12-28. Thay nút "Đồng ý, đi tiếp → …" cũ: nút đó suy từ phase đang mở nên lúc nào cũng hiện, kể cả khi các phase sau đã xong.
+
+- **Do model đưa ra.** `ask_engineer(question, options)` là tool riêng của lõi (`ASK_SCHEMA` trong `agent_core/tools.py`), không có ở MCP. Hợp lệ và đứng một mình thì kết thúc lượt; gọi kèm việc khác hoặc sai tham số thì trả lỗi cho model. 1–4 nút, mỗi nút tối đa 80 ký tự **(tự quyết)**.
+- **Hai dạng.** Câu hỏi luôn có trong phần chữ (`with_question()`), các lựa chọn hiện thành nút ngay trên ô nhập. Lượt không hỏi thì không có nút. Khi code phải dừng vì model thử mãi không được (`needs_engineer`) cũng có nút.
+- **Model hỏi mà quên nút:** câu trả lời kết thúc bằng dấu hỏi thì lõi xin nút đúng một lần (`BUTTONS_TEXT`), chỉ gửi tool này. Không được, hết trần token hay lỗi mạng thì giữ câu trả lời bằng chữ, lượt vẫn xong. Model làm xong phase mà không hỏi gì thì không bị nhắc.
+- **Lưu:** `ChatMessage.ask` trong `agent_messages`, không cần migration. `open_question()` suy ra câu hỏi còn hiệu lực từ kho: có tin nhắn, sự kiện hay lời nhắc nào sau nó, hoặc lượt đang chạy, thì hết. Vì vậy tải lại trang hay khởi động lại server vẫn đúng.
+- **Bấm nút:** `POST /projects/{id}/agent/answers` nhận `conversation_id`, `seq`, vị trí nút; server lấy chữ từ kho và ghi thành tin nhắn của kỹ sư (`origin="engineer"`), nên trích làm `request_quote` được. Chữ gửi đi đúng là chữ kỹ sư thấy trên nút. Nút cũ trả `409 QUESTION_CLOSED`.
+- **Không phải duyệt cuối.** Nút chỉ gửi lời; quyền của agent không đổi. `RULES` dặn không đưa nút cho duyệt cuối, nộp bảng hỏi, đồng ý đề xuất, xuất hồ sơ.
+- API `/stages/{stage}/agree` và sự kiện `agreed` còn giữ, nhưng giao diện không gọi nữa. Chưa có khóa model thì chạy từng phase bằng nút "Chạy".
+
 
 | Phase | Mục | Loại |
 |---|---|---|
@@ -632,14 +644,15 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 │                              │ │ Sụt áp <trước> → <sau> %                  │   │
 │                              │ │ [Đồng ý] [Giữ nguyên] [Chọn vị trí khác]  │   │
 │                              │ └───────────────────────────────────────────┘   │
-│                              │ [Đồng ý, đi tiếp → Sizing]                       │
+│                              │ [Đồng ý, đi tiếp sang sizing]                    │
+│                              │ [Tôi muốn sửa tuyến trước]                       │
 │                              │ > nhập tin nhắn…                        [Dừng]   │
 └──────────────────────────────┴──────────────────────────────────────────────────┘
 ```
 
 - **Thẻ bảng hỏi:** dùng lại định nghĩa câu hỏi và cách điền sẵn từ IFC của `questionnaire.js`; chia nhóm, tick ngay trong chat. Câu trả lời lưu nháp; **nộp vẫn là nút của kỹ sư** trên thẻ.
 - **Thanh phase:** bấm phase nào cũng vào xem và sửa được. Phase cần cập nhật có nhãn và nút "Cập nhật".
-- **Đồng ý, đi tiếp** nằm trong chat. **Duyệt cuối** nằm ở cột trái, cạnh nút Xuất, tách khỏi chat để không nhầm; chỉ hiện khi bấm được *(M61)*.
+- **Nút trả lời** trong chat do agent đưa ra khi cần ý kiến (§6.12), không suy từ phase đang mở. **Duyệt cuối** nằm ở cột trái, cạnh nút Xuất, tách khỏi chat để không nhầm; chỉ hiện khi bấm được *(M61)*.
 - **Hộp thoại duyệt cuối:** bốn version, số lỗi và cảnh báo từng phase, ô xác nhận; nút duyệt trong hộp thoại tắt kèm lý do khi chưa đánh dấu đủ.
 - Kéo thả trên mặt bằng hiện thành một dòng trong chat ("Bạn đã dời …") để hai bên cùng biết.
 - Chưa có khóa API: chat báo cách cấu hình; mọi việc khác vẫn dùng được.
@@ -648,6 +661,8 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 **Đã làm (M39, chưa có chat).** `api/static/flow.js` + logic thuần trong `ui.js`. "Đồng ý, đi tiếp" và danh sách thay đổi tạm ở cột phải, dời vào chat ở M48. "Cập nhật" là một nút cho mọi giai đoạn cũ; khi chính thiết bị cũ (bảng hỏi, mặt bằng đổi) thì bấm lần đầu chạy lại thiết bị, lần sau cập nhật phần còn lại. Hộp thoại duyệt giữ bộ version lúc mở: có sửa sau đó thì server từ chối.
 
 **Đã làm (M43).** `api/static/proposals.js` + `proposalView`, `decisionNotice` trong `ui.js`. Hộp "Đề xuất" ở cột phải: bấm tìm, mỗi thẻ nêu vấn đề, bảng trước/sau và ba nút. Vị trí cũ (vòng rỗng), mới (vòng đặc) và mũi tên nối hiện trên mặt bằng; "Chọn vị trí khác" cho bấm một điểm rồi server tính thử thẻ mới, Esc để bỏ. Số cả hệ thống của thẻ so theo mức chênh, nên áp dụng một thẻ không bắt hỏi lại các thẻ không liên quan.
+Nút "Đồng ý, đi tiếp" nêu ở các mục M39, M46 dưới đây đã bỏ ở M63 (§6.12).
+
 
 **Đã làm (M46).** Cột phải là chat (`api/static/chat.js`, logic trong `ui.js`): tin nhắn, bước đã làm và danh sách thay đổi xếp theo thời gian; thẻ bảng hỏi và thẻ đề xuất ngay dưới; nút "Đồng ý, đi tiếp" và ô nhập ghim ở đáy. Tiêu đề khung là "Trợ lý thiết kế".
 

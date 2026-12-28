@@ -130,9 +130,7 @@ const flow = createFlow({
   notify: (text) => log({ type: "message", payload: { text } }),
   getState: () => state,
   refresh,
-  goTo: selectStage,
   onChanges: () => chat.render(),
-  onAgreed: () => chat.announce("agreed"),
   onFinalReady: layout.setFinalReady,
 });
 

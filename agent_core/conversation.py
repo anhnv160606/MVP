@@ -76,6 +76,21 @@ def openings(history: Sequence[StoredMessage]) -> list[str]:
     return [m.created_at for m in history if m.message.role == "user" and not is_nudge(m.message)]
 
 
+def open_question(
+    conversation: Conversation | None, rows: Sequence[StoredMessage]
+) -> StoredMessage | None:
+    """Câu hỏi có nút còn chờ kỹ sư trả lời, đọc từ kho. Có tin nhắn hay lời nhắc nào sau nó, hoặc lượt
+    đang chạy, thì nút hết hiệu lực."""
+    if conversation is None or conversation.status == "running":
+        return None
+    for stored in reversed(rows):
+        if stored.message.role == "user":
+            return None
+        if stored.message.ask is not None:
+            return stored
+    return None
+
+
 def _previous_opening(history: Sequence[StoredMessage]) -> str | None:
     """Lúc mở lượt trước. Tính từ lúc mở, không phải lúc xong: kỹ sư vẫn sửa được khi agent đang chạy."""
     opened = openings(history)

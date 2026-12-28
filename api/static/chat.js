@@ -1,7 +1,7 @@
 // Chat với trợ lý thiết kế (M46, docs/agent-flow.md §8). Logic thuần nằm ở ui.js; chữ của model và chữ
 // trong bản vẽ chỉ đưa vào bằng textContent.
 import {
-  chatControls, chatEntries, lastTurnText, mergeTimeline, meterEvent, meterText, meterTick, newMeter, recomputeText, tokenText, toolText,
+  chatControls, chatEntries, lastTurnText, mergeTimeline, meterEvent, meterText, meterTick, newMeter, openQuestion, recomputeText, tokenText, toolText,
 } from "./ui.js";
 
 // Việc của lần gọi model đang chạy, suy từ sự kiện. Không rõ (vừa gửi, vừa tải lại trang, giữa hai lần gọi)
@@ -28,6 +28,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   let retry = 0;
   let clock = null; // {timer, startedAt, meter} khi lượt đang chạy
   let heard = Date.now(); // lần gần nhất biết chắc lượt còn chạy
+  let answers = ""; // câu hỏi đang vẽ nút
   let waiting = null; // sự kiện nút bấm, gửi khi các giai đoạn chạy xong
 
   function fresh() {
@@ -174,7 +175,27 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
     $("btn-raise").hidden = !state.raiseTo;
     $("btn-raise").textContent = state.raiseTo ? `Nâng trần lên ${tokenText({ used_tokens: 0, token_limit: state.raiseTo }).limit}` : "";
     $("btn-new-chat").disabled = !state.canRestart;
+    renderAnswers();
     renderLive();
+  }
+
+  /** Nút trả lời câu trợ lý vừa hỏi (M63). Chỉ dựng lại khi đổi câu hỏi, để không mất focus. */
+  function renderAnswers() {
+    const asked = openQuestion({ data, running: running() });
+    const box = $("chat-answers");
+    box.hidden = !asked;
+    const key = asked ? asked.key : "";
+    if (key === answers) return;
+    answers = key;
+    box.ariaLabel = asked ? asked.question : "";
+    const { conversation_id, seq, options = [] } = asked || {};
+    box.replaceChildren(
+      ...options.map((label, option) => {
+        const button = el("button", { type: "button", className: option ? "" : "primary", textContent: label });
+        button.addEventListener("click", () => post("answers", { conversation_id, seq, option }));
+        return button;
+      }),
+    );
   }
 
   function renderLive() {
@@ -294,7 +315,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   });
   $("btn-new-chat").addEventListener("click", () => {
     restart = true;
-    data = { ...data, conversation: null, items: [] };
+    data = { ...data, conversation: null, question: null, items: [] };
     say("Hội thoại mới: tin nhắn tới không kèm lịch sử cũ. Bản nháp giữ nguyên.");
     render();
     $("chat-input").focus();

@@ -50,6 +50,13 @@ class RoomPicture(Contract):
     versions: dict[str, int]  # version bản nháp của từng giai đoạn lúc vẽ
 
 
+class EngineerQuestion(Contract):
+    """Câu agent hỏi kỹ sư kèm các nút trả lời (M63). Bấm nút là gửi đúng chữ trên nút."""
+
+    question: str = Field(min_length=1, max_length=500)
+    options: list[str] = Field(min_length=1, max_length=4)
+
+
 class ChatMessage(Contract):
     role: Literal["user", "assistant", "tool"]
     content: str = ""
@@ -61,6 +68,7 @@ class ChatMessage(Contract):
     ok: bool | None = None  # vai tool: lời gọi thành công
     summary: str | None = None  # vai tool: một dòng thay cho kết quả khi rút gọn lịch sử
     images: list[str] = Field(default_factory=list)  # data URL, chỉ vai user, chỉ để hiểu bố cục
+    ask: EngineerQuestion | None = None  # vai assistant: câu hỏi có nút trả lời
     room: RoomPicture | None = None  # lõi vẽ ảnh này vào images ngay trước khi gọi model
 
 

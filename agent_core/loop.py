@@ -18,6 +18,8 @@ from typing import Any
 
 from agent_core.budget import TokenBudget
 from agent_core.context import (
+    ASK_AGAIN,
+    BUTTONS_TEXT,
     FAKED_TEXT,
     FAKED_TOLD,
     NO_PICTURE,
@@ -25,11 +27,13 @@ from agent_core.context import (
     REVIEW_TEXT,
     ROOM_TEXT,
     STALE_PICTURE,
+    asks,
     compact,
     is_nudge,
     own_words,
     situation,
     system_prompt,
+    with_question,
 )
 from agent_core.new_warnings import NewWarnings, named_in_reviews
 from agent_core.providers.base import (
@@ -44,11 +48,14 @@ from agent_core.providers.base import (
 )
 from agent_core.repairs import MAX_REPAIRS, STAGE_TEXT, NewErrors
 from agent_core.tools import (
+    ASK_ENGINEER,
+    ASK_SCHEMA,
     MAX_RESULT_CHARS,
     STAGES,
     Toolbox,
     ToolOutput,
     fail,
+    read_question,
     reviewed_versions,
     unclosed_sessions,
 )
@@ -56,6 +63,7 @@ from agent_core.trace import Scrubber, Trace
 from contracts.agent import (
     AgentEvent,
     ChatMessage,
+    EngineerQuestion,
     RoomPicture,
     TokenUsage,
     ToolCall,
@@ -87,6 +95,12 @@ NO_IMAGES_TEXT = (
     "Model đang dùng không nhận ảnh nên tôi làm bằng số liệu chữ, không nhìn được mặt bằng."
 )
 RUNS_ENGINE = frozenset({"stage_start", "stage_continue"})
+
+ASKED = "Đã hiện câu hỏi và các nút cho kỹ sư. Kỹ sư trả lời bằng tin nhắn kế tiếp."
+# Code tự hỏi khi model thử mãi không được.
+STUCK = EngineerQuestion(
+    question="Bạn muốn tôi làm thế nào?", options=["Thử cách khác", "Bỏ qua việc này"]
+)
 
 SAME_READ_TEXT = (
     f"Đã đọc đúng nội dung này {MAX_SAME_READ} lần mà bản nháp không đổi. Trả lời kỹ sư bằng những gì đã "
@@ -218,6 +232,14 @@ def _trouble(result: dict[str, Any]) -> str:
     )
 
 
+def _question(calls: Sequence[ToolCall]) -> EngineerQuestion | None:
+    """Câu hỏi kết thúc lượt: ``ask_engineer`` hợp lệ và đứng một mình."""
+    if len(calls) != 1 or calls[0].name != ASK_ENGINEER:
+        return None
+    found = read_question(calls[0])
+    return found if isinstance(found, EngineerQuestion) else None
+
+
 def _retry_delay(error: ProviderError, attempt: int) -> float:
     if error.code != ErrorCode.LLM_RATE_LIMITED:
         return RETRY_DELAY_S * attempt
@@ -281,7 +303,8 @@ class _Run:
             told = (stop.text, self.no_images, self.new_errors.for_engineer(), self.trouble, warned)
             text = " ".join(filter(None, told))
             outcome = self._outcome(stop.status, text, stop.code)
-            await self._record(ChatMessage(role="assistant", content=text))
+            ask = STUCK if stop.status == "needs_engineer" else None
+            await self._record(ChatMessage(role="assistant", content=text, ask=ask))
         except BaseException as error:
             # Server tắt hoặc lỗi chương trình: chỉ đóng phiên. Mất giữ chỗ: tiến trình khác đang làm tiếp
             # hội thoại này nên không ghi gì nữa.
@@ -392,20 +415,22 @@ class _Run:
             reply = await self._ask(request)
             if reply.reason == "content_filter":
                 raise _Stop("error", self._progress(FILTERED_TEXT), ErrorCode.LLM_BAD_REQUEST)
+            question = _question(reply.calls)
+            finishing = not reply.calls or question is not None
             words = own_words(reply.text)
             if words != reply.text:
                 await self._emit("text_dropped")  # chữ đã chảy ra màn hình nhưng không có thật
-                if not reply.calls and not reply.cut and not self.faked:
+                if finishing and not reply.cut and not self.faked:
                     self.faked = True
                     await self._nudge(FAKED_TEXT)
                     continue
-                if not reply.calls and not self.calls:
+                if finishing and not self.calls:
                     words = f"{words}\n\n{FAKED_TOLD}".strip()
                 reply.text = words
-            await self._record(
-                ChatMessage(role="assistant", content=reply.text, tool_calls=reply.calls)
-            )
-            if not reply.calls:
+            if question is not None:
+                reply.text = with_question(reply.text, question.question)
+            await self._say(reply, question)
+            if finishing:
                 # Cập nhật các giai đoạn sau trước khi coi câu trả lời là xong, để model kịp nói đúng kết quả.
                 await self._settle(answering=True)
                 if self._may_repair():
@@ -415,17 +440,21 @@ class _Run:
                         self.loop.host.issue_guides, self.new_errors.codes()
                     )
                     text = self.new_errors.for_model(self.repairs, guides)
-                    await self._nudge(f"{NUDGE} {text}")
+                    again = f"\n{ASK_AGAIN}" if question is not None else ""
+                    await self._nudge(f"{NUDGE} {text}{again}")
                     continue
                 missing = await self._review_missing()
                 if not self.reminded and (self.trouble or missing):
                     self.reminded = True
                     parts = [f"{NUDGE} {self.trouble}"] if self.trouble else []
-                    await self._nudge("\n".join(parts + [REVIEW_TEXT] * missing))
+                    parts += [REVIEW_TEXT] * missing + [ASK_AGAIN] * (question is not None)
+                    await self._nudge("\n".join(parts))
                     continue
                 text = reply.text
                 if missing:
                     text += "\n\n" + await self._own_up()
+                if question is None and asks(reply.text):
+                    await self._add_buttons()
                 warned = await self._warned()
                 told_last = (self.no_images, self.new_errors.for_engineer(), self.trouble, warned)
                 for told in filter(None, told_last):
@@ -434,6 +463,45 @@ class _Run:
                 return text
             await self._run_calls(reply.calls, cut=reply.cut)
             await self._show_rooms(reply.calls)
+
+    async def _say(self, reply: _Reply, question: EngineerQuestion | None) -> None:
+        await self._record(
+            ChatMessage(role="assistant", content=reply.text, tool_calls=reply.calls, ask=question)
+        )
+        if (
+            question is not None
+        ):  # lời gọi vẫn nằm trong lịch sử, để model thấy mình đã hỏi bằng tool
+            shown = ToolOutput(True, ASKED, "đã hỏi kỹ sư")
+            await self._record(self._tool_message(reply.calls[0], shown))
+
+    async def _add_buttons(self) -> None:
+        """Model hỏi kỹ sư mà quên đưa nút: xin nút đúng một lần. Câu trả lời đã xong và đã lưu, nên bước
+        này hỏng thì thôi, không làm hỏng lượt."""
+        if self.rounds >= self.loop._max_rounds or self.turn.cancel.is_set():
+            return
+        assert self.toolbox is not None
+        nudge = ChatMessage(role="user", origin="event", content=BUTTONS_TEXT)
+        request = ChatRequest(
+            system=system_prompt(*self.toolbox.stages),
+            messages=await self._with_pictures(
+                self._with_context(compact([*self.messages, nudge]))
+            ),
+            tools=[ASK_SCHEMA],
+        )
+        if not self.budget.allows(request) or not self.budget.turn_allows(request):
+            return
+        self.rounds += 1
+        try:
+            reply = await self._ask(request, keep_partial=False)
+        except _Stop:
+            await self._emit("text_dropped")
+            return
+        await self._emit("text_dropped")  # chỉ lấy nút, không lấy chữ
+        question = _question(reply.calls)
+        if question is None:
+            return
+        await self._nudge(BUTTONS_TEXT)
+        await self._say(_Reply(calls=reply.calls), question)
 
     def _may_repair(self) -> bool:
         """Còn lỗi mới và còn lượt sửa. Đã gửi mà model không ghi gì là nó chọn báo kỹ sư."""
@@ -521,7 +589,8 @@ class _Run:
             drawn = self.pictures[room.space_id] = (versions, url)
         return drawn[1] if drawn[0] == room.versions else None
 
-    async def _ask(self, request: ChatRequest) -> _Reply:
+    async def _ask(self, request: ChatRequest, *, keep_partial: bool = True) -> _Reply:
+        """``keep_partial``: chữ viết dở của lần gọi hỏng được lưu vào hội thoại."""
         pictured = any(m.images for m in request.messages)
         for attempt in range(1, MAX_ATTEMPTS + 1):
             reply = _Reply()
@@ -558,7 +627,7 @@ class _Run:
                 duration_ms=round((time.perf_counter() - started) * 1000),
             )
             if stopped:
-                if reply.text:
+                if reply.text and keep_partial:
                     await self._record(ChatMessage(role="assistant", content=reply.text + " […]"))
                 raise _Stop("cancelled", self._progress("Đã dừng theo yêu cầu."))
             if error is None:
@@ -572,7 +641,7 @@ class _Run:
                     continue
             log.warning("llm call failed", extra={"error_code": str(error.code)})
             if not error.retryable or attempt == MAX_ATTEMPTS:
-                if reply.text:
+                if reply.text and keep_partial:
                     await self._record(ChatMessage(role="assistant", content=reply.text + " […]"))
                 raise _Stop("error", self._progress(MESSAGES[error.code]), error.code)
             wait_s = _retry_delay(error, attempt)

@@ -273,10 +273,8 @@
           </div>
           <p id="chat-notice" class="sub warn-text" role="status" hidden></p>
           <button id="btn-see-proposals" type="button" class="link-btn" hidden></button>
-          <div id="agree-box" hidden>
-            <button id="btn-agree" type="button" class="primary"></button>
-            <p id="agree-hint" class="sub"></p>
-          </div>
+          <!-- M63: nút trả lời do model đưa ra, không suy từ giai đoạn đang mở -->
+          <div id="chat-answers" class="chat-answers" role="group" hidden></div>
           <form id="chat-form" class="chat-form">
             <textarea id="chat-input" rows="2" maxlength="4000" disabled aria-label="Tin nhắn cho trợ lý"
                       placeholder="Nhập tin nhắn… (Enter gửi, Shift+Enter xuống dòng)"></textarea>

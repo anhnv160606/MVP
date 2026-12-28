@@ -16,7 +16,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from contracts.agent import ChatMessage, ToolCall
+from contracts.agent import ChatMessage, EngineerQuestion, ToolCall
 from contracts.common import ErrorCode
 from workflow.host_tools import (
     READ_ONLY_TOOLS,
@@ -69,6 +69,43 @@ OPEN_STAGE_SCHEMA: dict[str, Any] = {
         "additionalProperties": False,
         "required": ["stage"],
         "properties": {"stage": {"type": "string", "enum": list(STAGES)}},
+    },
+}
+ASK_ENGINEER = "ask_engineer"
+MAX_OPTIONS = 4
+MAX_OPTION_CHARS = 80
+MAX_QUESTION_CHARS = 500
+ASK_SCHEMA: dict[str, Any] = {
+    "name": ASK_ENGINEER,
+    "description": (
+        "Ask the engineer one question and show the answers as buttons under the chat. Use it whenever "
+        "you need the engineer's opinion: a stage is finished and you propose what to do next, there is "
+        "a choice to make, or information is missing. Call it alone, as the last step of the turn, and "
+        "write your report as normal text in the same reply. The turn ends here; the button the engineer "
+        "presses comes back as the engineer's next message, word for word. The engineer can also type "
+        "another answer."
+    ),
+    "parameters": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["question", "options"],
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": "One short question in Vietnamese, ending with a question mark.",
+            },
+            "options": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_OPTIONS,
+                "items": {"type": "string", "maxLength": MAX_OPTION_CHARS},
+                "description": (
+                    "Button labels in Vietnamese, your recommendation first. Each is a complete answer "
+                    "in the engineer's own voice that is clear without the question, for example "
+                    "'Đồng ý, đi tiếp sang tủ điện'."
+                ),
+            },
+        },
     },
 }
 QUOTED_CONTINUE = (
@@ -365,6 +402,27 @@ def pack(result: dict[str, Any], room: int = MAX_RESULT_CHARS) -> ToolOutput:
     return ToolOutput(True, text, ", ".join(notes) or "xong", None, data)
 
 
+def read_question(call: ToolCall) -> EngineerQuestion | str:
+    """Câu hỏi trong lời gọi ``ask_engineer``, hoặc lý do không nhận."""
+    try:
+        arguments = json.loads(call.arguments or "{}")
+    except ValueError:
+        return "Tham số không phải JSON hợp lệ"
+    if not isinstance(arguments, dict) or set(arguments) != {"question", "options"}:
+        return "Cần đúng hai tham số: question và options"
+    question, options = arguments["question"], arguments["options"]
+    if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_CHARS:
+        return f"question phải là một câu hỏi, tối đa {MAX_QUESTION_CHARS} ký tự"
+    if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
+        return "options phải là danh sách chữ trên nút"
+    labels = [" ".join(o.split()) for o in options]
+    if not 1 <= len(labels) <= MAX_OPTIONS or len({_plain(o) for o in labels}) != len(labels):
+        return f"options cần 1 đến {MAX_OPTIONS} nút, không trùng nhau"
+    if not all(0 < len(o) <= MAX_OPTION_CHARS for o in labels):
+        return f"Chữ trên mỗi nút dài từ 1 đến {MAX_OPTION_CHARS} ký tự"
+    return EngineerQuestion(question=question.strip(), options=labels)
+
+
 class Toolbox:
     """Tool của một lượt. Mở thêm giai đoạn chỉ có tác dụng trong lượt này."""
 
@@ -411,7 +469,7 @@ class Toolbox:
     def schemas(self) -> list[dict[str, Any]]:
         by_name = {s["name"]: s for s in self._registry.schemas(self.names())}
         found = [self._visible(by_name[n]) for n in self.names() if n in by_name]
-        return [*found, OPEN_STAGE_SCHEMA]
+        return [*found, OPEN_STAGE_SCHEMA, ASK_SCHEMA]
 
     @staticmethod
     def _visible(schema: dict[str, Any]) -> dict[str, Any]:
@@ -433,7 +491,11 @@ class Toolbox:
 
     @staticmethod
     def is_write(name: str) -> bool:
-        return name not in READ_ONLY_TOOLS and name not in (OPEN_STAGE_TOOLS, ROOM_VIEW)
+        return name not in READ_ONLY_TOOLS and name not in (
+            OPEN_STAGE_TOOLS,
+            ROOM_VIEW,
+            ASK_ENGINEER,
+        )
 
     @staticmethod
     def stage_of(call: ToolCall) -> str | None:
@@ -446,6 +508,16 @@ class Toolbox:
 
     def run(self, call: ToolCall) -> ToolOutput:
         """Chạy một lời gọi (chặn luồng; vòng lặp gọi trong luồng nền)."""
+        if (
+            call.name == ASK_ENGINEER
+        ):  # câu hỏi hợp lệ đứng một mình thì vòng lặp đã nhận, không tới đây
+            wrong = read_question(call)
+            return fail(
+                ErrorCode.INVALID_TOOL_CALL,
+                wrong
+                if isinstance(wrong, str)
+                else "Chưa hỏi: làm xong các việc khác rồi mới hỏi, và gọi tool này một mình.",
+            )
         try:
             arguments = json.loads(call.arguments or "{}")
         except ValueError:

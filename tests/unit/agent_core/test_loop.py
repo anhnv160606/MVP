@@ -152,6 +152,7 @@ def test_same_failing_call_three_times_stops_and_asks(world):
     assert outcome.status == "needs_engineer" and provider.finished
     assert outcome.code == ErrorCode.INVALID_TOOL_CALL and "3 lần" in outcome.text
     assert heard.messages[-1].content == outcome.text
+    assert heard.messages[-1].ask.options  # code hỏi thì cũng có nút (M63)
 
 
 def test_engine_failure_is_contained(world, monkeypatch):
@@ -541,7 +542,9 @@ def test_change_list_keeps_the_whole_message_and_its_id(world):
 def test_old_or_forbidding_words_are_not_a_request(world, history):
     before = world.draft()["version"]
     call = asked_rename(world, "Đèn cũ", "đổi tên đèn này thành Đèn cũ")
-    steps = [Step(calls=[("placement_modify_draft", call)])] + [Step(text="Bạn muốn sao?")] * 2
+    steps = [Step(calls=[("placement_modify_draft", call)])] + [
+        Step(text="Bạn cho tôi biết ý bạn.")
+    ] * 2
     _outcome, heard, _ = world.run(
         steps[: 3 if history[-1] is PRESSED else 2], world.turn(*history)
     )

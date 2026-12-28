@@ -102,25 +102,6 @@ export function updateState(view) {
   };
 }
 
-/** Nút "Đồng ý, đi tiếp" (§2.2): không khóa gì và không phải duyệt cuối. Ẩn ở giai đoạn cuối. */
-export function agreeState(view, stage, draft) {
-  const next = DESIGN_STAGES[DESIGN_STAGES.indexOf(stage) + 1];
-  if (!DESIGN_STAGES.includes(stage) || !next) return { hidden: true, disabled: true, text: "", hint: "" };
-  const text = `Đồng ý, đi tiếp → ${STAGE_LABELS[next]}`;
-  const info = ((view && view.stages) || []).find((s) => s.stage === stage) || {};
-  if (!draft) return { hidden: false, disabled: true, text, hint: "Chưa có bản nháp để đi tiếp." };
-  if (!isEditable(info.status)) return { hidden: false, disabled: true, text, hint: "Giai đoạn đang chạy." };
-  const errors = ((draft.validation && draft.validation.issues) || []).filter((i) => i.severity === "error").length;
-  return {
-    hidden: false,
-    disabled: false,
-    text,
-    hint: errors
-      ? `Bản nháp còn ${errors} lỗi: vẫn đi tiếp được, phải hết lỗi mới duyệt cuối được.`
-      : "Không khóa gì: vẫn quay lại sửa được.",
-  };
-}
-
 /** Các dòng của hộp thoại duyệt cuối. */
 export function finalizeRows(view) {
   return ((view && view.bundle && view.bundle.stages) || []).map((s) => ({
@@ -212,6 +193,7 @@ const TOOL_LABELS = {
   stage_cancel: "Hủy phiên",
   stage_continue: "Đi tiếp",
   stage_tools_open: "Mở công cụ",
+  ask_engineer: "Hỏi kỹ sư",
   proposal_find: "Tìm đề xuất",
   proposal_present: "Đưa thẻ đề xuất",
   questionnaire_get_template: "Đọc bảng hỏi",
@@ -375,6 +357,12 @@ export function chatControls({ projectId, data, running, text }) {
     raiseTo: outOfBudget && !raised ? conversation.token_limit + RAISE_BY : 0,
     canRestart: Boolean(stopped),
   };
+}
+
+/** Câu hỏi đang chờ kỹ sư (M63), do model đưa ra và server giữ; null khi không có nút nào bấm được. */
+export function openQuestion({ data, running }) {
+  const found = data && data.configured && !running && data.question;
+  return found ? { ...found, key: `${found.conversation_id}:${found.seq}` } : null;
 }
 
 // --- M43: thẻ đề xuất (§5.4) ----------------------------------------------------------------------

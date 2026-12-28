@@ -9,6 +9,7 @@ import json
 
 from agent_core.budget import TokenBudget, estimate_tokens
 from agent_core.context import (
+    BUTTONS_TEXT,
     GENERAL_SKILL,
     REVIEW_TEXT,
     ROOM_TEXT,
@@ -48,6 +49,7 @@ def prompt_view(host: HostTools, stage: str) -> PromptView:
     reminders = [
         _part("Nhắc rà bản nháp", REVIEW_TEXT),
         _part("Nhắc sửa lỗi mới (một lỗi ví dụ)", _repair_text(stage)),
+        _part("Hỏi kỹ sư mà quên đưa nút", BUTTONS_TEXT),
         _part("Đọc lại một nội dung quá nhiều lần", SAME_READ_TEXT),
         _part("Lời gọi tool bị cắt", CUT_CALL_TEXT),
     ]
