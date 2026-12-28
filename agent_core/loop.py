@@ -391,10 +391,12 @@ class _Run:
                 )
             if self.outdated:
                 await self._refresh()
+            first = not self.calls  # chưa gọi tool nào: phải gọi rồi mới được trả lời (§6.13)
             request = ChatRequest(
                 system=system_prompt(*self.toolbox.stages, pictures=self.toolbox.pictures),
                 messages=await self._with_pictures(self._with_context(compact(self.messages))),
-                tools=self.toolbox.schemas(),
+                tools=self.toolbox.first_schemas() if first else self.toolbox.schemas(),
+                must_call=first,
             )
             if not self.budget.allows(request):
                 raise _Stop(
@@ -430,6 +432,9 @@ class _Run:
                 if finishing and (not self.calls or not words):
                     words = f"{words}\n\n{FAKED_TOLD}".strip()
                 reply.text = words
+            if first and not finishing and reply.text:
+                await self._emit("text_dropped")  # viết trước khi đọc dữ liệu nên chỉ là đoán
+                reply.text = ""
             if question is not None:
                 reply.text = with_question(reply.text, question.question)
             await self._say(reply, question)
@@ -639,7 +644,14 @@ class _Run:
                 if pictured and not any(m.images for m in request.messages):
                     self._refuse_images()
                 return reply
-            if error.code == ErrorCode.LLM_BAD_REQUEST and any(m.images for m in request.messages):
+            if error.code == ErrorCode.LLM_BAD_REQUEST and request.must_call:
+                # có thể vì nhà cung cấp không nhận tool_choice="required": thử lại, không ép
+                request = replace(request, must_call=False)
+                if attempt < MAX_ATTEMPTS:
+                    continue
+            elif error.code == ErrorCode.LLM_BAD_REQUEST and any(
+                m.images for m in request.messages
+            ):
                 # có thể vì ảnh: thử lại đúng yêu cầu đó, chỉ bỏ ảnh. Được thì đúng là vì ảnh.
                 request = replace(request, messages=[_without_images(m) for m in request.messages])
                 if attempt < MAX_ATTEMPTS:

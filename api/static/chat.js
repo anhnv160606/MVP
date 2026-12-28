@@ -1,7 +1,7 @@
 // Chat với trợ lý thiết kế (M46, docs/agent-flow.md §8). Logic thuần nằm ở ui.js; chữ của model và chữ
 // trong bản vẽ chỉ đưa vào bằng textContent.
 import {
-  chatControls, chatEntries, lastTurnText, mergeTimeline, meterEvent, meterText, meterTick, newMeter, openQuestion, recomputeText, tokenText, toolText,
+  chatControls, chatEntries, lastTurnText, mergeTimeline, meterEvent, meterText, meterTick, newMeter, openQuestion, recomputeText, tokenText, toolText, withTurnFacts,
 } from "./ui.js";
 
 // Việc của lần gọi model đang chạy, suy từ sự kiện. Không rõ (vừa gửi, vừa tải lại trang, giữa hai lần gọi)
@@ -156,7 +156,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   function render() {
     const { projectId } = getState();
     const items = [...((data && data.items) || []), ...live.items];
-    const nodes = mergeTimeline(chatEntries(items), changeEntries()).map(bubble);
+    const nodes = mergeTimeline(chatEntries(withTurnFacts(items, running())), changeEntries()).map(bubble);
     $("chat-list").replaceChildren(...nodes);
     const setup = Boolean(data && !data.configured);
     $("chat-setup").hidden = !setup;

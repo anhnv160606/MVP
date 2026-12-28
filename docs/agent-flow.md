@@ -294,12 +294,20 @@ class ChangeSet(Contract):
 | Tình huống | Được sửa? | Khóa |
 |---|---|---|
 | Agent tự chỉnh, phase hiện tại | Có | Không |
-| Agent tự chỉnh, phase trước | Không: `PROPOSAL_REQUIRED` | – |
-| Kỹ sư yêu cầu agent sửa, mọi phase | Có | Khóa, ghi là khóa của kỹ sư |
+| Agent tự chỉnh qua MCP, phase trước | Không: `PROPOSAL_REQUIRED` | – |
+| Agent Workbench sửa phase trước, tự ý hay được nhờ trong chat | Không lưu: hiện thẻ, kỹ sư bấm Đồng ý mới sửa | Như đồng ý đề xuất |
+| Kỹ sư yêu cầu agent sửa phase hiện tại; qua MCP thì mọi phase | Có | Khóa, ghi là khóa của kỹ sư |
 | Kỹ sư đồng ý đề xuất | Có | Khóa các trường đề xuất đổi **(tự quyết:** đồng ý cũng là quyết định của kỹ sư) |
 | Trường kỹ sư đã khóa | Không: `LOCK_CONFLICT` | Giữ |
 
 Trong lõi agent, "kỹ sư yêu cầu" phải kèm mã tin nhắn của kỹ sư **trong lượt hiện tại**; mã do lõi cấp, không lấy từ nội dung. Chữ trong IFC vì thế không giả làm yêu cầu được. Model vẫn có thể hiểu sai lời kỹ sư, nên danh sách thay đổi hiện câu gốc và có nút hoàn tác.
+
+**Thẻ cho mọi lần sửa phase trước** (người dùng yêu cầu 2026-12-29). `HostTools(earlier_edits_as_cards=True)`, chỉ bật trong `api/agent.py`. `*_modify_draft` gọi `ProposalService.propose_edit()`: tính thử, ghi `change_proposals` rồi hiện thẻ `pending`; bản nháp không đổi, kết quả có `saved=false`. Lời "đồng ý" trong chat không áp dụng thẻ.
+
+- Thao tác bị từ chối hoặc sinh lỗi mới thì không có thẻ, model nhận lý do. Kỹ sư vẫn tự sửa được trên Workbench.
+- Tóm tắt thẻ do code viết từ kết quả tính thử; lời giải thích là `reason` của các thao tác.
+- `panel_place_main` và `routing_place_riser` lưu ở phase trước thì bị từ chối; dời tủ tổng đi qua form của tủ.
+- Chưa có bản nháp tủ điện thì chưa tính thử được: giữ quy tắc cũ.
 
 Qua MCP, server không thấy hội thoại nên **không kiểm được** lời khai này; chỉ ghi lại câu host trích.
 
@@ -331,7 +339,7 @@ class Proposal(ProposalCandidate):
     status: Literal["found", "pending", "accepted", "kept", "replaced", "outdated"]
 ```
 
-**Luồng:** engine quét vấn đề → tìm vị trí hoặc phương án hợp lệ → tính thử → bỏ phương án không khả thi và cải thiện dưới ngưỡng → xếp hạng. Agent chọn `proposal_id` và viết giải thích. Không tool nào của agent nhận tọa độ trong đề xuất.
+**Luồng:** engine quét vấn đề → tìm vị trí hoặc phương án hợp lệ → tính thử → bỏ phương án không khả thi và cải thiện dưới ngưỡng → xếp hạng. Agent chọn `proposal_id` và viết giải thích. Không tool nào của agent nhận tọa độ trong đề xuất do engine tìm; thẻ sửa phase trước (§5.3) thì mang đúng thao tác agent gửi.
 
 | Nút | Xử lý |
 |---|---|
@@ -597,6 +605,12 @@ Người dùng chốt 2026-12-28. Thay nút "Đồng ý, đi tiếp → …" cũ
 - **Bấm nút:** `POST /projects/{id}/agent/answers` nhận `conversation_id`, `seq`, vị trí nút; server lấy chữ từ kho và ghi thành tin nhắn của kỹ sư (`origin="engineer"`), nên trích làm `request_quote` được. Chữ gửi đi đúng là chữ kỹ sư thấy trên nút. Nút cũ trả `409 QUESTION_CLOSED`.
 - **Không phải duyệt cuối.** Nút chỉ gửi lời; quyền của agent không đổi. `RULES` dặn không đưa nút cho duyệt cuối, nộp bảng hỏi, đồng ý đề xuất, xuất hồ sơ.
 - API `/stages/{stage}/agree` và sự kiện `agreed` còn giữ, nhưng giao diện không gọi nữa. Chưa có khóa model thì chạy từng phase bằng nút "Chạy".
+
+### 6.13 Buộc đọc dữ liệu trước khi trả lời (người dùng yêu cầu 2026-12-29)
+
+- **Bước đầu của lượt phải gọi tool:** `ChatRequest.must_call` gửi `tool_choice="required"` tới khi lượt có lời gọi đầu tiên. Bước này không có `ask_engineer`; câu không cần dữ liệu thì model gọi `answer_directly`. Chữ viết kèm lời gọi đầu tiên bị bỏ vì viết trước khi có dữ liệu. Nhà cung cấp từ chối (`LLM_BAD_REQUEST`) thì gọi lại không ép.
+- **Dòng "Thực tế lượt này"** cuối mỗi lượt trong chat: `effect_of()` xếp loại từng kết quả tool đã lưu, `withTurnFacts()` đếm. Không lưu vào hội thoại và không gửi cho model, để model không chép mẫu.
+- Không bảo đảm model nhận xét đúng dữ liệu đã đọc; kỹ sư so lời trợ lý với dòng tổng kết.
 
 ## 7. Danh sách tự rà
 

@@ -194,6 +194,7 @@ const TOOL_LABELS = {
   stage_continue: "Đi tiếp",
   stage_tools_open: "Mở công cụ",
   ask_engineer: "Hỏi kỹ sư",
+  answer_directly: "Trả lời thẳng",
   proposal_find: "Tìm đề xuất",
   proposal_present: "Đưa thẻ đề xuất",
   questionnaire_get_template: "Đọc bảng hỏi",
@@ -243,6 +244,43 @@ export function reviewCard(review) {
   const open = rows.filter((r) => r.result === "needs_engineer" || r.result === "proposed").length;
   const stage = STAGE_LABELS[review.stage] || review.stage;
   return { title: `Đã rà ${stage} v${review.version}: ${rows.length} mục, ${open ? `${open} mục cần bạn xem` : "đạt hết"}`, open: open > 0, rows };
+}
+
+/** Việc thật của một lượt, đếm từ kết quả tool server đã lưu chứ không từ lời trợ lý. */
+export function turnFacts(rows) {
+  const count = (effect) => rows.filter((r) => r.effect === effect).length;
+  const reviews = rows.filter((r) => r.role === "review").length;
+  const [rooms, reads, cards, edits, runs, failed] = ["room", "read", "card", "edit", "run", "failed"].map(count);
+  const parts = [];
+  if (rooms) parts.push(`xem ảnh phòng ${rooms} lần`);
+  if (reads) parts.push(`đọc dữ liệu ${reads} lần`);
+  if (reviews) parts.push(`rà bản nháp ${reviews} lần`);
+  if (runs) parts.push(`chạy engine ${runs} lần`);
+  if (edits) parts.push(`sửa bản nháp ${edits} lần`);
+  if (cards) parts.push(`đưa ${cards} thẻ chờ bạn duyệt`);
+  if (failed) parts.push(`${failed} bước không được`);
+  if (!parts.length) return "Thực tế lượt này: không đọc dữ liệu thiết kế, không sửa gì";
+  if (!edits && !runs) parts.push("không sửa bản nháp");
+  return `Thực tế lượt này: ${parts.join(" · ")}`;
+}
+
+/** Thêm dòng tổng kết vào cuối mỗi lượt đã xong; lượt đang chạy thì chưa. */
+export function withTurnFacts(items, running) {
+  const found = [];
+  let turn = null;
+  const close = () => {
+    if (turn && turn.some((r) => r.role === "assistant")) found.push({ at: turn.at(-1).at, role: "facts", text: turnFacts(turn) });
+    turn = null;
+  };
+  for (const item of items) {
+    if (item.role === "engineer" || item.role === "event") {
+      close();
+      turn = [];
+    } else if (turn) turn.push(item);
+    found.push(item);
+  }
+  if (!running) close();
+  return found;
 }
 
 /** Tin nhắn → dòng trong chat; các lời gọi công cụ liền nhau gộp thành một dòng mở ra được. */
@@ -398,6 +436,10 @@ export function proposalView(proposal, index) {
   const result = proposal.dry_run;
   const others = result.changes.filter((c) => c.cause !== "direct");
   const move = proposal.markers.length > 0;
+  // Chọn điểm khác chỉ có nghĩa khi thẻ dời đúng một phần tử bằng x_m, y_m (server cũng kiểm).
+  const ops = (proposal.operations || []).flatMap((item) => item.operations);
+  const value = ops.length === 1 ? ops[0].value : null;
+  const pick = move && (!ops.length || Boolean(value && typeof value === "object" && "x_m" in value && "y_m" in value));
   return {
     id: proposal.proposal_id,
     number: index + 1,
@@ -410,6 +452,7 @@ export function proposalView(proposal, index) {
     warnings: result.new_issues.map((i) => i.message),
     others: others.length ? `Tính lại theo: ${others.length} phần tử khác` : "",
     move,
+    pick,
   };
 }
 

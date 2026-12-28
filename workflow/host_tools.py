@@ -144,6 +144,8 @@ NEXT_STEP: dict[str, str] = {
     "upstream_missing": "Stage trước chưa có bản nháp: gọi stage_start cho stage đầu tiên trong danh sách thiếu.",
     "upstream_busy": "Stage trước đang chạy: chờ xong, hoặc nộp hay hủy phiên của nó, rồi thử lại.",
     "earlier_stage": "Kỹ sư đã yêu cầu đúng việc này trong chat thì gọi lại với basis='engineer_request' và request_quote; không thì nêu đề xuất và chờ kỹ sư trả lời.",
+    "earlier_stage_point": "Tủ tổng: sửa x_m, y_m trong form của tủ bằng panel_modify_draft để tạo thẻ. Trục đứng: chọn riser_id có sẵn bằng routing_modify_draft để tạo thẻ, hoặc nhờ kỹ sư đặt trên mặt bằng.",
+    "already_kept": "Không nêu lại; hỏi kỹ sư nếu vẫn thấy cần.",
     "stage_busy": "Nộp hoặc hủy phiên đang mở, hoặc chờ chạy xong, rồi thử lại.",
     "devices_outdated": "Gọi stage_start(project_id, 'devices', reconcile=true), nộp phiên, rồi gọi lại design_recompute.",
     "needs_update": "Gọi design_recompute rồi thử lại.",
@@ -206,6 +208,14 @@ def edit_request(basis: AgentBasis, request_quote: str | None) -> EditRequest:
         basis=basis,
         request_quote=request_quote,
         request_message_id=engineer_message.get() if basis == "engineer_request" else None,
+    )
+
+
+def _point_needs_card() -> TransitionError:
+    return TransitionError(
+        "Sửa giai đoạn trước phải qua thẻ đề xuất; tool này lưu thẳng nên không dùng được",
+        code=ErrorCode.PROPOSAL_REQUIRED,
+        reason="earlier_stage_point",
     )
 
 
@@ -401,10 +411,14 @@ class HostTools:
         *,
         runtime: Runtime | None = None,
         briefs: Callable[[str, StageSession], dict[str, Any]] | None = None,
+        earlier_edits_as_cards: bool = False,
     ):
+        """``earlier_edits_as_cards``: lõi agent của Workbench sửa giai đoạn trước thì chỉ hiện thẻ, kỹ sư
+        bấm Đồng ý mới lưu (§5.3). MCP không bật."""
         if backend.projects is None or backend.revisions is None or backend.proposals is None:
             raise ValueError("HostTools cần backend có ProjectStore, RevisionStore, ProposalStore")
         self.backend, self.settings = backend, settings
+        self.earlier_edits_as_cards = earlier_edits_as_cards
         self.projects: ProjectStore = backend.projects
         self.runtime = runtime or build_runtime(backend)
         self.orchestrator = self.runtime.orchestrator
@@ -1196,6 +1210,8 @@ class HostTools:
             in_session = self._in_session_or_review(project_id, stage, tool)
             latest = self._latest_for_edit(project_id, stage, expected_version)
             ops = [DraftOperation.model_validate(op).model_dump(mode="json") for op in operations]
+            if not in_session and self._needs_card(project_id, stage):
+                return self._edit_card(project_id, stage, ops, request_quote)
             plan_id = str(latest["plan_id"])
             try:
                 if in_session:
@@ -1232,6 +1248,51 @@ class HostTools:
             )
 
         return self._stage_call(project_id, str(stage), call)
+
+    def _needs_card(self, project_id: str, stage: Stage) -> bool:
+        """Sửa giai đoạn trước giai đoạn đang làm, và đã có tủ điện để tính thử được."""
+        if not self.earlier_edits_as_cards:
+            return False
+        try:
+            self.orchestrator.check_agent_scope(project_id, stage, "agent", EditRequest())
+        except TransitionError as error:
+            if error.code != ErrorCode.PROPOSAL_REQUIRED:
+                raise
+            return self.backend.revisions.latest(project_id, Stage.PANELS) is not None  # type: ignore[union-attr]
+        return False
+
+    def _edit_card(
+        self, project_id: str, stage: Stage, ops: list[dict[str, Any]], quote: str | None
+    ) -> ToolResult[Any]:
+        """Tính thử và hiện thẻ thay cho việc lưu. Kết quả nói rõ là chưa sửa gì."""
+        found = self._run(
+            self._advisor().propose_edit(
+                project_id, stage, [DraftOperation.model_validate(op) for op in ops], quote=quote
+            )
+        )
+        if not isinstance(found, Proposal):
+            errors = [i for i in found.new_issues if i.severity == Severity.ERROR]
+            why = "; ".join(i.message for i in errors[:5]) or "thao tác không làm bản nháp thay đổi"
+            return ToolResult[Any](
+                status="error",
+                issues=[
+                    Issue(
+                        code=ErrorCode.INVALID_TOOL_CALL,
+                        severity=Severity.ERROR,
+                        message=f"Chưa sửa gì và không tạo được thẻ: {why}",
+                    )
+                ],
+            )
+        return ToolResult[Any](
+            status="ok",
+            data={
+                "saved": False,
+                "waiting_for_engineer": True,
+                **compact_proposal(found),
+                "next_step": "BẢN NHÁP CHƯA ĐỔI. Nói với kỹ sư: đã đưa thẻ đề xuất, xem vị trí cũ và mới "
+                "trên mặt bằng rồi bấm Đồng ý trên thẻ thì mới sửa. Không nói là đã sửa.",
+            },
+        )
 
     def _latest_for_edit(
         self, project_id: str, stage: Stage, expected_version: int
@@ -1449,6 +1510,8 @@ class HostTools:
                 expected_version=expected_version,
                 dry_run=dry_run,
             )
+            if not dry_run and self._needs_card(project_id, Stage.PANELS):
+                raise _point_needs_card()
             # vị trí tủ tổng luôn do kỹ sư quyết định, nên lưu được thì là yêu cầu của kỹ sư
             edit = None
             if not dry_run:
@@ -1522,6 +1585,8 @@ class HostTools:
             request = PlaceRiserInput(
                 x_m=x_m, y_m=y_m, expected_version=expected_version, dry_run=dry_run
             )
+            if not (dry_run or in_session) and self._needs_card(project_id, Stage.ROUTING):
+                raise _point_needs_card()
             edit = edit_request(basis, request_quote)
             if in_session:
                 output = self.orchestrator.place_riser_now(project_id, request, "agent", edit)

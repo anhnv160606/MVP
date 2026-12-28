@@ -71,6 +71,24 @@ OPEN_STAGE_SCHEMA: dict[str, Any] = {
         "properties": {"stage": {"type": "string", "enum": list(STAGES)}},
     },
 }
+# Bước đầu của lượt bắt buộc gọi tool (§6.13); đây là lối ra cho câu không cần dữ liệu.
+ANSWER_DIRECTLY = "answer_directly"
+ANSWER_SCHEMA: dict[str, Any] = {
+    "name": ANSWER_DIRECTLY,
+    "description": (
+        "Use this only when the message needs no design data: greetings, thanks, how to use the "
+        "Workbench, general electrical knowledge. Never use it when the engineer asks about, or wants to "
+        "change, this project's rooms, devices, panels, routes or cables, or agrees to something you "
+        "proposed: call the tool that reads or does it."
+    ),
+    "parameters": {"type": "object", "additionalProperties": False, "properties": {}},
+}
+ANSWER_NOTE = (
+    "Lượt này chưa đọc dữ liệu thiết kế nào và chưa sửa gì. Không nói về bản nháp, không nói đã xem, đã "
+    "kiểm tra hay đã sửa. Cần những việc đó thì gọi tool tương ứng ngay bây giờ."
+)
+CARD_SUMMARY = "đã đưa thẻ, chờ kỹ sư bấm Đồng ý, bản nháp chưa đổi"
+NOT_SAVED = "chưa lưu"
 ASK_ENGINEER = "ask_engineer"
 MAX_OPTIONS = 4
 MAX_OPTION_CHARS = 80
@@ -389,6 +407,8 @@ def pack(result: dict[str, Any], room: int = MAX_RESULT_CHARS) -> ToolOutput:
     data = result.get("data")
     notes = []
     if isinstance(data, dict):
+        if data.get("saved") is False:
+            notes.append(CARD_SUMMARY if data.get("waiting_for_engineer") else NOT_SAVED)
         if data.get("version") is not None:
             notes.append(f"bản nháp v{data['version']}")
         if data.get("valid") is not None:
@@ -400,6 +420,25 @@ def pack(result: dict[str, Any], room: int = MAX_RESULT_CHARS) -> ToolOutput:
     elif isinstance(data, list):
         notes.append(f"{len(data)} mục")
     return ToolOutput(True, text, ", ".join(notes) or "xong", None, data)
+
+
+def effect_of(message: ChatMessage) -> str | None:
+    """Kết quả thật của một lời gọi, cho dòng tổng kết lượt trong chat (§6.13). Đọc từ kết quả tool đã
+    lưu, không từ lời model. ``None``: không đọc và không đổi gì."""
+    name, summary = message.tool_name or "", message.summary or ""
+    if name in (ANSWER_DIRECTLY, OPEN_STAGE_TOOLS, ASK_ENGINEER, "stage_submit", "stage_cancel"):
+        return None
+    if not message.ok:
+        return "failed"
+    if name == ROOM_VIEW:
+        return "room"
+    if name == "proposal_present" or CARD_SUMMARY in summary:
+        return "card"
+    if not Toolbox.is_write(name) or name in ("proposal_find", "design_review"):
+        return "read"
+    if NOT_SAVED in summary:
+        return None
+    return "run" if name in ("stage_start", "stage_continue", "design_recompute") else "edit"
 
 
 def read_question(call: ToolCall) -> EngineerQuestion | str:
@@ -471,6 +510,10 @@ class Toolbox:
         found = [self._visible(by_name[n]) for n in self.names() if n in by_name]
         return [*found, OPEN_STAGE_SCHEMA, ASK_SCHEMA]
 
+    def first_schemas(self) -> list[dict[str, Any]]:
+        """Tool ở bước đầu của lượt: chưa đọc gì thì chưa có gì để hỏi kỹ sư."""
+        return [*(s for s in self.schemas() if s is not ASK_SCHEMA), ANSWER_SCHEMA]
+
     @staticmethod
     def _visible(schema: dict[str, Any]) -> dict[str, Any]:
         """Schema cho model: không có ``project_id``; ``stage_continue`` đòi thêm câu trích."""
@@ -495,6 +538,7 @@ class Toolbox:
             OPEN_STAGE_TOOLS,
             ROOM_VIEW,
             ASK_ENGINEER,
+            ANSWER_DIRECTLY,
         )
 
     @staticmethod
@@ -526,6 +570,8 @@ class Toolbox:
             return fail(ErrorCode.INVALID_TOOL_CALL, "Tham số phải là object JSON")
         if call.name == OPEN_STAGE_TOOLS:
             return self._open(arguments)
+        if call.name == ANSWER_DIRECTLY:
+            return ToolOutput(True, _dump({"note": ANSWER_NOTE}), "không đọc dữ liệu")
         if call.name not in self.names():
             return fail(
                 ErrorCode.INVALID_TOOL_CALL,
@@ -652,7 +698,8 @@ class Toolbox:
             self.went_on = True
             if isinstance(data, dict):
                 self.open_stage(str(data.get("current_stage")))
-        if self.is_write(name):
+        unsaved = isinstance(data, dict) and data.get("saved") is False
+        if self.is_write(name) and not unsaved:
             self.changed = True
 
     # --- việc cuối lượt, do code làm ----------------------------------------------------------

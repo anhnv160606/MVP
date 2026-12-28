@@ -60,7 +60,7 @@ export function createProposals({ $, el, api, getState, refresh, plan, showPlan 
       button("Đồng ý", () => decide(view.id, "accept", "Đang áp dụng và tính lại…"), { primary: true, blocked: gate }),
       button("Giữ nguyên", () => decide(view.id, "keep", "Đang lưu…")),
     );
-    if (view.move) actions.append(button("Chọn vị trí khác", () => pick(view), { blocked: gate }));
+    if (view.pick) actions.append(button("Chọn vị trí khác", () => pick(view), { blocked: gate }));
     const node = el(
       "li",
       { className: `proposal${view.id === selected ? " on" : ""}` },

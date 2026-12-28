@@ -126,6 +126,8 @@ class OpenAICompatibleProvider:
         }
         if request.tools:
             body["tools"] = [{"type": "function", "function": t} for t in request.tools]
+            if request.must_call:
+                body["tool_choice"] = "required"
         calls: dict[int, dict[str, str]] = {}
         reason: str | None = None
         try:

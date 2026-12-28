@@ -12,7 +12,7 @@ from pydantic import Field
 
 from agent_core.context import is_nudge
 from agent_core.conversation import RESUME_TEXT, AgentRunner, open_question, openings
-from agent_core.tools import ASK_ENGINEER, review_of
+from agent_core.tools import ASK_ENGINEER, effect_of, review_of
 from contracts.agent import ChatMessage, Conversation, StoredMessage
 from contracts.common import Contract
 from database.conversation_store import ConversationStore
@@ -90,6 +90,7 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
             "name": message.tool_name,
             "ok": message.ok,
             "text": message.summary or "",
+            "effect": effect_of(message),
         }
     if not message.content or is_nudge(message):
         return None

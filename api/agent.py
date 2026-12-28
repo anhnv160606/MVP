@@ -39,7 +39,11 @@ def build_agent(
         return None
     secrets = (settings.llm_api_key, settings.supabase_key, settings.api_token)
     scrubber = Scrubber([s.get_secret_value() for s in secrets if isinstance(s, SecretStr)])
-    loop = AgentLoop(provider, HostTools(backend, settings, runtime=runtime), scrubber=scrubber)
+    loop = AgentLoop(
+        provider,
+        HostTools(backend, settings, runtime=runtime, earlier_edits_as_cards=True),
+        scrubber=scrubber,
+    )
 
     def publish(project_id: str, event: dict[str, Any]) -> None:
         bus.publish({"type": "agent", "project_id": project_id, "payload": event})
