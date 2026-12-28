@@ -1,5 +1,8 @@
 """Ảnh mặt bằng một phòng cho model (docs/agent-flow.md §6.10, M59). Hàm thuần: không đọc IFC, không I/O.
 
+Kiến trúc vẽ từ mặt bằng 2D đã trích cho Workbench (``elements`` của một tầng, ``ifc_engine/floor_plan.py``), nên bàn
+ghế có nét như mặt bằng kỹ sư đang xem.
+
 Trên ảnh chỉ có số, chữ x, y và thước tỉ lệ; tên và id nằm ở bảng ``symbols`` trả bằng chữ. Nhờ vậy không
 vướng phông tiếng Việt và chữ trong bản vẽ không bao giờ nằm trong ảnh.
 """
@@ -14,10 +17,14 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from contracts.project import BBox3, ElementRef, Opening, Space, SpaceGeometry
+from contracts.project import Opening, Space, SpaceGeometry
 from contracts.views import ViewItem, ViewRoute
+from ifc_engine.floor_plan import LINE_LAYERS
+from ifc_engine.geometry import point_in_polygon
 
 XY = tuple[float, float]
+Window = tuple[float, float, float, float]
+Element = Mapping[str, Any]  # một phần tử trong ``storeys[].elements`` của mặt bằng
 
 # Trình bày ảnh, không phải giá trị kỹ thuật điện.
 MAX_SIDE_PX = 1_024  # vừa với IMAGE_TOKENS của ngân sách
@@ -29,6 +36,8 @@ MAX_SYMBOLS = 50
 BAR_STEPS_M = (0.5, 1.0, 2.0, 5.0, 10.0)
 WHITE, FLOOR, NEXT_ROOM = "#ffffff", "#f3f7fb", "#c5ced6"
 WALL, WINDOW, DOOR, FURNITURE, ROUTE = "#3b4650", "#2f8fd8", "#a86b12", "#8a7a5c", "#5b8def"
+FURNITURE_FILL, STAIR = "#f1ebdf", "#6f8f7a"
+FAINT_FILL, FAINT_LINE = "#faf8f4", "#d3ccbf"  # đồ của phòng khác
 INK, FAINT = "#111820", "#aab4bd"
 COLOURS = {
     "light": "#e0a800",
@@ -54,17 +63,17 @@ class RoomScene:
     space_id: str
     name: str
     outline: list[XY]
-    walls: list[tuple[XY, XY, float]]  # trục tường, dày
     openings: list[Opening]
     neighbours: list[list[XY]] = field(default_factory=list)
-    furniture: list[tuple[int | None, BBox3]] = field(default_factory=list)
+    elements: list[Element] = field(default_factory=list)  # kiến trúc trong khung nhìn
+    own: set[str] = field(default_factory=set)  # guid bàn ghế, thiết bị của phòng này
     symbols: list[Symbol] = field(default_factory=list)
     outside: list[tuple[str, XY]] = field(default_factory=list)  # ngoài phòng: vẽ mờ, không số
     routes: list[list[XY]] = field(default_factory=list)
     unnumbered: int = 0
 
     @property
-    def window(self) -> tuple[float, float, float, float]:
+    def window(self) -> Window:
         xs, ys = [p[0] for p in self.outline], [p[1] for p in self.outline]
         return (
             min(xs) - AROUND_M,
@@ -106,13 +115,13 @@ def build_scene(
     space: Space,
     geometry: SpaceGeometry,
     openings: Sequence[Opening],
-    furniture: Sequence[ElementRef],
+    elements: Sequence[Element],
     neighbours: Sequence[Sequence[XY]],
     items: Sequence[ViewItem],
     members: Collection[str],
     routes: Sequence[ViewRoute],
 ) -> RoomScene:
-    """``items``, ``routes``: của cả tầng; ở đây chỉ giữ phần rơi vào khung nhìn. ``members``: id các phần tử
+    """``elements``, ``items``, ``routes``: của cả tầng; ở đây chỉ giữ phần rơi vào khung nhìn. ``members``: id các phần tử
     thuộc phòng này (hai mặt của một vách có thể cách nhau vài cm nên không đoán theo vị trí). Thứ tự đánh số theo loại,
     tên, id nên cùng một bản nháp luôn ra cùng số."""
     outline = [(p.x, p.y) for p in geometry.footprint]
@@ -123,7 +132,6 @@ def build_scene(
         space_id=space.space_id,
         name=space.long_name or space.name,
         outline=outline,
-        walls=[((w.start.x, w.start.y), (w.end.x, w.end.y), w.thickness_m) for w in geometry.walls],
         openings=list(openings),
     )
     inside: list[ViewItem] = []
@@ -144,19 +152,20 @@ def build_scene(
         scene.symbols.append(
             Symbol(number, item.entity_id, _kind(item), item.name, (item.x_m, item.y_m))
         )
-    for piece in sorted(furniture, key=lambda f: (f.name or "", f.element_id)):
-        if piece.bbox is None:
+    boxes = [(e, _box(e)) for e in elements if e["geometry"]]
+    scene.elements = [e for e, box in boxes if _overlap(box, scene.window)]
+    for piece, box in sorted(boxes, key=lambda b: (b[0]["name"] or "", b[0]["guid"])):
+        centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+        if piece["layer"] not in LINE_LAYERS or not point_in_polygon(centre, outline):
             continue
-        shown = number < MAX_SYMBOLS
-        number += shown
-        scene.unnumbered += not shown
-        scene.furniture.append((number if shown else None, piece.bbox))
-        if shown:
-            low, high = piece.bbox.min, piece.bbox.max
-            centre = ((low.x + high.x) / 2, (low.y + high.y) / 2)
-            scene.symbols.append(
-                Symbol(number, piece.element_id, "furniture", piece.name or "", centre)
-            )
+        scene.own.add(piece["guid"])
+        if number >= MAX_SYMBOLS:
+            scene.unnumbered += 1
+            continue
+        number += 1
+        scene.symbols.append(
+            Symbol(number, piece["guid"], "furniture", piece["name"] or "", centre)
+        )
     scene.neighbours = [list(n) for n in neighbours if any(_within(p, scene.window) for p in n)]
     scene.routes = [list(r.points_m) for r in routes if _crosses(r.points_m, scene.window)]
     return scene
@@ -166,11 +175,17 @@ def _kind(item: ViewItem) -> str:
     return "panel" if item.kind == "panel" else item.type
 
 
-def _within(at: XY, window: tuple[float, float, float, float]) -> bool:
+def _box(element: Element) -> Window:
+    points = [p for shape in element["geometry"] for p in shape["exterior"]]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _within(at: XY, window: Window) -> bool:
     return window[0] <= at[0] <= window[2] and window[1] <= at[1] <= window[3]
 
 
-def _crosses(points: Sequence[XY], window: tuple[float, float, float, float]) -> bool:
+def _crosses(points: Sequence[XY], window: Window) -> bool:
     low_x, low_y, high_x, high_y = window
     return any(
         max(a[0], b[0]) >= low_x
@@ -223,6 +238,33 @@ class _Paper:
 
     def area(self, points: Sequence[XY], fill: str | None, edge: str | None = None) -> None:
         self.draw.polygon([self.at(p) for p in points], fill=fill, outline=edge, width=SMOOTH)
+
+    def shape(
+        self, element: Element, fill: str | None, edge: str | None = None, width: float = 1
+    ) -> None:
+        """Hình thật của phần tử. Lỗ được chừa ra: tường khép kín quanh phòng không tô kín phòng."""
+        for part in element["geometry"]:
+            rings = [[self.at(p) for p in ring] for ring in (part["exterior"], *part["holes"])]
+            if fill is not None:
+                self._fill(rings, fill)
+            if edge is not None:
+                for ring in rings:
+                    self.draw.line(
+                        [*ring, ring[0]], fill=edge, width=round(width * SMOOTH), joint="curve"
+                    )
+
+    def _fill(self, rings: Sequence[Sequence[XY]], fill: str) -> None:
+        xs, ys = [p[0] for p in rings[0]], [p[1] for p in rings[0]]
+        left, top = max(0, math.floor(min(xs))), max(0, math.floor(min(ys)))
+        right = min(self.image.width, math.ceil(max(xs)) + 1)
+        bottom = min(self.image.height, math.ceil(max(ys)) + 1)
+        if left >= right or top >= bottom:
+            return
+        mask = Image.new("1", (right - left, bottom - top))
+        pen = ImageDraw.Draw(mask)
+        for index, ring in enumerate(rings):
+            pen.polygon([(x - left, y - top) for x, y in ring], fill=int(index == 0))
+        self.image.paste(fill, (left, top, right, bottom), mask)
 
     def trim(self) -> None:
         """Xóa nét vẽ tràn ra lề, để trục và thước đọc được."""
@@ -291,11 +333,9 @@ def draw_room(scene: RoomScene) -> bytes:
     for outline in scene.neighbours:
         paper.area(outline, None, NEXT_ROOM)
     paper.area(scene.outline, FLOOR)
-    for _number, box in scene.furniture:
-        low, high = box.min, box.max
-        corners = [(low.x, low.y), (high.x, low.y), (high.x, high.y), (low.x, high.y)]
-        paper.area(corners, "#ece5d8", FURNITURE)
-    _walls(paper, scene)
+    paper.line([*scene.outline, scene.outline[0]], NEXT_ROOM, 1)
+    _architecture(paper, scene)
+    _openings(paper, scene)
     for points in scene.routes:
         paper.line(points, ROUTE, 2)
     _symbols(paper, scene)
@@ -307,26 +347,45 @@ def draw_room(scene: RoomScene) -> bytes:
     return out.getvalue()
 
 
-def _walls(paper: _Paper, scene: RoomScene) -> None:
-    paper.line([*scene.outline, scene.outline[0]], WALL, 2)
-    for start, end, thickness in scene.walls:
-        length = math.dist(start, end)
-        if length < 1e-6:
-            continue
-        # start, end nằm ở giữa bề dày tường
-        dx = (start[1] - end[1]) / length * thickness / 2
-        dy = (end[0] - start[0]) / length * thickness / 2
-        band = [
-            (start[0] + dx, start[1] + dy),
-            (end[0] + dx, end[1] + dy),
-            (end[0] - dx, end[1] - dy),
-            (start[0] - dx, start[1] - dy),
-        ]
-        paper.area(band, WALL, WALL)
+def _architecture(paper: _Paper, scene: RoomScene) -> None:
+    """Thứ tự như Workbench: thang và bàn ghế trước, tường đè lên. Bỏ sàn, trần và các lớp không nêu ở đây."""
+    for element in scene.elements:
+        if element["layer"] in ("stair", "rail"):
+            paper.shape(element, None, STAIR)
+    pieces = [e for e in scene.elements if e["layer"] in LINE_LAYERS]
+    for piece in sorted(pieces, key=_top):
+        fill, edge = (
+            (FURNITURE_FILL, FURNITURE) if piece["guid"] in scene.own else (FAINT_FILL, FAINT_LINE)
+        )
+        lines = piece.get("lines")
+        paper.shape(piece, fill, None if lines else edge)
+        for line in lines or ():
+            paper.line(line, edge, 1)
+    for element in scene.elements:
+        cut = element["geometry_mode"] == "section"
+        if element["layer"] == "wall":
+            paper.shape(element, WALL if cut else None, WALL)
+        elif element["layer"] == "structure" and cut:  # dầm trên trần không có mặt cắt
+            paper.shape(element, WALL, WALL)
+
+
+def _top(piece: Element) -> float:
+    """Món thấp vẽ trước; không rõ cao độ thì nằm dưới cùng (``drawSequence()`` trong ui.js)."""
+    level = piece.get("z_level")
+    return -math.inf if level is None else float(level)
+
+
+def _openings(paper: _Paper, scene: RoomScene) -> None:
+    drawn = set()
+    for element in scene.elements:
+        if element["layer"] in ("window", "door"):
+            drawn.add(element["guid"])
+            paper.shape(element, WHITE, WINDOW if element["layer"] == "window" else DOOR, 1.5)
     for opening in scene.openings:
-        low, high = opening.bbox.min, opening.bbox.max
-        corners = [(low.x, low.y), (high.x, low.y), (high.x, high.y), (low.x, high.y)]
-        paper.area(corners, WHITE, WINDOW if opening.kind == "window" else DOOR)
+        if opening.element_id not in drawn:  # mặt bằng không có hình của cửa này
+            low, high = opening.bbox.min, opening.bbox.max
+            corners = [(low.x, low.y), (high.x, low.y), (high.x, high.y), (low.x, high.y)]
+            paper.area(corners, WHITE, WINDOW if opening.kind == "window" else DOOR)
         found = swing(opening)
         if found is None:
             continue

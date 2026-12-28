@@ -1887,13 +1887,14 @@
       "acceptance_criteria": [
         "Cờ tắt thì không có tool",
         "Ảnh PNG hợp lệ, đúng phòng; số trên ảnh khớp bảng trong kết quả tool",
+        "Bàn ghế, vệ sinh, bếp, tường, cửa vẽ bằng hình thật từ file mặt bằng Workbench đã lưu, không trích lại IFC khi đã có file",
         "Tin nhắn ảnh đứng sau mọi kết quả tool của vòng, không mở lượt, không hiện trong chat, không trích được",
         "Không có base64 trong bản ghi hội thoại; quá trần thì bỏ ảnh cũ",
         "Model không nhận ảnh thì lượt vẫn đi tiếp bằng chữ và kỹ sư được báo"
       ],
       "verification": {
         "unit": [
-          "test_room_view.py, test_images.py"
+          "test_room_view.py, test_images.py, test_floor_plan_cache.py"
         ],
         "integration": [],
         "e2e": [
@@ -1902,7 +1903,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration, chưa thử model thật."
+      "notes": "Đã làm; unit bằng LLM giả. 2026-12-28: kiến trúc vẽ bằng hình thật của mặt bằng Workbench. Chưa chạy integration --run-cloud và e2e, chưa thử model thật."
     },
     {
       "id": "M60",

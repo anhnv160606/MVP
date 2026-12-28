@@ -1,8 +1,6 @@
 """Frontend tối giản (§16.2) phục vụ tĩnh từ ``api/static/`` + endpoint hiển thị chỉ đọc."""
 
-import json
 import logging
-import threading
 from pathlib import Path
 from typing import Any
 
@@ -11,14 +9,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from database.readiness import check_backend
-from ifc_engine.floor_plan import extract_floor_plan
 from ifc_engine.reader import IfcReader
+from workflow.floor_plan_cache import load_floor_plan
 
 log = logging.getLogger(__name__)
 
 WEB_ROOT = Path(__file__).resolve().parent / "static"
-FLOOR_PLAN_VERSION = 4  # tăng khi đổi cấu trúc đầu ra để bỏ cache cũ
-_plan_lock = threading.Lock()
 
 
 class RevalidatedStaticFiles(StaticFiles):
@@ -35,32 +31,6 @@ def page(name: str) -> FileResponse:
     """Trang HTML cũng ``no-cache`` như ``/static``: HTML cũ trong cache đi cùng JS mới làm thiếu phần
     tử DOM mà JS cần → lỗi khởi động, danh sách project trống."""
     return FileResponse(WEB_ROOT / name, headers={"Cache-Control": "no-cache"})
-
-
-def floor_plan_cache(architecture_path: str, model_revision: str) -> tuple[Path, Path]:
-    """Cache mặt bằng cạnh file IFC kiến trúc trong ``workspace_dir`` (xóa được, tái tạo được)."""
-    base = Path(architecture_path)
-    tag = f"v{FLOOR_PLAN_VERSION}-{str(model_revision)[:16]}"
-    return (
-        base.with_name(f"{base.stem}.floor-plan-{tag}.json"),
-        base.with_name(f"{base.stem}.floor-props-{tag}.json"),
-    )
-
-
-def load_floor_plan(architecture_path: str, model_revision: str) -> tuple[dict, dict]:
-    """Trích mặt bằng một lần cho mỗi model_revision; các lần sau đọc cache."""
-    plan_file, props_file = floor_plan_cache(architecture_path, model_revision)
-    with _plan_lock:
-        if not (plan_file.exists() and props_file.exists()):
-            plan, props = extract_floor_plan(architecture_path)
-            for target, data in ((plan_file, plan), (props_file, props)):
-                tmp = target.with_suffix(".tmp")
-                tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                tmp.replace(target)
-        return (
-            json.loads(plan_file.read_text(encoding="utf-8")),
-            json.loads(props_file.read_text(encoding="utf-8")),
-        )
 
 
 def warm_geometry(backend: Any, state: dict[str, Any]) -> None:

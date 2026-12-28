@@ -118,6 +118,7 @@ from tools.views.design_view import (
 from tools.views.room_view import RoomScene, build_scene, draw_room, versions_of
 from workflow.assembly import Runtime, build_runtime
 from workflow.change_list import entity_names
+from workflow.floor_plan_cache import storey_elements
 from workflow.issue_guides import guides_for, guides_of
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
 from workflow.proposals import ProposalService
@@ -1322,11 +1323,13 @@ class HostTools:
             rooms = view_rooms(
                 [s for s in reader.spaces(storey_id) if s.space_id != space_id], footprint
             )
+        # Ngoài khóa: lần đầu phải trích cả IFC, không bắt việc khác của project đợi theo.
+        elements = storey_elements(reader.path, reader.model_revision, storey_id)
         scene = build_scene(
             space=found.space,
             geometry=found.geometry,
             openings=found.openings,
-            furniture=found.furniture_hints,
+            elements=elements,
             neighbours=[r.outline_m for r in rooms],
             items=[
                 *device_items(payloads["devices"], storey_id, circuit_index(payloads["panels"])),

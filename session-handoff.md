@@ -2,6 +2,19 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Ảnh phòng vẽ kiến trúc bằng hình thật của mặt bằng Workbench (sửa M59) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.10 (M59).
+  - `room_view` vẽ tường, cửa, thang, bàn ghế, vệ sinh, bếp, cây, thiết bị theo `geometry` và `lines` của file mặt bằng Workbench đã lưu, không còn hộp bao. Mọi món thuộc `LINE_LAYERS` có tâm trong phòng được đánh số.
+  - Phần đọc và ghi cache mặt bằng chuyển từ `api/frontend.py` sang `workflow/floor_plan_cache.py`; tên file, version, khóa và cách ghi giữ nguyên.
+- **Quyết định người dùng:** dùng chung file mặt bằng Workbench, không tính lại nét từ IFC. Không đổi engine, dấu chân nội thất hay `furniture_hints`.
+- **Kiểm chứng:** `check.sh` đạt lint, format, mypy, `feature_list`; unit 1808 đạt, 9 lỗi đều ở `test_prompt_view.py` vì shell của phiên có sẵn `LLM_*`, `AGENT_ROOM_IMAGES`. Chạy lại riêng file đó khi bỏ các biến này: 12 đạt. Chưa chạy lại cả bộ trong môi trường sạch. `check-architecture.sh` đạt. `test_floor_plan_routes.py` (Supabase giả) đạt. Đã xem bằng mắt ảnh phòng khách, phòng ngủ của nhà mẫu.
+- **Chưa làm:** integration `--run-cloud`, e2e và model thật **chưa chạy**; M59 giữ `in_progress`.
+- **Test đã đổi:** `test_floor_plan_routes.py` vá `extract_floor_plan` ở module mới; không nới kỳ vọng nào.
+- **Hạn chế đã biết:** chưa có file mặt bằng thì lần gọi `room_view` đầu phải trích IFC, nhà mẫu khoảng 8 giây, IFC lớn có thể vài phút. Phần tử lớp `other` không vẽ.
+- **Hiệu năng:** vẽ 11 phòng của `ctr_tran_gia` mất 0,1–0,23 giây và 14–61 KB mỗi ảnh (chưa gồm thiết bị điện).
+- **File chính:** `tools/views/room_view.py`, `workflow/floor_plan_cache.py` (mới), `workflow/host_tools.py`, `api/frontend.py`; test `test_room_view.py`, `test_floor_plan_cache.py` (mới).
+
 ## Model tự hỏi kỹ sư kèm nút trả lời, bỏ nút đi tiếp theo tab (M63) — 2026-12-28
 
 - **Đã làm** (nhánh `feat/agent-flow`). Quy tắc chi tiết: `docs/agent-flow.md` §6.12.
