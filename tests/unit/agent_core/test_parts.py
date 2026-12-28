@@ -14,10 +14,12 @@ from agent_core.context import (
     FULL_TURNS,
     MAX_IMAGES,
     NUDGE,
+    OLD_TOOLS_TITLE,
     OLD_TURNS,
     REVIEW_TEXT,
     SURVEY_SECTION,
     compact,
+    own_words,
     skill_text,
     system_prompt,
 )
@@ -240,6 +242,25 @@ def test_old_turns_shrink_to_one_line_per_tool():
     for message in shown[: -4 * FULL_TURNS]:
         assert message.role != "tool" and not message.tool_calls
     assert sum(len(m.content) for m in shown) < sum(len(m.content) for m in history) / 2
+    # bản ghi tool không bao giờ nằm trong lời trợ lý: model sẽ học theo và tự viết ra kết quả
+    assert not [m for m in shown if m.role == "assistant" and "bản nháp v" in m.content]
+    assert [m.role for m in shown[:3]] == ["user", "user", "assistant"]
+    assert shown[1].origin == "event" and shown[1].content.startswith(OLD_TOOLS_TITLE)
+
+
+def test_tool_records_faked_by_the_model_are_not_sent_back():
+    fake = "(Đã gọi room_view: INVALID_TOOL_CALL: sai)"
+    history = [
+        said("câu 1"), ChatMessage(role="assistant", content=f"Không xem được.\n{fake}"),
+        said("câu 2"), ChatMessage(role="assistant", content=fake),
+        said("câu 3"),
+    ]  # fmt: skip
+    for sent in (history, [*history, *(m for n in range(3) for m in turn(n))]):
+        shown = compact(sent)
+        assert "Đã gọi" not in "".join(m.content for m in shown)
+        assert "Không xem được." in [m.content for m in shown]
+    kept = "Tôi đã gọi thợ.\n(Đã gọi điện cho kỹ sư)"
+    assert own_words(kept) == kept
 
 
 def test_every_tool_call_has_a_result_after_an_interruption():

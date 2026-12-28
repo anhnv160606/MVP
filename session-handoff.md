@@ -2,6 +2,21 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Chat tự nối lại, không để model bịa kết quả tool, tra ID phòng (M62) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.11.
+  - WebSocket tự nối lại rồi đọc lại chat và project; lượt im 20 s thì trang hỏi lại server, nên đồng hồ không chạy mãi.
+  - Bản ghi tool của lượt cũ tách khỏi lời trợ lý; dòng kết quả tool do model tự viết bị bỏ và model được nhắc gọi tool thật.
+  - Bật ảnh phòng thì mọi giai đoạn có `ifc_get_spaces`; `space_id` sai thì lỗi kể các phòng có thật (cả ở MCP).
+- **Nguyên nhân gốc, đo trên hội thoại thật:** ở giai đoạn sizing không có tool liệt kê phòng nên Qwen3-VL-30B bịa ID; lượt sau nó chép dòng "(Đã gọi room_view: INVALID_TOOL_CALL…)" từ lịch sử mà không gọi tool.
+- **Kiểm chứng:** unit 1779 đạt; ruff, mypy, `validate_feature_list.py`, `check-architecture.sh` đạt. Thử trên trình duyệt với Workbench dữ liệu giả, LLM giả: tắt server 4 giây giữa lượt, trang tự nối lại sau 8 giây, đồng hồ dừng và hiện nút Tiếp tục.
+- **Chưa làm:** integration `--run-cloud`, e2e và model thật **chưa chạy**, nên M62 giữ `in_progress`. Chưa có lần nào model thật xem được ảnh phòng.
+- **Test đã đổi:** không nới kỳ vọng nào; `test_frontend_smoke.py` thêm `events.js` vào danh sách file tĩnh.
+- **Hạn chế đã biết:** kết quả tool giả chỉ nhận ra theo mẫu chữ.
+- **Cấu hình máy dev:** `.env` đặt trần 5.000.000 token mỗi hội thoại, 1.000.000 mỗi lượt cho model tự host; mặc định trong code giữ nguyên. Chạy uvicorn với `--reload` thì sửa file `.py` sẽ ngắt lượt đang chạy.
+- **Đính chính mục M58 bên dưới:** suy luận không tắt với mọi model; nemotron miễn phí vẫn suy luận dù có `enable_thinking=false`.
+- **File chính:** `api/static/events.js` (mới), `app.js`, `chat.js`; `agent_core/context.py`, `loop.py`, `tools.py`; `tools/phase1/placement_context.py`; `workflow/host_tools.py`; `contracts/agent.py`; `tests/unit/api/test_events_ui.py` (mới).
+
 ## Dòng trạng thái chat nói đúng việc model đang làm (sửa M58) — 2026-12-28
 
 - **Đã làm** (nhánh `feat/agent-flow`, chưa push): bỏ "Đang nghĩ…"; dòng trạng thái hiện "Đang đọc ngữ cảnh…", "Đang soạn lời gọi tool…", "Đang trả lời…", chưa rõ thì "Đang xử lý…". Chỉ giao diện, không đổi `agent_core/`, API hay sự kiện. Chi tiết: `docs/agent-flow.md` §6.10 (M58).

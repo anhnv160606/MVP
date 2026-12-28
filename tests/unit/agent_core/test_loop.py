@@ -10,7 +10,7 @@ import time
 import pytest
 
 from agent_core.budget import TokenBudget
-from agent_core.context import NUDGE, REVIEW_TEXT, skill_text
+from agent_core.context import FAKED_TEXT, FAKED_TOLD, NUDGE, REVIEW_TEXT, skill_text
 from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT, RESUME_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
@@ -1024,3 +1024,28 @@ def test_a_call_that_never_started_costs_nothing(world):
     _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
     assert [s["turn_used"] for s in heard.of("model_start")] == [0, 0]
     assert [u["turn_used"] for u in heard.of("usage")] == [120]
+
+
+FAKE = "Không xem được.\n(Đã gọi room_view: INVALID_TOOL_CALL: sai)"
+
+
+def test_faked_tool_result_is_dropped_and_the_model_must_call(world):
+    steps = [
+        Step(text=FAKE),
+        Step(
+            calls=[("placement_get_draft", {"limit": 3})],
+            expect=lambda r: r.messages[-1].content == FAKED_TEXT,
+        ),
+        Step(text="Có đủ ổ cắm."),
+    ]
+    outcome, heard, provider = world.run(steps, world.turn(said("Xem ổ cắm")))
+    assert provider.finished and (outcome.status, outcome.text) == ("done", "Có đủ ổ cắm.")
+    assert "text_dropped" in [e.type for e in heard.events]
+    assert not [m for m in heard.messages if m.role == "assistant" and "Đã gọi" in m.content]
+
+
+def test_a_model_that_keeps_faking_is_not_believed(world):
+    outcome, _heard, provider = world.run(
+        [Step(text=FAKE), Step(text=FAKE)], world.turn(said("Xem ổ cắm"))
+    )
+    assert provider.finished and outcome.text == f"Không xem được.\n\n{FAKED_TOLD}"

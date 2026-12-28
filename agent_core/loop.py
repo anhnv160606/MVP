@@ -18,6 +18,8 @@ from typing import Any
 
 from agent_core.budget import TokenBudget
 from agent_core.context import (
+    FAKED_TEXT,
+    FAKED_TOLD,
     NO_PICTURE,
     NUDGE,
     REVIEW_TEXT,
@@ -25,6 +27,7 @@ from agent_core.context import (
     STALE_PICTURE,
     compact,
     is_nudge,
+    own_words,
     situation,
     system_prompt,
 )
@@ -265,6 +268,7 @@ class _Run:
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
         self.must_review = _needs_review(turn.history)
+        self.faked = False  # đã nhắc model đừng tự viết ra kết quả tool
         self.reminded = False  # lời nhắc rà và cập nhật hỏng, chung một lần
 
     async def go(self) -> TurnOutcome:
@@ -390,6 +394,16 @@ class _Run:
             reply = await self._ask(request)
             if reply.reason == "content_filter":
                 raise _Stop("error", self._progress(FILTERED_TEXT), ErrorCode.LLM_BAD_REQUEST)
+            words = own_words(reply.text)
+            if words != reply.text:
+                await self._emit("text_dropped")  # chữ đã chảy ra màn hình nhưng không có thật
+                if not reply.calls and not reply.cut and not self.faked:
+                    self.faked = True
+                    await self._nudge(FAKED_TEXT)
+                    continue
+                if not reply.calls and not self.calls:
+                    words = f"{words}\n\n{FAKED_TOLD}".strip()
+                reply.text = words
             await self._record(
                 ChatMessage(role="assistant", content=reply.text, tool_calls=reply.calls)
             )

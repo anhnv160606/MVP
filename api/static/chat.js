@@ -15,6 +15,10 @@ const STEP_TEXT = {
 };
 const STEP_AFTER = { model_start: "reading", text_delta: "answering", call_delta: "calling", retrying: "waiting", usage: "" };
 
+// Lượt đang chạy mà im lâu hơn chừng này thì hỏi lại server: sự kiện kết thúc có thể đã mất.
+// Tool chạy lâu vẫn báo tiến độ mỗi 15 giây nên bình thường không phải hỏi.
+const QUIET_MS = 20000;
+
 /** `changeEntries()`: các đợt thay đổi dạng {at, node}. `onTurnEnd()`: tải lại bản nháp sau lượt. */
 export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   let data = null; // kết quả GET /agent
@@ -23,6 +27,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   let loads = 0;
   let retry = 0;
   let clock = null; // {timer, startedAt, meter} khi lượt đang chạy
+  let heard = Date.now(); // lần gần nhất biết chắc lượt còn chạy
   let waiting = null; // sự kiện nút bấm, gửi khi các giai đoạn chạy xong
 
   function fresh() {
@@ -51,6 +56,24 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
     scrollDown();
   }
 
+  /** Vừa nối lại: sự kiện lúc đứt đã mất nên bỏ phần tạm, đọc lại từ server. */
+  async function resync() {
+    const before = running();
+    live = { ...fresh(), runId: live.runId };
+    await load();
+    if (before && !running()) await onTurnEnd();
+  }
+
+  /** Lượt có thể đã xong hoặc bị ngắt mà trang không hay. */
+  async function check() {
+    const { projectId } = getState();
+    const found = await api(base());
+    if (getState().projectId !== projectId || !running() || sending) return;
+    if (found.conversation && found.conversation.status === "running") return;
+    await load();
+    await onTurnEnd();
+  }
+
   function reset() {
     data = null;
     live = fresh();
@@ -65,6 +88,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   // --- Đồng hồ và token của lượt (M58) ------------------------------------------------------------
 
   function startClock(elapsed = 0) {
+    heard = Date.now();
     clock = { startedAt: Date.now() - elapsed * 1000, meter: newMeter(), timer: setInterval(tick, 1000) };
   }
   function stopClock() {
@@ -74,6 +98,9 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
   function tick() {
     clock.meter = meterTick(clock.meter);
     renderStatus();
+    if (sending || Date.now() - heard < QUIET_MS) return;
+    heard = Date.now();
+    check().catch(() => {}); // chưa có mạng: lần sau hỏi lại
   }
 
   /** Chỉ sửa đúng dòng này, và chỉ khi chữ đổi. */
@@ -163,6 +190,7 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
 
   function onEvent({ run_id: runId, type, payload }) {
     if (!data) return;
+    heard = Date.now();
     if (runId !== live.runId) {
       live = { ...fresh(), runId };
       if (!running()) load().catch((error) => say(error.message)); // lượt mở từ tab khác
@@ -176,6 +204,8 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
       live.items.push({ at: now, role: "assistant", text: payload.text });
       live.text = "";
       return render();
+    } else if (type === "text_dropped") {
+      live.text = ""; // model viết ra kết quả tool không có thật; lõi bắt trả lời lại
     } else if (type === "retrying") {
       live.text = ""; // lần gọi hỏng, model sẽ trả lời lại từ đầu
       say(`Chưa gọi được model, thử lại sau ${payload.wait_s} giây.`);
@@ -299,5 +329,5 @@ export function createChat({ $, el, api, getState, changeEntries, onTurnEnd }) {
     }
   }
 
-  return { load, render, reset, onEvent, announce, onView };
+  return { load, resync, render, reset, onEvent, announce, onView };
 }

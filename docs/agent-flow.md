@@ -550,7 +550,7 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 **M58, token và đồng hồ của lượt.**
 
 - Một dòng trạng thái ở chân khung chat thay cho dòng "N giây" của từng tool. Đang chạy: việc đang làm, số giây, token ước tính (có `~`). Xong: thời gian và tổng token của lượt.
-- Việc đang làm suy từ sự kiện (`STEP_AFTER` trong `api/static/chat.js`): `model_start` là "Đang đọc ngữ cảnh…" (đã gửi, model chưa trả gì), `text_delta` là "Đang trả lời…", `call_delta` là "Đang soạn lời gọi tool…", `retrying` là "Chờ gọi lại model…"; đang chạy tool thì hiện tên tool. Chưa rõ thì "Đang xử lý…". Không có chữ "Đang nghĩ" vì suy luận của model đang tắt (§6.5) (người dùng yêu cầu 2026-12-28).
+- Việc đang làm suy từ sự kiện (`STEP_AFTER` trong `api/static/chat.js`): `model_start` là "Đang đọc ngữ cảnh…" (đã gửi, model chưa trả gì), `text_delta` là "Đang trả lời…", `call_delta` là "Đang soạn lời gọi tool…", `retrying` là "Chờ gọi lại model…"; đang chạy tool thì hiện tên tool. Chưa rõ thì "Đang xử lý…". Không có chữ "Đang nghĩ" vì lõi yêu cầu model tắt suy luận (§6.5) (người dùng yêu cầu 2026-12-28); có model không tuân theo, xem §6.11.
 - Sự kiện mới: `model_start` (token đầu vào ước tính của lần gọi) và `call_delta` (số ký tự tham số tool đang soạn, gộp mỗi `CALL_DELTA_CHARS = 40` ký tự **(tự quyết)**; không kèm nội dung). `usage` có thêm `turn_used`. Số trên màn hình không bao giờ tụt trong một lượt.
 - `TurnOutcome` thêm `turn_tokens`, `tokens_estimated`, `duration_s`, để trống được nên hội thoại cũ vẫn đọc được; nằm trong `last_outcome` (jsonb) nên không cần migration. Dấu `~` ở tổng cuối chỉ còn khi có lần gọi mà API không trả số.
 - `GET /projects/{id}/agent` trả `turn_elapsed_s` do server tính, để tải lại giữa lượt vẫn đếm đúng dù đồng hồ máy kỹ sư lệch.
@@ -569,6 +569,17 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 - Chỉ xem: chọn giai đoạn thì thấy system prompt chia theo phần, danh sách tool, lời nhắc giữa lượt và hướng dẫn mã lỗi, kèm số ký tự và token ước tính. Hai phần đầu gửi mọi lần gọi; hai phần sau chỉ gửi khi cần. `tokens_each_call` là phần cố định của mỗi lần gọi.
 - `prompt_view()` (`agent_core/prompt_view.py`) dựng từ `prompt_parts()` và `Toolbox` mà vòng lặp đang dùng. Lời nhắc sửa lỗi được dựng với một lỗi ví dụ, vì lời nhắc thật chứa dữ liệu của lượt.
 - `GET /dev/prompt?stage=...` cần xác thực như các endpoint khác, không gắn project, xem được khi chưa có khóa model. Không có khối `[Dữ liệu hệ thống]`, lịch sử chat, khóa hay `.env`.
+
+### 6.11 Tự nối lại, lịch sử không dụ model bịa, tra ID phòng (M62)
+
+Người dùng duyệt 2026-12-28, sau khi thử thật với Qwen3-VL-30B tự host.
+
+- **Kênh sự kiện** (`api/static/events.js`): đứt thì tự nối lại sau 1, 2, 5, 10 rồi 15 s **(tự quyết)**; có mạng lại hoặc quay lại trang thì nối ngay. Gửi `ping` mỗi 25 s, im quá 60 s thì coi là đứt. Nối lại xong thì đọc lại chat và project (`chat.resync()`, `refresh()`), vì sự kiện của agent không được lưu để phát lại; đọc lỗi thì nối lại nữa.
+- **Lượt kết thúc mà trang không hay:** lượt đang chạy mà 20 s không có sự kiện thì `chat.js` hỏi lại `GET /agent`. Lượt đã xong, hoặc hết hạn giữ chỗ vì server chết hẳn, thì trang tải lại.
+- **Lịch sử:** việc tool đã làm ở lượt cũ là một tin nhắn riêng do server viết (vai `user`, `origin="event"`, `OLD_TOOLS_TITLE`), đứng trước câu trả lời. Trước đây dòng "(Đã gọi …)" nằm trong lời trợ lý, và model chép mẫu đó thay vì gọi tool.
+- **Chặn kết quả tool giả:** model tự viết dòng giống bản ghi của server thì chữ đó bị bỏ (`own_words()`, sự kiện `text_dropped`) và model được nhắc gọi tool thật, một lần mỗi lượt. Lặp lại mà lượt chưa chạy tool nào thì code báo kỹ sư câu trả lời có thể sai. Dòng giả đã lưu trong hội thoại cũ không được gửi lại cho model. Chỉ nhận ra theo mẫu chữ: model bịa bằng lời khác thì không bắt được.
+- **ID phòng:** bật ảnh phòng thì `ifc_get_spaces` có ở mọi giai đoạn, cùng `room_view` (`PICTURE_TOOLS`). `space_id` sai thì lỗi của `room_view` và `ifc_get_placement_context` (cả ở MCP) kể ID và tên các phòng có thật, tối đa 40.
+- **Suy luận:** `enable_thinking=false` không có tác dụng với mọi model. `nvidia/nemotron-3.5-super-vl:free` vẫn suy luận (883 trên 911 token đầu ra của một lần gọi); Qwen3-VL-30B Instruct trên llama.cpp báo 0 token suy luận.
 
 ## 7. Danh sách tự rà
 

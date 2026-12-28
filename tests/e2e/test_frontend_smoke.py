@@ -143,6 +143,7 @@ def test_frontend_smoke(tmp_path):
             "app.js",
             "flow.js",
             "chat.js",
+            "events.js",
             "dev.js",
             "survey.js",
             "proposals.js",

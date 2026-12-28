@@ -40,6 +40,8 @@ FLOW = (
     "proposal_find",
     "proposal_present",
 )
+# Ảnh phòng cần space_id nên luôn đi kèm danh sách phòng; thiếu nó model phải đoán ID.
+PICTURE_TOOLS = (ROOM_VIEW, "ifc_get_spaces")
 BY_STAGE: dict[str, tuple[str, ...]] = {
     "questionnaire": (
         "questionnaire_get_template",
@@ -387,7 +389,7 @@ class Toolbox:
         self.changed = False  # có lời gọi ghi thành công
 
     def names(self) -> list[str]:
-        wanted = [*COMMON, *([ROOM_VIEW] if self.pictures else []), *FLOW]
+        wanted = [*COMMON, *(PICTURE_TOOLS if self.pictures else ()), *FLOW]
         for stage in STAGES:
             if stage in self._stages:
                 wanted += [*BY_STAGE[stage], *EXTRA_FOR_STAGE.get(stage, ())]

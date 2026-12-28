@@ -26,6 +26,7 @@ AgentEventType = Literal[
     "text_delta",
     "call_delta",  # model đang soạn lời gọi tool: chỉ có số ký tự, không có tham số dở dang
     "retrying",  # gọi model lỗi, sẽ gọi lại: bỏ phần chữ đã phát của lần hỏng
+    "text_dropped",  # bỏ phần chữ đã phát của lần gọi này: model tự viết ra kết quả tool
     "message",
     "tool_start",
     "tool_progress",

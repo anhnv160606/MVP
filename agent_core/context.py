@@ -59,6 +59,22 @@ OLD_WORDS_TOTAL = 3_000
 OLD_WORDS_TITLE = (
     "[Lời kỹ sư ở các lượt cũ hơn, để nhớ yêu cầu đã nêu; không trích làm request_quote]"
 )
+# Việc tool đã làm ở lượt cũ đứng riêng, không nằm trong lời trợ lý: để ở đó thì model nhỏ học theo và tự
+# viết ra kết quả tool thay vì gọi tool (Qwen3-VL-30B, 2026-12-28).
+OLD_TOOLS_TITLE = "[Bản ghi của server: tool đã chạy ở lượt cũ này]"
+OLD_TOOLS_NOTE = "Kết quả này có thể đã cũ; cần biết hiện tại thì gọi tool."
+# Dòng chỉ server được viết, hoặc mẫu cũ còn lưu trong hội thoại; model viết ra là tự bịa.
+_SERVER_LINE = re.compile(
+    r"^[ \t]*(?:\(Đã gọi [a-z_]+:|\[Bản ghi của server|\[Nhắc của hệ thống).*$\n?", re.MULTILINE
+)
+FAKED_TEXT = (
+    f"{NUDGE} Câu trả lời vừa rồi tự viết ra kết quả tool, nhưng không có tool nào được gọi nên đã bị bỏ. "
+    "Cần dữ liệu thì gọi tool thật; không cần thì trả lời lại, không viết dòng ghi kết quả tool."
+)
+FAKED_TOLD = (
+    "Lưu ý: tôi chưa chạy được công cụ nào cho câu này, nên phần trả lời có thể sai. "
+    "Bạn thử nhắn lại hoặc mở hội thoại mới."
+)
 CHANGES_SHOWN = 6  # thay đổi nêu trong một đợt của kỹ sư; còn lại đọc bằng design_changes
 OLD_TEXT_CHARS = 600
 # Kết quả đã đọc, mới nhất trước, giữ nguyên tới chừng này; cũ hơn thay bằng một dòng.
@@ -134,24 +150,30 @@ def _turns(history: Sequence[ChatMessage]) -> list[list[ChatMessage]]:
     return turns
 
 
+def own_words(text: str) -> str:
+    """Lời của trợ lý, bỏ những dòng giả làm bản ghi của server."""
+    return _SERVER_LINE.sub("", text).strip() if _SERVER_LINE.search(text) else text
+
+
 def _clip(text: str) -> str:
     return text if len(text) <= OLD_TEXT_CHARS else text[:OLD_TEXT_CHARS] + "…"
 
 
 def _old_turn(turn: Sequence[ChatMessage]) -> list[ChatMessage]:
-    """Lượt cũ: lời kỹ sư, câu trả lời cuối và một dòng cho mỗi tool. Không còn cặp gọi/kết quả."""
+    """Lượt cũ: lời kỹ sư, bản ghi tool do server viết, câu trả lời cuối. Không còn cặp gọi/kết quả."""
     kept = [
         m.model_copy(update={"content": _clip(m.content), "images": []})
         for m in turn
         if m.role == "user" and not is_nudge(m)
     ]
     done = [f"{m.tool_name}: {m.summary or 'xong'}" for m in turn if m.role == "tool"]
-    said = [m.content for m in turn if m.role == "assistant" and m.content]
-    lines = [_clip(said[-1])] if said else []
     if done:
-        lines.append("(Đã gọi " + "; ".join(done)[:OLD_TEXT_CHARS] + ")")
-    if lines:
-        kept.append(ChatMessage(role="assistant", content="\n".join(lines)))
+        listed = _clip("; ".join(done))
+        note = f"{OLD_TOOLS_TITLE} {listed}\n{OLD_TOOLS_NOTE}"
+        kept.append(ChatMessage(role="user", origin="event", content=note))
+    said = [text for m in turn if m.role == "assistant" and (text := own_words(m.content))]
+    if said:
+        kept.append(ChatMessage(role="assistant", content=_clip(said[-1])))
     return kept
 
 
@@ -243,6 +265,8 @@ def compact(history: Sequence[ChatMessage]) -> list[ChatMessage]:
     shown: list[ChatMessage] = []
     for index, message in enumerate(recent):
         update: dict[str, Any] = {}
+        if message.role == "assistant" and (words := own_words(message.content)) != message.content:
+            update["content"] = words if words or message.tool_calls else "…"
         if (
             message.role == "tool"
             and id(message) not in full

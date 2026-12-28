@@ -1964,6 +1964,36 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit đạt, đã xem bằng Chrome với dữ liệu giả và LLM giả. Chưa chạy integration và e2e theo yêu cầu người dùng."
+    },
+    {
+      "id": "M62",
+      "title": "Chat tự nối lại, không để model bịa kết quả tool, tra được ID phòng",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.11"
+      ],
+      "depends_on": [
+        "M61"
+      ],
+      "description": "Trang tự nối lại WebSocket và đọc lại trạng thái; bản ghi tool của lượt cũ tách khỏi lời trợ lý, dòng kết quả tool do model tự viết bị bỏ; ifc_get_spaces đi cùng room_view, space_id sai thì lỗi kể các phòng có thật.",
+      "acceptance_criteria": [
+        "Server khởi động lại giữa lượt thì trang tự nối lại và hiện đúng trạng thái, không cần F5",
+        "Lượt kết thúc mà trang không nhận được sự kiện thì đồng hồ vẫn dừng",
+        "Lời trợ lý gửi cho model không có bản ghi tool; model tự viết ra thì bị bỏ và được nhắc gọi tool thật",
+        "Bật ảnh phòng thì mọi giai đoạn đều tra được danh sách phòng; space_id sai thì lỗi kể ID đúng"
+      ],
+      "verification": {
+        "unit": [
+          "test_events_ui.py, test_parts.py, test_loop.py, test_images.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_frontend_smoke.py, test_agent_chat.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử lại với model thật."
     }
   ]
 }

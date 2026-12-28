@@ -169,3 +169,16 @@ def test_a_picture_that_cannot_be_drawn_does_not_end_the_turn(world, monkeypatch
     monkeypatch.setattr(world.host, "room_image", broken)
     outcome, _h, provider = world.run([look(LIVING), Step(text="Xong.")], world.turn(said("Xem")))
     assert outcome.status == "done" and sent_images(provider.requests[1]) == []
+
+
+def test_the_model_can_look_up_rooms_in_every_stage(world):
+    for stage in ("devices", "panels", "routing", "sizing"):
+        names = [s["name"] for s in Toolbox(world.host, world.project_id, stage).schemas()]
+        assert {ROOM_VIEW, "ifc_get_spaces"} <= set(names) and len(names) == len(set(names))
+    guessed = "5d1412a4-981d-41a7-950a-7a747741a67a"
+    steps = [look(guessed), look(LIVING), Step(text="Ổn.")]
+    outcome, heard, _ = world.run(steps, world.turn(said("Xem phòng khách")))
+    failed, seen = (body for _name, body in heard.results())
+    assert outcome.status == "done" and seen["status"] == "ok"
+    message = failed["issues"][0]["message"]
+    assert guessed in message and f"{LIVING} = " in message and f"{BEDROOM} = " in message

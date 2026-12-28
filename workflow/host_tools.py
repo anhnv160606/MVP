@@ -1349,7 +1349,7 @@ class HostTools:
         return scene, versions_of(drafts)
 
     def room_view(self, project_id: str, space_id: str) -> ToolResult[Any]:
-        """See one room (IfcSpace GlobalId) as a picture: walls, doors with their swing, windows, furniture, devices, panels and cable routes, from the current drafts. The picture follows this result; symbols maps each number on it to entity_id, type and name. Use it to judge the layout only. Read-only."""
+        """See one room as a picture (space_id: IfcSpace GlobalId, 22 characters, from ifc_get_spaces; never guess it): walls, doors with their swing, windows, furniture, devices, panels and cable routes, from the current drafts. The picture follows this result; symbols maps each number on it to entity_id, type and name. Use it to judge the layout only. Read-only."""
 
         def call() -> ToolResult[Any]:
             scene, versions = self._room_scene(project_id, space_id)

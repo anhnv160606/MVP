@@ -30,6 +30,7 @@ import { createFlow } from "./flow.js";
 import { createProposals } from "./proposals.js";
 import { initLayout } from "./layout.js";
 import { createChat } from "./chat.js";
+import { createEventStream } from "./events.js";
 import { createSurvey } from "./survey.js";
 import { createPlan } from "./plan.js";
 import { createViewer3d } from "./viewer3d.js";
@@ -55,7 +56,6 @@ const state = {
   section: null,
   offset: 0,
   items: [],
-  socket: null,
   lastSeq: {},
   link: null, // review_url đã mở trang (M07): {project, stage, version}
 };
@@ -242,7 +242,7 @@ async function selectProject(projectId) {
   proposals.reset();
   chat.reset();
   $("event-log").replaceChildren();
-  connectEvents();
+  events.start();
   plan.load(projectId).catch(report);
   await refresh();
   await loadProjects();
@@ -757,23 +757,21 @@ function log(event) {
   $("event-log").scrollTop = $("event-log").scrollHeight; // scrollIntoView kéo lệch cả trang khi màn hẹp
 }
 
-function connectEvents() {
-  if (state.socket) state.socket.close();
-  const scheme = location.protocol === "https:" ? "wss" : "ws";
-  const protocols = token() ? [tokenProtocol(token())] : [];
-  const socket = new WebSocket(`${scheme}://${location.host}/projects/${state.projectId}/events`, protocols);
-  state.socket = socket;
-  socket.onopen = () => {
-    $("ws-status").textContent = "WS: kết nối";
-    $("ws-status").classList.add("on");
-  };
-  socket.onclose = () => {
-    $("ws-status").textContent = "WS: ngắt";
-    $("ws-status").classList.remove("on");
-  };
-  socket.onmessage = (message) => {
-    const event = JSON.parse(message.data);
-    if (event.type === "pong") return;
+const events = createEventStream({
+  connect: () => {
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    const protocols = token() ? [tokenProtocol(token())] : [];
+    return new WebSocket(`${scheme}://${location.host}/projects/${state.projectId}/events`, protocols);
+  },
+  onStatus: (on) => {
+    $("ws-status").textContent = on ? "WS: kết nối" : "WS: đang nối lại…";
+    $("ws-status").classList.toggle("on", on);
+  },
+  onResume: async () => {
+    await chat.resync();
+    await refresh();
+  },
+  onEvent: (event) => {
     if (event.type === "agent") {
       chat.onEvent(event.payload);
       return;
@@ -791,8 +789,12 @@ function connectEvents() {
     log(event);
     if (isOverlayEvent(event)) plan.scheduleReload();
     if (!event.replayed && ["done", "error", "stage_status"].includes(event.type)) refresh().catch(report);
-  };
-}
+  },
+});
+window.addEventListener("online", events.wake);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) events.wake();
+});
 
 $("token").value = localStorage.getItem("api_token") || "";
 $("token").addEventListener("change", () => {
