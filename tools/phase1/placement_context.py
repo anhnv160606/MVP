@@ -50,6 +50,9 @@ def compact_furniture(item: ElementRef) -> dict[str, Any]:
     return row if item.bbox is None else {**row, **_box(item.bbox)}
 
 
+MAX_LISTED = 40  # số phòng kể ra khi space_id sai, để bên gọi chọn lại được ngay
+
+
 class PlacementContextTools:
     def __init__(self, service: PlacementService):
         self.service = service
@@ -61,9 +64,16 @@ class PlacementContextTools:
         return source, self.service.payload_of(latest).devices
 
     def _space(self, space_id: str) -> Space:
-        space = next((s for s in self.reader.spaces() if s.space_id == space_id), None)
+        spaces = self.reader.spaces()
+        space = next((s for s in spaces if s.space_id == space_id), None)
         if space is None:
-            raise ValueError(f"space_id không phải IfcSpace của model: {space_id}")
+            known = "; ".join(
+                f"{s.space_id} = {s.long_name or s.name}" for s in spaces[:MAX_LISTED]
+            )
+            more = f"; và {len(spaces) - MAX_LISTED} phòng nữa" if len(spaces) > MAX_LISTED else ""
+            raise ValueError(
+                f"space_id không phải IfcSpace của model: {space_id}. Các phòng có thật: {known}{more}"
+            )
         return space
 
     def _furniture(self, space: Space, geometry: SpaceGeometry) -> list[ElementRef]:

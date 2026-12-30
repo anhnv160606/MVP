@@ -32,3 +32,4 @@ data/logs/
 
 # Dependency chỉ dùng khi build thư viện 3D
 node_modules/
+graphify-out/

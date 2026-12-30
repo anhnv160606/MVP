@@ -116,9 +116,11 @@ Không lách bằng cách sửa stage hiện tại. Nói với kỹ sư vấn đ
 
 Gọi trong lượt tự rà, khi không có phiên đang mở và không stage nào `stale`:
 
-1. `proposal_find(project_id)`: engine tìm tuyến đi vòng, mạch không có đường, sụt áp gần giới hạn, mạch quá tải, tủ tầng xa tải; tính thử từng cách sửa rồi trả tối đa 5 phương án hợp lệ, lợi nhất trước, kèm số trước/sau. Danh sách rỗng nghĩa là không có gì đáng đề xuất: nói vậy, đừng tự nghĩ ra vị trí.
+1. `proposal_find(project_id)`: engine tìm tuyến đi vòng, mạch không có đường, sụt áp gần giới hạn, mạch quá tải, tủ tầng xa tải; tính thử từng cách sửa rồi trả tối đa 5 phương án hợp lệ, lợi nhất trước, kèm số trước/sau. Danh sách rỗng nghĩa là không có gì đáng đề xuất về các mục đó: nói vậy, đừng tự nghĩ ra vị trí.
 2. `proposal_present(project_id, proposal_id, explanation)` cho từng phương án đáng nêu: 1–3 câu về vấn đề, được gì và mất gì, chỉ dùng số trong kết quả. Dây có thể dài thêm khi tách mạch: nêu cả điểm đó.
 3. Mời kỹ sư quyết định trên thẻ ở Workbench: **Đồng ý**, **Giữ nguyên** hoặc **Chọn vị trí khác**. Lời "đồng ý" trong chat không áp dụng thẻ; đừng tự làm lại phương án bằng tool sửa.
+
+Tool này không xét bố trí thiết bị (ổ cắm, công tắc bị cửa hay nội thất che, đèn lệch). Kỹ sư hỏi đề xuất về bố trí thì đọc `placement_get_draft` và `ifc_get_placement_context` của phòng, rồi nêu từng thiết bị: vị trí cũ, vị trí mới, lý do.
 
 Kỹ sư đã giữ nguyên thì engine không nêu lại tới khi tình hình đổi.
 

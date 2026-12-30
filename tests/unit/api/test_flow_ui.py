@@ -1,4 +1,4 @@
-"""M39 — logic của thanh giai đoạn, đi tiếp, danh sách thay đổi và duyệt cuối (``api/static/ui.js``)."""
+"""M39 — logic của thanh giai đoạn, danh sách thay đổi và duyệt cuối (``api/static/ui.js``)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ const view = (needs, status = {}) => ({
   bundle: { blockers: [], stages: STAGES.map((stage, i) => ({ stage, version: i + 1, errors: 0, warnings: i,
     needs_update: needs.includes(stage) ? { changed_stage: "devices" } : null })) },
 });
-const draft = (...severities) => ({ version: 3, validation: { issues: severities.map((severity) => ({ severity })) } });
 const change = (extra) => ({ stage: "routing", entity_type: "route", entity_id: "r", label: "Tuyến C1",
   kind: "modified", cause: "dependency", reason: "vì devices đổi", fields: [], ...extra });
 const set = (extra) => ({ change_set_id: "s1", actor: "engineer", basis: "own_initiative", undone: false, undo_of: null,
@@ -33,11 +32,6 @@ console.log(JSON.stringify({
   update_all: ui.updateState(view(["panels", "routing"])),
   update_devices: ui.updateState(view(["devices", "panels"])),
   update_busy: ui.updateState(view(["routing"], { panels: "running" })),
-  agree: ui.agreeState(view([]), "devices", draft()),
-  agree_errors: ui.agreeState(view([]), "routing", draft("error", "warning", "error")),
-  agree_running: ui.agreeState(view([], { panels: "running" }), "panels", draft()),
-  agree_no_draft: ui.agreeState(view([]), "panels", null),
-  agree_last: ["sizing", "questionnaire", "export"].map((s) => ui.agreeState(view([]), s, draft()).hidden),
   labels: [["questionnaire", "approved"], ["export", "approved"], ["devices", "approved"], ["export", "stale"]]
     .map(([stage, status]) => ui.statusLabel(stage, status)),
   rows: ui.finalizeRows(view([])),
@@ -90,13 +84,6 @@ def test_update_button_shows_only_when_something_is_out_of_date(out):
     # Bảng hỏi hoặc mặt bằng đổi: thiết bị phải chạy lại trước, /recompute từ chối.
     assert out["update_devices"]["target"] == "devices"
     assert out["update_busy"]["disabled"] and "đang chạy" in out["update_busy"]["title"]
-
-
-def test_agree_names_the_next_stage_and_is_not_blocked_by_errors(out):
-    assert not out["agree"]["disabled"] and out["agree"]["text"].endswith("→ Tủ & mạch")
-    assert not out["agree_errors"]["disabled"] and "còn 2 lỗi" in out["agree_errors"]["hint"]
-    assert out["agree_running"]["disabled"] and out["agree_no_draft"]["disabled"]
-    assert out["agree_last"] == [True, True, True]
 
 
 def test_only_design_stages_say_finally_approved(out):

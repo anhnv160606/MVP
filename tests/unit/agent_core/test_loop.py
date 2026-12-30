@@ -10,8 +10,15 @@ import time
 import pytest
 
 from agent_core.budget import TokenBudget
-from agent_core.context import NUDGE, REVIEW_TEXT, skill_text
-from agent_core.loop import CUT_CALL_TEXT, CUT_TEXT, RESUME_TEXT
+from agent_core.context import (
+    FAKED_TEXT,
+    FAKED_TOLD,
+    NUDGE,
+    REVIEW_TEXT,
+    WRITTEN_CALL_TEXT,
+    skill_text,
+)
+from agent_core.loop import CUT_CALL_TEXT, RESUME_TEXT
 from agent_core.providers.base import ProviderError
 from agent_core.providers.scripted import ScriptedProvider, ScriptError, Step
 from agent_core.tools import Toolbox
@@ -152,6 +159,7 @@ def test_same_failing_call_three_times_stops_and_asks(world):
     assert outcome.status == "needs_engineer" and provider.finished
     assert outcome.code == ErrorCode.INVALID_TOOL_CALL and "3 lần" in outcome.text
     assert heard.messages[-1].content == outcome.text
+    assert heard.messages[-1].ask.options  # code hỏi thì cũng có nút (M63)
 
 
 def test_engine_failure_is_contained(world, monkeypatch):
@@ -335,11 +343,11 @@ def test_engineer_edits_since_the_last_turn_are_told(world, outlet):
     assert "Kỹ sư vừa đổi" in provider.requests[0].messages[0].content
 
 
-def test_answer_cut_by_the_output_limit_is_not_reported_as_done(world):
+def test_long_answer_does_not_stop_the_turn(world):
     steps = [Step(text="Phòng khách có ba", reason="length")]
     outcome, heard, _ = world.run(steps, world.turn(said("Liệt kê ổ cắm")))
-    assert (outcome.status, outcome.text) == ("limit", CUT_TEXT)
-    assert [m.content for m in heard.messages] == ["Phòng khách có ba", CUT_TEXT]
+    assert (outcome.status, outcome.text) == ("done", "Phòng khách có ba")
+    assert [m.content for m in heard.messages] == ["Phòng khách có ba"]
 
 
 @pytest.mark.parametrize("cut", ["", '{"expected_version": 1, "operations": [{"op'])
@@ -373,15 +381,15 @@ def test_whole_call_at_the_output_limit_still_runs(world):
     assert outcome.status == "done" and heard.results()[0][1]["status"] == "ok"
 
 
-def test_cut_answer_after_a_missed_review_says_both(world):
+def test_long_answer_after_a_missed_review_still_owns_up(world):
     steps = [
         Step(text="Đã xong"),
         Step(text="Vẫn chưa", reason="length"),
     ]
     event = ChatMessage(role="user", origin="event", content="Kỹ sư đã bấm Đồng ý.")
     outcome, heard, _ = world.run(steps, world.turn(event))
-    assert outcome.status == "limit"
-    assert "chưa rà đủ" in heard.messages[-2].content and heard.messages[-1].content == CUT_TEXT
+    assert outcome.status == "done"
+    assert "chưa rà đủ" in heard.messages[-1].content
 
 
 def test_too_many_rounds_stop(world):
@@ -541,7 +549,9 @@ def test_change_list_keeps_the_whole_message_and_its_id(world):
 def test_old_or_forbidding_words_are_not_a_request(world, history):
     before = world.draft()["version"]
     call = asked_rename(world, "Đèn cũ", "đổi tên đèn này thành Đèn cũ")
-    steps = [Step(calls=[("placement_modify_draft", call)])] + [Step(text="Bạn muốn sao?")] * 2
+    steps = [Step(calls=[("placement_modify_draft", call)])] + [
+        Step(text="Bạn cho tôi biết ý bạn.")
+    ] * 2
     _outcome, heard, _ = world.run(
         steps[: 3 if history[-1] is PRESSED else 2], world.turn(*history)
     )
@@ -1024,3 +1034,59 @@ def test_a_call_that_never_started_costs_nothing(world):
     _outcome, heard, _ = world.run(steps, world.turn(said("Xem")))
     assert [s["turn_used"] for s in heard.of("model_start")] == [0, 0]
     assert [u["turn_used"] for u in heard.of("usage")] == [120]
+
+
+FAKE = "Không xem được.\n(Đã gọi room_view: INVALID_TOOL_CALL: sai)"
+
+
+def test_faked_tool_result_is_dropped_and_the_model_must_call(world):
+    steps = [
+        Step(text=FAKE),
+        Step(
+            calls=[("placement_get_draft", {"limit": 3})],
+            expect=lambda r: r.messages[-1].content == FAKED_TEXT,
+        ),
+        Step(text="Có đủ ổ cắm."),
+    ]
+    outcome, heard, provider = world.run(steps, world.turn(said("Xem ổ cắm")))
+    assert provider.finished and (outcome.status, outcome.text) == ("done", "Có đủ ổ cắm.")
+    assert "text_dropped" in [e.type for e in heard.events]
+    assert not [m for m in heard.messages if m.role == "assistant" and "Đã gọi" in m.content]
+
+
+def test_a_model_that_keeps_faking_is_not_believed(world):
+    outcome, _heard, provider = world.run(
+        [Step(text=FAKE), Step(text=FAKE)], world.turn(said("Xem ổ cắm"))
+    )
+    assert provider.finished and outcome.text == f"Không xem được.\n\n{FAKED_TOLD}"
+
+
+WRITTEN = 'sizing_get_draft(section="lines")'
+
+
+def test_a_call_written_as_text_is_dropped_and_really_made(world):
+    steps = [
+        Step(text=WRITTEN),
+        Step(
+            calls=[("placement_get_draft", {"limit": 3})],
+            expect=lambda r: (
+                r.messages[-1].content == WRITTEN_CALL_TEXT
+                and not any(m.content == WRITTEN for m in r.messages)
+            ),
+        ),
+        Step(text="Ổ cắm ổn."),
+    ]
+    outcome, heard, provider = world.run(steps, world.turn(said("Xem ổ cắm")))
+    assert provider.finished and (outcome.status, outcome.text) == ("done", "Ổ cắm ổn.")
+    assert "text_dropped" in [e.type for e in heard.events]
+    assert not [m for m in heard.messages if WRITTEN in m.content]
+
+
+def test_writing_the_call_again_after_a_real_one_never_ends_in_silence(world):
+    steps = [
+        Step(calls=[("placement_get_draft", {"limit": 3})]),
+        Step(text=WRITTEN),
+        Step(text=WRITTEN),
+    ]
+    outcome, _heard, provider = world.run(steps, world.turn(said("Xem ổ cắm")))
+    assert provider.finished and outcome.text == FAKED_TOLD

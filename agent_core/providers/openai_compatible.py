@@ -119,7 +119,6 @@ class OpenAICompatibleProvider:
                 {"role": "system", "content": request.system},
                 *(to_wire(m) for m in request.messages),
             ],
-            "max_tokens": request.max_output_tokens,
             "stream": True,
             "stream_options": {"include_usage": True},
             # Qwen3.x bật suy luận sẵn và tính token suy luận vào hạn mức (§6.5).
@@ -127,6 +126,8 @@ class OpenAICompatibleProvider:
         }
         if request.tools:
             body["tools"] = [{"type": "function", "function": t} for t in request.tools]
+            if request.must_call:
+                body["tool_choice"] = "required"
         calls: dict[int, dict[str, str]] = {}
         reason: str | None = None
         try:

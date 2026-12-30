@@ -6,13 +6,13 @@ import time
 
 from fastapi.testclient import TestClient
 
-import api.frontend as frontend
 from tests.integration.api.test_stage_routes import (
     create_project,
     make_app,
     stage_of,
     submit_questionnaire,
 )
+from workflow import floor_plan_cache
 
 
 def wait_review(api, project_id: str) -> None:
@@ -43,7 +43,7 @@ def test_floor_plan_matches_draft_storeys_and_drag_edit(tmp_path, monkeypatch):
         def boom(*_a, **_k):
             raise AssertionError("không được trích lại khi đã có cache")
 
-        monkeypatch.setattr(frontend, "extract_floor_plan", boom)
+        monkeypatch.setattr(floor_plan_cache, "extract_floor_plan", boom)
         assert api.get(f"/projects/{project_id}/floor-plan").json()["storeys"] == body["storeys"]
 
         props = api.get(f"/projects/{project_id}/floor-plan/properties/{space['guid']}")

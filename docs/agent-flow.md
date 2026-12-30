@@ -32,14 +32,14 @@ Giữ nguyên các giá trị trong `stage_states.status` để không phải đ
 
 Thêm hai dữ liệu:
 
-- `stage_states.agreed_version`: version kỹ sư bấm "Đồng ý, đi tiếp". Chỉ để hiển thị, **không điều kiện nào đọc nó để chặn việc gì**.
+- `stage_states.agreed_version`: version kỹ sư đồng ý đi tiếp. Chỉ để hiển thị, **không điều kiện nào đọc nó để chặn việc gì**.
 - `project_state.current_stage`: phase đang làm. Dùng để biết agent được tự chỉnh ở đâu (§5.3).
 
 ### 2.2 Ba khái niệm
 
 | Khái niệm | Ai làm | Tác dụng |
 |---|---|---|
-| **Đồng ý, đi tiếp** | Nút bấm, hoặc lời kỹ sư trong chat | Ghi `agreed_version`, tính lại phần "cần cập nhật", chuyển `current_stage`, chạy phase sau nếu chưa có bản nháp. Không khóa gì |
+| **Đồng ý, đi tiếp** | Lời kỹ sư trong chat: gõ, hoặc bấm nút trả lời do agent đưa ra (§6.12) | Ghi `agreed_version`, tính lại phần "cần cập nhật", chuyển `current_stage`, chạy phase sau nếu chưa có bản nháp. Không khóa gì |
 | **Cần cập nhật** | Hệ thống suy ra | Phase còn ghim version nguồn cũ. Số liệu vẫn hiện nhưng có nhãn; chặn duyệt cuối |
 | **Duyệt cuối** | **Chỉ nút của kỹ sư** | Chốt bộ bốn version, ghi IFC, mở xuất hồ sơ. Lời "đồng ý" trong chat không bao giờ là duyệt cuối |
 
@@ -294,12 +294,20 @@ class ChangeSet(Contract):
 | Tình huống | Được sửa? | Khóa |
 |---|---|---|
 | Agent tự chỉnh, phase hiện tại | Có | Không |
-| Agent tự chỉnh, phase trước | Không: `PROPOSAL_REQUIRED` | – |
-| Kỹ sư yêu cầu agent sửa, mọi phase | Có | Khóa, ghi là khóa của kỹ sư |
+| Agent tự chỉnh qua MCP, phase trước | Không: `PROPOSAL_REQUIRED` | – |
+| Agent Workbench sửa phase trước, tự ý hay được nhờ trong chat | Không lưu: hiện thẻ, kỹ sư bấm Đồng ý mới sửa | Như đồng ý đề xuất |
+| Kỹ sư yêu cầu agent sửa phase hiện tại; qua MCP thì mọi phase | Có | Khóa, ghi là khóa của kỹ sư |
 | Kỹ sư đồng ý đề xuất | Có | Khóa các trường đề xuất đổi **(tự quyết:** đồng ý cũng là quyết định của kỹ sư) |
 | Trường kỹ sư đã khóa | Không: `LOCK_CONFLICT` | Giữ |
 
 Trong lõi agent, "kỹ sư yêu cầu" phải kèm mã tin nhắn của kỹ sư **trong lượt hiện tại**; mã do lõi cấp, không lấy từ nội dung. Chữ trong IFC vì thế không giả làm yêu cầu được. Model vẫn có thể hiểu sai lời kỹ sư, nên danh sách thay đổi hiện câu gốc và có nút hoàn tác.
+
+**Thẻ cho mọi lần sửa phase trước** (người dùng yêu cầu 2026-12-29). `HostTools(earlier_edits_as_cards=True)`, chỉ bật trong `api/agent.py`. `*_modify_draft` gọi `ProposalService.propose_edit()`: tính thử, ghi `change_proposals` rồi hiện thẻ `pending`; bản nháp không đổi, kết quả có `saved=false`. Lời "đồng ý" trong chat không áp dụng thẻ.
+
+- Thao tác bị từ chối hoặc sinh lỗi mới thì không có thẻ, model nhận lý do. Kỹ sư vẫn tự sửa được trên Workbench.
+- Tóm tắt thẻ do code viết từ kết quả tính thử; lời giải thích là `reason` của các thao tác.
+- `panel_place_main` và `routing_place_riser` lưu ở phase trước thì bị từ chối; dời tủ tổng đi qua form của tủ.
+- Chưa có bản nháp tủ điện thì chưa tính thử được: giữ quy tắc cũ.
 
 Qua MCP, server không thấy hội thoại nên **không kiểm được** lời khai này; chỉ ghi lại câu host trích.
 
@@ -331,7 +339,7 @@ class Proposal(ProposalCandidate):
     status: Literal["found", "pending", "accepted", "kept", "replaced", "outdated"]
 ```
 
-**Luồng:** engine quét vấn đề → tìm vị trí hoặc phương án hợp lệ → tính thử → bỏ phương án không khả thi và cải thiện dưới ngưỡng → xếp hạng. Agent chọn `proposal_id` và viết giải thích. Không tool nào của agent nhận tọa độ trong đề xuất.
+**Luồng:** engine quét vấn đề → tìm vị trí hoặc phương án hợp lệ → tính thử → bỏ phương án không khả thi và cải thiện dưới ngưỡng → xếp hạng. Agent chọn `proposal_id` và viết giải thích. Không tool nào của agent nhận tọa độ trong đề xuất do engine tìm; thẻ sửa phase trước (§5.3) thì mang đúng thao tác agent gửi.
 
 | Nút | Xử lý |
 |---|---|
@@ -392,7 +400,7 @@ agent_core/
 
 ### 6.2 Vòng lặp
 
-1. Nhận tin nhắn, hoặc sự kiện như "kỹ sư đã đồng ý đi tiếp".
+1. Nhận tin nhắn (gõ hoặc bấm nút trả lời, §6.12), hoặc sự kiện như "kỹ sư đã nộp bảng hỏi".
 2. Dựng ngữ cảnh: quy tắc chung, skill của phase, trạng thái, `ChangeSet` mới của kỹ sư, lịch sử rút gọn, tool của phase.
 3. Kiểm trần token **trước khi gọi**: đã dùng + ước tính đầu vào + tối đa đầu ra.
 4. Gọi model, phát chữ dần ra WebSocket.
@@ -460,7 +468,7 @@ class ChatProvider(Protocol):
 - Khác §6.4: không có trạng thái `waiting`, không lưu bản tóm tắt, không có `request_id` cho từng lời gọi. Lượt bị ngắt thì lời gọi không rõ kết quả được báo là không rõ; `expected_version` chặn ghi hai lần.
 - `enable_thinking=false` gửi ở cấp cao nhất của yêu cầu theo tài liệu Alibaba. vLLM: **chưa kiểm**.
 - Vết chỉ lưu số tin nhắn và tên tool của mỗi lần gọi, không lưu cả prompt.
-- Model chạm giới hạn độ dài đầu ra (`finish_reason="length"`): câu trả lời dở kết thúc lượt với trạng thái `limit`, chat báo bị cắt và có nút Tiếp tục; lời gọi tool dở dang không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
+- Không gửi `max_tokens` và không dừng lượt vì câu trả lời dài (người dùng quyết định 2026-12-28). Nếu chạm giới hạn của chính model (`finish_reason="length"`), phần chữ đã có được giữ làm câu trả lời; lời gọi tool dở dang vẫn không được chạy, model được báo chia nhỏ rồi gọi lại. Vết lưu lý do kết thúc của mỗi lần gọi.
 - Ảnh (§6.7): vòng lặp và provider nhận được ảnh, nhưng giao diện **chưa gửi** ảnh nào. Ảnh phòng do model tự xem có từ M59, mặc định tắt.
 
 ### 6.9 Sửa lõi sau khi rà lại (M49–M55)
@@ -506,7 +514,7 @@ Người dùng duyệt 2026-12-27. Chỗ nào khác §6.2–6.8 thì mục này 
 
 **M54, không tự sang phase mới.**
 
-- `Toolbox._check_stage()` từ chối `stage_start` khi phase được gọi đứng sau `current_stage` (đọc từ `HostTools.overview()` ngay lúc gọi). Sang phase mới chỉ bằng `stage_continue` có lời kỹ sư, hoặc nút "Đồng ý, đi tiếp". Phase đó đang có phiên mở thì vẫn nhận lại được.
+- `Toolbox._check_stage()` từ chối `stage_start` khi phase được gọi đứng sau `current_stage` (đọc từ `HostTools.overview()` ngay lúc gọi). Sang phase mới chỉ bằng `stage_continue` có lời kỹ sư, kể cả lời gửi bằng nút trả lời (§6.12). Phase đó đang có phiên mở thì vẫn nhận lại được.
 - Phase bằng hoặc trước `current_stage` không đổi: chạy lại, chạy tủ điện sau khi đặt tủ tổng, chạy thiết bị sau khi nộp bảng hỏi.
 - Chỉ chặn ở lõi agent. Host MCP vẫn tự gọi được `stage_start` cho phase sau; skill chung dặn không làm vậy.
 - Panels chỉ có tủ tổng cũng là một bản nháp, nên tính lại sẽ dựng luôn cả phương án tủ điện. Người dùng chốt 2026-12-27: khi `current_stage` còn là devices thì lõi agent từ chối `design_recompute` và bỏ qua bước cập nhật cuối lượt (`Toolbox._first_panels_run()`); tủ điện được dựng khi kỹ sư đồng ý đi tiếp. Nút Cập nhật và MCP không đổi.
@@ -550,6 +558,7 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 **M58, token và đồng hồ của lượt.**
 
 - Một dòng trạng thái ở chân khung chat thay cho dòng "N giây" của từng tool. Đang chạy: việc đang làm, số giây, token ước tính (có `~`). Xong: thời gian và tổng token của lượt.
+- Việc đang làm suy từ sự kiện (`STEP_AFTER` trong `api/static/chat.js`): `model_start` là "Đang đọc ngữ cảnh…" (đã gửi, model chưa trả gì), `text_delta` là "Đang trả lời…", `call_delta` là "Đang soạn lời gọi tool…", `retrying` là "Chờ gọi lại model…"; đang chạy tool thì hiện tên tool. Chưa rõ thì "Đang xử lý…". Không có chữ "Đang nghĩ" vì lõi yêu cầu model tắt suy luận (§6.5) (người dùng yêu cầu 2026-12-28); có model không tuân theo, xem §6.11.
 - Sự kiện mới: `model_start` (token đầu vào ước tính của lần gọi) và `call_delta` (số ký tự tham số tool đang soạn, gộp mỗi `CALL_DELTA_CHARS = 40` ký tự **(tự quyết)**; không kèm nội dung). `usage` có thêm `turn_used`. Số trên màn hình không bao giờ tụt trong một lượt.
 - `TurnOutcome` thêm `turn_tokens`, `tokens_estimated`, `duration_s`, để trống được nên hội thoại cũ vẫn đọc được; nằm trong `last_outcome` (jsonb) nên không cần migration. Dấu `~` ở tổng cuối chỉ còn khi có lần gọi mà API không trả số.
 - `GET /projects/{id}/agent` trả `turn_elapsed_s` do server tính, để tải lại giữa lượt vẫn đếm đúng dù đồng hồ máy kỹ sư lệch.
@@ -557,9 +566,13 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 **M59, ảnh từng phòng cho model.**
 
 - Tool chỉ đọc `room_view(space_id)` chỉ có trong lõi agent (`agent_registry()` trong `workflow/host_tools.py`), không có ở MCP. Mặc định tắt; bật bằng `AGENT_ROOM_IMAGES=true`, tắt thì tool không tồn tại. Bật là gửi hình bản vẽ lên API model: theo `AGENTS.md` §9 chỉ bật với IFC mẫu hoặc model tự host.
-- Server vẽ bằng Pillow từ bản nháp và hình học đã đọc (`tools/views/room_view.py`, hàm thuần): phòng, tường, cửa có chiều mở (`Opening.open_dir`, trục +Y của `IfcDoor`; IFC không ghi loại cửa một cánh thì không vẽ cung), nội thất, thiết bị, tủ, tuyến đã có, 1 m sát quanh phòng, thước tỉ lệ và chiều trục x, y. Cạnh dài tối đa 1.024 px. Trên ảnh chỉ có số; `symbols` trong kết quả nối số với `entity_id`, loại, tên, tọa độ. Phần tử của phòng khác vẽ mờ, không có số. Tối đa 50 số, quá thì có `not_numbered` **(tự quyết)**.
+- Server vẽ bằng Pillow từ bản nháp và hình học đã đọc (`tools/views/room_view.py`, hàm thuần): phòng, kiến trúc, cửa có chiều mở (`Opening.open_dir`, trục +Y của `IfcDoor`; IFC không ghi loại cửa một cánh thì không vẽ cung), thiết bị, tủ, tuyến đã có, 1 m sát quanh phòng, thước tỉ lệ và chiều trục x, y. Cạnh dài tối đa 1.024 px. Trên ảnh chỉ có số; `symbols` trong kết quả nối số với `entity_id`, loại, tên, tọa độ. Phần tử của phòng khác vẽ mờ, không có số. Tối đa 50 số, quá thì có `not_numbered` **(tự quyết)**.
+- **Kiến trúc vẽ bằng hình thật** (người dùng chốt 2026-12-28), lấy từ file mặt bằng 2D mà Workbench đã lưu (`workflow/floor_plan_cache.py`, dùng chung với `GET /projects/{id}/floor-plan`), không tính lại nét từ IFC. Đúng IFC và `model_revision` mà bản nháp thiết bị đang ghim. Chưa có file thì trích một lần, ngoài khóa của `PlacementService`; IFC lớn có thể mất vài phút nếu kỹ sư chưa từng mở mặt bằng.
+  - Tường, cột và kết cấu có mặt cắt thì tô đặc, chừa lỗ; tường chỉ có dấu chân thì vẽ viền; kết cấu không có mặt cắt (dầm trên trần) thì bỏ. Cửa theo hình thật, thang và lan can vẽ viền. Không vẽ sàn, trần, phần tử chưa phân loại (`other`) và thiết bị điện có sẵn trong IFC.
+  - Năm lớp `LINE_LAYERS` (nội thất, vệ sinh, bếp, cây, thiết bị): tô nền rồi vẽ `lines`, món thấp trước; không có `lines` thì vẽ đường bao `geometry`. Mọi món có tâm trong phòng được đánh số với `type="furniture"`, nên bảng có thể nhiều món hơn `furniture_hints` (chỉ gồm `IfcFurniture`).
 - Ảnh đi trong tin nhắn `user`, `origin="event"`, sau **mọi** kết quả tool của vòng; mang `NUDGE` nên không mở lượt, không hiện trong chat, không trích dẫn được, và không chứa chữ lấy từ IFC.
 - Supabase chỉ lưu tham chiếu `ChatMessage.room` (phòng, version bản nháp). Ngay trước mỗi lần gọi model, lõi lấy ảnh từ bộ nhớ của lượt hoặc vẽ lại. Bản nháp thiết bị, tủ hay tuyến đã đổi version thì gửi câu báo ảnh đã cũ thay cho ảnh.
+- **Rà bằng ảnh** (người dùng yêu cầu 2026-12-28): có tool `room_view` thì system prompt thêm phần `ROOM_RULES` (`agent_core/context.py`), yêu cầu gọi `room_view` mỗi lần rà một giai đoạn từ `devices` trở đi, nêu cách chọn phòng và nhìn gì ở mỗi giai đoạn. Lời nhắc rà của lõi cũng nhắc nhìn ảnh. Phần này không nằm trong `plugin/skills/` vì MCP không có tool đó. Đây là hướng dẫn, code không chặn khi model bỏ qua.
 - Mỗi lần gọi gửi tối đa `MAX_IMAGES = 3` ảnh **(tự quyết)**, mỗi phòng một ảnh mới nhất. Trần này áp cho mọi ảnh, thay cho "chỉ giữ ảnh cuối cùng" trước đây.
 - Provider trả `LLM_BAD_REQUEST` khi có ảnh: gửi lại đúng yêu cầu đó không kèm ảnh. Được thì ghi nhận model không đọc được ảnh, bỏ tool cho tới khi server khởi động lại, và code báo kỹ sư. Vẫn lỗi thì đó là lỗi khác, xử lý như cũ.
 
@@ -568,6 +581,45 @@ Người dùng duyệt 2026-12-27 (`docs/m56-m60-build-prompt.md`), làm theo th
 - Chỉ xem: chọn giai đoạn thì thấy system prompt chia theo phần, danh sách tool, lời nhắc giữa lượt và hướng dẫn mã lỗi, kèm số ký tự và token ước tính. Hai phần đầu gửi mọi lần gọi; hai phần sau chỉ gửi khi cần. `tokens_each_call` là phần cố định của mỗi lần gọi.
 - `prompt_view()` (`agent_core/prompt_view.py`) dựng từ `prompt_parts()` và `Toolbox` mà vòng lặp đang dùng. Lời nhắc sửa lỗi được dựng với một lỗi ví dụ, vì lời nhắc thật chứa dữ liệu của lượt.
 - `GET /dev/prompt?stage=...` cần xác thực như các endpoint khác, không gắn project, xem được khi chưa có khóa model. Không có khối `[Dữ liệu hệ thống]`, lịch sử chat, khóa hay `.env`.
+
+### 6.11 Tự nối lại, lịch sử không dụ model bịa, tra ID phòng (M62)
+
+Người dùng duyệt 2026-12-28, sau khi thử thật với Qwen3-VL-30B tự host.
+
+- **Kênh sự kiện** (`api/static/events.js`): đứt thì tự nối lại sau 1, 2, 5, 10 rồi 15 s **(tự quyết)**; có mạng lại hoặc quay lại trang thì nối ngay. Gửi `ping` mỗi 25 s, im quá 60 s thì coi là đứt. Nối lại xong thì đọc lại chat và project (`chat.resync()`, `refresh()`), vì sự kiện của agent không được lưu để phát lại; đọc lỗi thì nối lại nữa.
+- **Lượt kết thúc mà trang không hay:** lượt đang chạy mà 20 s không có sự kiện thì `chat.js` hỏi lại `GET /agent`. Lượt đã xong, hoặc hết hạn giữ chỗ vì server chết hẳn, thì trang tải lại.
+- **Lịch sử:** việc tool đã làm ở lượt cũ là một tin nhắn riêng do server viết (vai `user`, `origin="event"`, `OLD_TOOLS_TITLE`), đứng trước câu trả lời. Trước đây dòng "(Đã gọi …)" nằm trong lời trợ lý, và model chép mẫu đó thay vì gọi tool.
+- **Chặn kết quả tool giả:** model tự viết dòng giống bản ghi của server thì chữ đó bị bỏ (`own_words()`, sự kiện `text_dropped`) và model được nhắc gọi tool thật, một lần mỗi lượt. Lặp lại mà lượt chưa chạy tool nào thì code báo kỹ sư câu trả lời có thể sai. Dòng giả đã lưu trong hội thoại cũ không được gửi lại cho model. Chỉ nhận ra theo mẫu chữ: model bịa bằng lời khác thì không bắt được.
+- **Chặn lời gọi tool viết thành chữ** (người dùng yêu cầu 2026-12-28): cả dòng là `tên_tool(...)` hoặc thẻ `<tool_call>` lọt vào câu trả lời thì xử lý như kết quả giả: bỏ chữ, nhắc bằng `WRITTEN_CALL_TEXT`, chung một lần nhắc mỗi lượt. Prompt cũng dặn chọn tool theo điều kỹ sư hỏi, không theo giai đoạn đang làm.
+- **ID phòng:** bật ảnh phòng thì `ifc_get_spaces` có ở mọi giai đoạn, cùng `room_view` (`PICTURE_TOOLS`). `space_id` sai thì lỗi của `room_view` và `ifc_get_placement_context` (cả ở MCP) kể ID và tên các phòng có thật, tối đa 40.
+- **Danh sách phòng gửi sẵn** (người dùng duyệt 2026-12-29): khối `[Dữ liệu hệ thống]` có `phong`, mỗi phòng một dòng `space_id = tên` xếp theo tầng, tối đa 40 (`HostTools.room_list()`, không phải tool). Lý do: có `ifc_get_spaces` nhưng Qwen3-VL-30B vẫn bịa ID trước khi gọi nó. Đọc IFC một lần mỗi lượt; đọc lỗi thì bỏ danh sách, lượt vẫn chạy.
+- **Suy luận:** `enable_thinking=false` không có tác dụng với mọi model. `nvidia/nemotron-3.5-super-vl:free` vẫn suy luận (883 trên 911 token đầu ra của một lần gọi); Qwen3-VL-30B Instruct trên llama.cpp báo 0 token suy luận.
+
+### 6.12 Agent hỏi kỹ sư kèm nút trả lời (M63)
+
+Người dùng chốt 2026-12-28. Thay nút "Đồng ý, đi tiếp → …" cũ: nút đó suy từ phase đang mở nên lúc nào cũng hiện, kể cả khi các phase sau đã xong.
+
+- **Do model đưa ra.** `ask_engineer(question, options)` là tool riêng của lõi (`ASK_SCHEMA` trong `agent_core/tools.py`), không có ở MCP. Hợp lệ và đứng một mình thì kết thúc lượt; gọi kèm việc khác hoặc sai tham số thì trả lỗi cho model. 1–4 nút, mỗi nút tối đa 80 ký tự **(tự quyết)**.
+- **Hai dạng.** Câu hỏi luôn có trong phần chữ (`with_question()`), các lựa chọn hiện thành nút ngay trên ô nhập. Lượt không hỏi thì không có nút. Khi code phải dừng vì model thử mãi không được (`needs_engineer`) cũng có nút.
+- **Model hỏi mà quên nút:** câu trả lời kết thúc bằng dấu hỏi thì lõi xin nút đúng một lần (`BUTTONS_TEXT`), chỉ gửi tool này. Không được, hết trần token hay lỗi mạng thì giữ câu trả lời bằng chữ, lượt vẫn xong. Model làm xong phase mà không hỏi gì thì không bị nhắc.
+- **Lưu:** `ChatMessage.ask` trong `agent_messages`, không cần migration. `open_question()` suy ra câu hỏi còn hiệu lực từ kho: có tin nhắn, sự kiện hay lời nhắc nào sau nó, hoặc lượt đang chạy, thì hết. Vì vậy tải lại trang hay khởi động lại server vẫn đúng.
+- **Bấm nút:** `POST /projects/{id}/agent/answers` nhận `conversation_id`, `seq`, vị trí nút; server lấy chữ từ kho và ghi thành tin nhắn của kỹ sư (`origin="engineer"`), nên trích làm `request_quote` được. Chữ gửi đi đúng là chữ kỹ sư thấy trên nút. Nút cũ trả `409 QUESTION_CLOSED`.
+- **Không phải duyệt cuối.** Nút chỉ gửi lời; quyền của agent không đổi. `RULES` dặn không đưa nút cho duyệt cuối, nộp bảng hỏi, đồng ý đề xuất, xuất hồ sơ.
+- API `/stages/{stage}/agree` và sự kiện `agreed` còn giữ, nhưng giao diện không gọi nữa. Chưa có khóa model thì chạy từng phase bằng nút "Chạy".
+
+### 6.13 Buộc đọc dữ liệu trước khi trả lời (người dùng yêu cầu 2026-12-29)
+
+- **Bước đầu của lượt phải gọi tool:** `ChatRequest.must_call` gửi `tool_choice="required"` tới khi lượt có lời gọi đầu tiên. Bước này không có `ask_engineer`; câu không cần dữ liệu thì model gọi `answer_directly`. Chữ viết kèm lời gọi đầu tiên bị bỏ vì viết trước khi có dữ liệu. Nhà cung cấp từ chối (`LLM_BAD_REQUEST`) thì gọi lại không ép.
+- **Dòng "Thực tế lượt này"** cuối mỗi lượt trong chat: `effect_of()` xếp loại từng kết quả tool đã lưu, `withTurnFacts()` đếm. Không lưu vào hội thoại và không gửi cho model, để model không chép mẫu.
+- **Đề xuất về bố trí thiết bị** không đi qua `proposal_find`, vì engine đề xuất không xét cửa, nội thất. Model đọc số liệu của phòng rồi tạo thẻ bằng `placement_modify_draft` (§5.3); devices đang làm thì nêu vị trí cụ thể và hỏi kỹ sư. `proposal_find` rỗng trả kèm lời nhắc này (`NO_PROPOSAL_NOTE`).
+- Không bảo đảm model nhận xét đúng dữ liệu đã đọc; kỹ sư so lời trợ lý với dòng tổng kết.
+
+### 6.14 Thấy vấn đề thì ra thẻ (người dùng yêu cầu 2026-12-29)
+
+- **Server tự kiểm ổ cắm:** kết quả `room_view` có `outlet_check` (`tools/phase1/outlet_check.py`, `engines/devices/outlet_check.py`), dùng lại `WallPlanner` và tham số playbook mà engine dùng khi đặt ổ. Mỗi ổ vướng cửa, cánh cửa, cửa sổ, nội thất, vùng ướt hay điểm điện khác có lý do và `move_to_m` là chỗ hợp lệ gần nhất. Ổ phục vụ một món nội thất chỉ dời trong `BO_TRI_O_CAM_DICH_TOI_DA_M`; ổ chung thì lấy chỗ gần nhất trong phòng **(tự quyết)**.
+- **Thấy ổ vướng** thì tool của devices được mở sẵn để model gọi `placement_modify_draft` tạo thẻ (§5.3).
+- **Cuối lượt** do kỹ sư nhắn, có xem phòng hoặc kỹ sư nhắc đề xuất mà chưa có thẻ hay lần sửa nào: nhắc model một lần (`CARDS_TEXT`), tốn thêm ít nhất một lần gọi. Còn ổ vướng chưa có thẻ thì code gọi `placement_modify_draft` thay model (`_make_card()`). Server không thấy ổ nào vướng thì ghi rõ kết quả kiểm sau câu trả lời.
+- **Giới hạn:** chỉ áp dụng khi sửa thiết bị đi qua thẻ, tức đang ở giai đoạn sau devices và đã có bản nháp tủ điện. Không tự kiểm đèn, công tắc, ổ cấp điện riêng cho thiết bị; các loại đó vẫn dựa vào model. Ổ kỹ sư đã khóa vị trí thì chỉ báo, không tạo thẻ. Chỉ kiểm phòng model đã xem.
 
 ## 7. Danh sách tự rà
 
@@ -620,18 +672,21 @@ Mỗi mục rà có kết quả `đạt / đã chỉnh / đề xuất / cần k�
 │                              │ │ Sụt áp <trước> → <sau> %                  │   │
 │                              │ │ [Đồng ý] [Giữ nguyên] [Chọn vị trí khác]  │   │
 │                              │ └───────────────────────────────────────────┘   │
-│                              │ [Đồng ý, đi tiếp → Sizing]                       │
+│                              │ [Đồng ý, đi tiếp sang sizing]                    │
+│                              │ [Tôi muốn sửa tuyến trước]                       │
 │                              │ > nhập tin nhắn…                        [Dừng]   │
 └──────────────────────────────┴──────────────────────────────────────────────────┘
 ```
 
 - **Thẻ bảng hỏi:** dùng lại định nghĩa câu hỏi và cách điền sẵn từ IFC của `questionnaire.js`; chia nhóm, tick ngay trong chat. Câu trả lời lưu nháp; **nộp vẫn là nút của kỹ sư** trên thẻ.
 - **Thanh phase:** bấm phase nào cũng vào xem và sửa được. Phase cần cập nhật có nhãn và nút "Cập nhật".
-- **Đồng ý, đi tiếp** nằm trong chat. **Duyệt cuối** nằm ở cột trái, cạnh nút Xuất, tách khỏi chat để không nhầm; chỉ hiện khi bấm được *(M61)*.
+- **Nút trả lời** trong chat do agent đưa ra khi cần ý kiến (§6.12), không suy từ phase đang mở. **Duyệt cuối** nằm ở cột trái, cạnh nút Xuất, tách khỏi chat để không nhầm; chỉ hiện khi bấm được *(M61)*.
 - **Hộp thoại duyệt cuối:** bốn version, số lỗi và cảnh báo từng phase, ô xác nhận; nút duyệt trong hộp thoại tắt kèm lý do khi chưa đánh dấu đủ.
 - Kéo thả trên mặt bằng hiện thành một dòng trong chat ("Bạn đã dời …") để hai bên cùng biết.
 - Chưa có khóa API: chat báo cách cấu hình; mọi việc khác vẫn dùng được.
 - Tên phòng và chữ của model hiện bằng `textContent`, không chèn HTML.
+
+Nút "Đồng ý, đi tiếp" nêu ở các mục M39, M46 dưới đây đã bỏ ở M63 (§6.12).
 
 **Đã làm (M39, chưa có chat).** `api/static/flow.js` + logic thuần trong `ui.js`. "Đồng ý, đi tiếp" và danh sách thay đổi tạm ở cột phải, dời vào chat ở M48. "Cập nhật" là một nút cho mọi giai đoạn cũ; khi chính thiết bị cũ (bảng hỏi, mặt bằng đổi) thì bấm lần đầu chạy lại thiết bị, lần sau cập nhật phần còn lại. Hộp thoại duyệt giữ bộ version lúc mở: có sửa sau đó thì server từ chối.
 

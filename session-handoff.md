@@ -2,6 +2,85 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Thấy ổ cắm bị vướng thì ra thẻ — 2026-12-29
+
+- **Đã làm** (chưa commit): server kiểm ổ cắm bằng hình học trong `room_view`, tìm chỗ mới; model không tạo thẻ thì code tạo thay. Quy tắc và giới hạn: `docs/agent-flow.md` §6.14.
+- **Nguyên nhân:** model đọc sai số trên ảnh (trên nhà mẫu số 6, 8 ở phòng ngủ là điểm chờ điều hòa và đèn); `placement_modify_draft` bị từ chối khi chưa mở tool devices.
+- **Đã thử:** script tạm, nhà mẫu, LLM giả: ổ bị dời vào vùng cánh cửa thì ra thẻ dù model lờ đi; bấm Đồng ý thì ổ về chỗ hợp lệ; bố trí của engine không ổ nào vướng.
+- **Chưa làm:** người dùng yêu cầu bỏ unit test và e2e nên chưa chạy, chưa viết test cho phần này; chưa thử model thật và giao diện.
+- **File đã sửa:** `engines/devices/outlet_check.py`, `tools/phase1/outlet_check.py` (mới), `tools/phase1/device_form.py`, `workflow/host_tools.py`, `agent_core/{context,loop}.py`, `docs/agent-flow.md`.
+
+## Đề xuất bố trí thiết bị phải cụ thể — 2026-12-29
+
+- **Đã làm** (chưa commit): prompt, skill và mô tả `proposal_find` tách đề xuất của engine khỏi đề xuất dời thiết bị; `proposal_find` rỗng và `stage_tools_open` trả kèm lời nhắc bước tiếp. Quy tắc: `docs/agent-flow.md` §6.13.
+- **Nguyên nhân (suy từ code và nhật ký chat):** chữ "đề xuất" dẫn model tới `proposal_find`; kết quả rỗng bị hiểu là bố trí ổ cắm đã hợp lý.
+- **Chưa kiểm chứng:** không chạy test (người dùng yêu cầu), chưa thử model thật.
+- **File đã sửa:** `agent_core/context.py`, `agent_core/tools.py`, `workflow/host_tools.py`, `plugin/skills/electrical-design/SKILL.md`, `docs/agent-flow.md`.
+
+## Gửi sẵn danh sách phòng cho model (sửa M62) — 2026-12-29
+
+- **Đã làm** (chưa commit): khối `[Dữ liệu hệ thống]` có `phong`, mỗi phòng một dòng `space_id = tên` theo tầng, tối đa 40 (`HostTools.room_list()`, đọc một lần mỗi lượt). Mô tả `room_view` bỏ chữ "22 characters". Quy tắc: `docs/agent-flow.md` §6.11.
+- **Lý do:** Qwen3-VL-30B vẫn bịa `space_id` dài đúng 22 ký tự trước khi gọi `ifc_get_spaces`.
+- **Chưa kiểm chứng:** người dùng cho phép bỏ test. Đã viết 3 test trong `test_images.py` nhưng chưa có kết quả; chưa thử model thật. M62 giữ `in_progress`.
+- **Hạn chế đã biết:** sau khi khởi động lại server, lượt chat đầu tiên phải chờ mở IFC.
+- **File đã sửa:** `workflow/host_tools.py`, `agent_core/context.py`, `agent_core/loop.py`, `docs/agent-flow.md`, `tests/unit/agent_core/test_images.py`.
+
+## Ảnh phòng vẽ kiến trúc bằng hình thật của mặt bằng Workbench (sửa M59) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.10 (M59).
+  - `room_view` vẽ tường, cửa, thang, bàn ghế, vệ sinh, bếp, cây, thiết bị theo `geometry` và `lines` của file mặt bằng Workbench đã lưu, không còn hộp bao. Mọi món thuộc `LINE_LAYERS` có tâm trong phòng được đánh số.
+  - Phần đọc và ghi cache mặt bằng chuyển từ `api/frontend.py` sang `workflow/floor_plan_cache.py`; tên file, version, khóa và cách ghi giữ nguyên.
+- **Quyết định người dùng:** dùng chung file mặt bằng Workbench, không tính lại nét từ IFC. Không đổi engine, dấu chân nội thất hay `furniture_hints`.
+- **Kiểm chứng:** `check.sh` đạt lint, format, mypy, `feature_list`; unit 1808 đạt, 9 lỗi đều ở `test_prompt_view.py` vì shell của phiên có sẵn `LLM_*`, `AGENT_ROOM_IMAGES`. Chạy lại riêng file đó khi bỏ các biến này: 12 đạt. Chưa chạy lại cả bộ trong môi trường sạch. `check-architecture.sh` đạt. `test_floor_plan_routes.py` (Supabase giả) đạt. Đã xem bằng mắt ảnh phòng khách, phòng ngủ của nhà mẫu.
+- **Chưa làm:** integration `--run-cloud`, e2e và model thật **chưa chạy**; M59 giữ `in_progress`.
+- **Test đã đổi:** `test_floor_plan_routes.py` vá `extract_floor_plan` ở module mới; không nới kỳ vọng nào.
+- **Hạn chế đã biết:** chưa có file mặt bằng thì lần gọi `room_view` đầu phải trích IFC, nhà mẫu khoảng 8 giây, IFC lớn có thể vài phút. Phần tử lớp `other` không vẽ.
+- **Hiệu năng:** vẽ 11 phòng của `ctr_tran_gia` mất 0,1–0,23 giây và 14–61 KB mỗi ảnh (chưa gồm thiết bị điện).
+- **File chính:** `tools/views/room_view.py`, `workflow/floor_plan_cache.py` (mới), `workflow/host_tools.py`, `api/frontend.py`; test `test_room_view.py`, `test_floor_plan_cache.py` (mới).
+
+## Tin nhắn chat hiện ngay khi gửi — 2026-12-28
+
+- **Đã làm** (chưa commit): `api/static/chat.js` vẽ tin vừa gửi (gõ hoặc bấm nút) trước khi server trả lời; gửi lỗi thì gỡ ra và trả chữ về ô nhập. `AgentRunner.send()` đọc giai đoạn bằng `HostTools.current_stage()` thay cho `overview()`, bớt khoảng 10 lượt đọc Supabase mỗi lần gửi.
+- **Chưa kiểm chứng:** người dùng cho phép bỏ test; chỉ chạy lint, kiểm tra cú pháp và kiến trúc. Chưa đo độ trễ trên Supabase thật.
+
+## Model tự hỏi kỹ sư kèm nút trả lời, bỏ nút đi tiếp theo tab (M63) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`). Quy tắc chi tiết: `docs/agent-flow.md` §6.12.
+  - Tool `ask_engineer` của lõi agent: câu hỏi nằm trong phần chữ, 1–4 lựa chọn hiện thành nút trên ô nhập.
+  - Bấm nút gọi `POST /agent/answers`; chữ trên nút thành tin nhắn của kỹ sư. Nút cũ trả `409 QUESTION_CLOSED`.
+  - Câu hỏi lưu ở `ChatMessage.ask` trong `agent_messages`, không có migration.
+  - Bỏ nút "Đồng ý, đi tiếp" và `agreeState()`.
+- **Quyết định người dùng:** gợi ý bước tiếp do model đưa ra, không suy từ tab. Model hỏi mà quên nút thì được nhắc một lần, chấp nhận tốn thêm một lần gọi.
+- **Kiểm chứng:** ruff, mypy, `validate_feature_list.py`, `check-architecture.sh` đạt. Unit **chưa có lượt đầy đủ** trên code cuối: đạt `workflow`, `api`, `config`, `contracts`, `database`, `dxf_engine`, `exports`, `sld`, `test_evals.py`, `test_questions.py`. `test_loop.py` đạt ở lượt trước đó, nhưng crash trong `ifcopenshell` khi chạy 7 tiến trình song song (máy còn 0,4 GB RAM), `engines` + `ifc_engine` cũng vậy; người dùng dừng test để tự chạy, nên hai nhóm này cùng `mcp_server`, `phase0`, `phase1`, `tools` chưa có kết quả. Thử trên trình duyệt với dữ liệu giả, LLM giả: đổi 6 giai đoạn không sinh hay đổi nút, tải lại trang vẫn còn nút, bấm nút gửi đúng chữ, model quên nút thì nút vẫn hiện.
+- **Chưa làm:** integration `--run-cloud`, e2e và model thật **chưa chạy**, nên M63 giữ `in_progress`. Chưa biết model thật có gọi `ask_engineer` đều không. Model xong một phase mà không hỏi gì thì lõi không nhắc.
+- **Test đã đổi:** `test_flow_ui.py` bỏ test của nút cũ; `test_frontend_smoke.py` và `test_agent_chat.py` theo giao diện và trường `question` mới; `test_loop.py` đổi câu mẫu có dấu hỏi vì câu hỏi giờ thêm một lần gọi model; `tests/evals/scenarios.py` cho bốn câu trả lời mẫu có hỏi dùng `ask_engineer`.
+- **Còn để lại:** API `/stages/{stage}/agree` và sự kiện `agreed` không còn giao diện nào gọi.
+- **File chính:** `agent_core/{tools,loop,context,conversation,prompt_view}.py`, `contracts/agent.py`, `api/routes/chat.py`, `api/static/{chat,flow,ui,app}.js`, `index.html`, `styles.css`; test mới `test_questions.py`, `test_answers_ui.py`.
+
+## Chat tự nối lại, không để model bịa kết quả tool, tra ID phòng (M62) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.11.
+  - WebSocket tự nối lại rồi đọc lại chat và project; lượt im 20 s thì trang hỏi lại server, nên đồng hồ không chạy mãi.
+  - Bản ghi tool của lượt cũ tách khỏi lời trợ lý; dòng kết quả tool do model tự viết bị bỏ và model được nhắc gọi tool thật.
+  - Bật ảnh phòng thì mọi giai đoạn có `ifc_get_spaces`; `space_id` sai thì lỗi kể các phòng có thật (cả ở MCP).
+- **Nguyên nhân gốc, đo trên hội thoại thật:** ở giai đoạn sizing không có tool liệt kê phòng nên Qwen3-VL-30B bịa ID; lượt sau nó chép dòng "(Đã gọi room_view: INVALID_TOOL_CALL…)" từ lịch sử mà không gọi tool.
+- **Kiểm chứng:** unit 1779 đạt; ruff, mypy, `validate_feature_list.py`, `check-architecture.sh` đạt. Thử trên trình duyệt với Workbench dữ liệu giả, LLM giả: tắt server 4 giây giữa lượt, trang tự nối lại sau 8 giây, đồng hồ dừng và hiện nút Tiếp tục.
+- **Chưa làm:** integration `--run-cloud`, e2e và model thật **chưa chạy**, nên M62 giữ `in_progress`. Chưa có lần nào model thật xem được ảnh phòng.
+- **Test đã đổi:** không nới kỳ vọng nào; `test_frontend_smoke.py` thêm `events.js` vào danh sách file tĩnh.
+- **Hạn chế đã biết:** kết quả tool giả chỉ nhận ra theo mẫu chữ.
+- **Cấu hình máy dev:** `.env` đặt trần 5.000.000 token mỗi hội thoại, 1.000.000 mỗi lượt cho model tự host; mặc định trong code giữ nguyên. Chạy uvicorn với `--reload` thì sửa file `.py` sẽ ngắt lượt đang chạy.
+- **Đính chính mục M58 bên dưới:** suy luận không tắt với mọi model; nemotron miễn phí vẫn suy luận dù có `enable_thinking=false`.
+- **File chính:** `api/static/events.js` (mới), `app.js`, `chat.js`; `agent_core/context.py`, `loop.py`, `tools.py`; `tools/phase1/placement_context.py`; `workflow/host_tools.py`; `contracts/agent.py`; `tests/unit/api/test_events_ui.py` (mới).
+
+## Dòng trạng thái chat nói đúng việc model đang làm (sửa M58) — 2026-12-28
+
+- **Đã làm** (nhánh `feat/agent-flow`, chưa push): bỏ "Đang nghĩ…"; dòng trạng thái hiện "Đang đọc ngữ cảnh…", "Đang soạn lời gọi tool…", "Đang trả lời…", chưa rõ thì "Đang xử lý…". Chỉ giao diện, không đổi `agent_core/`, API hay sự kiện. Chi tiết: `docs/agent-flow.md` §6.10 (M58).
+- **Lý do:** suy luận của model đang tắt nên "Đang nghĩ" gây hiểu nhầm. Người dùng chọn không thêm suy luận.
+- **Kỳ vọng test đã đổi:** `test_chat_ui.py::test_running_line_counts_time_and_tokens` theo chữ mới.
+- **Chưa làm:** integration, e2e và model thật chưa chạy cho thay đổi này; M58 giữ `in_progress`.
+- **Hạn chế đã biết:** `call_delta` gộp mỗi 40 ký tự, nên lời gọi tool có tham số ngắn hơn không hiện "Đang soạn lời gọi tool…".
+- **File đã sửa:** `api/static/chat.js`, `tests/unit/api/test_chat_ui.py`, `docs/agent-flow.md`.
+
 ## Khung chat phóng to, thu gọn, kéo rộng (M61) — 2026-12-28
 
 - **Đã làm** (nhánh `feat/agent-flow`, chưa push). Chỉ giao diện, test và tài liệu; không đổi API, engine, `agent_core/`. Chi tiết: `docs/agent-flow.md` §8 "Đã làm (M61)".

@@ -11,6 +11,7 @@ from agent_core.context import (
     MAX_IMAGES,
     NO_PICTURE,
     OLD_PICTURE,
+    ROOM_RULES,
     ROOM_TEXT,
     STALE_PICTURE,
     compact,
@@ -169,3 +170,58 @@ def test_a_picture_that_cannot_be_drawn_does_not_end_the_turn(world, monkeypatch
     monkeypatch.setattr(world.host, "room_image", broken)
     outcome, _h, provider = world.run([look(LIVING), Step(text="Xong.")], world.turn(said("Xem")))
     assert outcome.status == "done" and sent_images(provider.requests[1]) == []
+
+
+def test_the_model_can_look_up_rooms_in_every_stage(world):
+    for stage in ("devices", "panels", "routing", "sizing"):
+        names = [s["name"] for s in Toolbox(world.host, world.project_id, stage).schemas()]
+        assert {ROOM_VIEW, "ifc_get_spaces"} <= set(names) and len(names) == len(set(names))
+    guessed = "5d1412a4-981d-41a7-950a-7a747741a67a"
+    steps = [look(guessed), look(LIVING), Step(text="Ổn.")]
+    outcome, heard, _ = world.run(steps, world.turn(said("Xem phòng khách")))
+    failed, seen = (body for _name, body in heard.results())
+    assert outcome.status == "done" and seen["status"] == "ok"
+    message = failed["issues"][0]["message"]
+    assert guessed in message and f"{LIVING} = " in message and f"{BEDROOM} = " in message
+
+
+def test_the_prompt_teaches_the_picture_only_when_the_tool_is_there(world):
+    _outcome, _heard, provider = world.run([Step(text="Chào.")], world.turn(said("Chào")))
+    assert ROOM_RULES in provider.requests[0].system
+    world.host.settings = world.settings.model_copy(update={"agent_room_images": False})
+    _outcome, _heard, provider = world.run([Step(text="Chào.")], world.turn(said("Chào")))
+    assert ROOM_VIEW not in provider.requests[0].system
+
+
+def test_the_model_gets_the_room_ids_before_it_looks(world, monkeypatch):
+    read = []
+    rooms = world.host.room_list
+    monkeypatch.setattr(world.host, "room_list", lambda p: read.append(p) or rooms(p))
+    steps = [look(LIVING), Step(text="Đã xem.")]
+    outcome, _, provider = world.run(steps, world.turn(said("Phòng khách thế nào?")))
+    assert outcome.status == "done"
+    note = next(
+        m for m in provider.requests[0].messages if m.content.startswith("[Dữ liệu hệ thống")
+    )
+    listed = json.loads(note.content.split("\n", 1)[1])["phong"]
+    lines = [line for storey in listed.values() for line in storey]
+    assert {LIVING, BEDROOM} <= {line.split(" = ")[0] for line in lines}
+    assert len(read) == 1  # không đọc lại IFC ở mỗi vòng
+
+
+def test_a_long_room_list_is_cut_and_says_so(world, monkeypatch):
+    monkeypatch.setattr("workflow.host_tools.MAX_ROOMS", 1)
+    found = world.host.room_list(world.project_id)
+    left = found.pop("con_nua")
+    assert sum(len(v) for v in found.values()) == 1 and left > 0
+
+
+def test_an_unreadable_ifc_does_not_break_the_turn(world, monkeypatch):
+    def broken(_project_id):
+        raise OSError("mất file")
+
+    monkeypatch.setattr(world.host, "_inspection", broken)
+    assert world.host.room_list(world.project_id) == {}
+    outcome, _, provider = world.run([Step(text="Chào.")], world.turn(said("Chào")))
+    assert outcome.status == "done"
+    assert all('"phong"' not in m.content for m in provider.requests[0].messages)

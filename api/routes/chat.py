@@ -11,8 +11,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
 from agent_core.context import is_nudge
-from agent_core.conversation import RESUME_TEXT, AgentRunner, openings
-from agent_core.tools import review_of
+from agent_core.conversation import RESUME_TEXT, AgentRunner, open_question, openings
+from agent_core.tools import ASK_ENGINEER, effect_of, review_of
 from contracts.agent import ChatMessage, Conversation, StoredMessage
 from contracts.common import Contract
 from database.conversation_store import ConversationStore
@@ -43,6 +43,14 @@ class SendInput(Contract):
     new_conversation: bool = False
 
 
+class AnswerInput(Contract):
+    """Kỹ sư bấm một nút trả lời (M63). Chỉ gửi vị trí nút; chữ lấy từ hội thoại đã lưu."""
+
+    conversation_id: str
+    seq: int
+    option: int = Field(ge=0)
+
+
 class EventInput(Contract):
     kind: Literal["agreed", "questionnaire_submitted"]
 
@@ -71,6 +79,8 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
     message = stored.message
     row: dict[str, Any] = {"seq": stored.seq, "at": stored.created_at}
     if message.role == "tool":
+        if message.tool_name == ASK_ENGINEER and message.ok:
+            return None  # đã thấy câu hỏi và nút
         review = review_of(message)
         if review is not None:
             return {**row, "role": "review", "review": review}
@@ -80,6 +90,7 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
             "name": message.tool_name,
             "ok": message.ok,
             "text": message.summary or "",
+            "effect": effect_of(message),
         }
     if not message.content or is_nudge(message):
         return None
@@ -88,6 +99,20 @@ def _shown(stored: StoredMessage) -> dict[str, Any] | None:
         SHOWN_EVENTS.get(message.content, message.content) if role == "event" else message.content
     )
     return {**row, "role": role, "text": text}
+
+
+def _question(
+    conversation: Conversation | None, rows: Sequence[StoredMessage]
+) -> dict[str, Any] | None:
+    """Các nút trả lời đang bấm được; ``None`` khi agent không hỏi gì hoặc câu hỏi đã qua."""
+    found = open_question(conversation, rows)
+    if conversation is None or found is None or found.message.ask is None:
+        return None
+    return {
+        "conversation_id": conversation.conversation_id,
+        "seq": found.seq,
+        **found.message.ask.model_dump(),
+    }
 
 
 def _elapsed_s(conversation: Conversation | None, rows: Sequence[StoredMessage]) -> float | None:
@@ -118,6 +143,7 @@ def create_chat_router() -> APIRouter:
             "model": None if request.app.state.agent is None else request.app.state.agent.model,
             "conversation": found,
             "turn_elapsed_s": _elapsed_s(found, rows),
+            "question": _question(found, rows),
             "items": [row for row in map(_shown, rows) if row is not None],
         }
 
@@ -131,6 +157,34 @@ def create_chat_router() -> APIRouter:
         return await _runner(request).send(
             project_id, message, new_conversation=body.new_conversation
         )
+
+    @router.post("/answers", status_code=202)
+    async def answer(project_id: str, body: AnswerInput, request: Request) -> Conversation:
+        """Bấm nút trả lời: chữ trên nút thành tin nhắn của kỹ sư. Không phải duyệt cuối."""
+        known(project_id, request)
+        runner = _runner(request)
+        found = await asyncio.to_thread(runner.store.latest, project_id)
+        rows = (
+            []
+            if found is None
+            else await asyncio.to_thread(runner.store.messages, found.conversation_id)
+        )
+        current = _question(found, rows)
+        if (
+            current is None
+            or (current["conversation_id"], current["seq"]) != (body.conversation_id, body.seq)
+            or body.option >= len(current["options"])
+        ):
+            raise HTTPException(
+                409,
+                {
+                    "code": "QUESTION_CLOSED",
+                    "message": "Câu hỏi này đã qua nên nút không còn dùng được. Bạn nhắn trực tiếp cho trợ lý.",
+                },
+            )
+        text = current["options"][body.option]
+        message = ChatMessage(role="user", origin="engineer", content=text)
+        return await runner.send(project_id, message)
 
     @router.post("/events", status_code=202)
     async def event(project_id: str, body: EventInput, request: Request) -> dict[str, Any]:

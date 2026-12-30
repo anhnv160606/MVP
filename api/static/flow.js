@@ -1,8 +1,7 @@
-// Luồng mới của Workbench (M39, docs/agent-flow.md §8): cập nhật, đồng ý đi tiếp, danh sách thay đổi,
+// Luồng mới của Workbench (M39, docs/agent-flow.md §8): cập nhật, danh sách thay đổi,
 // hộp thoại duyệt cuối. Logic thuần nằm ở ui.js; chữ của model chỉ đưa vào bằng textContent.
 import {
   CONFIRM_LABELS,
-  agreeState,
   changeSetView,
   confirmCodes,
   finalizeBody,
@@ -14,8 +13,8 @@ import {
 const SHOWN_SETS = 20;
 const SHOWN_LINES = 6;
 
-/** `getState` trả {projectId, view, stage, draft}; `goTo(stage)` chọn giai đoạn; `onChanges()` vẽ lại chat. */
-export function createFlow({ $, el, api, report, notify, getState, refresh, goTo, onChanges, onAgreed, onFinalReady }) {
+/** `getState` trả {projectId, view}; `onChanges()` vẽ lại chat. */
+export function createFlow({ $, el, api, report, notify, getState, refresh, onChanges, onFinalReady }) {
   let busy = false;
   let finalizing = false; // đang ghi IFC: nút còn hiện để báo tiến độ
   let changes = [];
@@ -38,7 +37,7 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
   }
 
   function render() {
-    const { view, stage, draft } = getState();
+    const { view } = getState();
     const update = updateState(view);
     const updateButton = $("btn-recompute");
     updateButton.hidden = update.hidden;
@@ -54,11 +53,6 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
     finalButton.title = final.reason;
     onFinalReady(!finalButton.hidden);
 
-    const agree = agreeState(view, stage, draft);
-    $("agree-box").hidden = agree.hidden;
-    $("btn-agree").disabled = busy || agree.disabled;
-    if (!busy) $("btn-agree").textContent = agree.text;
-    $("agree-hint").textContent = agree.hint;
     onChanges();
   }
 
@@ -141,21 +135,6 @@ export function createFlow({ $, el, api, report, notify, getState, refresh, goTo
         notify("Bản nháp vừa bị sửa trong lúc tính lại. Bấm Cập nhật lần nữa.");
       }
     });
-  });
-
-  $("btn-agree").addEventListener("click", () => {
-    const { projectId, stage, draft } = getState();
-    if (!draft) return;
-    let agreed = false;
-    act($("btn-agree"), "Đang chuyển…", async () => {
-      const view = await api(`/projects/${projectId}/stages/${stage}/agree`, {
-        method: "POST",
-        json: { version: draft.version },
-      });
-      if (getState().projectId !== projectId) return;
-      goTo(view.current_stage);
-      agreed = true;
-    }).then(() => agreed && onAgreed());
   });
 
   // --- Duyệt cuối ------------------------------------------------------------------------------

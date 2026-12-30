@@ -155,6 +155,7 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .chat-list > .chat-engineer .muted { color: #b9dcee; }
 .chat-list > .chat-event { color: var(--muted); font-size: 12px; text-align: center; }
 .change-list.chat-list > .chat-change { padding: 8px 10px; border-left: 3px solid var(--line-2); background: var(--panel-2); border-radius: 0 6px 6px 0; }
+.chat-list > .chat-facts { color: var(--muted); font-size: 12px; }
 .chat-tools summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .chat-review .sub { display: block; }
 .chat-review li + li { margin-top: 6px; }
@@ -163,9 +164,9 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
 .chat-dot { animation: chat-pulse 1.2s ease-in-out infinite; }
 @keyframes chat-pulse { 50% { opacity: 0.25; } }
 @media (prefers-reduced-motion: reduce) { .chat-dot { animation: none; } }
-.chat:has(.survey-card:not([hidden])) #agree-box { display: none; }
-.chat #btn-agree { width: 100%; }
-.chat #agree-hint { margin: 4px 0 0; }
+.chat-answers { display: flex; flex-direction: column; gap: 6px; }
+.chat-answers[hidden] { display: none; }
+.chat-answers button { width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .chat-form textarea { width: 100%; resize: vertical; min-height: 44px; }
 .chat-form .actions { margin-top: 6px; }
 .survey-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-2); border-radius: 8px; }

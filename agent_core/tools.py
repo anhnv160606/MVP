@@ -16,7 +16,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from contracts.agent import ChatMessage, ToolCall
+from contracts.agent import ChatMessage, EngineerQuestion, ToolCall
 from contracts.common import ErrorCode
 from workflow.host_tools import (
     READ_ONLY_TOOLS,
@@ -40,6 +40,8 @@ FLOW = (
     "proposal_find",
     "proposal_present",
 )
+# Ảnh phòng cần space_id nên luôn đi kèm danh sách phòng; thiếu nó model phải đoán ID.
+PICTURE_TOOLS = (ROOM_VIEW, "ifc_get_spaces")
 BY_STAGE: dict[str, tuple[str, ...]] = {
     "questionnaire": (
         "questionnaire_get_template",
@@ -67,6 +69,67 @@ OPEN_STAGE_SCHEMA: dict[str, Any] = {
         "additionalProperties": False,
         "required": ["stage"],
         "properties": {"stage": {"type": "string", "enum": list(STAGES)}},
+    },
+}
+# Bước đầu của lượt bắt buộc gọi tool (§6.13); đây là lối ra cho câu không cần dữ liệu.
+ANSWER_DIRECTLY = "answer_directly"
+ANSWER_SCHEMA: dict[str, Any] = {
+    "name": ANSWER_DIRECTLY,
+    "description": (
+        "Use this only when the message needs no design data: greetings, thanks, how to use the "
+        "Workbench, general electrical knowledge. Never use it when the engineer asks about, or wants to "
+        "change, this project's rooms, devices, panels, routes or cables, or agrees to something you "
+        "proposed: call the tool that reads or does it."
+    ),
+    "parameters": {"type": "object", "additionalProperties": False, "properties": {}},
+}
+ANSWER_NOTE = (
+    "Lượt này chưa đọc dữ liệu thiết kế nào và chưa sửa gì. Không nói về bản nháp, không nói đã xem, đã "
+    "kiểm tra hay đã sửa. Cần những việc đó thì gọi tool tương ứng ngay bây giờ."
+)
+OPENED_NOTE = "Mới mở tool, chưa đọc gì. Gọi tiếp tool cần dùng ngay trong lượt này."
+NO_PROPOSAL_NOTE = (
+    "Không có phương án nào về tuyến, mạch, sụt áp hay vị trí tủ. Tool này không xét ổ cắm, đèn, công tắc "
+    "có bị cửa hay nội thất che, nên không kết luận bố trí thiết bị là hợp lý. Kỹ sư hỏi về bố trí thì đọc "
+    "placement_get_draft và ifc_get_placement_context của phòng rồi đề xuất vị trí cụ thể."
+)
+CARD_SUMMARY = "đã đưa thẻ, chờ kỹ sư bấm Đồng ý, bản nháp chưa đổi"
+NOT_SAVED = "chưa lưu"
+ASK_ENGINEER = "ask_engineer"
+MAX_OPTIONS = 4
+MAX_OPTION_CHARS = 80
+MAX_QUESTION_CHARS = 500
+ASK_SCHEMA: dict[str, Any] = {
+    "name": ASK_ENGINEER,
+    "description": (
+        "Ask the engineer one question and show the answers as buttons under the chat. Use it whenever "
+        "you need the engineer's opinion: a stage is finished and you propose what to do next, there is "
+        "a choice to make, or information is missing. Call it alone, as the last step of the turn, and "
+        "write your report as normal text in the same reply. The turn ends here; the button the engineer "
+        "presses comes back as the engineer's next message, word for word. The engineer can also type "
+        "another answer."
+    ),
+    "parameters": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["question", "options"],
+        "properties": {
+            "question": {
+                "type": "string",
+                "description": "One short question in Vietnamese, ending with a question mark.",
+            },
+            "options": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_OPTIONS,
+                "items": {"type": "string", "maxLength": MAX_OPTION_CHARS},
+                "description": (
+                    "Button labels in Vietnamese, your recommendation first. Each is a complete answer "
+                    "in the engineer's own voice that is clear without the question, for example "
+                    "'Đồng ý, đi tiếp sang tủ điện'."
+                ),
+            },
+        },
     },
 }
 QUOTED_CONTINUE = (
@@ -350,6 +413,8 @@ def pack(result: dict[str, Any], room: int = MAX_RESULT_CHARS) -> ToolOutput:
     data = result.get("data")
     notes = []
     if isinstance(data, dict):
+        if data.get("saved") is False:
+            notes.append(CARD_SUMMARY if data.get("waiting_for_engineer") else NOT_SAVED)
         if data.get("version") is not None:
             notes.append(f"bản nháp v{data['version']}")
         if data.get("valid") is not None:
@@ -361,6 +426,46 @@ def pack(result: dict[str, Any], room: int = MAX_RESULT_CHARS) -> ToolOutput:
     elif isinstance(data, list):
         notes.append(f"{len(data)} mục")
     return ToolOutput(True, text, ", ".join(notes) or "xong", None, data)
+
+
+def effect_of(message: ChatMessage) -> str | None:
+    """Kết quả thật của một lời gọi, cho dòng tổng kết lượt trong chat (§6.13). Đọc từ kết quả tool đã
+    lưu, không từ lời model. ``None``: không đọc và không đổi gì."""
+    name, summary = message.tool_name or "", message.summary or ""
+    if name in (ANSWER_DIRECTLY, OPEN_STAGE_TOOLS, ASK_ENGINEER, "stage_submit", "stage_cancel"):
+        return None
+    if not message.ok:
+        return "failed"
+    if name == ROOM_VIEW:
+        return "room"
+    if name == "proposal_present" or CARD_SUMMARY in summary:
+        return "card"
+    if not Toolbox.is_write(name) or name in ("proposal_find", "design_review"):
+        return "read"
+    if NOT_SAVED in summary:
+        return None
+    return "run" if name in ("stage_start", "stage_continue", "design_recompute") else "edit"
+
+
+def read_question(call: ToolCall) -> EngineerQuestion | str:
+    """Câu hỏi trong lời gọi ``ask_engineer``, hoặc lý do không nhận."""
+    try:
+        arguments = json.loads(call.arguments or "{}")
+    except ValueError:
+        return "Tham số không phải JSON hợp lệ"
+    if not isinstance(arguments, dict) or set(arguments) != {"question", "options"}:
+        return "Cần đúng hai tham số: question và options"
+    question, options = arguments["question"], arguments["options"]
+    if not isinstance(question, str) or not 0 < len(question.strip()) <= MAX_QUESTION_CHARS:
+        return f"question phải là một câu hỏi, tối đa {MAX_QUESTION_CHARS} ký tự"
+    if not isinstance(options, list) or not all(isinstance(o, str) for o in options):
+        return "options phải là danh sách chữ trên nút"
+    labels = [" ".join(o.split()) for o in options]
+    if not 1 <= len(labels) <= MAX_OPTIONS or len({_plain(o) for o in labels}) != len(labels):
+        return f"options cần 1 đến {MAX_OPTIONS} nút, không trùng nhau"
+    if not all(0 < len(o) <= MAX_OPTION_CHARS for o in labels):
+        return f"Chữ trên mỗi nút dài từ 1 đến {MAX_OPTION_CHARS} ký tự"
+    return EngineerQuestion(question=question.strip(), options=labels)
 
 
 class Toolbox:
@@ -387,7 +492,7 @@ class Toolbox:
         self.changed = False  # có lời gọi ghi thành công
 
     def names(self) -> list[str]:
-        wanted = [*COMMON, *([ROOM_VIEW] if self.pictures else []), *FLOW]
+        wanted = [*COMMON, *(PICTURE_TOOLS if self.pictures else ()), *FLOW]
         for stage in STAGES:
             if stage in self._stages:
                 wanted += [*BY_STAGE[stage], *EXTRA_FOR_STAGE.get(stage, ())]
@@ -409,7 +514,11 @@ class Toolbox:
     def schemas(self) -> list[dict[str, Any]]:
         by_name = {s["name"]: s for s in self._registry.schemas(self.names())}
         found = [self._visible(by_name[n]) for n in self.names() if n in by_name]
-        return [*found, OPEN_STAGE_SCHEMA]
+        return [*found, OPEN_STAGE_SCHEMA, ASK_SCHEMA]
+
+    def first_schemas(self) -> list[dict[str, Any]]:
+        """Tool ở bước đầu của lượt: chưa đọc gì thì chưa có gì để hỏi kỹ sư."""
+        return [*(s for s in self.schemas() if s is not ASK_SCHEMA), ANSWER_SCHEMA]
 
     @staticmethod
     def _visible(schema: dict[str, Any]) -> dict[str, Any]:
@@ -431,7 +540,12 @@ class Toolbox:
 
     @staticmethod
     def is_write(name: str) -> bool:
-        return name not in READ_ONLY_TOOLS and name not in (OPEN_STAGE_TOOLS, ROOM_VIEW)
+        return name not in READ_ONLY_TOOLS and name not in (
+            OPEN_STAGE_TOOLS,
+            ROOM_VIEW,
+            ASK_ENGINEER,
+            ANSWER_DIRECTLY,
+        )
 
     @staticmethod
     def stage_of(call: ToolCall) -> str | None:
@@ -444,6 +558,16 @@ class Toolbox:
 
     def run(self, call: ToolCall) -> ToolOutput:
         """Chạy một lời gọi (chặn luồng; vòng lặp gọi trong luồng nền)."""
+        if (
+            call.name == ASK_ENGINEER
+        ):  # câu hỏi hợp lệ đứng một mình thì vòng lặp đã nhận, không tới đây
+            wrong = read_question(call)
+            return fail(
+                ErrorCode.INVALID_TOOL_CALL,
+                wrong
+                if isinstance(wrong, str)
+                else "Chưa hỏi: làm xong các việc khác rồi mới hỏi, và gọi tool này một mình.",
+            )
         try:
             arguments = json.loads(call.arguments or "{}")
         except ValueError:
@@ -452,6 +576,8 @@ class Toolbox:
             return fail(ErrorCode.INVALID_TOOL_CALL, "Tham số phải là object JSON")
         if call.name == OPEN_STAGE_TOOLS:
             return self._open(arguments)
+        if call.name == ANSWER_DIRECTLY:
+            return ToolOutput(True, _dump({"note": ANSWER_NOTE}), "không đọc dữ liệu")
         if call.name not in self.names():
             return fail(
                 ErrorCode.INVALID_TOOL_CALL,
@@ -478,6 +604,8 @@ class Toolbox:
             result = {**result, "data": brief_routes(result.get("data"), detailed=detailed)}
         elif call.name == "sizing_get_draft" and not detailed:
             result = {**result, "data": brief_lines(result.get("data"))}
+        elif call.name == "proposal_find" and result.get("data") == []:
+            result = {**result, "data": {"proposals": 0, "note": NO_PROPOSAL_NOTE}}
         output = pack(result, self.room)
         if output.ok:
             self._note(call.name, arguments, output.data)
@@ -488,7 +616,9 @@ class Toolbox:
         if stage not in STAGES or len(arguments) != 1:
             return fail(ErrorCode.INVALID_TOOL_CALL, f"stage phải là một trong {list(STAGES)}")
         self.open_stage(stage)
-        return ToolOutput(True, json.dumps({"tools": list(BY_STAGE[stage])}), f"mở tool {stage}")
+        return ToolOutput(
+            True, _dump({"tools": list(BY_STAGE[stage]), "note": OPENED_NOTE}), f"mở tool {stage}"
+        )
 
     def _check_quote(self, name: str, arguments: dict[str, Any]) -> ToolOutput | None:
         quote = arguments.get("request_quote")
@@ -578,7 +708,8 @@ class Toolbox:
             self.went_on = True
             if isinstance(data, dict):
                 self.open_stage(str(data.get("current_stage")))
-        if self.is_write(name):
+        unsaved = isinstance(data, dict) and data.get("saved") is False
+        if self.is_write(name) and not unsaved:
             self.changed = True
 
     # --- việc cuối lượt, do code làm ----------------------------------------------------------

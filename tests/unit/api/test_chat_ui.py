@@ -216,14 +216,17 @@ const listDraws = writes["chat-list"];
 send("text_delta", { text: "a".repeat(1000) }); pass(1); number();
 out.answering = line();
 send("call_delta", { chars: 2500 }); pass(8); number();
+out.calling = line()[0];
 out.clockOnly = writes["chat-list"] === listDraws;
 send("usage", { used: 11000, limit: 200000, turn_used: 11000, estimated: false, warning: false }); number();
 out.lower = line()[1];
+out.between = line()[0];
 send("tool_start", { call_id: "c", name: "stage_start", stage: "routing" });
 const before = line()[1].split(" · ")[1]; pass(5);
 out.tool = [line()[0], line()[1].split(" · ")[1] === before]; number();
 send("tool_result", { call_id: "c", name: "stage_start", ok: true });
 send("model_start", { input_tokens: 12500, turn_used: 11000, estimated: false }); pass(3); number();
+out.rereading = line()[0];
 send("retrying", { wait_s: 2 }); pass(2); number();
 out.retrying = line()[0];
 send("model_start", { input_tokens: 12500, turn_used: 11000, estimated: false }); pass(14); number();
@@ -260,9 +263,15 @@ def meter(tmp_path_factory):
 
 
 def test_running_line_counts_time_and_tokens(meter):
-    assert meter["reloaded"] == ["Đang nghĩ…", "18s"]  # thời gian do server tính
-    assert meter["asking"] == ["Đang nghĩ…", "32s · ~12.0k token"]
+    assert meter["reloaded"] == [
+        "Đang xử lý…",
+        "18s",
+    ]  # thời gian do server tính, chưa rõ đang làm gì
+    assert meter["asking"] == ["Đang đọc ngữ cảnh…", "32s · ~12.0k token"]
     assert meter["answering"][0] == "Đang trả lời…"
+    assert meter["calling"] == "Đang soạn lời gọi tool…"  # kể cả khi trước đó model đã viết chữ
+    assert meter["between"] == "Đang xử lý…"  # gọi xong, tool chưa chạy
+    assert meter["rereading"] == "Đang đọc ngữ cảnh…"
     assert meter["retrying"] == "Chờ gọi lại model…"
     assert meter["clockOnly"]  # đồng hồ không vẽ lại cả chat
 

@@ -111,7 +111,7 @@ def test_frontend_smoke(tmp_path):
             'id="stage-bar"',
             'id="btn-run"',
             'id="btn-recompute"',  # M39: "Cập nhật" thay nút Đối soát từng giai đoạn
-            'id="btn-agree"',
+            'id="chat-answers"',  # M63: nút trả lời do model đưa ra
             'id="chat-list"',  # M46: thay đổi nằm xen trong chat
             'id="survey-card"',
             'id="chat-input"',
@@ -143,6 +143,7 @@ def test_frontend_smoke(tmp_path):
             "app.js",
             "flow.js",
             "chat.js",
+            "events.js",
             "dev.js",
             "survey.js",
             "proposals.js",

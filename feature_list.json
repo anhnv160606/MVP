@@ -1887,13 +1887,14 @@
       "acceptance_criteria": [
         "Cờ tắt thì không có tool",
         "Ảnh PNG hợp lệ, đúng phòng; số trên ảnh khớp bảng trong kết quả tool",
+        "Bàn ghế, vệ sinh, bếp, tường, cửa vẽ bằng hình thật từ file mặt bằng Workbench đã lưu, không trích lại IFC khi đã có file",
         "Tin nhắn ảnh đứng sau mọi kết quả tool của vòng, không mở lượt, không hiện trong chat, không trích được",
         "Không có base64 trong bản ghi hội thoại; quá trần thì bỏ ảnh cũ",
         "Model không nhận ảnh thì lượt vẫn đi tiếp bằng chữ và kỹ sư được báo"
       ],
       "verification": {
         "unit": [
-          "test_room_view.py, test_images.py"
+          "test_room_view.py, test_images.py, test_floor_plan_cache.py"
         ],
         "integration": [],
         "e2e": [
@@ -1902,7 +1903,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration, chưa thử model thật."
+      "notes": "Đã làm; unit bằng LLM giả. 2026-12-28: kiến trúc vẽ bằng hình thật của mặt bằng Workbench. Chưa chạy integration --run-cloud và e2e, chưa thử model thật."
     },
     {
       "id": "M60",
@@ -1964,6 +1965,67 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit đạt, đã xem bằng Chrome với dữ liệu giả và LLM giả. Chưa chạy integration và e2e theo yêu cầu người dùng."
+    },
+    {
+      "id": "M62",
+      "title": "Chat tự nối lại, không để model bịa kết quả tool, tra được ID phòng",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.11"
+      ],
+      "depends_on": [
+        "M61"
+      ],
+      "description": "Trang tự nối lại WebSocket và đọc lại trạng thái; bản ghi tool của lượt cũ tách khỏi lời trợ lý, dòng kết quả tool do model tự viết bị bỏ; ifc_get_spaces đi cùng room_view, space_id sai thì lỗi kể các phòng có thật.",
+      "acceptance_criteria": [
+        "Server khởi động lại giữa lượt thì trang tự nối lại và hiện đúng trạng thái, không cần F5",
+        "Lượt kết thúc mà trang không nhận được sự kiện thì đồng hồ vẫn dừng",
+        "Lời trợ lý gửi cho model không có bản ghi tool; model tự viết ra thì bị bỏ và được nhắc gọi tool thật",
+        "Bật ảnh phòng thì mọi giai đoạn đều tra được danh sách phòng; space_id sai thì lỗi kể ID đúng"
+      ],
+      "verification": {
+        "unit": [
+          "test_events_ui.py, test_parts.py, test_loop.py, test_images.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_frontend_smoke.py, test_agent_chat.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử lại với model thật."
+    },
+    {
+      "id": "M63",
+      "title": "Model tự hỏi kỹ sư kèm nút trả lời, bỏ nút đi tiếp theo tab",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-flow.md §6.12"
+      ],
+      "depends_on": [
+        "M62"
+      ],
+      "description": "Tool ask_engineer của lõi agent: câu hỏi nằm trong phần chữ, lựa chọn hiện thành nút; bấm nút gửi đúng chữ trên nút như tin nhắn kỹ sư; trạng thái đọc từ agent_messages. Bỏ nút Đồng ý, đi tiếp suy từ giai đoạn đang mở.",
+      "acceptance_criteria": [
+        "Đổi tab giai đoạn không làm hiện hay đổi nút gợi ý",
+        "Lượt có hỏi thì có cả câu hỏi bằng chữ và nút; lượt không hỏi thì không có nút",
+        "Bấm nút là trả lời luôn, chữ trên nút dùng được làm request_quote",
+        "Có tin nhắn mới hoặc đã trả lời thì nút cũ bị từ chối; tải lại trang vẫn đúng câu hỏi còn hiệu lực",
+        "Bấm nút không duyệt cuối, không apply, không export"
+      ],
+      "verification": {
+        "unit": [
+          "test_questions.py, test_answers_ui.py, test_loop.py, test_flow_ui.py"
+        ],
+        "integration": [],
+        "e2e": [
+          "test_frontend_smoke.py, test_agent_chat.py"
+        ]
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử với model thật nên chưa biết model có gọi ask_engineer đều không."
     }
   ]
 }

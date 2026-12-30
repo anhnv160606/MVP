@@ -9,7 +9,9 @@ import json
 
 from agent_core.budget import TokenBudget, estimate_tokens
 from agent_core.context import (
+    BUTTONS_TEXT,
     GENERAL_SKILL,
+    REVIEW_LOOK_TEXT,
     REVIEW_TEXT,
     ROOM_TEXT,
     STAGE_SKILL,
@@ -46,19 +48,28 @@ def prompt_view(host: HostTools, stage: str) -> PromptView:
         size = json.dumps(schema, ensure_ascii=False)
         tools.append(PromptTool(**schema, chars=len(size), tokens=estimate_tokens(size)))
     reminders = [
-        _part("Nhắc rà bản nháp", REVIEW_TEXT),
+        _part(
+            "Nhắc rà bản nháp",
+            f"{REVIEW_TEXT}\n{REVIEW_LOOK_TEXT}" if toolbox.pictures else REVIEW_TEXT,
+        ),
         _part("Nhắc sửa lỗi mới (một lỗi ví dụ)", _repair_text(stage)),
+        _part("Hỏi kỹ sư mà quên đưa nút", BUTTONS_TEXT),
         _part("Đọc lại một nội dung quá nhiều lần", SAME_READ_TEXT),
         _part("Lời gọi tool bị cắt", CUT_CALL_TEXT),
     ]
     if toolbox.pictures:
         reminders.append(_part("Đi kèm ảnh phòng", ROOM_TEXT))
     skills = [GENERAL_SKILL, *([STAGE_SKILL[stage]] if stage in STAGE_SKILL else [])]
-    request = ChatRequest(system=system_prompt(*toolbox.stages), messages=[], tools=schemas)
+    request = ChatRequest(
+        system=system_prompt(*toolbox.stages, pictures=toolbox.pictures), messages=[], tools=schemas
+    )
     return PromptView(
         stage=stage,
         stages=list(STAGES),
-        system=[_part(name, text) for name, text in prompt_parts(*toolbox.stages)],
+        system=[
+            _part(name, text)
+            for name, text in prompt_parts(*toolbox.stages, pictures=toolbox.pictures)
+        ],
         tools=tools,
         reminders=reminders,
         guides=[_part(code, text) for code, text in host.skill_guides(skills).items()],

@@ -12,6 +12,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from contracts.changes import DesignChange
 from contracts.common import (
     DraftOperation,
     ErrorCode,
@@ -19,6 +20,7 @@ from contracts.common import (
     Point3,
     Severity,
     Stage,
+    canonical_hash,
 )
 from contracts.dry_run import DryRunResult, StageOperations
 from contracts.panels import PanelPlanPayload
@@ -49,6 +51,13 @@ log = logging.getLogger(__name__)
 MAX_PROPOSALS = 5
 MAX_TRIALS_PER_PROBLEM = 3
 MAX_TRIALS = 15
+MAX_NAMED = 3  # phần tử nêu tên trong tóm tắt thẻ, còn lại chỉ đếm
+STAGE_NAMES = {
+    Stage.DEVICES: "thiết bị",
+    Stage.PANELS: "tủ điện và mạch",
+    Stage.ROUTING: "tuyến cáp",
+    Stage.SIZING: "chọn cáp",
+}
 
 ParametersOf = Callable[[str], Sequence[DesignParameter]]
 
@@ -142,6 +151,60 @@ class ProposalService:
             situation_hash=problem.situation_hash,
             markers=markers_of(design, result),
         )
+
+    async def propose_edit(
+        self,
+        project_id: str,
+        stage: Stage,
+        operations: Sequence[DraftOperation],
+        *,
+        quote: str | None = None,
+    ) -> Proposal | DryRunResult:
+        """Agent sửa một giai đoạn trước: tính thử rồi hiện thẻ, không lưu bản nháp. Trả ``DryRunResult``
+        khi không hiện được thẻ: thao tác bị từ chối, sinh lỗi mới, hoặc không đổi gì."""
+        plan = [StageOperations(stage=stage, operations=list(operations))]
+        what = [op.model_dump(mode="json", exclude={"reason"}) for op in operations]
+        situation = canonical_hash({"agent_edit": str(stage), "operations": what})
+        for old in await asyncio.to_thread(self.store.proposals, project_id, ("pending", "kept")):
+            if old.situation_hash != situation:
+                continue
+            if old.status == "pending":
+                return old
+            if quote is None:  # kỹ sư đã bấm giữ nguyên, và chưa nhờ lại
+                raise TransitionError(
+                    "Kỹ sư đã chọn giữ nguyên đúng thay đổi này", reason="already_kept"
+                )
+        result = await self.orch.dry_runner.dry_run(project_id, plan)
+        direct = [c for c in result.changes if c.cause == "direct"]
+        if not (result.feasible and direct):
+            return result
+
+        def write() -> Proposal:
+            rows = self.orch.dry_runner.rows(project_id, DESIGN_STAGES)
+            reasons = list(
+                dict.fromkeys(r for op in operations if (r := (op.reason or "").strip()))
+            )
+            asked = f"Bạn yêu cầu: “{quote.strip()[:300]}”" if quote else None
+            candidate = ProposalCandidate(
+                problem=Issue(
+                    code=ErrorCode.PROPOSAL_REQUIRED,
+                    severity=Severity.WARNING,
+                    message=asked or f"Trợ lý đề nghị sửa giai đoạn {STAGE_NAMES[stage]}",
+                ),
+                summary=_edit_summary(direct),
+                target_stage=stage,
+                operations=plan,
+                dry_run=result,
+                benefit=0.0,
+                situation_hash=situation,
+                markers=markers_of(design_of(rows), result),
+            )
+            added = self.store.add(project_id, candidate, created_by="agent")
+            return self.store.present(
+                project_id, added.proposal_id, "; ".join(reasons)[:2000] or None
+            )
+
+        return await asyncio.to_thread(write)
 
     async def present(
         self, project_id: str, proposal_id: str, explanation: str | None = None
@@ -259,6 +322,21 @@ def design_of(rows: Mapping[Stage, Mapping[str, Any]]) -> Design:
             for i in (row.get("validation") or {}).get("issues") or []
         ],
     )
+
+
+def _edit_summary(changes: Sequence[DesignChange]) -> str:
+    """Thẻ sửa đổi gì, đọc từ kết quả tính thử chứ không từ lời model."""
+    verbs = {"added": "Thêm", "removed": "Xóa", "modified": "Sửa", "kept_locked": "Giữ"}
+    groups: dict[str, list[str]] = {}
+    for change in changes:
+        moved = any(f.path in ("position_m", "location") for f in change.fields)
+        verb = "Dời" if change.kind == "modified" and moved else verbs[change.kind]
+        groups.setdefault(verb, []).append(change.label)
+    parts = []
+    for verb, labels in groups.items():
+        more = f" và {len(labels) - MAX_NAMED} phần tử khác" if len(labels) > MAX_NAMED else ""
+        parts.append(f"{verb} {', '.join(labels[:MAX_NAMED])}{more}")
+    return "; ".join(parts)
 
 
 def _direct_points(result: DryRunResult) -> list[tuple[str, str, str, Any, Any]]:

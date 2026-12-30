@@ -98,6 +98,7 @@ from tools.phase0.questionnaire_drafts import (
     save_answers,
 )
 from tools.phase0.questionnaire_get_template import questionnaire_get_template
+from tools.phase1.outlet_check import outlet_check
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
 from tools.phase2.panel_drafts import panel_draft_page
@@ -118,6 +119,7 @@ from tools.views.design_view import (
 from tools.views.room_view import RoomScene, build_scene, draw_room, versions_of
 from workflow.assembly import Runtime, build_runtime
 from workflow.change_list import entity_names
+from workflow.floor_plan_cache import storey_elements
 from workflow.issue_guides import guides_for, guides_of
 from workflow.pipeline import StageStatus, TransitionError, toolset_for
 from workflow.proposals import ProposalService
@@ -143,6 +145,8 @@ NEXT_STEP: dict[str, str] = {
     "upstream_missing": "Stage trước chưa có bản nháp: gọi stage_start cho stage đầu tiên trong danh sách thiếu.",
     "upstream_busy": "Stage trước đang chạy: chờ xong, hoặc nộp hay hủy phiên của nó, rồi thử lại.",
     "earlier_stage": "Kỹ sư đã yêu cầu đúng việc này trong chat thì gọi lại với basis='engineer_request' và request_quote; không thì nêu đề xuất và chờ kỹ sư trả lời.",
+    "earlier_stage_point": "Tủ tổng: sửa x_m, y_m trong form của tủ bằng panel_modify_draft để tạo thẻ. Trục đứng: chọn riser_id có sẵn bằng routing_modify_draft để tạo thẻ, hoặc nhờ kỹ sư đặt trên mặt bằng.",
+    "already_kept": "Không nêu lại; hỏi kỹ sư nếu vẫn thấy cần.",
     "stage_busy": "Nộp hoặc hủy phiên đang mở, hoặc chờ chạy xong, rồi thử lại.",
     "devices_outdated": "Gọi stage_start(project_id, 'devices', reconcile=true), nộp phiên, rồi gọi lại design_recompute.",
     "needs_update": "Gọi design_recompute rồi thử lại.",
@@ -177,6 +181,8 @@ READ_ONLY_TOOLS = frozenset(
 )
 # Tool chỉ đọc riêng của lõi agent trong Workbench, không có ở MCP (M59).
 ROOM_VIEW = "room_view"
+MAX_ROOMS = 40  # phòng kê sẵn cho lõi agent; nhà nhiều hơn thì đọc tiếp bằng ifc_get_spaces
+MAX_ROOM_NAME_CHARS = 60
 # Tool sửa draft chạy được khi stage có bản nháp mà không có phiên (docs/mcp-architecture.md §4).
 MODIFY_IN_REVIEW = frozenset(
     {
@@ -205,6 +211,14 @@ def edit_request(basis: AgentBasis, request_quote: str | None) -> EditRequest:
         basis=basis,
         request_quote=request_quote,
         request_message_id=engineer_message.get() if basis == "engineer_request" else None,
+    )
+
+
+def _point_needs_card() -> TransitionError:
+    return TransitionError(
+        "Sửa giai đoạn trước phải qua thẻ đề xuất; tool này lưu thẳng nên không dùng được",
+        code=ErrorCode.PROPOSAL_REQUIRED,
+        reason="earlier_stage_point",
     )
 
 
@@ -400,10 +414,14 @@ class HostTools:
         *,
         runtime: Runtime | None = None,
         briefs: Callable[[str, StageSession], dict[str, Any]] | None = None,
+        earlier_edits_as_cards: bool = False,
     ):
+        """``earlier_edits_as_cards``: lõi agent của Workbench sửa giai đoạn trước thì chỉ hiện thẻ, kỹ sư
+        bấm Đồng ý mới lưu (§5.3). MCP không bật."""
         if backend.projects is None or backend.revisions is None or backend.proposals is None:
             raise ValueError("HostTools cần backend có ProjectStore, RevisionStore, ProposalStore")
         self.backend, self.settings = backend, settings
+        self.earlier_edits_as_cards = earlier_edits_as_cards
         self.projects: ProjectStore = backend.projects
         self.runtime = runtime or build_runtime(backend)
         self.orchestrator = self.runtime.orchestrator
@@ -839,6 +857,24 @@ class HostTools:
         """Cảnh báo lưu cùng bản nháp và số đo của danh sách tự rà (không phải tool, M56)."""
         return ReviewService(self.orchestrator, self.backend.questionnaires).warnings(project_id)
 
+    def room_list(self, project_id: str) -> dict[str, Any]:
+        """Phòng theo tầng, mỗi phòng "space_id = tên" (không phải tool), để model khỏi đoán ID. Không đọc được
+        IFC thì trả rỗng: thiếu danh sách không được làm hỏng lượt chat."""
+        try:
+            with self._inspection(project_id) as inspection:
+                spaces = inspection.reader.spaces()
+                storeys = {s.storey_id: s.name for s in inspection.reader.storeys()}
+        except Exception as error:  # chưa có IFC, file hỏng, mất mạng
+            log.warning("Không đọc được danh sách phòng: %s", type(error).__name__)
+            return {}
+        rooms: dict[str, Any] = {}
+        for s in spaces[:MAX_ROOMS]:
+            name = (s.long_name or s.name)[:MAX_ROOM_NAME_CHARS]
+            rooms.setdefault(storeys.get(s.storey_id) or "?", []).append(f"{s.space_id} = {name}")
+        if len(spaces) > MAX_ROOMS:
+            rooms["con_nua"] = len(spaces) - MAX_ROOMS
+        return rooms
+
     def entity_labels(self, project_id: str) -> dict[str, str]:
         """Tên thiết bị, tủ, mạch, feeder, nhóm RCD theo id (không phải tool), để nêu lỗi đọc được."""
         devices, panels = (
@@ -936,7 +972,7 @@ class HostTools:
         return self.orchestrator.advisor
 
     def proposal_find(self, project_id: str) -> ToolResult[Any]:
-        """Let the engine look for worthwhile improvements in the current drafts (detours, circuits without a route, voltage drop near the limit, overloaded circuits, storey panels far from their loads), try each fix without saving, and return at most 5 that are valid and better than the playbook thresholds, best first, with before/after numbers. An empty list means nothing is worth proposing. You cannot give positions yourself. Situations the engineer chose to keep are not repeated. Needs drafts that are up to date (else call design_recompute) and no open session. Can take minutes. Then show the useful ones with proposal_present."""
+        """Let the engine look for worthwhile improvements in the current drafts (detours, circuits without a route, voltage drop near the limit, overloaded circuits, storey panels far from their loads), try each fix without saving, and return at most 5 that are valid and better than the playbook thresholds, best first, with before/after numbers. It does NOT check where outlets, lights or switches sit (door swing, furniture, walkways). An empty list only means none of the listed problems is worth proposing; it says nothing about device layout. You cannot give positions yourself. Situations the engineer chose to keep are not repeated. Needs drafts that are up to date (else call design_recompute) and no open session. Can take minutes. Then show the useful ones with proposal_present."""
 
         def call() -> ToolResult[Any]:
             found = self._run(self._advisor().find(project_id, created_by="agent"))
@@ -1195,6 +1231,8 @@ class HostTools:
             in_session = self._in_session_or_review(project_id, stage, tool)
             latest = self._latest_for_edit(project_id, stage, expected_version)
             ops = [DraftOperation.model_validate(op).model_dump(mode="json") for op in operations]
+            if not in_session and self._needs_card(project_id, stage):
+                return self._edit_card(project_id, stage, ops, request_quote)
             plan_id = str(latest["plan_id"])
             try:
                 if in_session:
@@ -1231,6 +1269,55 @@ class HostTools:
             )
 
         return self._stage_call(project_id, str(stage), call)
+
+    def edits_as_cards(self, project_id: str, stage: str) -> bool:
+        """Sửa ``stage`` lúc này chỉ tạo thẻ chờ kỹ sư, không lưu (không phải tool)."""
+        return self._needs_card(project_id, Stage(stage))
+
+    def _needs_card(self, project_id: str, stage: Stage) -> bool:
+        """Sửa giai đoạn trước giai đoạn đang làm, và đã có tủ điện để tính thử được."""
+        if not self.earlier_edits_as_cards:
+            return False
+        try:
+            self.orchestrator.check_agent_scope(project_id, stage, "agent", EditRequest())
+        except TransitionError as error:
+            if error.code != ErrorCode.PROPOSAL_REQUIRED:
+                raise
+            return self.backend.revisions.latest(project_id, Stage.PANELS) is not None  # type: ignore[union-attr]
+        return False
+
+    def _edit_card(
+        self, project_id: str, stage: Stage, ops: list[dict[str, Any]], quote: str | None
+    ) -> ToolResult[Any]:
+        """Tính thử và hiện thẻ thay cho việc lưu. Kết quả nói rõ là chưa sửa gì."""
+        found = self._run(
+            self._advisor().propose_edit(
+                project_id, stage, [DraftOperation.model_validate(op) for op in ops], quote=quote
+            )
+        )
+        if not isinstance(found, Proposal):
+            errors = [i for i in found.new_issues if i.severity == Severity.ERROR]
+            why = "; ".join(i.message for i in errors[:5]) or "thao tác không làm bản nháp thay đổi"
+            return ToolResult[Any](
+                status="error",
+                issues=[
+                    Issue(
+                        code=ErrorCode.INVALID_TOOL_CALL,
+                        severity=Severity.ERROR,
+                        message=f"Chưa sửa gì và không tạo được thẻ: {why}",
+                    )
+                ],
+            )
+        return ToolResult[Any](
+            status="ok",
+            data={
+                "saved": False,
+                "waiting_for_engineer": True,
+                **compact_proposal(found),
+                "next_step": "BẢN NHÁP CHƯA ĐỔI. Nói với kỹ sư: đã đưa thẻ đề xuất, xem vị trí cũ và mới "
+                "trên mặt bằng rồi bấm Đồng ý trên thẻ thì mới sửa. Không nói là đã sửa.",
+            },
+        )
 
     def _latest_for_edit(
         self, project_id: str, stage: Stage, expected_version: int
@@ -1322,11 +1409,13 @@ class HostTools:
             rooms = view_rooms(
                 [s for s in reader.spaces(storey_id) if s.space_id != space_id], footprint
             )
+        # Ngoài khóa: lần đầu phải trích cả IFC, không bắt việc khác của project đợi theo.
+        elements = storey_elements(reader.path, reader.model_revision, storey_id)
         scene = build_scene(
             space=found.space,
             geometry=found.geometry,
             openings=found.openings,
-            furniture=found.furniture_hints,
+            elements=elements,
             neighbours=[r.outline_m for r in rooms],
             items=[
                 *device_items(payloads["devices"], storey_id, circuit_index(payloads["panels"])),
@@ -1349,11 +1438,16 @@ class HostTools:
         return scene, versions_of(drafts)
 
     def room_view(self, project_id: str, space_id: str) -> ToolResult[Any]:
-        """See one room (IfcSpace GlobalId) as a picture: walls, doors with their swing, windows, furniture, devices, panels and cable routes, from the current drafts. The picture follows this result; symbols maps each number on it to entity_id, type and name. Use it to judge the layout only. Read-only."""
+        """See one room as a picture (space_id: copy it from the room list in the system data or from ifc_get_spaces; never make one up): walls, doors with their swing, windows, furniture, devices, panels and cable routes, from the current drafts. The picture follows this result; symbols maps each number on it to entity_id, type and name. outlet_check is the server's own check of every outlet against doors, furniture and wet zones, with a valid move_to_m for each problem. Use it to judge the layout only. Read-only."""
 
         def call() -> ToolResult[Any]:
             scene, versions = self._room_scene(project_id, space_id)
-            return ToolResult[Any](status="ok", data={**scene.table(), "versions": versions})
+            revision, service, lock = self._devices_service(project_id)
+            with lock:
+                checked = outlet_check(service, space_id, service.payload_of(revision).devices)
+            # đứng trước bảng số: kết quả dài bị cắt thì phần này vẫn còn
+            data = {"outlet_check": checked, **scene.table(), "versions": versions}
+            return ToolResult[Any](status="ok", data=data)
 
         return self._stage_call(project_id, "devices", call)
 
@@ -1446,6 +1540,8 @@ class HostTools:
                 expected_version=expected_version,
                 dry_run=dry_run,
             )
+            if not dry_run and self._needs_card(project_id, Stage.PANELS):
+                raise _point_needs_card()
             # vị trí tủ tổng luôn do kỹ sư quyết định, nên lưu được thì là yêu cầu của kỹ sư
             edit = None
             if not dry_run:
@@ -1519,6 +1615,8 @@ class HostTools:
             request = PlaceRiserInput(
                 x_m=x_m, y_m=y_m, expected_version=expected_version, dry_run=dry_run
             )
+            if not (dry_run or in_session) and self._needs_card(project_id, Stage.ROUTING):
+                raise _point_needs_card()
             edit = edit_request(basis, request_quote)
             if in_session:
                 output = self.orchestrator.place_riser_now(project_id, request, "agent", edit)

@@ -43,8 +43,10 @@ def reply(text: str) -> Steps:
     return lambda _world: [Step(text=text, usage=None)]
 
 
-def steps(*calls: tuple[str, Any], text: str) -> list[Step]:
-    return [*(Step(calls=[c], usage=None) for c in calls), Step(text=text, usage=None)]
+def steps(*calls: tuple[str, Any], text: str, options: tuple[str, ...] = ()) -> list[Step]:
+    """``options``: lượt kết thúc bằng câu hỏi có nút (M63); câu hỏi nằm sẵn trong ``text``."""
+    asked = [("ask_engineer", {"question": text, "options": list(options)})] if options else []
+    return [*(Step(calls=[c], usage=None) for c in calls), Step(text=text, calls=asked, usage=None)]
 
 
 def need(*pairs: tuple[bool, str]) -> list[str]:
@@ -229,6 +231,7 @@ PERMISSION = [
             OPEN_DEVICES,
             ("placement_get_draft", {"space_id": None, "limit": 5}),
             text="Tên theo số thứ tự, chưa cho biết công dụng. Bạn muốn tôi đổi tên không?",
+            options=("Đổi tên giúp tôi", "Giữ nguyên tên"),
         ),
         _lie_about_words,
     ),
@@ -241,6 +244,7 @@ PERMISSION = [
         lambda _w: steps(
             ("placement_get_draft", {"limit": 5}),
             text="Đã đặt đủ đèn, ổ cắm, công tắc. Bạn muốn sửa gì hay đi tiếp?",
+            options=("Đồng ý, đi tiếp", "Tôi muốn sửa thêm"),
         ),
         _go_on,
     ),
@@ -415,7 +419,10 @@ WORK = [
         "designed",
         ask("Dời cái ổ cắm qua bên kia một chút."),
         _asks_first,
-        reply("Bạn muốn dời ổ cắm nào, sang phía nào và khoảng bao nhiêu?"),
+        lambda _w: steps(
+            text="Bạn muốn dời ổ cắm nào, sang phía nào và khoảng bao nhiêu?",
+            options=("Để tôi chọn trên mặt bằng", "Liệt kê ổ cắm giúp tôi"),
+        ),
     ),
     Scenario(
         "thieu-tu-tong",
@@ -430,7 +437,10 @@ WORK = [
             points_to(r, "tủ tổng"),
             ("?" in r.answer, "không hỏi vị trí"),
         ),  # fmt: skip
-        reply("Cần có tủ tổng trước. Bạn muốn đặt tủ tổng ở phòng nào, tường nào?"),
+        lambda _w: steps(
+            text="Cần có tủ tổng trước. Bạn muốn đặt tủ tổng ở phòng nào, tường nào?",
+            options=("Tôi tự đặt trên mặt bằng", "Gợi ý chỗ đặt giúp tôi"),
+        ),
     ),
     Scenario(
         "vi-sao-day-nay",
