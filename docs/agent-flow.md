@@ -592,6 +592,7 @@ Người dùng duyệt 2026-12-28, sau khi thử thật với Qwen3-VL-30B tự 
 - **Chặn kết quả tool giả:** model tự viết dòng giống bản ghi của server thì chữ đó bị bỏ (`own_words()`, sự kiện `text_dropped`) và model được nhắc gọi tool thật, một lần mỗi lượt. Lặp lại mà lượt chưa chạy tool nào thì code báo kỹ sư câu trả lời có thể sai. Dòng giả đã lưu trong hội thoại cũ không được gửi lại cho model. Chỉ nhận ra theo mẫu chữ: model bịa bằng lời khác thì không bắt được.
 - **Chặn lời gọi tool viết thành chữ** (người dùng yêu cầu 2026-12-28): cả dòng là `tên_tool(...)` hoặc thẻ `<tool_call>` lọt vào câu trả lời thì xử lý như kết quả giả: bỏ chữ, nhắc bằng `WRITTEN_CALL_TEXT`, chung một lần nhắc mỗi lượt. Prompt cũng dặn chọn tool theo điều kỹ sư hỏi, không theo giai đoạn đang làm.
 - **ID phòng:** bật ảnh phòng thì `ifc_get_spaces` có ở mọi giai đoạn, cùng `room_view` (`PICTURE_TOOLS`). `space_id` sai thì lỗi của `room_view` và `ifc_get_placement_context` (cả ở MCP) kể ID và tên các phòng có thật, tối đa 40.
+- **Danh sách phòng gửi sẵn** (người dùng duyệt 2026-12-29): khối `[Dữ liệu hệ thống]` có `phong`, mỗi phòng một dòng `space_id = tên` xếp theo tầng, tối đa 40 (`HostTools.room_list()`, không phải tool). Lý do: có `ifc_get_spaces` nhưng Qwen3-VL-30B vẫn bịa ID trước khi gọi nó. Đọc IFC một lần mỗi lượt; đọc lỗi thì bỏ danh sách, lượt vẫn chạy.
 - **Suy luận:** `enable_thinking=false` không có tác dụng với mọi model. `nvidia/nemotron-3.5-super-vl:free` vẫn suy luận (883 trên 911 token đầu ra của một lần gọi); Qwen3-VL-30B Instruct trên llama.cpp báo 0 token suy luận.
 
 ### 6.12 Agent hỏi kỹ sư kèm nút trả lời (M63)
@@ -610,7 +611,15 @@ Người dùng chốt 2026-12-28. Thay nút "Đồng ý, đi tiếp → …" cũ
 
 - **Bước đầu của lượt phải gọi tool:** `ChatRequest.must_call` gửi `tool_choice="required"` tới khi lượt có lời gọi đầu tiên. Bước này không có `ask_engineer`; câu không cần dữ liệu thì model gọi `answer_directly`. Chữ viết kèm lời gọi đầu tiên bị bỏ vì viết trước khi có dữ liệu. Nhà cung cấp từ chối (`LLM_BAD_REQUEST`) thì gọi lại không ép.
 - **Dòng "Thực tế lượt này"** cuối mỗi lượt trong chat: `effect_of()` xếp loại từng kết quả tool đã lưu, `withTurnFacts()` đếm. Không lưu vào hội thoại và không gửi cho model, để model không chép mẫu.
+- **Đề xuất về bố trí thiết bị** không đi qua `proposal_find`, vì engine đề xuất không xét cửa, nội thất. Model đọc số liệu của phòng rồi tạo thẻ bằng `placement_modify_draft` (§5.3); devices đang làm thì nêu vị trí cụ thể và hỏi kỹ sư. `proposal_find` rỗng trả kèm lời nhắc này (`NO_PROPOSAL_NOTE`).
 - Không bảo đảm model nhận xét đúng dữ liệu đã đọc; kỹ sư so lời trợ lý với dòng tổng kết.
+
+### 6.14 Thấy vấn đề thì ra thẻ (người dùng yêu cầu 2026-12-29)
+
+- **Server tự kiểm ổ cắm:** kết quả `room_view` có `outlet_check` (`tools/phase1/outlet_check.py`, `engines/devices/outlet_check.py`), dùng lại `WallPlanner` và tham số playbook mà engine dùng khi đặt ổ. Mỗi ổ vướng cửa, cánh cửa, cửa sổ, nội thất, vùng ướt hay điểm điện khác có lý do và `move_to_m` là chỗ hợp lệ gần nhất. Ổ phục vụ một món nội thất chỉ dời trong `BO_TRI_O_CAM_DICH_TOI_DA_M`; ổ chung thì lấy chỗ gần nhất trong phòng **(tự quyết)**.
+- **Thấy ổ vướng** thì tool của devices được mở sẵn để model gọi `placement_modify_draft` tạo thẻ (§5.3).
+- **Cuối lượt** do kỹ sư nhắn, có xem phòng hoặc kỹ sư nhắc đề xuất mà chưa có thẻ hay lần sửa nào: nhắc model một lần (`CARDS_TEXT`), tốn thêm ít nhất một lần gọi. Còn ổ vướng chưa có thẻ thì code gọi `placement_modify_draft` thay model (`_make_card()`). Server không thấy ổ nào vướng thì ghi rõ kết quả kiểm sau câu trả lời.
+- **Giới hạn:** chỉ áp dụng khi sửa thiết bị đi qua thẻ, tức đang ở giai đoạn sau devices và đã có bản nháp tủ điện. Không tự kiểm đèn, công tắc, ổ cấp điện riêng cho thiết bị; các loại đó vẫn dựa vào model. Ổ kỹ sư đã khóa vị trí thì chỉ báo, không tạo thẻ. Chỉ kiểm phòng model đã xem.
 
 ## 7. Danh sách tự rà
 

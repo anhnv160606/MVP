@@ -2,6 +2,29 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Thấy ổ cắm bị vướng thì ra thẻ — 2026-12-29
+
+- **Đã làm** (chưa commit): server kiểm ổ cắm bằng hình học trong `room_view`, tìm chỗ mới; model không tạo thẻ thì code tạo thay. Quy tắc và giới hạn: `docs/agent-flow.md` §6.14.
+- **Nguyên nhân:** model đọc sai số trên ảnh (trên nhà mẫu số 6, 8 ở phòng ngủ là điểm chờ điều hòa và đèn); `placement_modify_draft` bị từ chối khi chưa mở tool devices.
+- **Đã thử:** script tạm, nhà mẫu, LLM giả: ổ bị dời vào vùng cánh cửa thì ra thẻ dù model lờ đi; bấm Đồng ý thì ổ về chỗ hợp lệ; bố trí của engine không ổ nào vướng.
+- **Chưa làm:** người dùng yêu cầu bỏ unit test và e2e nên chưa chạy, chưa viết test cho phần này; chưa thử model thật và giao diện.
+- **File đã sửa:** `engines/devices/outlet_check.py`, `tools/phase1/outlet_check.py` (mới), `tools/phase1/device_form.py`, `workflow/host_tools.py`, `agent_core/{context,loop}.py`, `docs/agent-flow.md`.
+
+## Đề xuất bố trí thiết bị phải cụ thể — 2026-12-29
+
+- **Đã làm** (chưa commit): prompt, skill và mô tả `proposal_find` tách đề xuất của engine khỏi đề xuất dời thiết bị; `proposal_find` rỗng và `stage_tools_open` trả kèm lời nhắc bước tiếp. Quy tắc: `docs/agent-flow.md` §6.13.
+- **Nguyên nhân (suy từ code và nhật ký chat):** chữ "đề xuất" dẫn model tới `proposal_find`; kết quả rỗng bị hiểu là bố trí ổ cắm đã hợp lý.
+- **Chưa kiểm chứng:** không chạy test (người dùng yêu cầu), chưa thử model thật.
+- **File đã sửa:** `agent_core/context.py`, `agent_core/tools.py`, `workflow/host_tools.py`, `plugin/skills/electrical-design/SKILL.md`, `docs/agent-flow.md`.
+
+## Gửi sẵn danh sách phòng cho model (sửa M62) — 2026-12-29
+
+- **Đã làm** (chưa commit): khối `[Dữ liệu hệ thống]` có `phong`, mỗi phòng một dòng `space_id = tên` theo tầng, tối đa 40 (`HostTools.room_list()`, đọc một lần mỗi lượt). Mô tả `room_view` bỏ chữ "22 characters". Quy tắc: `docs/agent-flow.md` §6.11.
+- **Lý do:** Qwen3-VL-30B vẫn bịa `space_id` dài đúng 22 ký tự trước khi gọi `ifc_get_spaces`.
+- **Chưa kiểm chứng:** người dùng cho phép bỏ test. Đã viết 3 test trong `test_images.py` nhưng chưa có kết quả; chưa thử model thật. M62 giữ `in_progress`.
+- **Hạn chế đã biết:** sau khi khởi động lại server, lượt chat đầu tiên phải chờ mở IFC.
+- **File đã sửa:** `workflow/host_tools.py`, `agent_core/context.py`, `agent_core/loop.py`, `docs/agent-flow.md`, `tests/unit/agent_core/test_images.py`.
+
 ## Ảnh phòng vẽ kiến trúc bằng hình thật của mặt bằng Workbench (sửa M59) — 2026-12-28
 
 - **Đã làm** (nhánh `feat/agent-flow`, chưa push). Quy tắc chi tiết: `docs/agent-flow.md` §6.10 (M59).
@@ -14,6 +37,11 @@ Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/se
 - **Hạn chế đã biết:** chưa có file mặt bằng thì lần gọi `room_view` đầu phải trích IFC, nhà mẫu khoảng 8 giây, IFC lớn có thể vài phút. Phần tử lớp `other` không vẽ.
 - **Hiệu năng:** vẽ 11 phòng của `ctr_tran_gia` mất 0,1–0,23 giây và 14–61 KB mỗi ảnh (chưa gồm thiết bị điện).
 - **File chính:** `tools/views/room_view.py`, `workflow/floor_plan_cache.py` (mới), `workflow/host_tools.py`, `api/frontend.py`; test `test_room_view.py`, `test_floor_plan_cache.py` (mới).
+
+## Tin nhắn chat hiện ngay khi gửi — 2026-12-28
+
+- **Đã làm** (chưa commit): `api/static/chat.js` vẽ tin vừa gửi (gõ hoặc bấm nút) trước khi server trả lời; gửi lỗi thì gỡ ra và trả chữ về ô nhập. `AgentRunner.send()` đọc giai đoạn bằng `HostTools.current_stage()` thay cho `overview()`, bớt khoảng 10 lượt đọc Supabase mỗi lần gửi.
+- **Chưa kiểm chứng:** người dùng cho phép bỏ test; chỉ chạy lint, kiểm tra cú pháp và kiến trúc. Chưa đo độ trễ trên Supabase thật.
 
 ## Model tự hỏi kỹ sư kèm nút trả lời, bỏ nút đi tiếp theo tab (M63) — 2026-12-28
 

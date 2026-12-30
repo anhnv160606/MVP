@@ -87,6 +87,12 @@ ANSWER_NOTE = (
     "Lượt này chưa đọc dữ liệu thiết kế nào và chưa sửa gì. Không nói về bản nháp, không nói đã xem, đã "
     "kiểm tra hay đã sửa. Cần những việc đó thì gọi tool tương ứng ngay bây giờ."
 )
+OPENED_NOTE = "Mới mở tool, chưa đọc gì. Gọi tiếp tool cần dùng ngay trong lượt này."
+NO_PROPOSAL_NOTE = (
+    "Không có phương án nào về tuyến, mạch, sụt áp hay vị trí tủ. Tool này không xét ổ cắm, đèn, công tắc "
+    "có bị cửa hay nội thất che, nên không kết luận bố trí thiết bị là hợp lý. Kỹ sư hỏi về bố trí thì đọc "
+    "placement_get_draft và ifc_get_placement_context của phòng rồi đề xuất vị trí cụ thể."
+)
 CARD_SUMMARY = "đã đưa thẻ, chờ kỹ sư bấm Đồng ý, bản nháp chưa đổi"
 NOT_SAVED = "chưa lưu"
 ASK_ENGINEER = "ask_engineer"
@@ -598,6 +604,8 @@ class Toolbox:
             result = {**result, "data": brief_routes(result.get("data"), detailed=detailed)}
         elif call.name == "sizing_get_draft" and not detailed:
             result = {**result, "data": brief_lines(result.get("data"))}
+        elif call.name == "proposal_find" and result.get("data") == []:
+            result = {**result, "data": {"proposals": 0, "note": NO_PROPOSAL_NOTE}}
         output = pack(result, self.room)
         if output.ok:
             self._note(call.name, arguments, output.data)
@@ -608,7 +616,9 @@ class Toolbox:
         if stage not in STAGES or len(arguments) != 1:
             return fail(ErrorCode.INVALID_TOOL_CALL, f"stage phải là một trong {list(STAGES)}")
         self.open_stage(stage)
-        return ToolOutput(True, json.dumps({"tools": list(BY_STAGE[stage])}), f"mở tool {stage}")
+        return ToolOutput(
+            True, _dump({"tools": list(BY_STAGE[stage]), "note": OPENED_NOTE}), f"mở tool {stage}"
+        )
 
     def _check_quote(self, name: str, arguments: dict[str, Any]) -> ToolOutput | None:
         quote = arguments.get("request_quote")

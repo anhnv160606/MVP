@@ -373,7 +373,12 @@ class DeviceForms:
                     raise ValueError("Chưa có trường nào thay đổi")
                 changes = self._changes(target, value, op, devices)
                 if not changes:
-                    raise ValueError("Giá trị nhập trùng giá trị hiện tại")
+                    hint = (
+                        ". Thiết bị gắn tường được kéo về mặt tường nên chỉ dời được dọc theo tường"
+                        if {"x_m", "y_m"} & set(value)
+                        else ""
+                    )
+                    raise ValueError(f"Giá trị nhập trùng giá trị hiện tại{hint}")
                 result += changes
             else:
                 result += self.rooms.engineer_operations([op])

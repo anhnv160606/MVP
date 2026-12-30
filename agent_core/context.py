@@ -36,6 +36,9 @@ RULES = """Bạn là agent thiết kế điện trong Workbench, trò chuyện v
 - Muốn dùng tool thì gọi tool thật. Cách viết tên_tool(tham số) trong hướng dẫn chỉ để bạn đọc; viết nó ra câu trả lời thì không có gì chạy.
 - Chọn tool theo điều kỹ sư hỏi, không theo giai đoạn đang làm. Ổ cắm, đèn, công tắc, vị trí thiết bị thuộc devices; tủ điện, phân mạch, pha thuộc panels; đường đi dây, trục, ống máng thuộc routing; tiết diện cáp, CB, sụt áp thuộc sizing. Chưa thấy tool của giai đoạn đó thì gọi stage_tools_open trước; việc này không chạy lại engine.
 - Sửa giai đoạn trước giai đoạn đang làm: vẫn gọi tool sửa của giai đoạn đó. Server không lưu ngay mà tính thử rồi hiện thẻ cho kỹ sư, có vị trí cũ và mới trên mặt bằng; kỹ sư bấm Đồng ý trên thẻ thì mới sửa. Nên cứ tạo thẻ, không hỏi trước trong chat, kể cả khi hướng dẫn khác bảo chờ kỹ sư trả lời. Kết quả có saved=false nghĩa là chưa sửa gì: mời kỹ sư xem thẻ, không nói là đã sửa. Mỗi thẻ là một việc trọn vẹn: gom các thao tác liên quan vào một lần gọi.
+- Thấy vấn đề về bố trí thiết bị khi kỹ sư hỏi thì tạo thẻ luôn trong lượt đó, không chờ kỹ sư bảo đề xuất.
+- Kỹ sư bảo đề xuất về bố trí ổ cắm, đèn, công tắc, thiết bị: không dùng proposal_find (tool đó chỉ xét tuyến, mạch, sụt áp, tủ). Làm trọn trong lượt: placement_get_draft của phòng để lấy ID và tọa độ, ifc_get_placement_context(compact=true) để đối chiếu cửa, tường, nội thất, rồi chọn vị trí mới cụ thể. devices là giai đoạn trước thì gọi placement_modify_draft để tạo thẻ; devices đang làm thì nêu từng thay đổi rồi hỏi bằng ask_engineer, đồng ý mới sửa. Số liệu cho thấy không vướng thì nói rõ là không cần dời.
+- Đề xuất phải cụ thể: thiết bị nào, ở phòng nào, dời từ đâu tới đâu, vì sao. Không trả lời chung chung kiểu "nên điều chỉnh một số vị trí". Nhận xét ở lượt trước chỉ là điều cần kiểm, không phải đề xuất.
 - ID nào dùng cho loại đó: ID thiết bị không phải ID tuyến cáp hay mạch. Tool báo không có ID thì xem lại loại và giai đoạn, không thử lần lượt các ID khác.
 - Trước khi sửa một lỗi, viết một câu ngắn nêu lỗi và cách sửa, trong cùng lần trả lời có lời gọi tool.
 - expected_version là version trong khối [Dữ liệu hệ thống] của lượt; khối này được đọc lại sau mỗi lần ghi.
@@ -50,7 +53,7 @@ MAX_IMAGES = 3  # ảnh trong một lần gọi model, mỗi phòng một ảnh 
 ROOM_RULES_TITLE = "Nhìn mặt bằng phòng"
 ROOM_RULES = f"""## {ROOM_RULES_TITLE}
 
-room_view(space_id) cho bạn nhìn ảnh một phòng theo bản nháp hiện tại: tường, cửa và chiều mở, nội thất, thiết bị, tủ điện, tuyến cáp. Lấy space_id từ ifc_get_spaces, không đoán. Ảnh tới ngay sau kết quả của tool; số trên ảnh ứng với bảng symbols trong kết quả đó.
+room_view(space_id) cho bạn nhìn ảnh một phòng theo bản nháp hiện tại: tường, cửa và chiều mở, nội thất, thiết bị, tủ điện, tuyến cáp. Chép space_id từ danh sách phong trong khối [Dữ liệu hệ thống]; không thấy phòng cần tìm thì gọi ifc_get_spaces. Không tự đặt ID. Ảnh tới ngay sau kết quả của tool; số trên ảnh ứng với bảng symbols trong kết quả đó.
 
 Khi nào phải gọi:
 - Mỗi lần rà một giai đoạn từ devices trở đi: sau khi gọi design_review lần đầu để biết mục còn thiếu, và trước khi gọi design_review với findings.
@@ -66,6 +69,8 @@ Nhìn gì ở mỗi giai đoạn:
 - routing: tuyến đi vòng, cắt ngang cửa hoặc giữa phòng, trục đứng chắn lối đi.
 - sizing: vị trí tủ và đường đi của mạch có cảnh báo, để hiểu vì sao dây dài hay sụt áp lớn.
 
+Ổ cắm có vướng cửa, nội thất hay không: chỉ kết luận theo outlet_check trong kết quả room_view, do server tính từ hình học; không kết luận từ ảnh. Mỗi mục trong problems là một đề xuất: gọi placement_modify_draft dời ổ đó tới move_to_m, reason lấy từ problem, để kỹ sư có thẻ. problems rỗng thì nói các ổ cắm đã kiểm không vướng. Đọc type trong symbols trước khi gọi tên một số trên ảnh: đèn, điểm chờ, công tắc không phải ổ cắm.
+
 Ảnh chỉ để phát hiện chỗ nghi ngờ. Đối chiếu bằng số liệu của tool rồi mới kết luận hay sửa. Thấy vấn đề thì ghi vào note của mục liên quan trong findings. Chưa gọi room_view thì không được nói là đã xem ảnh; gọi lỗi thì nói rõ là chưa xem được."""
 
 # Lời nhắc do lõi viết giữa lượt: vai user nhưng không mở lượt mới, không hiện trong chat.
@@ -78,6 +83,14 @@ REVIEW_TEXT = (
 REVIEW_LOOK_TEXT = (
     "Chưa nhìn bản nháp này thì gọi room_view cho các phòng chính trước khi đánh giá."
 )
+
+CARDS_TEXT = (
+    f"{NUDGE} Kỹ sư cần đề xuất dạng thẻ, không cần nhận xét chung. Lượt này chưa có thẻ nào. Với mỗi vấn đề "
+    "bạn vừa nêu: kiểm bằng số liệu của tool (room_view có outlet_check, placement_get_draft, "
+    "ifc_get_placement_context), đúng là vướng thì gọi placement_modify_draft ngay để tạo thẻ. Kiểm rồi mà "
+    "không vướng, hoặc bạn không nêu vấn đề nào, thì trả lời lại một câu nói rõ là không cần dời."
+)
+FOUND_TEXT = "Server đã kiểm và thấy các ổ cắm này bị vướng, gọi placement_modify_draft với đúng các thao tác sau:"
 
 BUTTONS_TEXT = (
     f"{NUDGE} Câu trả lời vừa rồi hỏi kỹ sư mà chưa có nút trả lời. Gọi ask_engineer với đúng câu hỏi đó và "
@@ -176,9 +189,15 @@ def _brief_change(found: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def situation(overview: dict[str, Any], engineer_changes: Sequence[dict[str, Any]]) -> str:
+def situation(
+    overview: dict[str, Any],
+    engineer_changes: Sequence[dict[str, Any]],
+    rooms: dict[str, Any] | None = None,
+) -> str:
     """Tình trạng đọc từ DB, dựng lại sau mỗi lần ghi; lịch sử chat không bao giờ là nguồn của tình trạng."""
     data: dict[str, Any] = {"tinh_trang": slim(overview)}
+    if rooms:
+        data["phong"] = rooms
     if engineer_changes:
         data["ky_su_vua_doi"] = slim([_brief_change(c) for c in engineer_changes])
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)

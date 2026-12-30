@@ -191,3 +191,37 @@ def test_the_prompt_teaches_the_picture_only_when_the_tool_is_there(world):
     world.host.settings = world.settings.model_copy(update={"agent_room_images": False})
     _outcome, _heard, provider = world.run([Step(text="Chào.")], world.turn(said("Chào")))
     assert ROOM_VIEW not in provider.requests[0].system
+
+
+def test_the_model_gets_the_room_ids_before_it_looks(world, monkeypatch):
+    read = []
+    rooms = world.host.room_list
+    monkeypatch.setattr(world.host, "room_list", lambda p: read.append(p) or rooms(p))
+    steps = [look(LIVING), Step(text="Đã xem.")]
+    outcome, _, provider = world.run(steps, world.turn(said("Phòng khách thế nào?")))
+    assert outcome.status == "done"
+    note = next(
+        m for m in provider.requests[0].messages if m.content.startswith("[Dữ liệu hệ thống")
+    )
+    listed = json.loads(note.content.split("\n", 1)[1])["phong"]
+    lines = [line for storey in listed.values() for line in storey]
+    assert {LIVING, BEDROOM} <= {line.split(" = ")[0] for line in lines}
+    assert len(read) == 1  # không đọc lại IFC ở mỗi vòng
+
+
+def test_a_long_room_list_is_cut_and_says_so(world, monkeypatch):
+    monkeypatch.setattr("workflow.host_tools.MAX_ROOMS", 1)
+    found = world.host.room_list(world.project_id)
+    left = found.pop("con_nua")
+    assert sum(len(v) for v in found.values()) == 1 and left > 0
+
+
+def test_an_unreadable_ifc_does_not_break_the_turn(world, monkeypatch):
+    def broken(_project_id):
+        raise OSError("mất file")
+
+    monkeypatch.setattr(world.host, "_inspection", broken)
+    assert world.host.room_list(world.project_id) == {}
+    outcome, _, provider = world.run([Step(text="Chào.")], world.turn(said("Chào")))
+    assert outcome.status == "done"
+    assert all('"phong"' not in m.content for m in provider.requests[0].messages)

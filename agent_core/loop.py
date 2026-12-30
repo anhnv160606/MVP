@@ -9,6 +9,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -20,8 +21,10 @@ from agent_core.budget import TokenBudget
 from agent_core.context import (
     ASK_AGAIN,
     BUTTONS_TEXT,
+    CARDS_TEXT,
     FAKED_TEXT,
     FAKED_TOLD,
+    FOUND_TEXT,
     NO_PICTURE,
     NUDGE,
     REVIEW_LOOK_TEXT,
@@ -57,6 +60,7 @@ from agent_core.tools import (
     STAGES,
     Toolbox,
     ToolOutput,
+    effect_of,
     fail,
     read_question,
     reviewed_versions,
@@ -83,6 +87,8 @@ MAX_SAME_ERROR = 3
 MAX_FAILED_IN_ROW = 6  # các việc khác nhau, nhưng không việc nào được
 MAX_SAME_READ = 3  # đọc đúng một thứ, bản nháp không đổi
 MAX_CALLS_PER_ROUND = 8
+MOVE_TOOL = "placement_modify_draft"
+WANTS_PROPOSAL = re.compile(r"đề xuất|gợi ý|cải thiện", re.IGNORECASE)
 MAX_ROUND_CHARS = 24_000  # tổng kết quả tool của một vòng
 MIN_RESULT_CHARS = 3_000  # lời gọi cuối vòng vẫn còn chừng này
 MAX_ATTEMPTS = 3  # một lần gọi model, kể cả lần đầu
@@ -277,6 +283,7 @@ class _Run:
         self.rounds = self.calls = 0
         self.stage = "questionnaire"
         self.context = ""
+        self.rooms: dict[str, Any] | None = None  # IFC không đổi trong lượt nên chỉ đọc một lần
         # có ghi hoặc xung đột version: tình trạng phải đọc lại trước vòng sau
         self.outdated = False
         self.new_errors = NewErrors()
@@ -287,6 +294,9 @@ class _Run:
         self.trouble = ""  # cập nhật cuối lượt không xong: phải nói với kỹ sư
         self.versions: dict[str, int] = {}  # bản nháp hiện tại, để biết ảnh nào đã cũ
         self.pictures: dict[str, tuple[dict[str, int], str]] = {}  # phòng → (version, data URL)
+        self.blocked: dict[str, dict[str, Any]] = {}  # ổ cắm server thấy vướng mà chưa có thẻ
+        self.outlets: dict[str, int] = {}  # phòng đã xem → số ổ cắm server kiểm, không ổ nào vướng
+        self.carded = False  # đã nhắc tạo thẻ
         self.no_images = ""  # câu báo khi model vừa từ chối ảnh
         self.toolbox: Toolbox | None = None
         # lượt do nút bấm mở, hoặc có chạy engine, thì phải rà xong mới báo kỹ sư
@@ -358,7 +368,10 @@ class _Run:
             for s in overview.get("stages") or []
             if s["stage"] in DRAWN_STAGES and s["version"] is not None
         }
-        self.context = situation(overview, await asyncio.to_thread(self._engineer_changes))
+        if self.rooms is None:
+            self.rooms = await asyncio.to_thread(self.loop.host.room_list, self.turn.project_id)
+        changes = await asyncio.to_thread(self._engineer_changes)
+        self.context = situation(overview, changes, self.rooms)
         self.outdated = False
         return overview
 
@@ -460,9 +473,17 @@ class _Run:
                     parts += [ASK_AGAIN] * (question is not None)
                     await self._nudge("\n".join(parts))
                     continue
+                due = "" if self.carded else await self._cards_due()
+                if due:
+                    self.carded = True
+                    self.toolbox.open_stage("devices")
+                    await self._nudge(f"{due}\n{ASK_AGAIN}" if question is not None else due)
+                    continue
                 text = reply.text
                 if missing:
                     text += "\n\n" + await self._own_up()
+                if told := await self._make_card():
+                    text += "\n\n" + told
                 if question is None and asks(reply.text):
                     await self._add_buttons()
                 warned = await self._warned()
@@ -472,6 +493,7 @@ class _Run:
                     text += "\n\n" + told
                 return text
             await self._run_calls(reply.calls, cut=reply.cut)
+            self._note_blocked(reply.calls)
             await self._show_rooms(reply.calls)
 
     async def _say(self, reply: _Reply, question: EngineerQuestion | None) -> None:
@@ -483,6 +505,103 @@ class _Run:
         ):  # lời gọi vẫn nằm trong lịch sử, để model thấy mình đã hỏi bằng tool
             shown = ToolOutput(True, ASKED, "đã hỏi kỹ sư")
             await self._record(self._tool_message(reply.calls[0], shown))
+
+    def _note_blocked(self, calls: Sequence[ToolCall]) -> None:
+        """Nhớ ổ cắm ``room_view`` báo vướng; ổ đã được dời hoặc đã có thẻ thì thôi."""
+        results = {m.tool_call_id: m for m in self.messages if m.role == "tool" and m.ok}
+        for call in calls:
+            message = results.get(call.call_id)
+            if message is None:
+                continue
+            if call.name == ROOM_VIEW:
+                data = json.loads(message.content).get("data") or {}
+                found = data.get("outlet_check") or {}
+                if found.get("checked") and not found.get("problems"):
+                    self.outlets[str(data.get("space_id"))] = int(found["checked"])
+                for row in found.get("problems") or []:
+                    if isinstance(row, dict) and row.get("move_to_m"):
+                        self.blocked[str(row["entity_id"])] = row
+            elif call.name == MOVE_TOOL:
+                for operation in json.loads(call.arguments).get("operations") or []:
+                    self.blocked.pop(str(operation.get("entity_id")), None)
+        if self.blocked and self.toolbox is not None:
+            self.toolbox.open_stage("devices")  # để model tạo thẻ được ngay ở bước sau
+
+    async def _cards_due(self) -> str:
+        """Lời nhắc khi kỹ sư hỏi về bố trí mà lượt này chỉ có nhận xét, chưa có thẻ hay lần sửa nào."""
+        assert self.toolbox is not None
+        speaking = self.toolbox.speaking
+        if speaking is None:
+            return ""
+        done = {effect_of(m) for m in self.messages[len(self.turn.history) :] if m.role == "tool"}
+        looked = "room" in done or WANTS_PROPOSAL.search(speaking.content) is not None
+        if not (self.blocked or (looked and not done & {"card", "edit"})):
+            return ""
+        if not await self._cards_on():
+            return ""
+        if not self.blocked:
+            return CARDS_TEXT
+        listed = json.dumps(self._moves(), ensure_ascii=False)
+        return f"{CARDS_TEXT}\n{FOUND_TEXT}\n{listed}"
+
+    async def _cards_on(self) -> bool:
+        return await asyncio.to_thread(
+            self.loop.host.edits_as_cards, self.turn.project_id, "devices"
+        )
+
+    def _moves(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "op": "set",
+                "entity_type": "device",
+                "entity_id": key,
+                "path": "form",
+                "value": row["move_to_m"],
+                "reason": f"{row['name']} {row['problem']}",
+            }
+            for key, row in self.blocked.items()
+        ]
+
+    async def _make_card(self) -> str:
+        """Đã nhắc mà model vẫn không tạo thẻ cho ổ cắm server thấy vướng: code gọi tool đó thay. An toàn vì
+        chỉ là thẻ: bản nháp không đổi tới khi kỹ sư bấm Đồng ý."""
+        if not self.carded or self.turn.cancel.is_set():
+            return ""
+        if not self.blocked:
+            return await self._say_clear()
+        if "devices" not in self.versions or not await self._cards_on():
+            return ""
+        assert self.toolbox is not None
+        self.toolbox.open_stage("devices")
+        names = ", ".join(str(row["name"]) for row in self.blocked.values())
+        arguments = {"expected_version": self.versions["devices"], "operations": self._moves()}
+        call = ToolCall(
+            call_id=f"card-{uuid.uuid4().hex[:12]}",
+            name=MOVE_TOOL,
+            arguments=json.dumps(arguments, ensure_ascii=False),
+        )
+        await self._record(ChatMessage(role="assistant", content="", tool_calls=[call]))
+        await self._run_calls([call])
+        result = self.messages[-1]
+        if result.ok:
+            told = f"Đã đưa thẻ dời {names}. Bạn xem vị trí cũ và mới rồi bấm Đồng ý trên thẻ thì mới sửa."
+        else:
+            told = f"{names} đang bị vướng nhưng chưa tạo được thẻ: {result.summary}"
+        await self._record(ChatMessage(role="assistant", content=told))
+        return told
+
+    async def _say_clear(self) -> str:
+        """Model vẫn không tạo thẻ và server không thấy ổ nào vướng: nói kết quả kiểm, để nhận xét chung chung
+        từ ảnh không bị hiểu là vấn đề có thật."""
+        done = {effect_of(m) for m in self.messages[len(self.turn.history) :] if m.role == "tool"}
+        if not self.outlets or done & {"card", "edit"}:
+            return ""
+        told = (
+            f"Kết quả kiểm bằng hình học: {sum(self.outlets.values())} ổ cắm ở {len(self.outlets)} phòng vừa "
+            "xem không vướng cửa, nội thất hay vùng ướt, nên không có thẻ dời ổ cắm."
+        )
+        await self._record(ChatMessage(role="assistant", content=told))
+        return told
 
     async def _add_buttons(self) -> None:
         """Model hỏi kỹ sư mà quên đưa nút: xin nút đúng một lần. Câu trả lời đã xong và đã lưu, nên bước

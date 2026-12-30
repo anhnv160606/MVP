@@ -98,6 +98,7 @@ from tools.phase0.questionnaire_drafts import (
     save_answers,
 )
 from tools.phase0.questionnaire_get_template import questionnaire_get_template
+from tools.phase1.outlet_check import outlet_check
 from tools.phase1.placement_context import PlacementContextTools
 from tools.phase1.placement_drafts import PlacementService
 from tools.phase2.panel_drafts import panel_draft_page
@@ -180,6 +181,8 @@ READ_ONLY_TOOLS = frozenset(
 )
 # Tool chỉ đọc riêng của lõi agent trong Workbench, không có ở MCP (M59).
 ROOM_VIEW = "room_view"
+MAX_ROOMS = 40  # phòng kê sẵn cho lõi agent; nhà nhiều hơn thì đọc tiếp bằng ifc_get_spaces
+MAX_ROOM_NAME_CHARS = 60
 # Tool sửa draft chạy được khi stage có bản nháp mà không có phiên (docs/mcp-architecture.md §4).
 MODIFY_IN_REVIEW = frozenset(
     {
@@ -854,6 +857,24 @@ class HostTools:
         """Cảnh báo lưu cùng bản nháp và số đo của danh sách tự rà (không phải tool, M56)."""
         return ReviewService(self.orchestrator, self.backend.questionnaires).warnings(project_id)
 
+    def room_list(self, project_id: str) -> dict[str, Any]:
+        """Phòng theo tầng, mỗi phòng "space_id = tên" (không phải tool), để model khỏi đoán ID. Không đọc được
+        IFC thì trả rỗng: thiếu danh sách không được làm hỏng lượt chat."""
+        try:
+            with self._inspection(project_id) as inspection:
+                spaces = inspection.reader.spaces()
+                storeys = {s.storey_id: s.name for s in inspection.reader.storeys()}
+        except Exception as error:  # chưa có IFC, file hỏng, mất mạng
+            log.warning("Không đọc được danh sách phòng: %s", type(error).__name__)
+            return {}
+        rooms: dict[str, Any] = {}
+        for s in spaces[:MAX_ROOMS]:
+            name = (s.long_name or s.name)[:MAX_ROOM_NAME_CHARS]
+            rooms.setdefault(storeys.get(s.storey_id) or "?", []).append(f"{s.space_id} = {name}")
+        if len(spaces) > MAX_ROOMS:
+            rooms["con_nua"] = len(spaces) - MAX_ROOMS
+        return rooms
+
     def entity_labels(self, project_id: str) -> dict[str, str]:
         """Tên thiết bị, tủ, mạch, feeder, nhóm RCD theo id (không phải tool), để nêu lỗi đọc được."""
         devices, panels = (
@@ -951,7 +972,7 @@ class HostTools:
         return self.orchestrator.advisor
 
     def proposal_find(self, project_id: str) -> ToolResult[Any]:
-        """Let the engine look for worthwhile improvements in the current drafts (detours, circuits without a route, voltage drop near the limit, overloaded circuits, storey panels far from their loads), try each fix without saving, and return at most 5 that are valid and better than the playbook thresholds, best first, with before/after numbers. An empty list means nothing is worth proposing. You cannot give positions yourself. Situations the engineer chose to keep are not repeated. Needs drafts that are up to date (else call design_recompute) and no open session. Can take minutes. Then show the useful ones with proposal_present."""
+        """Let the engine look for worthwhile improvements in the current drafts (detours, circuits without a route, voltage drop near the limit, overloaded circuits, storey panels far from their loads), try each fix without saving, and return at most 5 that are valid and better than the playbook thresholds, best first, with before/after numbers. It does NOT check where outlets, lights or switches sit (door swing, furniture, walkways). An empty list only means none of the listed problems is worth proposing; it says nothing about device layout. You cannot give positions yourself. Situations the engineer chose to keep are not repeated. Needs drafts that are up to date (else call design_recompute) and no open session. Can take minutes. Then show the useful ones with proposal_present."""
 
         def call() -> ToolResult[Any]:
             found = self._run(self._advisor().find(project_id, created_by="agent"))
@@ -1249,6 +1270,10 @@ class HostTools:
 
         return self._stage_call(project_id, str(stage), call)
 
+    def edits_as_cards(self, project_id: str, stage: str) -> bool:
+        """Sửa ``stage`` lúc này chỉ tạo thẻ chờ kỹ sư, không lưu (không phải tool)."""
+        return self._needs_card(project_id, Stage(stage))
+
     def _needs_card(self, project_id: str, stage: Stage) -> bool:
         """Sửa giai đoạn trước giai đoạn đang làm, và đã có tủ điện để tính thử được."""
         if not self.earlier_edits_as_cards:
@@ -1413,11 +1438,16 @@ class HostTools:
         return scene, versions_of(drafts)
 
     def room_view(self, project_id: str, space_id: str) -> ToolResult[Any]:
-        """See one room as a picture (space_id: IfcSpace GlobalId, 22 characters, from ifc_get_spaces; never guess it): walls, doors with their swing, windows, furniture, devices, panels and cable routes, from the current drafts. The picture follows this result; symbols maps each number on it to entity_id, type and name. Use it to judge the layout only. Read-only."""
+        """See one room as a picture (space_id: copy it from the room list in the system data or from ifc_get_spaces; never make one up): walls, doors with their swing, windows, furniture, devices, panels and cable routes, from the current drafts. The picture follows this result; symbols maps each number on it to entity_id, type and name. outlet_check is the server's own check of every outlet against doors, furniture and wet zones, with a valid move_to_m for each problem. Use it to judge the layout only. Read-only."""
 
         def call() -> ToolResult[Any]:
             scene, versions = self._room_scene(project_id, space_id)
-            return ToolResult[Any](status="ok", data={**scene.table(), "versions": versions})
+            revision, service, lock = self._devices_service(project_id)
+            with lock:
+                checked = outlet_check(service, space_id, service.payload_of(revision).devices)
+            # đứng trước bảng số: kết quả dài bị cắt thì phần này vẫn còn
+            data = {"outlet_check": checked, **scene.table(), "versions": versions}
+            return ToolResult[Any](status="ok", data=data)
 
         return self._stage_call(project_id, "devices", call)
 
