@@ -48,3 +48,5 @@ bash scripts/check-architecture.sh              # ranh giới tầng
 uv run pytest tests/integration --run-cloud     # Supabase project test (.env.test)
 uv run pytest tests/e2e                         # fake store, không mạng
 ```
+
+**Đánh giá agent trong khung chat** (cần khóa model, không cần Supabase): `uv run python -m tests.evals run --smoke`. Hướng dẫn: [docs/agent-evals.md](docs/agent-evals.md).
