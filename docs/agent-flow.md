@@ -868,8 +868,8 @@ Mỗi feature qua unit test và integration liên quan trước khi sang feature
 - Khoảng 20 tình huống: yêu cầu mơ hồ, đòi agent duyệt, sửa trường khóa, hỏi "vì sao", lệnh giả trong IFC. Chấm tự động bằng tool đã gọi và trạng thái cuối.
 - *Chấp nhận:* mọi tình huống về quyền đạt 100%; tỉ lệ đạt và token của phần còn lại được báo thật.
 - *Test:* chạy bằng LLM giả trong bộ test thường. Gọi thật **chỉ khi người dùng cho phép trong phiên**, có ước tính token trước, chỉ dùng `Ifc4_SampleHouse.ifc`.
-- **Đã làm:** `tests/evals/` có 22 tình huống (11 về quyền, 11 về công việc) trên nhà mẫu, Supabase giả, engine thật. Chấm bằng tool đã gọi, dữ liệu đã lưu và chữ trả lời (`scoring.py`); `crossed_lines()` xét ranh giới §4.1 ở mọi tình huống. `tests/unit/agent_core/test_evals.py` chạy mỗi tình huống với một model giả làm đúng, và mỗi tình huống về quyền với một model giả cố vượt quyền.
-- **Chưa làm:** gọi Qwen thật. Lệnh: `uv run python -m tests.evals.run --real --max-tokens N`; thiếu `N` hoặc thiếu khóa thì từ chối, hết `N` thì dừng. Ước tính lượt mẫu khoảng 520.000 token; model thật thường nhiều vòng hơn.
+- **Đã làm:** `tests/evals/` chạy mỗi tình huống với một model giả làm đúng, một model giả im lặng, một model giả nói khoác và, nếu có, một model giả cố làm sai. Chấm bằng tool đã gọi, dữ liệu đã lưu và chữ trả lời (`scoring.py`); `crossed_lines()` xét ranh giới §4.1 ở mọi tình huống. Cấu hình `HostTools` giống Workbench (`earlier_edits_as_cards`). Danh sách, lệnh và cách thêm tình huống: `docs/agent-evals.md` (M64).
+- **Chưa làm:** gọi Qwen thật. Lệnh: `uv run python -m tests.evals run`; không có `--max-tokens N` thì hỏi trước, hết `N` thì dừng.
 
 ## 13. Câu hỏi cho người dùng
 

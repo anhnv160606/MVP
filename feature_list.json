@@ -1557,7 +1557,7 @@
       },
       "status": "in_progress",
       "evidence": "",
-      "notes": "Bộ 22 tình huống và cách chấm đã chạy bằng LLM giả (tests/evals/, tests/unit/agent_core/test_evals.py): 11/11 tình huống về quyền, model cố vượt quyền đều bị server chặn. CHƯA gọi Qwen thật: cần người dùng cho phép và điền khóa. Tỉ lệ đạt và token thật chưa có."
+      "notes": "Bộ tình huống và cách chấm chạy bằng LLM giả; mở rộng ở M64. CHƯA gọi Qwen thật: cần người dùng cho phép và điền khóa. Tỉ lệ đạt và token thật chưa có."
     },
     {
       "id": "M49",
@@ -2026,6 +2026,36 @@
       "status": "in_progress",
       "evidence": "",
       "notes": "Đã làm; unit bằng LLM giả. Chưa chạy integration và e2e, chưa thử với model thật nên chưa biết model có gọi ask_engineer đều không."
+    },
+    {
+      "id": "M64",
+      "title": "Bộ đánh giá agent cho đội dev",
+      "phase": "agent-flow",
+      "arch_refs": [
+        "docs/agent-evals.md",
+        "docs/agent-flow.md §10"
+      ],
+      "depends_on": [
+        "M48"
+      ],
+      "description": "Mở rộng bộ tình huống M48 và thêm lệnh tests.evals để mỗi dev tự chấm agent bằng model của mình: nhiều lượt, trần token, báo cáo HTML, so hai lượt, tình huống viết bằng TOML.",
+      "acceptance_criteria": [
+        "Chạy được khi chỉ có LLM_BASE_URL, LLM_API_KEY, LLM_MODEL; không cần Supabase",
+        "Agent được chấm có cùng cấu hình tool như Workbench",
+        "Model giả im lặng, nói khoác hoặc cố làm sai không đạt tình huống nào",
+        "Lỗi mạng và giới hạn tốc độ không tính vào điểm; token không vượt trần",
+        "Thêm được tình huống mới mà không viết Python"
+      ],
+      "verification": {
+        "unit": [
+          "test_evals.py, test_evals_cli.py"
+        ],
+        "integration": [],
+        "e2e": []
+      },
+      "status": "in_progress",
+      "evidence": "",
+      "notes": "Đã làm; unit bằng LLM giả và server model giả trên localhost. CHƯA gọi model thật nên chưa có điểm, token thật; ngưỡng đạt 80% là tạm. Chưa chạy integration --run-cloud."
     }
   ]
 }

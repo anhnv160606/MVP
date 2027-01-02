@@ -34,6 +34,7 @@ Trả lời một câu hỏi: **Claude có chạy được stage đặt thiết 
 | M24 | Kỹ sư tự đặt trục đứng trên mặt bằng (kiểm tra, so chiều dài cáp, khóa); engine gợi ý trục cả ở khu không có IfcSpace |
 | M25 | Host AI sửa được mọi phần tử như kỹ sư qua MCP; khóa của kỹ sư vẫn chặn; chỗ host sửa tự khóa và ghi nguồn |
 | M26 → M30 | Dựng IFC4 từ mặt bằng DXF: đọc và khớp layer, nhận tường/cửa/phòng, dựng IFC4, màn hình Workbench, thang/thông tầng/dầm/trần/nội thất (người dùng duyệt kế hoạch 2026-12-26) |
+| M64 | Bộ đánh giá agent tạm thời cho đội dev, chạy được bằng một lệnh (người dùng yêu cầu 2027-01-02) |
 | M11 | Form sửa đầy đủ cho tủ, mạch, tuyến, tiết diện ở Workbench; chỗ sửa được khóa, hoàn tác được |
 | M03 | Tool đặt thiết bị, skill, e2e bằng client giả lập, kết quả điểm quyết định 1 |
 

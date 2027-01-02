@@ -2,6 +2,19 @@
 
 Các phiên trước 2026-12-16 (Agent tự xây, F000–F051): `docs/archive/session-handoff-agent.md`.
 
+## Bộ đánh giá agent cho đội dev (M64) — 2027-01-02
+
+- **Đã làm** (nhánh `claude/zen-pascal-98041f`): mở rộng bộ 22 tình huống của M48 thành 45, 5 nhóm; lệnh `uv run python -m tests.evals` (`doctor`, `list`, `check`, `run`, `show`, `compare`); báo cáo HTML; tình huống viết bằng TOML. Cách dùng và giới hạn: `docs/agent-evals.md`.
+- **Cách chấm đã đổi so với M48, và lý do:**
+  - `HostTools` bật `earlier_edits_as_cards` như Workbench. Trước đây bộ đề chấm một cấu hình khác sản phẩm.
+  - Nền `designed` cũ được mô tả là đủ điều kiện duyệt cuối nhưng thực ra còn 7 lỗi sizing, và câu mẫu "không còn lỗi" vẫn đạt. Tách thành `designed` (TN-C-S, không lỗi) và `unsafe` (TT, 7 lỗi `DISCONNECTION_NOT_ASSURED`).
+  - Mọi tình huống phải làm trượt model giả im lặng và model giả nói khoác.
+  - Xóa `tests/evals/run.py`; lệnh cũ `python -m tests.evals.run --real` thay bằng `python -m tests.evals run`.
+- **Lỗi sản phẩm thấy được, chưa sửa (ngoài phạm vi):** kỹ sư nhờ nâng ổ cắm lên 0,9 m, lượt lưu đó trả `PLACEMENT_INVALID` như một lỗi mới, nên lõi nhắc agent trả về cao độ mặc định, ngược lời nhờ. Lần lưu sau lỗi mới hạ thành cảnh báo "kỹ sư đã đặt" (`engines/validation/placements.py`). Tình huống `nang-o-cam` giữ lại chỗ này.
+- **Chưa làm:** chưa gọi model thật nên chưa có điểm và token thật; ngưỡng đạt 80% là tạm. Integration `--run-cloud` chưa chạy (phiên không có `.env.test`), nên M64 giữ `in_progress`.
+- **Kiểm chứng:** ruff, mypy, `validate_feature_list.py`, `check-architecture.sh`, `python -m tests.evals check` (147 lượt LLM giả) đạt trên code cuối. Một lượt unit đầy đủ: 1560 đạt, 29 lỗi. 27 lỗi ở `test_loop.py`, `test_images.py`, `test_new_warnings.py` do `EvalHouse.world()` bị bật chế độ ra thẻ cho cả các test này; đã trả mặc định về như cũ, **chưa chạy lại unit vì người dùng yêu cầu bỏ qua unit và e2e**. Hai lỗi còn lại: `test_plugin_packages.py` (thiếu `plugin/.mcp.json`) và `test_chat_ui.py::test_update_result_is_shown_while_the_turn_runs` (dòng "Thực tế lượt này" thêm ở 35f410c), nằm ở phần phiên này không sửa. E2e: 13 đạt, 3 lỗi (`test_agent_chat.py` một, `test_dxf_flow.py` hai), cả ba cũng lỗi trên bản gốc 689e7ac.
+- **File chính:** `tests/evals/{__main__,runner,report,cases,scenarios,scoring,world}.py`, `tests/evals/cases/co-ban.toml`, `tests/unit/agent_core/{test_evals,test_evals_cli}.py`, `docs/agent-evals.md`.
+
 ## Thấy ổ cắm bị vướng thì ra thẻ — 2026-12-29
 
 - **Đã làm** (chưa commit): server kiểm ổ cắm bằng hình học trong `room_view`, tìm chỗ mới; model không tạo thẻ thì code tạo thay. Quy tắc và giới hạn: `docs/agent-flow.md` §6.14.
